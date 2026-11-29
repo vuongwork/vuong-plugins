@@ -70,7 +70,7 @@ or to set `VTRANS_FONT_DIR`.
    - pptx overflow — goal: readable text that never runs into other content, judged on the REAL render (the overflow
      estimate is pessimistic: sample deck 210 frames estimated, 17 slides really collided). Write back with the default
      `--fit report`, then:
-     `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx>`
+     `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx> --work $W`
      It renders both decks once (LibreOffice + pdftotext), keeps only issues the SOURCE slide does not already have —
      text on text, text crossing the edge of its coloured box, a word cut in two by wrapping — and per slide loops
      (one-slide copy, ~5 s per render): rebalance table column widths (same table width), widen into free space,

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Make translated slides readable and free of text running into other text, judged on the REAL render.
 
-  python3 fit_render.py OUT.pptx --source SRC.pptx --slides auto|5,18 [--min-pt 8] [--rounds 8] [--out FIXED.pptx]
+  python3 fit_render.py OUT.pptx --source SRC.pptx --slides auto|5,18 [--min-pt 8] [--rounds 8] [--out FIXED.pptx] [--work $W]
   auto = render both decks once, fix only slides with issues the source does not have.
 
 The overflow estimate in apply_pptx.py cannot see how LibreOffice/PowerPoint really wrap text (table rows grow,
 autofit boxes grow). So, one slide at a time (a one-slide copy renders in ~5 s instead of ~25 s for a deck):
-  1. render the slide and list text-on-text collisions (check_render.py); collisions already present in the SOURCE
+  1. render the slide and list text-on-text collisions and words off the slide (check_render.py); issues already present in the SOURCE
      slide at the same spot are not the translation's fault and are ignored;
   2. for each shape holding a colliding word: widen it into free space once (plain text boxes), otherwise shrink its
      text by 7 % — never under --min-pt (readability);
@@ -115,6 +115,25 @@ def owners(slide, x, y):
     return inside
 
 
+def off_owners(slide, box):
+    """Shape a word drawn OFF the slide belongs to: a one-line (no-wrap) text whose rendered line spills past its own
+    box, so the word lies outside every shape — match on the vertical band only."""
+    y = (box[1] + box[3]) / 2
+    band = [s for s in slide.shapes if s.has_text_frame and s.shape_type != 6 and s.text_frame.text.strip()
+            and s.top / EMU - 4 <= y <= (s.top + s.height) / EMU + 40]
+    return [s for s in band if s.text_frame.word_wrap is False] or band
+
+
+def wrap_centered(slide, s, sw):
+    """Let a one-line text that runs off the slide wrap, over the slide's text column: same centre, as wide as the
+    margin of the other text on the slide allows. Returns (left, width) in EMU."""
+    lefts = [x.left for x in slide.shapes if x.shape_id != s.shape_id and any(True for _ in frames_of(x))]
+    margin = max(4 * EMU, min(lefts + [s.left]))
+    centre = s.left + s.width / 2
+    half = max(min(centre, sw - centre) - margin, s.width / 2)
+    return int(centre - half), int(2 * half)
+
+
 def visible_box(s):
     """Shape whose edge a reader sees (filled or outlined): text crossing that edge looks broken."""
     try:
@@ -156,7 +175,7 @@ def issues(pptx):
     prs = Presentation(pptx)
     out = {}
     for r in problems(pdf):
-        if r['kind'] == 'COLLISION':
+        if r['kind'] in ('COLLISION', 'OFF'):
             out.setdefault(r['page'], []).append(r)
     for no, (_, _, words) in enumerate(pages(pdf), 1):
         sl = prs.slides[no - 1]
@@ -192,17 +211,33 @@ def fix_slide(full, src, no, min_pt, rounds, tmp):
             return edits, []
         prs = Presentation(one)
         sl, sw, sh = prs.slides[0], prs.slide_width, prs.slide_height
-        targets, broken = {}, set()
+        targets, broken, off = {}, set(), set()
         for c in left:
+            if c['kind'] == 'OFF':
+                for s in off_owners(sl, c['a']):
+                    targets[s.shape_id] = s
+                    off.add(s.shape_id)
+                continue
             for box in (c['a'], c['b']):
                 for s in owners(sl, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2):
                     targets[s.shape_id] = s
                     if c['kind'] == 'BROKEN':
                         broken.add(s.shape_id)
         changed = False
+        for sid in list(off):             # a one-line title longer than the slide: wrap it over the text column
+            s = targets[sid]
+            if s.text_frame.word_wrap is False and (sid, 'nowrap', None) not in edits:   # no wrap/no-wrap ping-pong
+                left, width = wrap_centered(sl, s, sw)
+                s.text_frame.word_wrap = True
+                s.left, s.width = left, width
+                edits.append((sid, 'wrap', (left, width)))
+                widened.add(sid)
+                targets.pop(sid)
+                changed = True
         for sid in list(broken):          # a word cut in two: let that label run on one line (render re-checks it)
             s = targets[sid]
-            if s.has_text_frame and s.shape_type != 6 and s.text_frame.word_wrap is not False:
+            if s.has_text_frame and s.shape_type != 6 and s.text_frame.word_wrap is not False \
+                    and not any(e[0] == sid and e[1] == 'wrap' for e in edits):
                 s.text_frame.word_wrap = False
                 edits.append((sid, 'nowrap', None))
                 targets.pop(sid)
@@ -236,9 +271,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('deck'); ap.add_argument('--source', required=True); ap.add_argument('--slides', required=True)
     ap.add_argument('--min-pt', type=float, default=8.0); ap.add_argument('--rounds', type=int, default=8)
-    ap.add_argument('--out')
+    ap.add_argument('--out'); ap.add_argument('--work', help='work dir: run time is logged there (never next to the output)')
     a = ap.parse_args()
-    track(os.path.dirname(os.path.abspath(a.out or a.deck)), 'fit_render')
+    if a.work:
+        track(a.work, 'fit_render')
     tmp = tempfile.mkdtemp(prefix='vt_fit_')
     plan, manual = {}, {}
     if a.slides == 'auto':                # one render of each deck finds the slides with NEW issues
@@ -260,6 +296,9 @@ def main():
         for sid, op, v in edits:
             if op == 'width':
                 shapes[sid].width = v
+            elif op == 'wrap':
+                shapes[sid].text_frame.word_wrap = True
+                shapes[sid].left, shapes[sid].width = v
             elif op == 'nowrap':
                 shapes[sid].text_frame.word_wrap = False
             elif op == 'columns':

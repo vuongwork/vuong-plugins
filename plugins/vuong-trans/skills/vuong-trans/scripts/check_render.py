@@ -2,7 +2,7 @@
 """Machine check of a translated deck as it really renders: text drawn over other text, text off the slide.
 
 Needs LibreOffice and poppler's pdftotext (no venv):
-  python3 check_render.py OUT.pptx|OUT.pdf [--json report.json]
+  python3 check_render.py OUT.pptx|OUT.pdf [--json report.json] [--work $W]
   To check one slide while fixing it: slide_subset.py OUT.pptx ONE.pptx --slides 5, then check ONE.pptx (~3 s, not ~25 s).
 A .pptx is converted with LibreOffice first (same renderer as the visual check). For every page, every pair of words
 from different text lines whose boxes overlap by more than 25 % of the smaller box is a COLLISION; a word outside the
@@ -42,7 +42,8 @@ def problems(pdf):
     for pno, (pw, ph, words) in enumerate(pages(pdf), 1):
         for w in words:
             if w[0] < -1 or w[2] > pw + 1 or w[1] < -1 or w[3] > ph + 1:
-                res.append({'page': pno, 'kind': 'OFF', 'text': w[4]})
+                box = [round(v, 1) for v in w[:4]]
+                res.append({'page': pno, 'kind': 'OFF', 'text': w[4], 'a': box, 'b': box})
         # glyph boxes include line padding: keep the middle 60 % of the height; symbol-only words (◼, ●, →) are markers
         words = sorted(((w[0], w[1] + (w[3] - w[1]) * .2, w[2], w[3] - (w[3] - w[1]) * .2, w[4], w[5]) for w in words
                         if re.search(r'[\w぀-ヿ㐀-鿿]', w[4])), key=lambda w: w[1])
@@ -71,8 +72,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('file')
     ap.add_argument('--json')
+    ap.add_argument('--work', help='work dir: run time is logged there (never next to the output)')
     a = ap.parse_args()
-    track(os.path.dirname(os.path.abspath(a.json or a.file)), 'check_render')
+    if a.work:
+        track(a.work, 'check_render')
     res = problems(to_pdf(a.file))
     pages = sorted({r['page'] for r in res})
     print(f"render check: {sum(r['kind'] == 'COLLISION' for r in res)} text collision(s), "

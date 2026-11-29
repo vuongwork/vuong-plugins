@@ -235,6 +235,22 @@ class FitRenderTests(Tmp):
         words = [(0, 0, 1, 1, 'Osaka', 0), (0, 0, 1, 1, 'Nagoy', 1), (0, 0, 1, 1, 'a', 2), (0, 0, 1, 1, 'EMEA(', 3)]
         self.assertEqual([w['text'] for w in broken_words(sl, words)], ['Nagoy', 'a'])
 
+    def test_off_slide_title_wraps_centered(self):
+        """A one-line title longer than the slide (word boxes left of 0 / right of the page) is found by its vertical
+        band and wrapped over the text column, keeping its centre."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from fit_render import off_owners, wrap_centered, EMU
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        title = sl.shapes.add_textbox(Inches(3), Inches(2), Inches(4), Inches(.5))
+        title.text_frame.text = 'A very long translated title'; title.text_frame.word_wrap = False
+        sl.shapes.add_textbox(Inches(.5), Inches(3), Inches(9), Inches(.5)).text_frame.text = 'subtitle'
+        y = Inches(2.2) / EMU
+        self.assertEqual([s.shape_id for s in off_owners(sl, [-10, y - 5, 20, y + 5])], [title.shape_id])
+        left, width = wrap_centered(sl, title, prs.slide_width)
+        self.assertEqual(left, Inches(.5))                                       # the subtitle's margin
+        self.assertAlmostEqual(left + width / 2, Inches(5), delta=2)             # same centre
+
 
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):

@@ -101,16 +101,20 @@ or to set `VTRANS_FONT_DIR`.
    < 64 px skipped, identical pictures once (`dup_of` re-uses the overlay). WMF/EMF are cropped from a high-DPI LibreOffice
    render; if soffice fails (sandbox: "no valid pipe path") `meta.json` is still written with those marked `missing` — ask the
    user to approve running that one conversion outside the sandbox; never bypass silently.
-2. OCR, in the background right away (CPU, sample deck: 40 unique images in 113 s on 6 cores):
+2. OCR, in the background right away — the engine is found on the machine (all local, none downloads while running):
+   Windows OCR, macOS Vision, Tesseract (jpn/vie/eng data), else EasyOCR (sample deck, 40 pictures: Tesseract 23 s and
+   all 12 pictures with text found; EasyOCR 113 s, 11 found). Force one with `--engine` / `$VTRANS_OCR_ENGINE`.
    ```bash
-   python3 $SK/scripts/setup_env.py ocr     # once; LAST line printed = $OCRPY. Hosts: pypi.org, files.pythonhosted.org,
-                                            # download.pytorch.org, download-r2.pytorch.org, github.com, *.githubusercontent.com
-   $OCRPY $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt --project <P>   # run_in_background
+   python3 $SK/scripts/ocr_engines.py ja,en   # which engine this machine has; "none" -> install Tesseract with
+                                              # jpn/vie/eng, or once: python3 $SK/scripts/setup_env.py ocr (EasyOCR, ~1 GB;
+                                              # hosts pypi.org, files.pythonhosted.org, download.pytorch.org, github.com)
+   python3 $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt --project <P>   # run_in_background
    ```
    `--project`: a picture translated before in this project (same bytes — deck versions usually repeat all of them) gets
    its overlay back as `$W/img/<lang>_<name>.json`: no OCR, no agent; overlay.py re-draws it in step 5. It prints how many.
    `--langs` = language of the SOURCE images. `$W/img/todo.json` = images with ≥ 2 boxes to translate or one real label —
-   ONLY these go to overlay agents (sample deck: 13 of 48). Boxes are reliable, recognized text is not (agents read the image).
+   ONLY these go to overlay agents (sample deck: 12 real + a few noise pictures of 40 — the gate errs on extra, a missed
+   picture would stay untranslated). Boxes are reliable, recognized text is not (agents read the image).
    Check progress by counting `ocr_*.json` (`pgrep -f ocr.py` matches itself).
 3. **Pilot one diagram yourself**: write `$W/img/<lang>_<name>.json` (format in `references/brief-image.md`), run
    `python3 $SK/scripts/overlay.py $W/img --lang <lang> <name>`, view `$W/img/out/check_<name>.png`. Catches box/colour/font

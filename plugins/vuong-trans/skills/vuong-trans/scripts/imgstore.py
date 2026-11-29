@@ -1,6 +1,6 @@
 """Per-project store of image work, keyed by the picture's content (sha1 of its bytes in the deck, = meta.json 'sha1').
 
-  <project>/images/<sha1[:2]>/<sha1>/ocr_<langs>.json   OCR boxes {box, text, conf} (flags are recomputed per run)
+  <project>/images/<sha1[:2]>/<sha1>/ocr_<engine>_<langs>.json   OCR boxes {box, text, conf} (flags recomputed per run)
   <project>/images/<sha1[:2]>/<sha1>/<target>.json      overlay regions the agent wrote (overlay.py input)
 
 The next version of a deck usually repeats most pictures: ocr.py --project re-uses both, so a repeated picture costs
@@ -35,13 +35,14 @@ def _langs(langs):
     return '+'.join(sorted(langs.split(',') if isinstance(langs, str) else langs))
 
 
-def get_ocr(project, sha1, langs):
-    return _read(os.path.join(_dir(project, sha1), f'ocr_{_langs(langs)}.json'))
+def get_ocr(project, sha1, engine, langs):
+    return _read(os.path.join(_dir(project, sha1), f'ocr_{engine}_{_langs(langs)}.json'))
 
 
-def put_ocr(project, sha1, langs, lines):
-    """Store OCR boxes without the per-run flags (they depend on the target language and keep-list)."""
-    _write(os.path.join(_dir(project, sha1), f'ocr_{_langs(langs)}.json'),
+def put_ocr(project, sha1, engine, langs, lines):
+    """Store OCR boxes without the per-run flags (they depend on the target language and keep-list); one file per
+    engine, since engines read differently."""
+    _write(os.path.join(_dir(project, sha1), f'ocr_{engine}_{_langs(langs)}.json'),
            [{k: l[k] for k in ('box', 'text', 'conf')} for l in lines])
 
 

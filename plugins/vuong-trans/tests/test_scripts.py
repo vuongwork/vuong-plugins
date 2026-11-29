@@ -390,12 +390,41 @@ class ImageStoreTests(Tmp):
         d = self._imgdir('v2', [('s001_1', 'aa11'), ('s002_1', 'bb22')])
         os.makedirs(os.path.join(os.environ['VTRANS_DATA'], 'projects', 'P'), exist_ok=True)
         imgstore._write(os.path.join(imgstore._dir('P', 'aa11'), 'vi.json'), [{'box': [0, 0, 9, 9], 'text': 'Kho'}])
-        imgstore.put_ocr('P', 'bb22', 'ja,en', [{'box': [0, 0, 9, 9], 'text': '在庫一覧', 'conf': 0.9}])
+        imgstore.put_ocr('P', 'bb22', 'tesseract', 'ja,en', [{'box': [0, 0, 9, 9], 'text': '在庫一覧', 'conf': 0.9}])
         r = run(os.path.join(SK, 'ocr.py'), d, '--langs', 'ja,en', '--target', 'vi', '--project', 'P', '--min-src', '1')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('1 picture(s) already translated (no OCR, no agent), 1 OCR result(s) re-used', r.stdout)
         self.assertEqual(json.load(open(os.path.join(d, 'todo.json'))), ['s002_1'])
         self.assertTrue(json.load(open(os.path.join(d, 'ocr_s002_1.json')))[0]['src'])   # flags recomputed
+
+
+class OcrEngineTests(Tmp):
+    def test_tesseract_words_become_lines(self):
+        """Tesseract TSV (fake, no Tesseract needed): words of one line joined — no space between CJK characters —
+        box = union of the words, conf = mean of 0..100 scaled to 0..1."""
+        import ocr_engines
+        tsv = ('level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+               '5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t90\t在庫\n'
+               '5\t1\t1\t1\t1\t2\t42\t21\t30\t12\t70\t一覧\n'
+               '5\t1\t2\t1\t1\t1\t10\t60\t40\t12\t80\tAccess\n'
+               '5\t1\t2\t1\t1\t2\t55\t60\t40\t12\t60\tcontrol\n'
+               '5\t1\t3\t1\t1\t1\t5\t5\t5\t5\t-1\t \n')
+        real_run, real_exe = ocr_engines.subprocess.run, ocr_engines.Tesseract.exe
+        class R: stdout = tsv.encode('utf-8')
+        try:
+            ocr_engines.subprocess.run = lambda *a, **k: R()
+            ocr_engines.Tesseract.exe = staticmethod(lambda: 'tesseract')
+            lines = ocr_engines.Tesseract().read(['x.png'], ['ja', 'en'])['x.png']
+        finally:
+            ocr_engines.subprocess.run, ocr_engines.Tesseract.exe = real_run, real_exe
+        self.assertEqual([l['text'] for l in lines], ['在庫一覧', 'Access control'])
+        self.assertEqual(lines[0]['box'], [10, 20, 72, 33])
+        self.assertEqual(lines[1]['conf'], 0.7)
+
+    def test_engine_order_comes_from_the_environment(self):
+        import ocr_engines
+        self.assertIsNone(ocr_engines.find(['ja', 'en'], 'none'))
+        self.assertIsNone(ocr_engines.find(['ja', 'en'], 'no-such-engine'))
 
 
 class CheckMapTests(Tmp):

@@ -222,7 +222,7 @@ def grow_box(slide, box, y1, sh):
 
 
 def broken_words(slide, words):
-    """Latin words cut in the middle by wrapping ("Nagoy" + "a"): rendered tokens that are not words of the slide."""
+    """Latin words cut in the middle by wrapping ("Munic" + "h"): rendered tokens that are not words of the slide."""
     import re
     latin = lambda t: [x.lower() for x in re.findall(r'[A-Za-zÀ-ỹ]+', t)]
     vocab = set()

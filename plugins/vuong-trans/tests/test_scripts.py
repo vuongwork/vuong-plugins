@@ -231,9 +231,9 @@ class FitRenderTests(Tmp):
         from pptx.util import Inches
         from fit_render import broken_words
         prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
-        sl.shapes.add_textbox(Inches(1), Inches(1), Inches(1), Inches(1)).text_frame.text = 'Osaka Nagoya EMEA(除く本社)'
-        words = [(0, 0, 1, 1, 'Osaka', 0), (0, 0, 1, 1, 'Nagoy', 1), (0, 0, 1, 1, 'a', 2), (0, 0, 1, 1, 'EMEA(', 3)]
-        self.assertEqual([w['text'] for w in broken_words(sl, words)], ['Nagoy', 'a'])
+        sl.shapes.add_textbox(Inches(1), Inches(1), Inches(1), Inches(1)).text_frame.text = 'Berlin Munich EMEA(除く本社)'
+        words = [(0, 0, 1, 1, 'Berlin', 0), (0, 0, 1, 1, 'Munic', 1), (0, 0, 1, 1, 'h', 2), (0, 0, 1, 1, 'EMEA(', 3)]
+        self.assertEqual([w['text'] for w in broken_words(sl, words)], ['Munic', 'h'])
 
     def test_off_slide_title_wraps_centered(self):
         """A one-line title longer than the slide (word boxes left of 0 / right of the page) is found by its vertical

@@ -4,7 +4,10 @@
 // passes a built root through CV, and PO runs after the loop. So it shares the runtime's scope (mk, txt, read,
 // screen, S ...). Marks it reads: figma-cmp.mjs header. README "Figma components".
 // XM: K name -> component (plugin data cmp), from the components page, then the ones this batch builds.
-const XM=new Map,XC=[],XO=[],XA=['Horizontal','Vertical'],
+// R106: a frame (screen root or variant) a component rebuild changed while it was unedited (swp: when) is not edited
+// for 30 minutes: real Figma lays swapped instances out after the rebuild signed the frame again (2026-11-29)
+const rok=t=>{const m=+gd(t,'swp');return m>0&&Date.now()-m<18e5},
+XM=new Map,XC=[],XO=[],XA=['Horizontal','Vertical'],
 XN=async()=>{const p=F.root.children.find(p=>p.name==(D.cp||'Components'));if(p){await p.loadAsync();for(const n of p.findAll(n=>n.type=='COMPONENT'&&gd(n,'cmp')))XM.set(gd(n,'cmp'),n)}},
 XG=async i=>{const c=XM.get(D.K[i]);if(!c)throw Error('component missing in the file: '+D.K[i]);return c},
 // property names -> the instance's keys ('<name>#<id>'); INSTANCE_SWAP values are K indices of icon components. A swap
@@ -100,10 +103,13 @@ for(const[m,sc]of XC)m.name=sc.cm.v||sc.cm.n;
 // R98: a swap inside a main component rebuilds its instances' sublayers (the nested instances found before are gone):
 // each old component's instances are asked for again right before its swaps, and a removed one is skipped
 const XW=[],XS=new Map,XT=n=>{let r=null;for(let p=n.parent;p&&p.type!='PAGE';p=p.parent)if(gd(p,'sig'))r=p;return r};
-for(const o of XO)if(o.type=='COMPONENT'){const w=XM.get(gd(o,'cmp'));if(!w||w==o)continue;XW.push([o,w]);for(const i of await o.getInstancesAsync()){const r=XT(i);if(r&&!XS.has(r)){const g=gd(r,'sig');XS.set(r,g==sig(r)||g==sig(r,1))}}}
+for(const o of XO)if(o.type=='COMPONENT'){const w=XM.get(gd(o,'cmp'));if(!w||w==o)continue;XW.push([o,w]);for(const i of await o.getInstancesAsync()){const r=XT(i);if(r&&!XS.has(r)){const g=gd(r,'sig');XS.set(r,g==sig(r)||g==sig(r,1)||rok(r))}}}
 let sw=0,kept=0;for(const[o,w]of XW)for(const i of await o.getInstancesAsync())if(!i.removed){i.swapComponent(w);sw++}
 for(const o of XO)if(o.type=='COMPONENT'&&!o.removed){const w=XM.get(gd(o,'cmp'));if(!w||w==o)continue;if((await o.getInstancesAsync()).length)kept++;else o.remove()}
-for(const[r,ok]of XS)if(ok&&!r.removed)pd(r,'sig',sig(r));
+// R106: real Figma lays the swapped instances out later: the frame is also marked (swp), so the next batches do not
+// read the late layout as a hand edit (figma-runtime.js rok)
+if(sw)await new Promise(r=>setTimeout(r,0));
+for(const[r,ok]of XS)if(ok&&!r.removed){pd(r,'sig',sig(r));pd(r,'swp',''+Date.now())}
 // layout: one row per component, the icons share one; a set holds its variants in one row (24 apart and in); rows 64
 // apart, below what is left on the page (other batches' components, old ones still used)
 {const R=new Map;for(const[m,sc]of XC){const o=m.parent&&m.parent.type=='COMPONENT_SET'?m.parent:m,g=sc.cm.n.startsWith('icon/')?'icon/':sc.cm.n,r=R.get(g)||[];if(r.indexOf(o)<0)r.push(o);R.set(g,r)}
@@ -121,7 +127,7 @@ if(D.K||D.cm)await XN();
 // rebuilds it. A variant the kept name lacks is not built (an error).
 if(D.cm){const KN={},E=new Set,FO=D.force||[];for(const sc of D.screens)KN[D.K[sc.cm.k]]=sc.cm.n;const NS=new Set(Object.values(KN));
 const L=pg.findAll(n=>(n.type=='COMPONENT'||n.type=='COMPONENT_SET')&&gd(n,'cmp')).filter(n=>n.type=='COMPONENT'?KN[gd(n,'cmp')]!=U:NS.has(gd(n,'cmp')));
-for(const n of L){const g=gd(n,'sig'),nm=KN[gd(n,'cmp')];if(n.type=='COMPONENT'&&g&&g!=sig(n)&&g!=sig(n,1)&&FO.indexOf('cmp:'+nm)<0)E.add(nm)}
+for(const n of L){const g=gd(n,'sig'),nm=KN[gd(n,'cmp')];if(n.type=='COMPONENT'&&g&&g!=sig(n)&&g!=sig(n,1)&&!rok(n)&&FO.indexOf('cmp:'+nm)<0)E.add(nm)}
 for(const n of L)if(!E.has(n.type=='COMPONENT'?KN[gd(n,'cmp')]:gd(n,'cmp'))){XO.push(n);pd(n,'screen','')}
 D.screens=D.screens.filter(sc=>{const nm=sc.cm.n;if(!E.has(nm))return 1;const m=XM.get(D.K[sc.cm.k]);
 out.screens.push(m?{screen:sc.screen,root:m.id,edited:true,sig:gd(m,'sig')}:{screen:sc.screen,fontMissing:[],errors:[{o:sc.T.o,msg:'not built: component '+nm+' was edited by hand and is kept (--force cmp:'+nm+' rebuilds it)'}]})})}

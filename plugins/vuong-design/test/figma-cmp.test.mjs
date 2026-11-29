@@ -294,6 +294,27 @@ test('R92: the instance swap of a component rebuild is not a hand edit: the scre
   assert.deepEqual(edited, ['s1'], 'only the screen edited by hand is kept');
 });
 
+test('R106: a screen the component rebuild changed after its signature pass (real Figma lays the swapped instances out late) is rebuilt, not kept as edited', async () => {
+  // real Figma 2026-11-29: six screens whose button instances shrank 20 px when the fixed component replaced the old
+  // one read as edited by hand in the same serve; the swap re-signed them before the instances took their new size.
+  // The late layout is played by hand after the component batch: an instance on s1 changes width
+  const s = setup();
+  const { fig } = await build(s);
+  for (const b of s.cmpBatches) await run(b.code, fig);
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  s1['n.1'].resize(s1['n.1'].width - 20, s1['n.1'].height);
+  const sent = [];
+  for (const b of s.batches) sent.push(await run(b.code, fig));
+  assert.deepEqual(sent.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), [], 'no screen kept as edited');
+  // a later hand edit, long after the rebuild, is an edit again
+  const t = page(fig, 'Screens').children.find((n) => n.name === 's1');
+  t.setSharedPluginData('vuongdesign', 'swp', String(Date.now() - 31 * 60e3));
+  t.fills = [{ type: 'SOLID', color: { r: 0.1, g: 0.2, b: 0.3 }, opacity: 1 }];
+  const again = [];
+  for (const b of s.batches) again.push(await run(b.code, fig));
+  assert.deepEqual(again.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), ['s1']);
+});
+
 // R99: a variable value change reflows hug frames on real Figma (sizes and positions of unbound nodes move). The fake
 // does not lay out, so the reflow is played by hand inside setValueForMode: one child of every screen and variant moves.
 test('R99: a variable value change sent by vars is not a hand edit: every unedited screen and variant is rebuilt; a screen edited before it stays edited', async () => {
@@ -538,6 +559,21 @@ test('plan with components.json: runtime-cmp and cmp batches before the screens;
   const l2 = [];
   assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: (m) => l2.push(m) }), 0);
   assert.ok(l2.some((l) => /this run .*send nothing/.test(l)), l2.join('\n'));
+});
+
+test('R106: a component batch sent again (a new component runtime): every screen with instances is sent again, so its instances are built, not moved', async () => {
+  // real Figma 2026-11-29: instances moved to a second rebuild of their components lost their overrides (texts,
+  // icon colours) on the screens that were not sent again; built from their encoding they have them
+  const { h } = await builtDs();
+  const st = rj(h.F, 'state.json');
+  st.batches['cmp-01'].hash = 'older-runtime';
+  writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
+  const lines = [];
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: (m) => lines.push(m) }), 0);
+  const st2 = rj(h.F, 'state.json');
+  assert.equal(st2.batches['cmp-01'].status, 'pending');
+  assert.deepEqual(Object.entries(st2.screens).map(([id, x]) => [id, x.status]), [['s1', 'pending'], ['s2', 'pending']]);
+  assert.ok(lines.some((l) => /components sent again: s1, s2 sent again too/.test(l)), lines.join('\n'));
 });
 
 test('plan --no-components: the plan 3 batches, byte for byte', async () => {

@@ -67,18 +67,22 @@ or to set `VTRANS_FONT_DIR`.
        --target <lang> --keep $W/keep.txt --report $W/check.json [--images $W/img] [--annotate-vi]
    python3 $SK/scripts/apply_xlsx.py <src.xlsx> --maps "$W/<lang>_chunk_*.json" --out <dir>/<SUF>/<name>_<SUF>.xlsx --target <lang> --keep $W/keep.txt --report $W/check_xlsx.json
    ```
-   - pptx overflow — goal: readable text that never runs into other content, judged on the REAL render (the overflow
-     estimate is pessimistic: sample deck 210 frames estimated, 17 slides really collided). Write back with the default
+   - pptx overflow — goal: readable text that never runs into other content (the overflow estimate of apply_pptx is
+     pessimistic: sample deck 210 frames estimated, 17 slides really collided). Write back with the default
      `--fit report`, then:
      `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx> --work $W`
-     It renders both decks once (LibreOffice + pdftotext), keeps only issues the SOURCE slide does not already have —
-     text on text (incl. a 2-line title sitting on its subtitle), words off the slide, text crossing the edge of its
-     coloured box, a word cut in two by wrapping — and fixes up to `--jobs 4` slides at once (one-slide copy, ~5 s per
-     render): a card whose text runs past its bottom grows with its row (into free space, else the part of the slide
-     below moves down), a title running onto the shape below is fixed alone, table columns rebalanced, widen into free
-     space, no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. Text inside charts is
-     not fixed. What is left is printed per slide → give it to the user as manual fixes. While FIXING a script, test on one slide only:
-     `slide_subset.py <deck> one.pptx --slides 5`, then `check_render.py one.pptx` / `fit_render.py one.pptx --source src_one.pptx --slides 1`.
+     Pass 1 lays every slide out from font metrics (layout.py, no program needed, ~0.1 s a slide); pass 2 confirms the
+     deck once on a real render — PowerPoint or LibreOffice, whichever this machine has (render.py, found at run time,
+     order `$VTRANS_RENDERER`) — and fixes what pass 1 missed. No renderer → the deck is still fixed; tell the user it
+     was not confirmed on a render. It prints the fonts the deck asks for that this machine lacks (measured with a
+     substitute) — say so: the customer's PowerPoint may wrap slightly differently. Issues the SOURCE slide already has
+     are ignored; found: text on text (incl. a 2-line title on its subtitle), words off the slide, text crossing the edge
+     of its coloured box, a word cut in two. Fixes, in order: a card grows with its row (into free space, else the part
+     of the slide below moves down), a title running onto the shape below is fixed alone, table columns rebalanced,
+     widen into free space, no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. Text
+     inside charts is not fixed. What is left is printed per slide → give it to the user as manual fixes. While FIXING
+     a script, test on one slide only: `slide_subset.py <deck> one.pptx --slides 5`, then
+     `fit_render.py one.pptx --source src_one.pptx --slides 1` (`--engine layout` needs no renderer).
      Never shorten the translation to fit.
    - xlsx: zip XML is edited in place (sharedStrings, drawings, comments, cached formula results, sheet names); renamed sheets
      are fixed in formulas / defined names / charts / validations; names cut to 31 chars; `fullCalcOnLoad` set. Tell the user:
@@ -129,7 +133,8 @@ or to set `VTRANS_FONT_DIR`.
   (much cheaper than re-translating); for images edit `<lang>_<name>.json` and re-render.
 
 ## C. Verify (do not skip)
-- Render to PDF (`soffice --headless --convert-to pdf`) and view 4–6 slides: text-heavy, a table, a flow diagram, a long title,
+- Render to PDF (`python3 $SK/scripts/check_render.py <out.pptx>` uses the renderer this machine has; or open the deck in
+  PowerPoint) and view 4–6 slides: text-heavy, a table, a flow diagram, a long title,
   and one showing master text. Look for overflow, overlaps, leftover source language. Images: overlay agents viewed every
   check sheet; text inside images is no longer editable — say so.
 - xlsx: spot-check a few sheets with `pdftotext` or openpyxl; formulas still compute; no sheet name > 31 chars.

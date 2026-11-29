@@ -318,6 +318,81 @@ class FitRenderTests(Tmp):
         self.assertEqual([s.shape_id for s in then], [sub.shape_id])                 # only if the title cannot change
 
 
+class LayoutTests(Tmp):
+    """layout.py: word boxes from font metrics, no renderer."""
+    def _box(self, text, anchor=None):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(2))
+        tf = tb.text_frame; tf.word_wrap = True
+        r = tf.paragraphs[0].add_run(); r.text = text; r.font.size = Pt(18)
+        if anchor:
+            tf._txBody.find('{http://schemas.openxmlformats.org/drawingml/2006/main}bodyPr').set('anchor', anchor)
+        return prs
+
+    def test_text_wraps_inside_its_frame(self):
+        import layout
+        words = layout.pages(self._box('Berlin Munich Hamburg Cologne Frankfurt Stuttgart'))[0][2]
+        self.assertGreater(len({w[5] for w in words}), 1)                         # more than one line
+        self.assertTrue(all(72 <= w[0] and w[2] <= 72 + 144 for w in words))      # inside the 2" frame (pt)
+        self.assertEqual(len({w[6] for w in words}), 1)                           # one block = one frame
+
+    def test_bottom_anchor_puts_text_at_the_bottom(self):
+        import layout
+        top = max(w[3] for w in layout.pages(self._box('Berlin'))[0][2])
+        bottom = max(w[3] for w in layout.pages(self._box('Berlin', 'b'))[0][2])
+        self.assertLess(top, 72 + 40)
+        self.assertGreater(bottom, 72 + 144 - 15)                                 # near the frame's bottom edge
+
+    def test_table_row_grows_and_pushes_the_next_row_down(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        import layout
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        t = sl.shapes.add_table(2, 1, Inches(1), Inches(1), Inches(1.5), Inches(.6)).table
+        t.rows[0].height = t.rows[1].height = Inches(.3)
+        for r, text in enumerate(['Berlin Munich Hamburg Cologne Frankfurt', 'Bonn']):
+            run = t.cell(r, 0).text_frame.paragraphs[0].add_run(); run.text = text; run.font.size = Pt(12)
+        words = layout.pages(prs)[0][2]
+        first = max(w[3] for w in words if w[4] != 'Bonn')
+        bonn = next(w for w in words if w[4] == 'Bonn')
+        self.assertGreater(first, 72 + 0.3 * 72)                                  # row 1 grew past its 0.3" height
+        self.assertGreater(bonn[1], first)                                         # row 2 starts below it
+
+
+class RendererTests(Tmp):
+    def test_renderer_order_comes_from_the_environment(self):
+        import render
+        old = os.environ.get('VTRANS_RENDERER')
+        try:
+            os.environ['VTRANS_RENDERER'] = 'none'
+            self.assertIsNone(render.find())
+            self.assertIsNone(render.find('no-such-renderer'))
+        finally:
+            os.environ.pop('VTRANS_RENDERER') if old is None else os.environ.__setitem__('VTRANS_RENDERER', old)
+
+    def test_fit_runs_without_any_renderer(self):
+        """No PowerPoint / LibreOffice: the layout pass still fixes the deck and says it was not confirmed."""
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        for name, text in (('src', 'Title'), ('out', 'A much longer translated title that wraps onto the next box')):
+            prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+            tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(.4)); tb.text_frame.word_wrap = True
+            r = tb.text_frame.paragraphs[0].add_run(); r.text = text; r.font.size = Pt(20)
+            sub = sl.shapes.add_textbox(Inches(1), Inches(1.4), Inches(3), Inches(.4))
+            r = sub.text_frame.paragraphs[0].add_run(); r.text = 'Subtitle'; r.font.size = Pt(14)
+            prs.save(self.p(f'{name}.pptx'))
+        env = dict(os.environ, VTRANS_RENDERER='none')
+        r = subprocess.run([sys.executable, os.path.join(SK, 'fit_render.py'), self.p('out.pptx'), '--source',
+                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx')],
+                           capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('not confirmed on a real render', r.stdout)
+        self.assertIn('layout: 1 slide(s) with new issues', r.stdout)
+        self.assertTrue(os.path.exists(self.p('fixed.pptx')))
+
+
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):
         from langcheck import worth_translating

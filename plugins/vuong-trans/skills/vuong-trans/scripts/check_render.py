@@ -1,63 +1,32 @@
 #!/usr/bin/env python3
 """Machine check of a translated deck as it really renders: text drawn over other text, text off the slide.
 
-Needs LibreOffice and poppler's pdftotext (no venv):
+Needs a renderer (render.py: PowerPoint or LibreOffice, found at run time) and pdftotext or PyMuPDF:
   python3 check_render.py OUT.pptx|OUT.pdf [--json report.json] [--work $W]
   To check one slide while fixing it: slide_subset.py OUT.pptx ONE.pptx --slides 5, then check ONE.pptx (~3 s, not ~25 s).
-A .pptx is converted with LibreOffice first (same renderer as the visual check). For every page, every pair of words
+A .pptx is converted with that renderer first; layout.py gives the same word boxes without any renderer. For every page, every pair of words
 from different text lines whose boxes overlap by more than 25 % of the smaller box — or by more than 1 pt at all when
 they belong to two different text frames — is a COLLISION; a word outside the page is OFF. These are what a reader sees as "text running into other text" — the overflow estimate in apply_pptx.py
 only predicts them. Text over pictures / shape borders is not detected (look at the render for those).
 """
-import argparse, html, json, os, re, subprocess, sys, tempfile
+import argparse, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track, file_id
+import render
 
 
-def lo_profile():
-    """A LibreOffice profile of this thread's own: several renders can run at once (fit_render --jobs), and a render
-    does not fail while the user has LibreOffice open on the default profile."""
-    import atexit, glob, pathlib, shutil, threading
-    base = os.path.join(tempfile.gettempdir(), f'vt_lo_{os.getpid()}_')
-    if not _profiles:                    # removed when the script ends
-        _profiles.append(base)
-        atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in glob.glob(base + '*')])
-    return pathlib.Path(base + str(threading.get_ident())).as_uri()
-
-
-_profiles = []
-
-
-def to_pdf(path):
-    if path.lower().endswith('.pdf'):
-        return path
-    out = tempfile.mkdtemp(prefix='vt_render_')
-    exe = 'soffice' if os.name != 'nt' else 'soffice.exe'
-    subprocess.run([exe, f'-env:UserInstallation={lo_profile()}', '--headless', '--norestore', '--convert-to', 'pdf',
-                    '--outdir', out, path], check=True, capture_output=True, timeout=600)
-    return os.path.join(out, os.path.splitext(os.path.basename(path))[0] + '.pdf')
-
-
-def pages(pdf):
-    """[(width, height, [(x0, y0, x1, y1, text, line_id, block_id)])] from `pdftotext -bbox-layout`. A block is one
-    text frame as poppler groups it: a title and its subtitle are two blocks."""
-    out = subprocess.run(['pdftotext', '-bbox-layout', pdf, '-'], capture_output=True, check=True).stdout.decode('utf-8')
-    res = []
-    for pg in re.finditer(r'<page width="([\d.]+)" height="([\d.]+)">(.*?)</page>', out, re.S):
-        words, li = [], 0
-        for bi, block in enumerate(re.finditer(r'<block[^>]*>(.*?)</block>', pg.group(3), re.S)):
-            for line in re.finditer(r'<line[^>]*>(.*?)</line>', block.group(1), re.S):
-                for w in re.finditer(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">(.*?)</word>',
-                                     line.group(1)):
-                    words.append((*map(float, w.groups()[:4]), html.unescape(w.group(5)), li, bi))
-                li += 1
-        res.append((float(pg.group(1)), float(pg.group(2)), words))
-    return res
+to_pdf = render.to_pdf          # whatever renderer this machine has (render.py)
+pages = render.pdf_pages
 
 
 def problems(pdf):
+    return find_problems(pages(pdf))
+
+
+def find_problems(pgs):
+    """COLLISION / OFF issues from word boxes: pages() of a rendered PDF or layout.pages() of a pptx."""
     res = []
-    for pno, (pw, ph, words) in enumerate(pages(pdf), 1):
+    for pno, (pw, ph, words) in enumerate(pgs, 1):
         for w in words:
             if w[0] < -1 or w[2] > pw + 1 or w[1] < -1 or w[3] > ph + 1:
                 box = [round(v, 1) for v in w[:4]]

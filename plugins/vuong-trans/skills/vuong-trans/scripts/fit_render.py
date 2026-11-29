@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Make translated slides readable and free of text running into other text, judged on the REAL render.
+"""Make translated slides readable and free of text running into other text.
 
-  python3 fit_render.py OUT.pptx --source SRC.pptx --slides auto|5,18 [--min-pt 8] [--rounds 8] [--jobs 4]
-                        [--out FIXED.pptx] [--work $W]
-  auto = render both decks once, fix only slides with issues the source does not have.
+  python3 fit_render.py OUT.pptx --source SRC.pptx --slides auto|5,18 [--engine auto|layout|render] [--min-pt 8]
+                        [--rounds 8] [--jobs 4] [--out FIXED.pptx] [--work $W]
+  auto = check both decks, fix only slides with issues the source does not have.
 
-The overflow estimate in apply_pptx.py cannot see how LibreOffice/PowerPoint really wrap text (table rows grow,
-autofit boxes grow). So, one slide at a time (a one-slide copy renders in ~5 s instead of ~25 s for a deck):
-  1. render the slide and list text-on-text collisions and words off the slide (check_render.py); issues already present in the SOURCE
-     slide at the same spot are not the translation's fault and are ignored;
-  2. for each shape holding a colliding word: widen it into free space once (plain text boxes), otherwise shrink its
-     text by 7 % — never under --min-pt (readability);
-  3. re-render; stop when clean, or when nothing can change any more (reported as a manual fix).
-The same edits are replayed on the full deck, which is written to --out (default: overwrite OUT.pptx in place).
+Two judges of where text lands:
+  - layout.py: font metrics, no program needed, ~0.1 s a slide — finds and fixes the issues (pass 1);
+  - a real render (render.py: PowerPoint or LibreOffice, whichever this machine has, found at run time) confirms the
+    whole deck once and fixes what pass 1 missed (pass 2, --jobs slides at once, ~5 s a render).
+--engine layout skips the render (and says the result was not confirmed); --engine render uses only the renderer.
+Per slide, on a one-slide copy, until clean or nothing can change (left = manual fix):
+  1. list text-on-text collisions, words off the slide, text crossing its card's edge, words cut in two; issues the
+     SOURCE slide already has at the same spot are not the translation's fault and are ignored;
+  2. grow a card with its row, wrap a title, no-wrap a cut word, rebalance table columns, widen into free space, and
+     only then shrink the text 7 % — never under --min-pt (readability);
+  3. check again.
+The edits are replayed on the full deck, written to --out (default: overwrite OUT.pptx in place).
 """
-import argparse, os, shutil, sys, tempfile
+import argparse, os, shutil, sys, tempfile, time
 from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: F401
@@ -22,7 +26,8 @@ from runlog import track, file_id
 from pptx import Presentation
 from pptx.util import Pt
 from slide_subset import keep_slides
-from check_render import problems, pages, to_pdf
+from check_render import find_problems
+import layout, render
 from apply_pptx import free_area, container_of, run_size, height_needed, EMU
 
 STEP = 0.93
@@ -173,15 +178,15 @@ def visible_box(s):
 def box_spills(slide, words):
     """Words that cross the edge of the filled / outlined shape they are written in."""
     out = []
-    boxes = [s for s in slide.shapes if visible_box(s)]
+    boxes = [(s.left / EMU, s.top / EMU, (s.left + s.width) / EMU, (s.top + s.height) / EMU, s.shape_id)
+             for s in slide.shapes if visible_box(s)]
     for w in words:
         x0, y0, x1, y1 = w[0], w[1] + (w[3] - w[1]) * .05, w[2], w[3] - (w[3] - w[1]) * .05   # full glyph height
         cx = (x0 + x1) / 2
-        for s in boxes:
-            l, t, r, b = s.left / EMU, s.top / EMU, (s.left + s.width) / EMU, (s.top + s.height) / EMU
+        for l, t, r, b, sid in boxes:
             if l <= cx <= r and y1 > t and y0 < b and (y0 < t - 1 or y1 > b + 1 or x0 < l - 1 or x1 > r + 1):
                 out.append({'page': 1, 'kind': 'SPILL', 'text': w[4], 'a': [x0, y0, x1, y1], 'b': [x0, y0, x1, y1],
-                            'box': s.shape_id})
+                            'box': sid})
                 break
     return out
 
@@ -233,15 +238,25 @@ def broken_words(slide, words):
             if any(x not in vocab for x in latin(w[4]))]
 
 
-def issues(pptx):
-    """{slide_no: [issue]} for a whole deck from ONE render: collisions, box spills, broken words."""
-    pdf = to_pdf(pptx)
-    prs = Presentation(pptx)
+def word_pages(pptx, engine):
+    """Word boxes of every slide: 'layout' = font metrics (layout.py, no program needed), else the name of a renderer
+    in render.py (a real render read back from its PDF)."""
+    if engine == 'layout':
+        return layout.pages(pptx)
+    return render.pdf_pages(render.RENDERERS[engine].to_pdf(pptx, tempfile.mkdtemp(prefix='vt_render_')))
+
+
+def issues(pptx, pgs=None, engine='layout'):
+    """{slide_no: [issue]} for a whole deck from ONE layout / render (or the word boxes `pgs`): collisions,
+    box spills, broken words."""
+    prs = pptx if hasattr(pptx, 'slides') else Presentation(pptx)
+    if pgs is None:
+        pgs = word_pages(prs if engine == 'layout' else pptx, engine)
     out = {}
-    for r in problems(pdf):
+    for r in find_problems(pgs):
         if r['kind'] in ('COLLISION', 'OFF'):
             out.setdefault(r['page'], []).append(r)
-    for no, (_, _, words) in enumerate(pages(pdf), 1):
+    for no, (_, _, words) in enumerate(pgs, 1):
         sl = prs.slides[no - 1]
         extra = box_spills(sl, words) + broken_words(sl, words)
         for r in extra:
@@ -256,26 +271,26 @@ def new_issues(found, baseline):
     return [r for r in found if not any(near(r, b) for b in baseline)]
 
 
-def collisions(pptx, baseline=()):
+def collisions(pptx, baseline=(), engine='layout'):
     """Issues of a one-slide deck minus what the source slide already had."""
-    return new_issues(issues(pptx).get(1, []), baseline)
+    return new_issues(issues(pptx, engine=engine).get(1, []), baseline)
 
 
-def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None):
-    """Returns (edits [(shape_id, op, value)], remaining collisions). `baseline` = issues of the source slide when
-    already known (auto mode rendered the whole source deck): saves one render per slide."""
+def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None, engine='layout'):
+    """Returns (edits [(shape_id, op, value)], remaining collisions) for slide `no` of deck `full`, judged by `engine`.
+    `baseline` = issues of the source slide when already known (auto mode checked the whole source deck)."""
     if baseline is None:
-        base_p = os.path.join(tmp, f'src_{no}.pptx')
+        base_p = os.path.join(tmp, f'src_{no}_{engine}.pptx')
         keep_slides(src, base_p, {no})
-        baseline = collisions(base_p)
-    one = os.path.join(tmp, f'one_{no}.pptx')
+        baseline = collisions(base_p, engine=engine)
+    one = os.path.join(tmp, f'one_{no}_{engine}.pptx')
     keep_slides(full, one, {no})
     edits, widened, grown = [], set(), set()
+    prs = Presentation(one)               # the layout engine reads this object; a renderer reads the saved file
     for _ in range(rounds):
-        left = collisions(one, baseline)
+        left = collisions(prs if engine == 'layout' else one, baseline, engine)
         if not left:
             return edits, []
-        prs = Presentation(one)
         sl, sw, sh = prs.slides[0], prs.slide_width, prs.slide_height
         targets, fallback, nudges, broken, off = {}, {}, [], set(), set()
         changed = False
@@ -368,43 +383,14 @@ def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None):
                 changed = change(sid, s) or changed
         if not changed:
             return edits, left
-        prs.save(one)
-    return edits, collisions(one, baseline)
+        if engine != 'layout':
+            prs.save(one)
+    return edits, collisions(prs if engine == 'layout' else one, baseline, engine)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('deck'); ap.add_argument('--source', required=True); ap.add_argument('--slides', required=True)
-    ap.add_argument('--min-pt', type=float, default=8.0); ap.add_argument('--rounds', type=int, default=8)
-    ap.add_argument('--out'); ap.add_argument('--work', help='work dir: run time is logged there (never next to the output)')
-    ap.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
-                    help='slides fixed at the same time (one process + LibreOffice each)')
-    a = ap.parse_args()
-    info = track(a.work, 'fit_render') if a.work else {}
-    tmp = tempfile.mkdtemp(prefix='vt_fit_')
-    plan, manual = {}, {}
-    with ProcessPoolExecutor(max(1, a.jobs)) as pool:
-        if a.slides == 'auto':            # one render of each deck (both at once) finds the slides with NEW issues
-            src_i, out_i = pool.map(issues, (a.source, a.deck))
-            slides = sorted(no for no, found in out_i.items() if new_issues(found, src_i.get(no, [])))
-            bases = [src_i.get(no, []) for no in slides]
-            print(f'auto: {len(slides)} slide(s) with new issues: {slides}')
-        else:
-            slides = [int(x) for x in a.slides.split(',')]
-            bases = [None] * len(slides)
-        n = len(slides)
-        results = list(pool.map(fix_slide, [a.deck] * n, [a.source] * n, slides, [a.min_pt] * n, [a.rounds] * n,
-                                [tmp] * n, bases))
-    for no, (edits, left) in zip(slides, results):
-        plan[no] = edits
-        print(f'slide {no}: {len(edits)} edit(s); ' + ('clean' if not left else f'{len(left)} issue(s) left: '
-              + '; '.join(c['text'] for c in left[:4])))
-        if left:
-            manual[no] = [c['text'] for c in left]
-    if a.work:
-        info.update(input=file_id(a.deck, a.source), slides=a.slides, jobs=a.jobs,
-                    result=f'{len(slides)} slide(s) fixed, {len(manual)} left' + (f' {sorted(manual)}' if manual else ''))
-    prs = Presentation(a.deck)
+def replay(deck, plan, out):
+    """Apply {slide_no: edits} found on one-slide copies to the full deck."""
+    prs = Presentation(deck)
     for no, edits in plan.items():
         shapes = {s.shape_id: s for s in prs.slides[no - 1].shapes}
         for sid, op, v in edits:
@@ -422,10 +408,84 @@ def main():
                     c.width = w
             else:
                 shrink(shapes[sid], v)
-    prs.save(a.out or a.deck)
+    prs.save(out)
+
+
+def fix_pass(deck, source, slides, bases, engine, a, tmp, pool):
+    """Fix `slides` of `deck` judged by `engine`: {slide: edits}, {slide: [issue text left]}. The layout engine runs
+    in this process (fonts loaded once, ~0.1 s a check); a renderer runs --jobs slides at once."""
+    n = len(slides)
+    args = ([deck] * n, [source] * n, slides, [a.min_pt] * n, [a.rounds] * n, [tmp] * n, bases, [engine] * n)
+    results = list(map(fix_slide, *args)) if engine == 'layout' else list(pool.map(fix_slide, *args))
+    plan, left = {}, {}
+    for no, (edits, rest) in zip(slides, results):
+        plan[no] = edits
+        print(f'  slide {no}: {len(edits)} edit(s); ' + ('clean' if not rest else f'{len(rest)} issue(s) left: '
+              + '; '.join(c['text'] for c in rest[:4])))
+        if rest:
+            left[no] = [c['text'] for c in rest]
+    return plan, left
+
+
+def new_slides(src_i, out_i, only=None):
+    """Slides whose issues the source slide does not have (limited to `only`), and their source issues."""
+    slides = sorted(no for no, found in out_i.items() if new_issues(found, src_i.get(no, []))
+                    and (only is None or no in only))
+    return slides, [src_i.get(no, []) for no in slides]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('deck'); ap.add_argument('--source', required=True); ap.add_argument('--slides', required=True)
+    ap.add_argument('--min-pt', type=float, default=8.0); ap.add_argument('--rounds', type=int, default=8)
+    ap.add_argument('--out'); ap.add_argument('--work', help='work dir: run time is logged there (never next to the output)')
+    ap.add_argument('--engine', choices=['auto', 'layout', 'render'], default='auto',
+                    help='auto: fix on font metrics, then confirm on a real render when this machine has a renderer '
+                         'and fix what it still finds; layout: font metrics only; render: renderer only (old way)')
+    ap.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
+                    help='slides rendered at the same time (one process + renderer each)')
+    a = ap.parse_args()
+    info = track(a.work, 'fit_render') if a.work else {}
+    tmp = tempfile.mkdtemp(prefix='vt_fit_')
+    only = None if a.slides == 'auto' else {int(x) for x in a.slides.split(',')}
+    r = None if a.engine == 'layout' else render.find()
+    if a.engine == 'render' and r is None:
+        raise SystemExit('fit_render: --engine render needs PowerPoint or LibreOffice; use --engine layout.')
+    out = a.out or a.deck
+    steps, t0 = [], time.time()
+    with ProcessPoolExecutor(max(1, a.jobs)) as pool:
+        if a.engine == 'render':
+            deck1, left = a.deck, None
+        else:                             # pass 1: font metrics, no renderer
+            slides, bases = new_slides(issues(a.source), issues(a.deck), only)
+            print(f'layout: {len(slides)} slide(s) with new issues: {slides}')
+            plan, left = fix_pass(a.deck, a.source, slides, bases, 'layout', a, tmp, pool)
+            deck1 = os.path.join(tmp, 'pass1.pptx')
+            replay(a.deck, plan, deck1)
+            steps.append(f'layout {len(slides)} fixed, {len(left)} left, {time.time() - t0:.1f}s')
+            subs = {k: v for k, v in layout.used_fonts().items() if not any(k.lower() in x.lower() for x in v)}
+            if subs:
+                print('  fonts not on this machine, measured with: ' +
+                      '; '.join(f'{k} -> {", ".join(v)}' for k, v in subs.items()))
+        if r is not None:                 # confirm on a real render, fix what it still finds
+            t1 = time.time()
+            src_i, out_i = pool.map(issues, (a.source, deck1), (None, None), (r.name, r.name))
+            slides, bases = new_slides(src_i, out_i, only)
+            print(f'{r.name}: {len(slides)} slide(s) with new issues' + (' after the layout pass' if deck1 != a.deck
+                                                                         else '') + f': {slides}')
+            plan, left = fix_pass(deck1, a.source, slides, bases, r.name, a, tmp, pool)
+            replay(deck1, plan, out)
+            steps.append(f'{r.name} found {len(slides)}, {len(left)} left, {time.time() - t1:.1f}s')
+        else:
+            shutil.copyfile(deck1, out)
+            print('not confirmed on a real render (no PowerPoint / LibreOffice found, or --engine layout)')
+    if a.work:
+        info.update(input=file_id(a.deck, a.source), slides=a.slides, jobs=a.jobs, engine=a.engine,
+                    renderer=r.name if r else 'none',
+                    result='; '.join(steps) + (f'; left {sorted(left)}' if left else ''))
     shutil.rmtree(tmp, ignore_errors=True)
-    print(f'{a.out or a.deck}: {sum(map(len, plan.values()))} edit(s); manual fixes needed on slides {sorted(manual)}'
-          if manual else f'{a.out or a.deck}: all checked slides clean')
+    print(f'{out}: manual fixes needed on slides {sorted(left)}' if left else
+          f'{out}: all checked slides clean' + ('' if r else ' (font metrics only)'))
 
 
 if __name__ == '__main__':

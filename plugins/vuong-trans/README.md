@@ -25,9 +25,10 @@ Cuối mỗi lần dịch, Claude báo cáo bằng `scripts/runlog.py report`: t
 
 ## Yêu cầu
 Viết để chạy trên Linux, macOS và Windows. **Mới kiểm thử trên Windows** (pptx, xlsx, pdf, overlay ảnh); Linux/macOS và bước OCR chưa kiểm thử, nếu gặp lỗi xin báo ở [Issues](https://github.com/vuongwork/vuong-plugins/issues).
-- Python 3 với `python-pptx`, `lxml`, `Pillow` (pptx/xlsx); `fontTools` (tuỳ chọn).
+- Python 3 với `python-pptx`, `lxml`, `Pillow`, `fontTools` (pptx/xlsx). Bước chống tràn chữ chỉ cần những thư viện này: nó dàn trang từ font, không cần chương trình nào khác.
 - PDF: `scripts/setup_env.py pdf` tạo venv riêng và cài PyMuPDF từ pypi.org.
-- LibreOffice để render kiểm tra và cắt ảnh WMF/EMF; poppler (`pdftoppm`) nếu có, không có thì dùng PyMuPDF.
+- Bộ render (tuỳ chọn, tự dò mỗi lần chạy): Microsoft PowerPoint (Windows/macOS) hoặc LibreOffice. Có thì bước chống tràn xác nhận lại trên bản render thật; không có thì vẫn chạy và báo "chưa xác nhận bằng render". Cắt ảnh WMF/EMF thì bắt buộc cần một trong hai. Đổi thứ tự ưu tiên bằng biến `VTRANS_RENDERER` (ví dụ `libreoffice,powerpoint`, hoặc `none`). Đọc PDF bằng poppler (`pdftotext`/`pdftoppm`) nếu có, không có thì dùng PyMuPDF.
+- Bộ render qua PowerPoint chưa được kiểm thử (máy phát triển là Linux); nếu lỗi, đặt `VTRANS_RENDERER=libreoffice` và báo ở Issues.
 - Font: Noto Sans + DejaVu Sans; Noto Sans CJK JP khi dịch sang tiếng Nhật. Thiếu thì dùng font hệ điều hành (Segoe UI / Arial, Yu Gothic / Meiryo, Hiragino), hoặc đặt `VTRANS_FONT_DIR` trỏ tới thư mục chứa font.
 - OCR ảnh: `scripts/setup_env.py ocr` tạo venv riêng, tải easyocr và model tiếng Nhật, tiếng Việt, tiếng Anh (khoảng 100 MB mỗi bộ) từ pypi.org, download.pytorch.org, github.com.
 

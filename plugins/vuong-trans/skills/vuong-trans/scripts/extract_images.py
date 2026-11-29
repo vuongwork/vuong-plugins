@@ -1,41 +1,24 @@
 """Extract slide pictures to PNG for OCR/overlay (every picture by default; duplicates by content hash are listed once).
 
 PNG/JPEG blobs are saved as PNG; icons below --min-px are skipped. Vector pictures (WMF/EMF, e.g. pasted Excel tables) are cropped from a
-high-DPI render of the slide (LibreOffice → PDF → pdftoppm) so they stay sharp.
+high-DPI render of the slide (render.py: PowerPoint or LibreOffice → PDF → pdftoppm / PyMuPDF) so they stay sharp.
 
 Usage: extract_images.py SRC.pptx --out IMGDIR [--min-width 0] [--min-px 64] [--dpi 220]
 Writes IMGDIR/<name>.png and IMGDIR/meta.json [{name, slide, shape_id, sha1, px, dup_of?, vector?, missing?}].
 Which images need overlay is decided by ocr.py (todo.json), not by size.
 """
-import argparse, glob, hashlib, io, json, os, shutil, subprocess, sys, tempfile
+import argparse, hashlib, io, json, os, shutil, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
+import render
 import common  # noqa: F401  (UTF-8 stdout on Windows)
 from pptx import Presentation
 from PIL import Image
 
 
-def find_tool(name, extra):
-    """Program on PATH, else the usual install folders (LibreOffice / poppler are often not on PATH on Windows/macOS)."""
-    p = shutil.which(name)
-    if p:
-        return p
-    for pat in extra:
-        hits = sorted(glob.glob(os.path.expandvars(pat)))
-        if hits:
-            return hits[-1]
-    return None
-
-
-SOFFICE = ['%ProgramFiles%/LibreOffice/program/soffice.exe', '%ProgramFiles(x86)%/LibreOffice/program/soffice.exe',
-           '/Applications/LibreOffice.app/Contents/MacOS/soffice']
-PDFTOPPM = ['%ProgramFiles%/poppler*/Library/bin/pdftoppm.exe', '%LOCALAPPDATA%/Programs/poppler*/Library/bin/pdftoppm.exe',
-            '/opt/homebrew/bin/pdftoppm', '/usr/local/bin/pdftoppm']
-
-
 def render_page_png(pdf, page_no, dpi, out_png):
     """One page of `pdf` to PNG: pdftoppm if installed, else PyMuPDF if importable."""
-    exe = find_tool('pdftoppm', PDFTOPPM)
+    exe = render.poppler_tool('pdftoppm')
     if exe:
         stem = out_png[:-4]
         subprocess.run([exe, '-f', str(page_no), '-l', str(page_no), '-r', str(dpi), '-png', '-singlefile', pdf, stem], check=True)
@@ -57,16 +40,18 @@ def walk(shapes):
 
 
 def render_pdf(src, tmp):
-    """LibreOffice → PDF. Fails inside some sandboxes ('no valid pipe path'): ask the user before running it outside the sandbox."""
-    exe = find_tool('soffice', SOFFICE)
-    if not exe:
-        raise SystemExit('LibreOffice (soffice) not found — install it; it is needed to render WMF/EMF pictures.')
-    env = dict(os.environ, HOME=tmp)
-    subprocess.run([exe, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', tmp, src],
-                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
-    pdf = os.path.join(tmp, os.path.splitext(os.path.basename(src))[0] + '.pdf')
+    """The deck as a PDF with whatever renderer this machine has (render.py: PowerPoint, LibreOffice). Fails inside some
+    sandboxes ('no valid pipe path'): ask the user before running it outside the sandbox."""
+    r = render.find()
+    if r is None:
+        raise SystemExit('No renderer found (PowerPoint or LibreOffice) — install LibreOffice; it is needed to render '
+                         'WMF/EMF pictures.')
+    try:
+        pdf = r.to_pdf(src, tmp)
+    except Exception:
+        pdf = ''
     if not os.path.exists(pdf):
-        raise SystemExit('LibreOffice could not render the deck (needed for WMF/EMF pictures). '
+        raise SystemExit(f'{r.name} could not render the deck (needed for WMF/EMF pictures). '
                          'If running in a sandbox, ask the user to approve running this conversion outside the sandbox.')
     return pdf
 

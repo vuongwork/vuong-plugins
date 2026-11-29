@@ -361,6 +361,56 @@ class LayoutTests(Tmp):
         self.assertGreater(bonn[1], first)                                         # row 2 starts below it
 
 
+class ImageStoreTests(Tmp):
+    """Pictures translated before in the project (same bytes) come back without OCR or an agent."""
+    def _imgdir(self, name, pics):
+        from PIL import Image
+        d = self.p(name); os.makedirs(d)
+        meta = []
+        for n, sha in pics:
+            Image.new('RGB', (80, 40), 'white').save(os.path.join(d, n + '.png'))
+            meta.append({'name': n, 'slide': 1, 'shape_id': 2, 'sha1': sha})
+        json.dump(meta, open(os.path.join(d, 'meta.json'), 'w'))
+        return d
+
+    def test_translated_picture_is_reused_by_content(self):
+        import imgstore
+        old = self._imgdir('v1', [('s001_1', 'aa11'), ('s002_1', 'bb22')])
+        json.dump([{'box': [0, 0, 10, 10], 'text': 'Kho'}], open(os.path.join(old, 'vi_s001_1.json'), 'w'))
+        r = run(os.path.join(SK, 'tm.py'), 'save', '--project', 'P', '--target', 'vi', '--maps',
+                self.p('none_*.json'), '--file', 'v1.pptx', '--images', old)
+        self.assertIn('1 translated picture(s) stored', r.stdout, r.stderr)
+        new = self._imgdir('v2', [('s005_3', 'aa11'), ('s006_1', 'cc33')])        # same picture, other slide
+        self.assertEqual(imgstore.reuse_regions('P', 'vi', new), ['s005_3'])
+        self.assertEqual(json.load(open(os.path.join(new, 'vi_s005_3.json')))[0]['text'], 'Kho')
+
+    def test_ocr_skips_pictures_already_done_in_the_project(self):
+        """Every picture translated or OCR'd before: ocr.py finishes without loading an OCR engine at all."""
+        import imgstore
+        d = self._imgdir('v2', [('s001_1', 'aa11'), ('s002_1', 'bb22')])
+        os.makedirs(os.path.join(os.environ['VTRANS_DATA'], 'projects', 'P'), exist_ok=True)
+        imgstore._write(os.path.join(imgstore._dir('P', 'aa11'), 'vi.json'), [{'box': [0, 0, 9, 9], 'text': 'Kho'}])
+        imgstore.put_ocr('P', 'bb22', 'ja,en', [{'box': [0, 0, 9, 9], 'text': '在庫一覧', 'conf': 0.9}])
+        r = run(os.path.join(SK, 'ocr.py'), d, '--langs', 'ja,en', '--target', 'vi', '--project', 'P', '--min-src', '1')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('1 picture(s) already translated (no OCR, no agent), 1 OCR result(s) re-used', r.stdout)
+        self.assertEqual(json.load(open(os.path.join(d, 'todo.json'))), ['s002_1'])
+        self.assertTrue(json.load(open(os.path.join(d, 'ocr_s002_1.json')))[0]['src'])   # flags recomputed
+
+
+class CheckMapTests(Tmp):
+    def test_missing_and_untranslated_entries_fail(self):
+        json.dump(['在庫を確認する', '出荷'], open(self.p('chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'在庫を確認する': 'Đối chiếu 在庫'}, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('1 missing; 1 still need translation', r.stdout)
+        json.dump({'在庫を確認する': 'Đối chiếu tồn kho', '出荷': 'Xuất hàng'},
+                  open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
 class RendererTests(Tmp):
     def test_renderer_order_comes_from_the_environment(self):
         import render

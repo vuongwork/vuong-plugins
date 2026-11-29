@@ -18,7 +18,8 @@ the string becomes "context-dependent" for later runs. Saving the SAME document 
 
 CLI:
   tm.py project <source file>                          print the default project name for a file
-  tm.py save   --project P --target vi --maps "GLOB" --file NAME [--ctx "1 line"] [--work WORKDIR]
+  tm.py save   --project P --target vi --maps "GLOB" --file NAME [--ctx "1 line"] [--work WORKDIR] [--images IMGDIR]
+               (also stores the translated pictures of WORKDIR/img by content, re-used by ocr.py --project)
   tm.py forget --project P --target vi --match REGEX   drop entries whose source or translation matches (term changed)
   tm.py stats  --project P --target vi
 Lookup is done by extract.py / pdf_extract.py (--project) through split().
@@ -98,7 +99,7 @@ def _write(project, target, tm):
     os.replace(p + '.tmp', p)
 
 
-def save(project, target, maps, file, ctx=None, workdir=None):
+def save(project, target, maps, file, ctx=None, workdir=None, images=None):
     tm = load(project, target)
     today = datetime.date.today().isoformat()
     added = variants = corrected = 0
@@ -134,6 +135,10 @@ def save(project, target, maps, file, ctx=None, workdir=None):
         for src, dst in (('glossary.md', f'glossary_{target}.md'), ('keep.txt', 'keep.txt')):
             if os.path.exists(os.path.join(workdir, src)):
                 shutil.copyfile(os.path.join(workdir, src), os.path.join(pd, dst))
+    images = images or (os.path.join(workdir, 'img') if workdir else None)
+    if images and os.path.exists(os.path.join(images, 'meta.json')):
+        import imgstore
+        print(f'images: {imgstore.save_regions(project, target, images)} translated picture(s) stored for re-use')
     ctxdep = sum(len({v['t'] for v in l}) > 1 for l in tm.values())
     print(f'TM {tm_path(project, target)}: {len(tm)} sources (+{added} new, +{variants} new meanings, {corrected} corrected); '
           f'{ctxdep} context-dependent (>1 translation)')
@@ -158,12 +163,13 @@ def main():
     ap.add_argument('path', nargs='?')
     ap.add_argument('--project'); ap.add_argument('--target', choices=['vi', 'en', 'ja'])
     ap.add_argument('--maps'); ap.add_argument('--file'); ap.add_argument('--ctx'); ap.add_argument('--work')
+    ap.add_argument('--images', help='image work dir (default WORK/img): its translated overlays are stored by picture')
     ap.add_argument('--match')
     a = ap.parse_args()
     if a.cmd == 'project':
         print(default_project(a.path))
     elif a.cmd == 'save':
-        save(a.project, a.target, a.maps, a.file or '', a.ctx, a.work)
+        save(a.project, a.target, a.maps, a.file or '', a.ctx, a.work, a.images)
     elif a.cmd == 'forget':
         forget(a.project, a.target, a.match)
     else:

@@ -93,7 +93,7 @@ or to set `VTRANS_FONT_DIR`.
    - `LEFT` (source-language script still in the output) must be 0 or approved; `REVIEW` (unchanged paragraphs with non-target
      words) → translate, or add to keep.txt only if the user approves. Not "done" while either is open.
 4. After the user accepts: `python3 $SK/scripts/tm.py save --project <P> --target <lang> --maps "$W/<lang>_chunk_*.json" --file <name> --ctx "<document context>" --work $W`
-   (also saves glossary/keep.txt). Same `--file` again = correction; another file with a different translation = new meaning
+   (also saves glossary/keep.txt, and the translated pictures of `$W/img` for re-use by `ocr.py --project`). Same `--file` again = correction; another file with a different translation = new meaning
    (never auto-re-used). Term changed in the glossary → `tm.py forget --project <P> --target <lang> --match '<term>'` first.
 
 ## B. Image track (pptx)
@@ -101,19 +101,21 @@ or to set `VTRANS_FONT_DIR`.
    < 64 px skipped, identical pictures once (`dup_of` re-uses the overlay). WMF/EMF are cropped from a high-DPI LibreOffice
    render; if soffice fails (sandbox: "no valid pipe path") `meta.json` is still written with those marked `missing` — ask the
    user to approve running that one conversion outside the sandbox; never bypass silently.
-2. OCR, in the background right away (CPU, sample deck: 48 images in 100 s — ≈ 5 s per large image, 1 s per small one):
+2. OCR, in the background right away (CPU, sample deck: 40 unique images in 113 s on 6 cores):
    ```bash
    python3 $SK/scripts/setup_env.py ocr     # once; LAST line printed = $OCRPY. Hosts: pypi.org, files.pythonhosted.org,
                                             # download.pytorch.org, download-r2.pytorch.org, github.com, *.githubusercontent.com
-   $OCRPY $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt   # run_in_background
+   $OCRPY $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt --project <P>   # run_in_background
    ```
+   `--project`: a picture translated before in this project (same bytes — deck versions usually repeat all of them) gets
+   its overlay back as `$W/img/<lang>_<name>.json`: no OCR, no agent; overlay.py re-draws it in step 5. It prints how many.
    `--langs` = language of the SOURCE images. `$W/img/todo.json` = images with ≥ 2 boxes to translate or one real label —
    ONLY these go to overlay agents (sample deck: 13 of 48). Boxes are reliable, recognized text is not (agents read the image).
    Check progress by counting `ocr_*.json` (`pgrep -f ocr.py` matches itself).
 3. **Pilot one diagram yourself**: write `$W/img/<lang>_<name>.json` (format in `references/brief-image.md`), run
    `python3 $SK/scripts/overlay.py $W/img --lang <lang> <name>`, view `$W/img/out/check_<name>.png`. Catches box/colour/font
    issues before fanning out.
-4. Overlay subagents for `todo.json` (≈ 7–8 images each, OCR order) with `references/brief-image.md`; give each its own
+4. Overlay subagents for `todo.json` (≈ 3–4 images each, OCR order, all in the same turn: the slowest agent sets the time) with `references/brief-image.md`; give each its own
    scratch sub-folder. **Always view `$W/img/skipped_k.png` once** (thumbnails of every image OCR left out, ≈ 1,600 tokens
    per 36 images): catches clearly visible text OCR did not recognise (vertical, stylised) — add every image showing text to
    `todo.json`. Tiny text is not the sheet's job: ocr.py already re-reads at full detail every left-out image > 1600 px.

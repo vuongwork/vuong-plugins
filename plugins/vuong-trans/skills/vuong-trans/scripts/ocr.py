@@ -35,8 +35,13 @@ def init(langs, target, keep, min_src):
     slower, and 2-3 reader processes side by side gained 11 % at best (sample deck: 113 s / 101 s / 154 s)."""
     import easyocr
     m = os.path.join(vt_home('ocr'), 'models')      # same folder setup_env.py ocr downloaded the models into
-    W.update(reader=easyocr.Reader(langs.split(','), gpu=False, model_storage_directory=m,
-                                   user_network_directory=m + '/user', verbose=False),
+    # download_enabled=False: no network while translating — models come only from setup_env.py ocr
+    try:
+        reader = easyocr.Reader(langs.split(','), gpu=False, model_storage_directory=m,
+                                user_network_directory=m + '/user', verbose=False, download_enabled=False)
+    except FileNotFoundError as e:
+        raise SystemExit(f'ocr.py: OCR models missing ({e}). Run setup_env.py ocr once; ocr.py never downloads.')
+    W.update(reader=reader,
              target=target, keep=keep, min_src=min_src, src_lang='ja' if 'ja' in langs.split(',') else 'en')
 
 

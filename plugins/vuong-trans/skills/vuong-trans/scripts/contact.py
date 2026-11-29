@@ -11,27 +11,27 @@ from common import on_white
 CELL, COLS, ROWS, LABEL = 256, 6, 6, 18          # 6×6 cells of 256 px -> 1536 px wide: one view at full detail
 
 
-def sheets(items, out_prefix):
-    """items = [(name, path)]. Writes out_prefix_1.png, _2.png … (36 images each); returns the written paths."""
+def sheets(items, out_prefix, cell=CELL, cols=COLS, rows=ROWS):
+    """items = [(name, path)]. Writes out_prefix_1.png, _2.png … (cols×rows images each); returns the written paths."""
     font = ImageFont.load_default()
     written = []
-    per = COLS * ROWS
+    per = cols * rows
     for k in range(math.ceil(len(items) / per)):
         chunk = items[k * per:(k + 1) * per]
-        rows = math.ceil(len(chunk) / COLS)
-        page = Image.new('RGB', (COLS * CELL, rows * (CELL + LABEL)), 'white')
+        nr = math.ceil(len(chunk) / cols)
+        page = Image.new('RGB', (cols * cell, nr * (cell + LABEL)), 'white')
         d = ImageDraw.Draw(page)
         for i, (name, path) in enumerate(chunk):
-            x, y = (i % COLS) * CELL, (i // COLS) * (CELL + LABEL)
+            x, y = (i % cols) * cell, (i // cols) * (cell + LABEL)
             try:
                 im = on_white(Image.open(path))
             except OSError:
                 d.text((x + 4, y + 4), 'unreadable', fill='red', font=font)
                 continue
-            im.thumbnail((CELL - 8, CELL - 8))
-            page.paste(im, (x + (CELL - im.width) // 2, y + (CELL - im.height) // 2))
-            d.rectangle([x, y, x + CELL - 1, y + CELL - 1], outline=(200, 0, 200))
-            d.text((x + 4, y + CELL + 2), name, fill='black', font=font)
+            im.thumbnail((cell - 8, cell - 8))
+            page.paste(im, (x + (cell - im.width) // 2, y + (cell - im.height) // 2))
+            d.rectangle([x, y, x + cell - 1, y + cell - 1], outline=(200, 0, 200))
+            d.text((x + 4, y + cell + 2), name, fill='black', font=font)
         p = f'{out_prefix}_{k + 1}.png'
         page.save(p)
         written.append(p)

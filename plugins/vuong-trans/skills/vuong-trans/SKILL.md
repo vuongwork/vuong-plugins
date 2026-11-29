@@ -12,6 +12,21 @@ source file
  PDF → references/pdf.md          then: C. verify → report (runlog.py)
 ```
 
+**Default flow — one pptx/xlsx, few main-session turns** (each turn of the main session costs time; the sections below
+are what the two commands run, read them only to fix or tune a step):
+1. `python3 $SK/scripts/translate.py prepare <file> --target <lang> [--project P] [--langs ja,en]` — §0 project/work dir,
+   A.1 extract, proper-noun candidates, B.1–B.2 pictures + OCR, one prompt file per agent in `$W/agents/`.
+2. In ONE turn: write `$W/context.txt` (2–3 lines, §0) and `$W/glossary.md` + `$W/keep.txt` (§0; review if restored),
+   view `$W/img/maybe_*.png` (large tiles: pictures where OCR read only noise — photo labels it missed show here) and
+   `$W/img/skipped_*.png` if printed; add pictures with text to `todo.json`, then `translate.py agents …`.
+3. In ONE turn: spawn every file of `$W/agents/` (prompt = "Read and follow <file>"; ≈ 2 pictures per agent, the
+   heaviest alone). Skip the image pilot (B.3); agents check their own sheets.
+4. `python3 $SK/scripts/translate.py finish <file> --target <lang> --work $W` — overlay (stale pictures only), apply,
+   fit_render on font metrics, report; never overwrites (new name `_2`…).
+5. It prints `translate.py confirm …` when this machine has a renderer: run it with run_in_background (real render,
+   fixes what font metrics missed, in place, ~1–2 min) and meanwhile do C (view 2–3 slides, report). `tm.py save`
+   after the user accepts.
+
 Scripts do everything mechanical at no token cost; the model only translates and places overlay regions, split across
 subagents so the main session never holds slide contents or full images (only one thumbnail sheet of the images OCR left out). Strings are deduplicated (100 slides ≈ 1,400 unique
 strings) and strings translated before in the same project come from the translation memory (next version of a deck:
@@ -122,7 +137,8 @@ or to set `VTRANS_FONT_DIR`.
 4. Overlay subagents for `todo.json` (≈ 3–4 images each, OCR order, all in the same turn: the slowest agent sets the time) with `references/brief-image.md`; give each its own
    scratch sub-folder. **Always view `$W/img/skipped_k.png` once** (thumbnails of every image OCR left out, ≈ 1,600 tokens
    per 36 images): catches clearly visible text OCR did not recognise (vertical, stylised) — add every image showing text to
-   `todo.json`. Tiny text is not the sheet's job: ocr.py already re-reads at full detail every left-out image > 1600 px.
+   `todo.json`; `maybe_k.png` (512 px tiles) holds the pictures where OCR read only noise (sample deck: 12, of which 3
+   office photos with English labels OCR could not read) — `todo.json` gets only pictures with a confident real word. Tiny text is not the sheet's job: ocr.py already re-reads at full detail every left-out image > 1600 px.
    Record each agent: `runlog.py agent $W --step image --name <group> --tokens … --ms …`.
 5. Re-render all once with the final script, then apply_pptx.py `--images $W/img`: `python3 $SK/scripts/overlay.py $W/img --lang <lang>`.
 

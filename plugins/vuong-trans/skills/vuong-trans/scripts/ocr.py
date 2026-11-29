@@ -18,7 +18,7 @@ agents must read the image themselves. Skips images already done, so it can be r
 import argparse, glob, json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
-from langcheck import needs_translation, load_keep, worth_translating
+from langcheck import needs_translation, load_keep, worth_translating, sure_text
 from contact import sheets
 from common import vt_home, venv_python
 import imgstore, ocr_engines
@@ -42,6 +42,13 @@ def main():
     keep = load_keep(a.keep) if a.keep else []
     src_lang = 'ja' if 'ja' in langs else 'en'
     worth = lambda lines: worth_translating(lines, a.min_src, src_lang)
+    maybe = []
+
+    def classify(name, lines):                 # sure text -> agents; OCR noise only -> one large sheet for a look
+        if sure_text(lines, src_lang):
+            todo.append(name)
+        elif worth(lines):
+            maybe.append(name)
     order = [x.strip() for x in (a.engine or os.environ.get('VTRANS_OCR_ENGINE') or '').split(',') if x.strip()]
     names = order + [n for n in ocr_engines.ENGINES if n not in order]    # stored boxes of any engine, preferred first
     meta = list(imgstore.meta_of(D).values())
@@ -61,8 +68,7 @@ def main():
                 from_store += 1
         if os.path.exists(out):
             with open(out, encoding='utf-8') as f:
-                if worth(json.load(f)):
-                    todo.append(m['name'])
+                classify(m['name'], json.load(f))
             continue
         work.append(m)
     if reused or from_store:
@@ -80,8 +86,7 @@ def main():
                 imgstore.put_ocr(a.project, m['sha1'], engine.name, a.langs, lines)
             except OSError:
                 pass                           # read-only data folder: OCR again next time
-        if worth(lines):
-            todo.append(m['name'])
+        classify(m['name'], lines)
         print(m['name'], len(lines), 'boxes,', sum(l['src'] for l in lines), 'to translate', flush=True)
 
     engine = ocr_engines.find(langs, a.engine) if work else None    # looked for only when something must be read
@@ -101,12 +106,17 @@ def main():
     todo.sort(key=order.index)
     with open(os.path.join(D, 'todo.json'), 'w', encoding='utf-8') as f:
         json.dump(todo, f, indent=0)
-    skipped = [(n, os.path.join(D, n + '.png')) for n in done if n not in todo]
-    for old in glob.glob(os.path.join(D, 'skipped_*.png')):
+    skipped = [(n, os.path.join(D, n + '.png')) for n in done if n not in todo and n not in maybe]
+    for old in glob.glob(os.path.join(D, 'skipped_*.png')) + glob.glob(os.path.join(D, 'maybe_*.png')):
         os.remove(old)
+    maybe.sort(key=order.index)
+    big = sheets([(n, os.path.join(D, n + '.png')) for n in maybe], os.path.join(D, 'maybe'), cell=512, cols=4, rows=3)
     pages = sheets(skipped, os.path.join(D, 'skipped'))
     print(f'OCR done; {len(todo)} image(s) with text to translate -> todo.json (give only these to overlay agents)'
           + (f'; {len(reused)} more already translated in project {a.project}' if reused else ''))
+    if big:
+        print(f'{len(maybe)} image(s) where OCR read only noise -> VIEW {", ".join(big)} (large tiles: labels in photos '
+              f'are readable); add every image showing text to todo.json')
     if pages:
         print(f'{len(skipped)} image(s) left out -> VIEW {", ".join(pages)} once; add every image showing text to todo.json')
 

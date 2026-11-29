@@ -1,0 +1,236 @@
+"""One command per side of the translators: every mechanical step of a run, so the main session needs few turns.
+
+  python3 translate.py prepare SRC --target vi [--project P] [--langs ja,en] [--work W]
+      extract (TM + chunks) -> proper-noun candidates -> pictures + OCR (pptx) -> one prompt file per agent in W/agents/.
+      Prints what the main session still has to do: write W/context.txt + glossary proper nouns, view the skipped
+      sheets, then spawn every agent of W/agents/ in ONE turn ("Read and follow W/agents/<file>").
+  python3 translate.py finish SRC --target vi [--work W] [--out OUT.pptx|xlsx] [--annotate-vi]
+      checks the maps -> overlay.py (stale pictures only) -> apply_pptx/apply_xlsx -> fit_render on font metrics (pptx)
+      -> runlog report.
+  python3 translate.py confirm SRC --target vi --work W      (pptx, in the background while the main session reports)
+      renders the delivered deck once with PowerPoint / LibreOffice, fixes what font metrics missed, in place.
+      OUT defaults to <src dir>/<VN|EN|JP>/<name>_<SUF>.<ext>; an existing file is never overwritten (_2, _3 … instead).
+W defaults to <vt_data>/projects/<P>/runs/<YYYY-MM-DD>_<source name>; P defaults to tm.py's project of SRC.
+"""
+import argparse, datetime, glob, json, os, re, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import project_dir
+import tm
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SK = os.path.dirname(HERE)
+SUF = {'vi': 'VN', 'en': 'EN', 'ja': 'JP'}
+LANG = {'vi': 'Vietnamese', 'en': 'English', 'ja': 'Japanese'}
+
+
+def run(script, *args, check=True, quiet=False):
+    t = time.time()
+    r = subprocess.run([sys.executable, os.path.join(HERE, script), *map(str, args)], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace')
+    out = (r.stdout + r.stderr).strip()
+    print(f'--- {script} ({time.time() - t:.1f}s)\n{out}' if out and not quiet else f'--- {script} ({time.time() - t:.1f}s)', flush=True)
+    if r.returncode and check:
+        raise SystemExit(f'translate.py: {script} failed (exit {r.returncode})')
+    return out
+
+
+def work_dir(a):
+    if a.work:
+        return os.path.abspath(a.work)
+    stem = os.path.splitext(os.path.basename(a.src))[0]
+    return os.path.join(project_dir(a.project), 'runs', f'{datetime.date.today()}_{stem}')
+
+
+def groups(names, size, weight=None):
+    """ceil(len/size) groups; the heaviest picture first into the lightest group, so the slowest agent (which sets the
+    wall time) gets no more than its share. Order inside a group = OCR order."""
+    k = max(1, -(-len(names) // size))
+    w = weight or {}
+    out, load = [[] for _ in range(k)], [0] * k
+    for n in sorted(names, key=lambda n: -w.get(n, 1)):
+        i = min(range(k), key=lambda i: (load[i], len(out[i])))
+        out[i].append(n); load[i] += w.get(n, 1)
+    return [sorted(g, key=names.index) for g in out if g]
+
+
+def src_boxes(img, name):
+    try:
+        return max(1, sum(b['src'] for b in json.load(open(os.path.join(img, f'ocr_{name}.json'), encoding='utf-8'))))
+    except (OSError, ValueError):
+        return 1
+
+
+def write_agents(W, target, img_size):
+    adir = os.path.join(W, 'agents')
+    os.makedirs(adir, exist_ok=True)
+    for old in glob.glob(os.path.join(adir, '*.md')):
+        os.remove(old)
+    common = (f'Values for the <…> placeholders: WORKDIR = {W} ; SKILL_DIR = {SK} ; target language = {LANG[target]} '
+              f'(<lang> = {target}). Document context: read {W}/context.txt. Use only the parts of the brief marked '
+              f'({target}) or unmarked.\n')
+    files = []
+    for c in sorted(glob.glob(os.path.join(W, 'chunk_*.json')), key=lambda p: int(p.rsplit('_', 1)[1][:-5])):
+        k = c.rsplit('_', 1)[1][:-5]
+        hint = f'Earlier translations: {W}/tm_hints.json.\n' if os.path.exists(f'{W}/tm_hints.json') else ''
+        p = os.path.join(adir, f'text_{k}.md')
+        open(p, 'w', encoding='utf-8').write(f'Read {SK}/references/brief-text.md and follow it exactly.\n{common}'
+                                             f'<k> = {k}.\n{hint}')
+        files.append(p)
+    todo_p = os.path.join(W, 'img', 'todo.json')
+    todo = json.load(open(todo_p, encoding='utf-8')) if os.path.exists(todo_p) else []
+    weight = {n: src_boxes(os.path.join(W, 'img'), n) for n in todo}
+    for g, names in enumerate(groups(todo, img_size, weight) if todo else [], 1):
+        p = os.path.join(adir, f'image_{g}.md')
+        open(p, 'w', encoding='utf-8').write(
+            f'Read {SK}/references/brief-image.md and follow it exactly.\n{common}IMGDIR = {W}/img ; your images: '
+            f'{" ".join(names)} ; your scratch folder: {W}/img/scratch_{g}\n')
+        files.append(p)
+    return files
+
+
+def prepare(a):
+    W = work_dir(a)
+    os.makedirs(W, exist_ok=True)
+    got = tm.restore_glossary(a.project, a.target, W)        # before extract: the saved keep.txt decides what is kept
+    keep = os.path.join(W, 'keep.txt')
+    ext = os.path.splitext(a.src)[1].lower()
+    if ext not in ('.pptx', '.xlsx'):
+        raise SystemExit('translate.py handles .pptx / .xlsx; for PDF follow references/pdf.md')
+    run('extract.py', a.src, '--out', W, '--target', a.target, '--project', a.project, '--chunk', a.chunk,
+        *(['--keep', keep] if os.path.exists(keep) else []))
+    ents = run('find_entities.py', os.path.join(W, 'src.json'), quiet=True)
+    open(os.path.join(W, 'entities.txt'), 'w', encoding='utf-8').write(ents + '\n')
+    print(f'    {sum(not l.startswith("##") for l in ents.splitlines())} proper-noun candidates -> {W}/entities.txt')
+    img = os.path.join(W, 'img')
+    if ext == '.pptx':
+        run('extract_images.py', a.src, '--out', img)
+        run('ocr.py', img, '--langs', a.langs, '--target', a.target, '--project', a.project,
+            *(['--keep', keep] if os.path.exists(keep) else []))
+    files = write_agents(W, a.target, a.img_group)
+    sheets = sorted(glob.glob(os.path.join(img, 'maybe_*.png'))) + sorted(glob.glob(os.path.join(img, 'skipped_*.png')))
+    gl = os.path.join(W, 'glossary.md')
+    print(f'\n=== READY  work dir: {W}  project: {a.project}' + (f'  (restored {", ".join(got)})' if got else ''))
+    print('Main session, before spawning:')
+    print(f'  1. {W}/context.txt: 2-3 lines (what the document is, from whom to whom, end user).')
+    print(f'  2. {gl}: ' + ('review it (restored from the project); add new names from entities.txt'
+                            if os.path.exists(gl) else f'write it (key terms + "## Proper nouns" from {W}/entities.txt)')
+          + f'; names also in {keep}.')
+    if sheets:
+        print(f'  3. VIEW {", ".join(sheets)} once; add every picture showing text to {img}/todo.json, then re-run '
+              f'`translate.py agents {a.src} --target {a.target} --work {W}`.')
+    print(f'Then spawn ALL agents in one turn, prompt = "Read and follow <file>":' if files else
+          'No agent needed (everything came from the translation memory / image store).')
+    for f in files:
+        print('   ', f)
+    print(f'Then: python3 {HERE}/translate.py finish "{a.src}" --target {a.target} --work {W}')
+
+
+def out_path(a):
+    if a.out:
+        p = a.out
+    else:
+        d, base = os.path.split(os.path.abspath(a.src))
+        stem, ext = os.path.splitext(base)
+        p = os.path.join(d, SUF[a.target], f'{stem}_{SUF[a.target]}{ext}')
+    stem, ext = os.path.splitext(p)
+    i = 2
+    while os.path.exists(p):                                 # never overwrite: a file there is the user's
+        p, i = f'{stem}_{i}{ext}', i + 1
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    return p
+
+
+def stale_overlay(img, name, lang):
+    out = os.path.join(img, 'out', name + '.png')
+    if not os.path.exists(out):
+        return True
+    t = os.path.getmtime(out)
+    return t < os.path.getmtime(os.path.join(img, f'{lang}_{name}.json')) or t < os.path.getmtime(os.path.join(HERE, 'overlay.py'))
+
+
+def finish(a):
+    W = work_dir(a)
+    keep = os.path.join(W, 'keep.txt')
+    kp = ['--keep', keep] if os.path.exists(keep) else []
+    missing = [c for c in glob.glob(os.path.join(W, 'chunk_*.json'))
+               if not os.path.exists(os.path.join(W, f'{a.target}_' + os.path.basename(c)))]
+    if missing:
+        raise SystemExit(f'translate.py: no translation yet for {", ".join(map(os.path.basename, sorted(missing)))}')
+    for c in sorted(glob.glob(os.path.join(W, 'chunk_*.json'))):
+        run('check_map.py', c, os.path.join(W, f'{a.target}_' + os.path.basename(c)), '--target', a.target,
+                *kp, '--sample', 0, check=False)          # problems are printed; LEFT in apply's report too
+    out = out_path(a)
+    maps = os.path.join(W, f'{a.target}_chunk_*.json')
+    img = os.path.join(W, 'img')
+    if a.src.lower().endswith('.xlsx'):
+        run('apply_xlsx.py', a.src, '--maps', maps, '--out', out, '--target', a.target, *kp,
+            '--report', os.path.join(W, 'check_xlsx.json'))
+    else:
+        regions = glob.glob(os.path.join(img, f'{a.target}_*.json'))
+        has_img = bool(regions)
+        stale = [n for n in (os.path.basename(r)[len(a.target) + 1:-5] for r in regions) if stale_overlay(img, n, a.target)]
+        if stale:                                            # agents already rendered the rest with the same script
+            run('overlay.py', img, '--lang', a.target, *stale)
+        if has_img:
+            print(f'    overlays: {len(regions) - len(stale)} up to date, {len(stale)} rendered')
+        applied = os.path.join(W, 'applied.pptx')
+        run('apply_pptx.py', a.src, '--maps', maps, '--out', applied, '--target', a.target, *kp,
+            '--report', os.path.join(W, 'check.json'), *(['--images', img] if has_img else []),
+            *(['--annotate-vi'] if a.annotate_vi else []))
+        run('fit_render.py', applied, '--source', a.src, '--slides', 'auto', '--out', out, '--work', W,
+            '--engine', 'layout')                            # font metrics: seconds; the render check runs in `confirm`
+        json.dump({'out': out, 'src': os.path.abspath(a.src)}, open(os.path.join(W, 'output.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        import render
+        if render.find():
+            print(f'NEXT (run_in_background, then view slides / report meanwhile): python3 {HERE}/translate.py confirm '
+                  f'"{a.src}" --target {a.target} --work {W}')
+    run('runlog.py', 'report', W)
+    print(f'=== OUTPUT {out}')
+
+
+def confirm(a):
+    """Real render (PowerPoint / LibreOffice) of the delivered deck; fixes what font metrics missed, in place."""
+    W = work_dir(a)
+    o = json.load(open(os.path.join(W, 'output.json'), encoding='utf-8'))
+    tmp = os.path.join(W, 'confirmed.pptx')
+    log = run('fit_render.py', o['out'], '--source', o['src'], '--slides', 'auto', '--out', tmp, '--work', W,
+              '--engine', 'render')
+    m = re.search(r'(\d+) slide\(s\) with new issues', log)
+    if m and m.group(1) == '0':
+        os.remove(tmp)
+        print(f'=== CONFIRMED on a real render, no change: {o["out"]}')
+        return
+    try:
+        os.replace(tmp, o['out'])                            # our own output of this run
+        print(f'=== CONFIRMED and fixed in place: {o["out"]}')
+    except OSError:                                          # open in PowerPoint (Windows locks it)
+        alt = os.path.splitext(o['out'])[0] + '_checked.pptx'
+        shutil.move(tmp, alt)
+        print(f'=== CONFIRMED; {o["out"]} is locked, fixed copy: {alt}')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('cmd', choices=['prepare', 'agents', 'finish', 'confirm'])
+    ap.add_argument('src'); ap.add_argument('--target', required=True, choices=['vi', 'en', 'ja'])
+    ap.add_argument('--project'); ap.add_argument('--work'); ap.add_argument('--langs', default='ja,en',
+                                                                              help='languages of the SOURCE pictures')
+    ap.add_argument('--chunk', type=int, default=350); ap.add_argument('--img-group', type=int, default=2,
+                                                                       help='pictures per overlay agent')
+    ap.add_argument('--out'); ap.add_argument('--annotate-vi', action='store_true')
+    a = ap.parse_args()
+    a.project = a.project or tm.default_project(a.src)
+    if a.cmd == 'prepare':
+        prepare(a)
+    elif a.cmd == 'agents':                                  # after todo.json was edited by hand
+        for f in write_agents(work_dir(a), a.target, a.img_group):
+            print(f)
+    elif a.cmd == 'confirm':
+        confirm(a)
+    else:
+        finish(a)
+
+
+if __name__ == '__main__':
+    main()

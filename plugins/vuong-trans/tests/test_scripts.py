@@ -482,6 +482,15 @@ class ImageGateTests(Tmp):
         self.assertFalse(worth_translating([box('く〉', 0.51)]))
         self.assertTrue(worth_translating([box('a', 0.1), box('b', 0.1)]))     # >= 2 boxes as before
 
+    def test_sure_text_needs_one_confident_real_word(self):
+        from langcheck import sure_text
+        box = lambda t, c: {'text': t, 'conf': c, 'src': True}
+        self.assertTrue(sure_text([box('倉庫', 0.97)]))
+        self.assertTrue(sure_text([box('Access control', 0.97)]))
+        self.assertFalse(sure_text([box('ーーー', 0.84), box('リア', 0.85)]))          # OCR noise seen on photos
+        self.assertFalse(sure_text([box('java', 0.92), box('VectorStock.com/24 x', 0.91)]))
+        self.assertFalse(sure_text([box('倉庫管理', 0.5)]))                              # not confident: maybe sheet
+
 
 class AlphaTests(Tmp):
     def test_transparent_icon_is_not_a_black_square(self):
@@ -578,6 +587,29 @@ class OverlayTests(Tmp):
         out = Image.open(self.p('img', 'out', 'a.png')).size
         chk = Image.open(self.p('img', 'out', 'check_a.png')).size
         self.assertLess(chk[0] * chk[1], out[0] * out[1] * 0.2)
+
+
+class TranslateTests(Tmp):
+    def test_groups_and_no_overwrite(self):
+        import translate, types
+        self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])
+        heavy = translate.groups(list('abcd'), 2, {'a': 24, 'b': 6, 'c': 1, 'd': 1})
+        self.assertIn(['a'], heavy)                                         # the 24-box picture gets an agent alone
+        src = self.p('deck.pptx'); open(src, 'w').close()
+        a = types.SimpleNamespace(out=None, src=src, target='vi')
+        first = translate.out_path(a)
+        self.assertEqual(first, self.p('VN', 'deck_VN.pptx'))
+        open(first, 'w').close()
+        self.assertEqual(translate.out_path(a), self.p('VN', 'deck_VN_2.pptx'))
+
+    def test_agent_prompts(self):
+        import translate
+        open(self.p('chunk_1.json'), 'w').write('[]'); open(self.p('chunk_2.json'), 'w').write('[]')
+        os.makedirs(self.p('img')); json.dump(['s1', 's2', 's3', 's4', 's5'], open(self.p('img', 'todo.json'), 'w'))
+        files = [os.path.basename(f) for f in translate.write_agents(self.d, 'vi', 4)]
+        self.assertEqual(files, ['text_1.md', 'text_2.md', 'image_1.md', 'image_2.md'])
+        body = open(self.p('agents', 'image_1.md'), encoding='utf-8').read()
+        self.assertIn('brief-image.md', body); self.assertIn('s1 s3 s5', body)
 
 
 if __name__ == '__main__':

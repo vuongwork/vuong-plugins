@@ -12,6 +12,21 @@ source file
  PDF → references/pdf.md          then: C. verify → report (runlog.py)
 ```
 
+**Default flow — one pptx/xlsx, few main-session turns** (each turn of the main session costs time; the sections below
+are what the two commands run, read them only to fix or tune a step):
+1. `python3 $SK/scripts/translate.py prepare <file> --target <lang> [--project P] [--langs ja,en]` — §0 project/work dir,
+   A.1 extract, proper-noun candidates, B.1–B.2 pictures + OCR, one prompt file per agent in `$W/agents/`.
+2. In ONE turn: write `$W/context.txt` (2–3 lines, §0) and `$W/glossary.md` + `$W/keep.txt` (§0; review if restored),
+   view `$W/img/maybe_*.png` (large tiles: pictures where OCR read only noise — photo labels it missed show here) and
+   `$W/img/skipped_*.png` if printed; add pictures with text to `todo.json`, then `translate.py agents …`.
+3. In ONE turn: spawn every file of `$W/agents/` (prompt = "Read and follow <file>"; ≈ 2 pictures per agent, the
+   heaviest alone). Skip the image pilot (B.3); agents check their own sheets.
+4. `python3 $SK/scripts/translate.py finish <file> --target <lang> --work $W` — overlay (stale pictures only), apply,
+   fit_render on font metrics, report; never overwrites (new name `_2`…).
+5. It prints `translate.py confirm …` when this machine has a renderer: run it with run_in_background (real render,
+   fixes what font metrics missed, in place, ~1–2 min) and meanwhile do C (view 2–3 slides, report). `tm.py save`
+   after the user accepts.
+
 Scripts do everything mechanical at no token cost; the model only translates and places overlay regions, split across
 subagents so the main session never holds slide contents or full images (only one thumbnail sheet of the images OCR left out). Strings are deduplicated (100 slides ≈ 1,400 unique
 strings) and strings translated before in the same project come from the translation memory (next version of a deck:
@@ -67,18 +82,22 @@ or to set `VTRANS_FONT_DIR`.
        --target <lang> --keep $W/keep.txt --report $W/check.json [--images $W/img] [--annotate-vi]
    python3 $SK/scripts/apply_xlsx.py <src.xlsx> --maps "$W/<lang>_chunk_*.json" --out <dir>/<SUF>/<name>_<SUF>.xlsx --target <lang> --keep $W/keep.txt --report $W/check_xlsx.json
    ```
-   - pptx overflow — goal: readable text that never runs into other content, judged on the REAL render (the overflow
-     estimate is pessimistic: sample deck 210 frames estimated, 17 slides really collided). Write back with the default
+   - pptx overflow — goal: readable text that never runs into other content (the overflow estimate of apply_pptx is
+     pessimistic: sample deck 210 frames estimated, 17 slides really collided). Write back with the default
      `--fit report`, then:
      `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx> --work $W`
-     It renders both decks once (LibreOffice + pdftotext), keeps only issues the SOURCE slide does not already have —
-     text on text (incl. a 2-line title sitting on its subtitle), words off the slide, text crossing the edge of its
-     coloured box, a word cut in two by wrapping — and fixes up to `--jobs 4` slides at once (one-slide copy, ~5 s per
-     render): a card whose text runs past its bottom grows with its row (into free space, else the part of the slide
-     below moves down), a title running onto the shape below is fixed alone, table columns rebalanced, widen into free
-     space, no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. Text inside charts is
-     not fixed. What is left is printed per slide → give it to the user as manual fixes. While FIXING a script, test on one slide only:
-     `slide_subset.py <deck> one.pptx --slides 5`, then `check_render.py one.pptx` / `fit_render.py one.pptx --source src_one.pptx --slides 1`.
+     Pass 1 lays every slide out from font metrics (layout.py, no program needed, ~0.1 s a slide); pass 2 confirms the
+     deck once on a real render — PowerPoint or LibreOffice, whichever this machine has (render.py, found at run time,
+     order `$VTRANS_RENDERER`) — and fixes what pass 1 missed. No renderer → the deck is still fixed; tell the user it
+     was not confirmed on a render. It prints the fonts the deck asks for that this machine lacks (measured with a
+     substitute) — say so: the customer's PowerPoint may wrap slightly differently. Issues the SOURCE slide already has
+     are ignored; found: text on text (incl. a 2-line title on its subtitle), words off the slide, text crossing the edge
+     of its coloured box, a word cut in two. Fixes, in order: a card grows with its row (into free space, else the part
+     of the slide below moves down), a title running onto the shape below is fixed alone, table columns rebalanced,
+     widen into free space, no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. Text
+     inside charts is not fixed. What is left is printed per slide → give it to the user as manual fixes. While FIXING
+     a script, test on one slide only: `slide_subset.py <deck> one.pptx --slides 5`, then
+     `fit_render.py one.pptx --source src_one.pptx --slides 1` (`--engine layout` needs no renderer).
      Never shorten the translation to fit.
    - xlsx: zip XML is edited in place (sharedStrings, drawings, comments, cached formula results, sheet names); renamed sheets
      are fixed in formulas / defined names / charts / validations; names cut to 31 chars; `fullCalcOnLoad` set. Tell the user:
@@ -89,7 +108,7 @@ or to set `VTRANS_FONT_DIR`.
    - `LEFT` (source-language script still in the output) must be 0 or approved; `REVIEW` (unchanged paragraphs with non-target
      words) → translate, or add to keep.txt only if the user approves. Not "done" while either is open.
 4. After the user accepts: `python3 $SK/scripts/tm.py save --project <P> --target <lang> --maps "$W/<lang>_chunk_*.json" --file <name> --ctx "<document context>" --work $W`
-   (also saves glossary/keep.txt). Same `--file` again = correction; another file with a different translation = new meaning
+   (also saves glossary/keep.txt, and the translated pictures of `$W/img` for re-use by `ocr.py --project`). Same `--file` again = correction; another file with a different translation = new meaning
    (never auto-re-used). Term changed in the glossary → `tm.py forget --project <P> --target <lang> --match '<term>'` first.
 
 ## B. Image track (pptx)
@@ -97,22 +116,29 @@ or to set `VTRANS_FONT_DIR`.
    < 64 px skipped, identical pictures once (`dup_of` re-uses the overlay). WMF/EMF are cropped from a high-DPI LibreOffice
    render; if soffice fails (sandbox: "no valid pipe path") `meta.json` is still written with those marked `missing` — ask the
    user to approve running that one conversion outside the sandbox; never bypass silently.
-2. OCR, in the background right away (CPU, sample deck: 48 images in 100 s — ≈ 5 s per large image, 1 s per small one):
+2. OCR, in the background right away — the engine is found on the machine (all local, none downloads while running):
+   Windows OCR, macOS Vision, Tesseract (jpn/vie/eng data), else EasyOCR (sample deck, 40 pictures: Tesseract 23 s and
+   all 12 pictures with text found; EasyOCR 113 s, 11 found). Force one with `--engine` / `$VTRANS_OCR_ENGINE`.
    ```bash
-   python3 $SK/scripts/setup_env.py ocr     # once; LAST line printed = $OCRPY. Hosts: pypi.org, files.pythonhosted.org,
-                                            # download.pytorch.org, download-r2.pytorch.org, github.com, *.githubusercontent.com
-   $OCRPY $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt   # run_in_background
+   python3 $SK/scripts/ocr_engines.py ja,en   # which engine this machine has; "none" -> install Tesseract with
+                                              # jpn/vie/eng, or once: python3 $SK/scripts/setup_env.py ocr (EasyOCR, ~1 GB;
+                                              # hosts pypi.org, files.pythonhosted.org, download.pytorch.org, github.com)
+   python3 $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt --project <P>   # run_in_background
    ```
+   `--project`: a picture translated before in this project (same bytes — deck versions usually repeat all of them) gets
+   its overlay back as `$W/img/<lang>_<name>.json`: no OCR, no agent; overlay.py re-draws it in step 5. It prints how many.
    `--langs` = language of the SOURCE images. `$W/img/todo.json` = images with ≥ 2 boxes to translate or one real label —
-   ONLY these go to overlay agents (sample deck: 13 of 48). Boxes are reliable, recognized text is not (agents read the image).
+   ONLY these go to overlay agents (sample deck: 12 real + a few noise pictures of 40 — the gate errs on extra, a missed
+   picture would stay untranslated). Boxes are reliable, recognized text is not (agents read the image).
    Check progress by counting `ocr_*.json` (`pgrep -f ocr.py` matches itself).
 3. **Pilot one diagram yourself**: write `$W/img/<lang>_<name>.json` (format in `references/brief-image.md`), run
    `python3 $SK/scripts/overlay.py $W/img --lang <lang> <name>`, view `$W/img/out/check_<name>.png`. Catches box/colour/font
    issues before fanning out.
-4. Overlay subagents for `todo.json` (≈ 7–8 images each, OCR order) with `references/brief-image.md`; give each its own
+4. Overlay subagents for `todo.json` (≈ 3–4 images each, OCR order, all in the same turn: the slowest agent sets the time) with `references/brief-image.md`; give each its own
    scratch sub-folder. **Always view `$W/img/skipped_k.png` once** (thumbnails of every image OCR left out, ≈ 1,600 tokens
    per 36 images): catches clearly visible text OCR did not recognise (vertical, stylised) — add every image showing text to
-   `todo.json`. Tiny text is not the sheet's job: ocr.py already re-reads at full detail every left-out image > 1600 px.
+   `todo.json`; `maybe_k.png` (512 px tiles) holds the pictures where OCR read only noise (sample deck: 12, of which 3
+   office photos with English labels OCR could not read) — `todo.json` gets only pictures with a confident real word. Tiny text is not the sheet's job: ocr.py already re-reads at full detail every left-out image > 1600 px.
    Record each agent: `runlog.py agent $W --step image --name <group> --tokens … --ms …`.
 5. Re-render all once with the final script, then apply_pptx.py `--images $W/img`: `python3 $SK/scripts/overlay.py $W/img --lang <lang>`.
 
@@ -129,7 +155,8 @@ or to set `VTRANS_FONT_DIR`.
   (much cheaper than re-translating); for images edit `<lang>_<name>.json` and re-render.
 
 ## C. Verify (do not skip)
-- Render to PDF (`soffice --headless --convert-to pdf`) and view 4–6 slides: text-heavy, a table, a flow diagram, a long title,
+- Render to PDF (`python3 $SK/scripts/check_render.py <out.pptx>` uses the renderer this machine has; or open the deck in
+  PowerPoint) and view 4–6 slides: text-heavy, a table, a flow diagram, a long title,
   and one showing master text. Look for overflow, overlaps, leftover source language. Images: overlay agents viewed every
   check sheet; text inside images is no longer editable — say so.
 - xlsx: spot-check a few sheets with `pdftotext` or openpyxl; formulas still compute; no sheet name > 31 chars.

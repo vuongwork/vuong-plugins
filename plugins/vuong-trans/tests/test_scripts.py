@@ -318,6 +318,160 @@ class FitRenderTests(Tmp):
         self.assertEqual([s.shape_id for s in then], [sub.shape_id])                 # only if the title cannot change
 
 
+class LayoutTests(Tmp):
+    """layout.py: word boxes from font metrics, no renderer."""
+    def _box(self, text, anchor=None):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(2))
+        tf = tb.text_frame; tf.word_wrap = True
+        r = tf.paragraphs[0].add_run(); r.text = text; r.font.size = Pt(18)
+        if anchor:
+            tf._txBody.find('{http://schemas.openxmlformats.org/drawingml/2006/main}bodyPr').set('anchor', anchor)
+        return prs
+
+    def test_text_wraps_inside_its_frame(self):
+        import layout
+        words = layout.pages(self._box('Berlin Munich Hamburg Cologne Frankfurt Stuttgart'))[0][2]
+        self.assertGreater(len({w[5] for w in words}), 1)                         # more than one line
+        self.assertTrue(all(72 <= w[0] and w[2] <= 72 + 144 for w in words))      # inside the 2" frame (pt)
+        self.assertEqual(len({w[6] for w in words}), 1)                           # one block = one frame
+
+    def test_bottom_anchor_puts_text_at_the_bottom(self):
+        import layout
+        top = max(w[3] for w in layout.pages(self._box('Berlin'))[0][2])
+        bottom = max(w[3] for w in layout.pages(self._box('Berlin', 'b'))[0][2])
+        self.assertLess(top, 72 + 40)
+        self.assertGreater(bottom, 72 + 144 - 15)                                 # near the frame's bottom edge
+
+    def test_table_row_grows_and_pushes_the_next_row_down(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        import layout
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        t = sl.shapes.add_table(2, 1, Inches(1), Inches(1), Inches(1.5), Inches(.6)).table
+        t.rows[0].height = t.rows[1].height = Inches(.3)
+        for r, text in enumerate(['Berlin Munich Hamburg Cologne Frankfurt', 'Bonn']):
+            run = t.cell(r, 0).text_frame.paragraphs[0].add_run(); run.text = text; run.font.size = Pt(12)
+        words = layout.pages(prs)[0][2]
+        first = max(w[3] for w in words if w[4] != 'Bonn')
+        bonn = next(w for w in words if w[4] == 'Bonn')
+        self.assertGreater(first, 72 + 0.3 * 72)                                  # row 1 grew past its 0.3" height
+        self.assertGreater(bonn[1], first)                                         # row 2 starts below it
+
+
+class ImageStoreTests(Tmp):
+    """Pictures translated before in the project (same bytes) come back without OCR or an agent."""
+    def _imgdir(self, name, pics):
+        from PIL import Image
+        d = self.p(name); os.makedirs(d)
+        meta = []
+        for n, sha in pics:
+            Image.new('RGB', (80, 40), 'white').save(os.path.join(d, n + '.png'))
+            meta.append({'name': n, 'slide': 1, 'shape_id': 2, 'sha1': sha})
+        json.dump(meta, open(os.path.join(d, 'meta.json'), 'w'))
+        return d
+
+    def test_translated_picture_is_reused_by_content(self):
+        import imgstore
+        old = self._imgdir('v1', [('s001_1', 'aa11'), ('s002_1', 'bb22')])
+        json.dump([{'box': [0, 0, 10, 10], 'text': 'Kho'}], open(os.path.join(old, 'vi_s001_1.json'), 'w'))
+        r = run(os.path.join(SK, 'tm.py'), 'save', '--project', 'P', '--target', 'vi', '--maps',
+                self.p('none_*.json'), '--file', 'v1.pptx', '--images', old)
+        self.assertIn('1 translated picture(s) stored', r.stdout, r.stderr)
+        new = self._imgdir('v2', [('s005_3', 'aa11'), ('s006_1', 'cc33')])        # same picture, other slide
+        self.assertEqual(imgstore.reuse_regions('P', 'vi', new), ['s005_3'])
+        self.assertEqual(json.load(open(os.path.join(new, 'vi_s005_3.json')))[0]['text'], 'Kho')
+
+    def test_ocr_skips_pictures_already_done_in_the_project(self):
+        """Every picture translated or OCR'd before: ocr.py finishes without loading an OCR engine at all."""
+        import imgstore
+        d = self._imgdir('v2', [('s001_1', 'aa11'), ('s002_1', 'bb22')])
+        os.makedirs(os.path.join(os.environ['VTRANS_DATA'], 'projects', 'P'), exist_ok=True)
+        imgstore._write(os.path.join(imgstore._dir('P', 'aa11'), 'vi.json'), [{'box': [0, 0, 9, 9], 'text': 'Kho'}])
+        imgstore.put_ocr('P', 'bb22', 'tesseract', 'ja,en', [{'box': [0, 0, 9, 9], 'text': '在庫一覧', 'conf': 0.9}])
+        r = run(os.path.join(SK, 'ocr.py'), d, '--langs', 'ja,en', '--target', 'vi', '--project', 'P', '--min-src', '1')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('1 picture(s) already translated (no OCR, no agent), 1 OCR result(s) re-used', r.stdout)
+        self.assertEqual(json.load(open(os.path.join(d, 'todo.json'))), ['s002_1'])
+        self.assertTrue(json.load(open(os.path.join(d, 'ocr_s002_1.json')))[0]['src'])   # flags recomputed
+
+
+class OcrEngineTests(Tmp):
+    def test_tesseract_words_become_lines(self):
+        """Tesseract TSV (fake, no Tesseract needed): words of one line joined — no space between CJK characters —
+        box = union of the words, conf = mean of 0..100 scaled to 0..1."""
+        import ocr_engines
+        tsv = ('level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+               '5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t90\t在庫\n'
+               '5\t1\t1\t1\t1\t2\t42\t21\t30\t12\t70\t一覧\n'
+               '5\t1\t2\t1\t1\t1\t10\t60\t40\t12\t80\tAccess\n'
+               '5\t1\t2\t1\t1\t2\t55\t60\t40\t12\t60\tcontrol\n'
+               '5\t1\t3\t1\t1\t1\t5\t5\t5\t5\t-1\t \n')
+        real_run, real_exe = ocr_engines.subprocess.run, ocr_engines.Tesseract.exe
+        class R: stdout = tsv.encode('utf-8')
+        try:
+            ocr_engines.subprocess.run = lambda *a, **k: R()
+            ocr_engines.Tesseract.exe = staticmethod(lambda: 'tesseract')
+            lines = ocr_engines.Tesseract().read(['x.png'], ['ja', 'en'])['x.png']
+        finally:
+            ocr_engines.subprocess.run, ocr_engines.Tesseract.exe = real_run, real_exe
+        self.assertEqual([l['text'] for l in lines], ['在庫一覧', 'Access control'])
+        self.assertEqual(lines[0]['box'], [10, 20, 72, 33])
+        self.assertEqual(lines[1]['conf'], 0.7)
+
+    def test_engine_order_comes_from_the_environment(self):
+        import ocr_engines
+        self.assertIsNone(ocr_engines.find(['ja', 'en'], 'none'))
+        self.assertIsNone(ocr_engines.find(['ja', 'en'], 'no-such-engine'))
+
+
+class CheckMapTests(Tmp):
+    def test_missing_and_untranslated_entries_fail(self):
+        json.dump(['在庫を確認する', '出荷'], open(self.p('chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'在庫を確認する': 'Đối chiếu 在庫'}, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('1 missing; 1 still need translation', r.stdout)
+        json.dump({'在庫を確認する': 'Đối chiếu tồn kho', '出荷': 'Xuất hàng'},
+                  open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
+class RendererTests(Tmp):
+    def test_renderer_order_comes_from_the_environment(self):
+        import render
+        old = os.environ.get('VTRANS_RENDERER')
+        try:
+            os.environ['VTRANS_RENDERER'] = 'none'
+            self.assertIsNone(render.find())
+            self.assertIsNone(render.find('no-such-renderer'))
+        finally:
+            os.environ.pop('VTRANS_RENDERER') if old is None else os.environ.__setitem__('VTRANS_RENDERER', old)
+
+    def test_fit_runs_without_any_renderer(self):
+        """No PowerPoint / LibreOffice: the layout pass still fixes the deck and says it was not confirmed."""
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        for name, text in (('src', 'Title'), ('out', 'A much longer translated title that wraps onto the next box')):
+            prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+            tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(.4)); tb.text_frame.word_wrap = True
+            r = tb.text_frame.paragraphs[0].add_run(); r.text = text; r.font.size = Pt(20)
+            sub = sl.shapes.add_textbox(Inches(1), Inches(1.4), Inches(3), Inches(.4))
+            r = sub.text_frame.paragraphs[0].add_run(); r.text = 'Subtitle'; r.font.size = Pt(14)
+            prs.save(self.p(f'{name}.pptx'))
+        env = dict(os.environ, VTRANS_RENDERER='none')
+        r = subprocess.run([sys.executable, os.path.join(SK, 'fit_render.py'), self.p('out.pptx'), '--source',
+                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx')],
+                           capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('not confirmed on a real render', r.stdout)
+        self.assertIn('layout: 1 slide(s) with new issues', r.stdout)
+        self.assertTrue(os.path.exists(self.p('fixed.pptx')))
+
+
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):
         from langcheck import worth_translating
@@ -327,6 +481,15 @@ class ImageGateTests(Tmp):
         self.assertFalse(worth_translating([box('井', 0.9)]))                   # one kanji
         self.assertFalse(worth_translating([box('く〉', 0.51)]))
         self.assertTrue(worth_translating([box('a', 0.1), box('b', 0.1)]))     # >= 2 boxes as before
+
+    def test_sure_text_needs_one_confident_real_word(self):
+        from langcheck import sure_text
+        box = lambda t, c: {'text': t, 'conf': c, 'src': True}
+        self.assertTrue(sure_text([box('倉庫', 0.97)]))
+        self.assertTrue(sure_text([box('Access control', 0.97)]))
+        self.assertFalse(sure_text([box('ーーー', 0.84), box('リア', 0.85)]))          # OCR noise seen on photos
+        self.assertFalse(sure_text([box('java', 0.92), box('VectorStock.com/24 x', 0.91)]))
+        self.assertFalse(sure_text([box('倉庫管理', 0.5)]))                              # not confident: maybe sheet
 
 
 class AlphaTests(Tmp):
@@ -424,6 +587,29 @@ class OverlayTests(Tmp):
         out = Image.open(self.p('img', 'out', 'a.png')).size
         chk = Image.open(self.p('img', 'out', 'check_a.png')).size
         self.assertLess(chk[0] * chk[1], out[0] * out[1] * 0.2)
+
+
+class TranslateTests(Tmp):
+    def test_groups_and_no_overwrite(self):
+        import translate, types
+        self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])
+        heavy = translate.groups(list('abcd'), 2, {'a': 24, 'b': 6, 'c': 1, 'd': 1})
+        self.assertIn(['a'], heavy)                                         # the 24-box picture gets an agent alone
+        src = self.p('deck.pptx'); open(src, 'w').close()
+        a = types.SimpleNamespace(out=None, src=src, target='vi')
+        first = translate.out_path(a)
+        self.assertEqual(first, self.p('VN', 'deck_VN.pptx'))
+        open(first, 'w').close()
+        self.assertEqual(translate.out_path(a), self.p('VN', 'deck_VN_2.pptx'))
+
+    def test_agent_prompts(self):
+        import translate
+        open(self.p('chunk_1.json'), 'w').write('[]'); open(self.p('chunk_2.json'), 'w').write('[]')
+        os.makedirs(self.p('img')); json.dump(['s1', 's2', 's3', 's4', 's5'], open(self.p('img', 'todo.json'), 'w'))
+        files = [os.path.basename(f) for f in translate.write_agents(self.d, 'vi', 4)]
+        self.assertEqual(files, ['text_1.md', 'text_2.md', 'image_1.md', 'image_2.md'])
+        body = open(self.p('agents', 'image_1.md'), encoding='utf-8').read()
+        self.assertIn('brief-image.md', body); self.assertIn('s1 s3 s5', body)
 
 
 if __name__ == '__main__':

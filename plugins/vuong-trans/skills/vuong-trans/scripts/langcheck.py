@@ -85,3 +85,23 @@ def worth_translating(boxes, min_src=2, lang='ja'):
     real label (>= 2 source letters at conf >= 0.5). On a sample deck all 9 one-box images were OCR noise and stay out."""
     src = [b for b in boxes if b['src']]
     return len(src) >= min_src or any(b['conf'] >= 0.5 and source_chars(b['text'], lang) >= 2 for b in src)
+
+
+KANJI = re.compile(r'[㐀-鿿]')
+KANA = re.compile(r'[぀-・ヽ-ヿｦ-ﾟ]')                  # kana without the long-vowel mark ー (OCR noise is full of it)
+DOMAIN = re.compile(r'\S+\.(?:com|net|org|jp|vn|io)\S*', re.I)
+
+
+def sure_text(boxes, lang='ja', conf=0.8):
+    """An image surely shows text to translate: one confident box (>= conf) with real words — 2 kanji, 3 kana or
+    2 Latin/Vietnamese words (watermark domains removed). On a sample deck this split 19 images the old gate passed into
+    7 sure (all with text) and 12 unsure (3 with text OCR could not read) — the unsure ones go to a contact sheet."""
+    for b in boxes:
+        if not b['src'] or b['conf'] < conf:
+            continue
+        t = DOMAIN.sub('', b['text'])
+        if lang == 'ja' and (len(KANJI.findall(t)) >= 2 or len(KANA.findall(t)) >= 3):
+            return True
+        if len(WORD.findall(t)) >= 2:
+            return True
+    return False

@@ -44,10 +44,10 @@ How to translate:
 - Half-width katakana (ﾋﾟｯｷﾝｸﾞ) is Japanese too — translate it. Trailing katakana readings glued to a string (e.g. "作成者コウシンシャ") are phonetic leftovers — drop them.
 - Translate yourself; no external translation APIs/sites.
 
-Finish:
-1. Write the file with Python `json.dump(..., ensure_ascii=False)`.
-2. Verify with Python: every input string is a key, and no value still needs translation:
-   `sys.path.insert(0, '<SKILL_DIR>/scripts'); from langcheck import foreign_words, load_keep` →
-   `foreign_words(value, '<vi|en|ja>', load_keep('<WORKDIR>/keep.txt'))` must be empty for every value. Fix gaps.
-3. Re-read ~30 random entries; rewrite any that read like a word-by-word translation.
+Work in as few tool calls as possible (each call is a round trip):
+1. ONE call to read everything: `cat <WORKDIR>/chunk_<k>.json <WORKDIR>/glossary.md <WORKDIR>/keep.txt [<WORKDIR>/tm_hints.json]`.
+2. ONE call to write and check: a Python heredoc that `json.dump(..., ensure_ascii=False)`s the map, followed in the same
+   command by `python3 <SKILL_DIR>/scripts/check_map.py <WORKDIR>/chunk_<k>.json <WORKDIR>/<lang>_chunk_<k>.json --target <vi|en|ja> --keep <WORKDIR>/keep.txt`.
+   It lists missing keys, values still needing translation, and 30 random pairs to re-read.
+3. Only if it reports problems or a sampled pair reads word by word: fix those entries and run check_map.py again.
 Report back only: count translated + up to 5 uncertain terms (source → your choice) + any proper noun NOT in the glossary.

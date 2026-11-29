@@ -270,17 +270,35 @@ const notLarger = (kind, e, x) => (kind === 'crop'
     if (Math.abs(v) <= SLACK_PX + EPS) return true;
     return Math.sign(v) === Math.sign(a) && Math.abs(v) <= Math.abs(a) + SLACK_PX + EPS;
   }));
+// R101: does an allowlist entry still cover the finding its draft describes (the gate's own test: same fingerprint,
+// not larger; an edited screen: the same frame signature)? approve.mjs uses it so an entry made from another
+// measurement is not shown as saved.
+export function entryCovers(e, draft) {
+  if (!e || !draft || e.kind !== draft.kind || stageOf(e) !== stageOf(draft)) return false;
+  return sameFp(e.fingerprint, draft.fingerprint) && entryAllows(e, draft);
+}
+// entryAllows(e, x): the entry's magnitude covers finding x (no fingerprint test): the same frame signature for an
+// edited screen, else not larger (gates.mjs allowlistSameForDs, on the findings a ds run allowed)
+export function entryAllows(e, x) {
+  return !!e && !!x && (e.kind === 'edited' ? e.sig === x.sig : notLarger(e.kind, e, x));
+}
+// R102: the stage an entry was approved at. ds (and layout) compare the source with the Figma model's prediction,
+// figma check with what Figma drew: one node can measure differently at the two (real Figma 2026-11-29: a text 1 px
+// narrower than predicted, dw +0.69 at ds and -0.31 at check), so each keeps an entry of its own (stage 'figma', none
+// for ds) instead of the second approval replacing the first. figma check also honours ds entries; ds never figma ones.
+export const stageOf = (e) => (e && e.stage === 'figma' ? 'figma' : 'ds');
+const stageOk = (e, stage) => stage === 'figma' || stageOf(e) === 'ds';
 // a draft allowlist entry for an open finding (the user reviews it, writes the reason and sets approved: true)
 export function allowlistEntry(kind, x, where = {}) {
   return {
-    file: where.file, screen: where.screen, node: x.id, width: x.width, kind,
-    ...(kind === 'crop' ? { ratio: x.ratio, peak: x.peak ?? 0 } : { delta: x.delta, why: [...(x.why || [])] }),
+    file: where.file, screen: where.screen, node: x.id, width: x.width, kind, ...(where.stage === 'figma' ? { stage: 'figma' } : {}),
+    ...(kind === 'crop' ? { ratio: x.ratio, peak: x.peak ?? 0 } : kind === 'edited' ? { sig: x.sig } : { delta: x.delta, why: [...(x.why || [])] }),
     fingerprint: fingerprint(where.tree, x.id), reason: '', approved: false,
   };
 }
 
 export function gate(report, allowlist = [], where = {}) {
-  const ok = (allowlist || []).filter((e) => e && e.approved === true && e.file === where.file && e.screen === where.screen);
+  const ok = (allowlist || []).filter((e) => e && e.approved === true && e.file === where.file && e.screen === where.screen && stageOk(e, where.stage));
   const find = (kind, x) => {
     const fp = fingerprint(where.tree, x.id);
     return ok.find((e) => e.kind === kind && e.node === x.id && e.width === x.width && sameFp(e.fingerprint, fp) && notLarger(kind, e, x));
@@ -307,12 +325,18 @@ export function gate(report, allowlist = [], where = {}) {
   const rootAllowed = (x) => roots.allowed.some((r) => r.id === x.root && r.width === x.width);
   const linked = { open: (report.cropLinked || []).filter((x) => !rootAllowed(x)), allowed: (report.cropLinked || []).filter(rootAllowed) };
   // plan 3 Task 7: skipped 'figma-<name>' (a check the Figma readback cannot observe) is reported, never failing
-  const pass = report.unchecked.length === 0 && report.skipped.every(figmaSkip) && report.data.length === 0 &&
+  // R101: a screen edited by hand in Figma (figma.mjs check sets report.edited = { root, sig }) has no readback: every
+  // node unchecked. One open 'edited' finding stands for it; an approved 'edited' entry with the same frame signature
+  // keeps the edit, and the screen passes without a comparison until it is edited again (another sig).
+  const ed = report.edited ? ok.find((e) => e.kind === 'edited' && e.sig === report.edited.sig) : null;
+  const edx = report.edited ? { id: report.edited.root, width: 'A', sig: report.edited.sig } : null;
+  const edited = !edx ? { open: [], allowed: [] } : ed ? { open: [], allowed: [{ ...edx, allowedBy: (typeof ed.reason === 'string' && ed.reason.trim()) || 'approved' }] } : { open: [edx], allowed: [] };
+  const pass = ed ? true : edited.open.length === 0 && report.unchecked.length === 0 && report.skipped.every(figmaSkip) && report.data.length === 0 &&
     roots.open.length === 0 && approvals.open.length === 0 && crops.open.length === 0 && linked.open.length === 0;
   return {
     pass,
-    open: { roots: roots.open, approvals: approvals.open, crops: crops.open, cropsLinked: linked.open },
-    allowed: { roots: roots.allowed, approvals: approvals.allowed, crops: crops.allowed, cropsLinked: linked.allowed },
+    open: { roots: roots.open, approvals: approvals.open, crops: crops.open, cropsLinked: linked.open, edited: edited.open },
+    allowed: { roots: roots.allowed, approvals: approvals.allowed, crops: crops.allowed, cropsLinked: linked.allowed, edited: edited.allowed },
   };
 }
 
@@ -329,7 +353,8 @@ export function summarize(file, entry, g) {
     needsApproval: g.open.approvals.length, approvalMax: Math.max(0, ...r.needsApproval.map((x) => x.magnitude)), textRounding: (r.modelAccepted || []).length,
     crop: g.open.crops.length, cropLinked: g.open.cropsLinked.length, cropA: g.open.crops.filter((c) => c.width === 'A').length, cropB: g.open.crops.filter((c) => c.width === 'B').length,
     data: countBy(r.data, 'kind'), flags: countBy(r.flags, 'kind'), skipped: r.skipped,
-    allowed: g.allowed.roots.length + g.allowed.approvals.length + g.allowed.crops.length + g.allowed.cropsLinked.length,
+    allowed: g.allowed.roots.length + g.allowed.approvals.length + g.allowed.crops.length + g.allowed.cropsLinked.length + (g.allowed.edited || []).length,
+    ...((g.open.edited || []).length || (g.allowed.edited || []).length ? { edited: (g.allowed.edited || []).length ? 'kept' : 'open' } : {}),
     specBytes, payloadOver50k: specBytes > PAYLOAD_LIMIT, pixel: r.pixel, pass: g.pass,
     ...(m ? { mutation: { allCaught: m.allCaught, caught: m.results.filter((x) => x.caught === true).length, missed: m.results.filter((x) => x.caught === false).map((x) => x.kind), skipped: m.results.filter((x) => x.caught === null).length } } : {}),
   };

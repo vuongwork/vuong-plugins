@@ -105,14 +105,14 @@ function cellPage(sub, ctx, screenId, bg) {
   const html = buildProxyHtml(sub, defs, ctx.fontMap, { fontLinks: fc.links || [], fontFaces: fc.faces || [] });
   return html.replace('</style></head>', `\nbody{padding:${PAD}px;background:${bg}}</style></head>`);
 }
-function cell(ctx, { spec, screen, root, label, tag, note }) {
+function cell(ctx, { spec, screen, root, label, tag, note, state, low }) {
   const sub = clone(root);
   delete sub.abs;
   if (spec.model) sub.model = spec.model;
   const bg = backdrop(spec, root.id);
   const page = cellPage(sub, ctx, screen, bg);
   const w = Math.ceil(root.w) + 2 * PAD, h = Math.ceil(root.h) + 2 * PAD;
-  return `<figure class="cell"><div class="frame"><iframe title="${esc(label)}" width="${w}" height="${h}" loading="lazy" srcdoc="${esc(page)}"></iframe></div>` +
+  return `<figure class="cell${low ? ' low' : ''}" data-tag="${tag}"${state ? ` data-state="${esc(state)}"` : ''}${low ? ' data-low="1"' : ''}><div class="frame"><iframe title="${esc(label)}" width="${w}" height="${h}" loading="lazy" srcdoc="${esc(page)}"></iframe></div>` +
     `<figcaption><span class="tag ${tag}">${tag}</span> ${esc(label)}${note ? `<br><span class="muted">${esc(note)}</span>` : ''}</figcaption></figure>`;
 }
 const propsLabel = (props) => Object.keys(props || {}).length ? Object.entries(props).map(([k, v]) => `${k}=${v}`).join(', ') : 'default';
@@ -140,7 +140,7 @@ function componentSection(c, st, ctx) {
   for (const p of (st && st.proposed) || []) {
     const t = at(c.variants[p.base].template);
     if (!t) continue;
-    cells.push(cell(ctx, { spec: t.spec, screen: t.screen, root: stateSpec(t.root, p.patch), label: propsLabel(p.props), tag: 'proposed', note: `rule ${p.state}: ${RULE_TEXT[p.state] ? RULE_TEXT[p.state](p.patch) : ''}${contrastText(p.contrast)}` }));
+    cells.push(cell(ctx, { spec: t.spec, screen: t.screen, root: stateSpec(t.root, p.patch), label: propsLabel(p.props), tag: 'proposed', state: p.state, low: !!(p.contrast && p.contrast.ok === false), note: `rule ${p.state}: ${RULE_TEXT[p.state] ? RULE_TEXT[p.state](p.patch) : ''}${contrastText(p.contrast)}` }));
   }
   for (const s of ((st && st.states) || []).filter((x) => x.source === 'missing')) {
     cells.push(`<figure class="cell empty"><div class="frame none">no drawing</div><figcaption><span class="tag missing">missing</span> state=${esc(s.state)}<br><span class="muted">${esc(s.reason)}</span></figcaption></figure>`);
@@ -191,7 +191,8 @@ export function componentsVerdict({ cmps, states }) {
     `${plural(((cmps && cmps.proposed) || []).length, 'bare proposal')}.`;
 }
 
-const CSS = `:root{--fg:#1d2433;--muted:#5d6678;--line:#d9dde5;--bg:#f6f7f9;--card:#fff;--html:#2f7d4f;--prop:#a15c00;--miss:#b3261e;--code:#eef0f4}
+const CSS = `.review{border:2px solid var(--prop);border-radius:8px;padding:8px 14px;margin:16px 0}.review .low,figure.cell.low figcaption{color:var(--miss)}figure.cell.low .frame{outline:3px solid var(--miss);outline-offset:2px}.states-form{border:2px solid var(--prop);border-radius:8px;padding:8px 14px;margin:16px 0}.states-form .low{color:var(--miss)}.states-form label{display:inline-block;margin:2px 10px 2px 0}.states-form input[type=number]{width:70px}.states-form input[type=text]{width:220px}
+:root{--fg:#1d2433;--muted:#5d6678;--line:#d9dde5;--bg:#f6f7f9;--card:#fff;--html:#2f7d4f;--prop:#a15c00;--miss:#b3261e;--code:#eef0f4}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--fg:#e6e8ee;--muted:#a3abbb;--line:#3a4152;--bg:#161a22;--card:#1e2430;--code:#262d3b;--html:#6cc28f;--prop:#f0a64a;--miss:#f2867e}}
 *{box-sizing:border-box}body{margin:0;padding:16px;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 6px}.small{font-size:12.5px}.muted{color:var(--muted)}
@@ -209,11 +210,103 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;b
 
 const HOWTO = `<section class="howto"><h2>How to read</h2><ul class="small">
 <li><span class="tag html">html</span> drawn from the HTML (one cell per variant); <span class="tag proposed">proposed</span> drawn by a state rule from the variant in the base state; <span class="tag missing">missing</span> not drawn, with the reason.</li>
-<li>Proposed states go to Figma only after you set <code>"approved": true</code> in the <code>states</code> section of vd-rules.json. Change a rule there and every component follows.</li>
+<li>Proposed states go to Figma only after you approve them in the form <a href="#states-rules">Approve the proposed states</a> at the end of this page (served by <code>answer.mjs --states</code>). A rule changed there applies to every component; run cmp again to see the new cells.</li>
 <li>Kinds, state classes, modifier classes, names and the choice for classes with several structures are answered in vd-components.json (start from the draft at the end of this page). Nothing here is written to your files.</li>
 <li>Each cell is drawn by the same proxy renderer as the checks, on the fill found behind the component in its screen.</li></ul></section>`;
 
-export function renderComponents({ cmps, states, specs = {}, screens = {}, fontMap, draft = null, rulesDraft = null, title = 'Components', generated = '' } = {}) {
+// R101: the states rules form. The proposed states are drawn above (tag "proposed"); this form sets the rules that
+// draw them and saves them into vd-rules.json through answer.mjs --states (POST ./states): approve (Figma gets them) or
+// skip (approved: false, only the states the HTML has). Opened as a plain file it says how to open it served.
+const DRAW = ['draw', 'draw it', 'bool'];
+const RULE_FIELDS = {
+  pressed: [DRAW, ['overlay', 'overlay opacity (0-1)', 'num']],
+  disabled: [DRAW, ['content', 'content opacity (0-1)', 'num'], ['container', 'container opacity (0-1)', 'num']],
+  focus: [DRAW, ['width', 'ring width (px)', 'px'], ['token', 'colour token (e.g. color.primary)', 'tok']],
+  error: [DRAW, ['width', 'stroke width (px)', 'px'], ['token', 'colour token (e.g. color.danger)', 'tok']],
+  loading: [DRAW],
+};
+// R101: what to review, at the top: one row per proposed state with its count, components and the cells below WCAG;
+// each row's button shows only those cells (every other cell and component hidden), "Show all" brings them back.
+export function reviewBox({ states }) {
+  const comps = (states && states.components) || [];
+  const by = {};
+  for (const c of comps) for (const p of c.proposed || []) {
+    const b = (by[p.state] ||= { comps: new Set(), n: 0, low: 0 });
+    b.comps.add(c.name); b.n++; if (p.contrast && p.contrast.ok === false) b.low++;
+  }
+  const keys = Object.keys(by);
+  if (!keys.length) return '';
+  const low = keys.reduce((a, k) => a + by[k].low, 0), n = keys.reduce((a, k) => a + by[k].n, 0);
+  const rows = keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td>${by[k].n}</td><td>${[...by[k].comps].map((c) => `<a href="#c-${esc(c)}">${esc(c)}</a>`).join(', ')}</td><td>${by[k].low ? `<b class="low">${by[k].low}</b>` : '0'}</td><td><button type="button" class="rv" data-show="${esc(k)}">Show only these</button></td></tr>`).join('');
+  return `<section id="review" class="review"><h2>To review: ${plural(n, 'proposed cell')} (${plural(keys.length, 'state')})</h2>
+<p class="small">These cells are drawn by the plugin, not taken from the HTML (tag <span class="tag proposed">proposed</span>). Press a button to see only those cells; cells below WCAG contrast have a red frame. Then decide in the form <a href="#states-rules">Approve the proposed states</a> at the end of the page.</p>
+<div class="wrap"><table><tr><th>state</th><th>cells</th><th>components</th><th>below WCAG</th><th></th></tr>${rows}
+<tr><td colspan="3">all proposed cells</td><td>${low ? `<b class="low">${low}</b>` : '0'}</td><td><button type="button" class="rv" data-show="*">Show only these</button>${low ? ' <button type="button" class="rv" data-show="low">Only below WCAG</button>' : ''} <button type="button" class="rv" data-show="">Show all</button></td></tr></table></div>
+<p id="rv-msg" class="small"></p>
+<script>${REVIEW_JS}</script></section>`;
+}
+const REVIEW_JS = `(function(){var msg=document.getElementById('rv-msg'),cur='';
+function apply(scroll){var k=cur,n=0;[].forEach.call(document.querySelectorAll('section.cmp'),function(sec){var any=0;[].forEach.call(sec.querySelectorAll('figure.cell'),function(f){
+var on=!k||(k==='*'?f.dataset.tag==='proposed':k==='low'?f.dataset.low==='1':f.dataset.state===k);f.style.display=on?'':'none';if(on){any++;if(k)n++;}});sec.style.display=any?'':'none';});
+[].forEach.call(document.querySelectorAll('#proposals,#skipped,#drafts,#warnings'),function(x){x.style.display=k?'none':'';});
+msg.textContent=k?('Showing '+n+' cells. Press Show all to see everything again.'):'';var first=document.querySelector('section.cmp:not([style*=none])');if(scroll&&k&&first)first.scrollIntoView({behavior:'smooth'});}
+window.vdReview=function(){apply(false);};
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button.rv');if(!b)return;cur=b.dataset.show;apply(true);});})();`;
+
+export function statesForm({ states, rulesDraft, tokenPaths = [] }) {
+  if (!rulesDraft) return '';
+  const comps = (states && states.components) || [];
+  const by = {};
+  for (const c of comps) for (const p of c.proposed || []) {
+    const b = (by[p.state] ||= { comps: new Set(), n: 0, low: 0 });
+    b.comps.add(c.name); b.n++; if (p.contrast && p.contrast.ok === false) b.low++;
+  }
+  const miss = new Map(((states && states.missing) || []).map((m) => [m.state, m]));
+  const total = Object.values(by).reduce((a, b) => a + b.n, 0), low = Object.values(by).reduce((a, b) => a + b.low, 0);
+  const val = (k, f) => rulesDraft[k] && rulesDraft[k][f];
+  const field = (k, [f, label, t]) => {
+    const v = val(k, f) ?? (f === 'draw' ? true : undefined);
+    if (t === 'bool') return `<label><input type="checkbox" data-rule="${k}" data-key="${f}" data-t="bool"${v ? ' checked' : ''}> ${esc(label)}</label>`;
+    if (t === 'tok') return `<label>${esc(label)} <input type="text" list="vd-tokens" data-rule="${k}" data-key="${f}" data-t="tok" value="${esc(v || '')}" placeholder="none: the state is not drawn"></label>`;
+    return `<label>${esc(label)} <input type="number" step="${t === 'px' ? 1 : 0.01}" min="0" max="${t === 'px' ? 16 : 1}" data-rule="${k}" data-key="${f}" data-t="${t}" value="${esc(String(v ?? ''))}"></label>`;
+  };
+  const rows = Object.keys(RULE_FIELDS).map((k) => {
+    const b = by[k], m = miss.get(k);
+    const what = b ? `${plural(b.n, 'variant')} of ${[...b.comps].join(', ')}${b.low ? ` · <b class="low">${b.low} below WCAG contrast</b>` : ''}` : m ? `<span class="low">not drawn: ${esc(m.reason)}</span>` : '<span class="muted">no component needs it</span>';
+    return `<tr data-row="${k}"><td><code>${k}</code></td><td class="st-what">${what}</td><td>${RULE_FIELDS[k].map((f) => field(k, f)).join(' ')}</td></tr>`;
+  }).join('');
+  const status = states && states.approved ? 'Approved: the proposed states go to Figma.' : 'Not approved yet: nothing proposed goes to Figma.';
+  return `<section id="states-rules" class="states-form"><h2>Approve the proposed states</h2>
+<p id="st-sum">${total ? `${plural(total, 'proposed cell')} (drawn above with the tag <b>proposed</b>)${low ? `, <b class="low">${low} below WCAG contrast</b>` : ''}.` : 'No proposed state.'} ${esc(status)}</p>
+<p class="small">Change a value (it applies when you leave the field or press Enter) or switch a state off: the cells above are drawn again (a preview, nothing saved). Then <b>Approve</b> (Figma gets these states, with these values) or <b>Do not draw them</b> (Figma gets only the ${esc(String(comps.reduce((a, c) => a + (c.states || []).filter((x) => x.source === 'html').length, 0)))} states the HTML has). Either is saved into vd-rules.json and the components are built again; you can come back here and change it later.</p>
+<datalist id="vd-tokens">${tokenPaths.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+<div class="wrap"><table><tr><th>rule</th><th>what it draws here</th><th>values</th></tr>${rows}</table></div>
+<p><button type="button" id="st-approve"><b>Approve: draw these states in Figma</b></button> <button type="button" id="st-skip">Do not draw them</button> <span id="st-msg"></span></p>
+<script>${STATES_JS}</script></section>`;
+}
+const STATES_JS = `(function(){var msg=document.getElementById('st-msg');function say(t,e){msg.textContent=t;msg.style.color=e?'#b3261e':'';}
+var served=/^https?:$/.test(location.protocol),timer=null,seq=0;
+function collect(){var o={};[].forEach.call(document.querySelectorAll('[data-rule]'),function(i){var r=o[i.dataset.rule]||(o[i.dataset.rule]={}),t=i.dataset.t;
+r[i.dataset.key]=t==='bool'?i.checked:t==='tok'?(i.value.trim()||null):Number(i.value);});return o;}
+function post(path,body){return fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});});}
+// the preview: the server draws the page with these rules; the component sections, the review box and the form's
+// summary are swapped in, the inputs stay, the filter of the review box is applied again
+function swap(html){var d=new DOMParser().parseFromString(html,'text/html');
+[].forEach.call(d.querySelectorAll('section.cmp'),function(n){var o=document.getElementById(n.id);if(o)o.replaceWith(document.importNode(n,true));});
+var rv=d.getElementById('review'),ro=document.getElementById('review');if(rv&&ro){var t=rv.querySelector('table'),h=rv.querySelector('h2');ro.querySelector('table').replaceWith(document.importNode(t,true));ro.querySelector('h2').replaceWith(document.importNode(h,true));}
+[].forEach.call(d.querySelectorAll('#states-rules tr[data-row]'),function(r){var o=document.querySelector('#states-rules tr[data-row="'+r.dataset.row+'"] .st-what');if(o)o.innerHTML=r.querySelector('.st-what').innerHTML;});
+var s1=d.getElementById('st-sum');if(s1)document.getElementById('st-sum').innerHTML=s1.innerHTML;if(window.vdReview)window.vdReview();}
+function preview(){if(!served){say('Opened as a file: no preview. Open it with node core/answer.mjs --project <vd-project.json> --states.',1);return;}
+var n=++seq;say('Drawing the preview...');post('./preview',{states:collect()}).then(function(x){if(n!==seq)return;if(!x.ok){say('Not drawn: '+(x.j.error||'error'),1);return;}
+swap(x.j.html);say('Preview drawn in '+x.j.ms+' ms with these values (not saved yet).');},function(e){say('Not drawn: '+e.message,1);});}
+// drawn again when a value is committed: a box ticked, or a field left (blur) or confirmed with Enter, not per keystroke
+[].forEach.call(document.querySelectorAll('[data-rule]'),function(i){i.addEventListener('change',function(){clearTimeout(timer);timer=setTimeout(preview,50);});});
+function send(approved){if(!served){say('Opened as a file: open it with node core/answer.mjs --project <vd-project.json> --states to save.',1);return;}
+say('Saving and building the components...');post('./states',{states:collect(),approved:approved}).then(function(x){if(!x.ok){say('Not saved: '+(x.j.error||'error'),1);return;}
+say((approved?'Approved':'Saved as not drawn')+' in '+x.j.path+' (backup '+x.j.backup+'); components built again'+(x.j.cmp&&x.j.cmp.code?' with an error: '+x.j.cmp.lines.join(' '):'')+'. You can close this page; next.mjs shows the next step.');},function(e){say('Not saved: '+e.message,1);});}
+document.getElementById('st-approve').onclick=function(){send(true);};document.getElementById('st-skip').onclick=function(){send(false);};})();`;
+
+export function renderComponents({ cmps, states, specs = {}, screens = {}, fontMap, draft = null, rulesDraft = null, title = 'Components', generated = '', tokenPaths = [] } = {}) {
   const ctx = { specs, screens, fontMap };
   const stOf = new Map(((states && states.components) || []).map((c) => [c.name, c]));
   const cs = (cmps && cmps.components) || [];
@@ -225,12 +318,14 @@ export function renderComponents({ cmps, states, specs = {}, screens = {}, fontM
 <style>${CSS}</style></head><body>
 <h1>${esc(title)}</h1>
 <p class="muted small">${esc(generated)}</p>
-<p class="verdict">${esc(componentsVerdict({ cmps, states }))}</p>
+<p class="verdict">${esc(componentsVerdict({ cmps, states }))}${rulesDraft ? ' <a href="#states-rules">Approve the proposed states</a>' : ''}</p>
 <nav class="toc">${toc}</nav>
+${reviewBox({ states })}
 ${HOWTO}
 ${cs.map((c) => componentSection(c, stOf.get(c.name), ctx)).join('\n')}
 ${proposalsSection(cmps || {}, ctx)}
 ${skippedSection(cmps || {})}
+${statesForm({ states, rulesDraft, tokenPaths })}
 ${warn.length ? `<section id="warnings"><h2>Warnings</h2><ul class="small">${warn.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
 <section id="drafts"><h2>Drafts</h2>
 <details><summary>vd-components.draft.json (suggestions; copy what you agree with into vd-components.json)</summary><pre>${esc(JSON.stringify(draft || {}, null, 2))}</pre></details>

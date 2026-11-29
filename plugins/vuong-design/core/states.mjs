@@ -64,12 +64,13 @@ const ALIAS = {
   'focus-visible': 'focus', error: 'error', invalid: 'error', filled: 'filled', empty: 'empty',
   on: '@on', checked: '@on', selected: '@on', active: '@on', current: '@on', off: '@base', unchecked: '@base', unselected: '@base',
 };
+// draw (R101): each rule can be switched off on its own (the state is then missing, with that reason)
 export const RULE_DEFAULTS = {
-  pressed: { overlay: 0.1 },
-  disabled: { content: 0.38, container: 0.12 },
-  focus: { width: 2, token: null },
-  error: { width: 1, token: null },
-  loading: { spinner: true },
+  pressed: { draw: true, overlay: 0.1 },
+  disabled: { draw: true, content: 0.38, container: 0.12 },
+  focus: { draw: true, width: 2, token: null },
+  error: { draw: true, width: 1, token: null },
+  loading: { draw: true, spinner: true },
 };
 const TOKEN_WORDS = { focus: /focus/i, error: /error|danger|destructive|invalid/i };
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -91,20 +92,33 @@ export function stateRules(rules) {
       continue;
     }
     if (k === 'notes') continue;
+    if (k === 'decided') { if (typeof v !== 'string') throw new Error(`${where}.decided must be a string (the proposed set the decision was made on)`); continue; }
     if (!RULE_DEFAULTS[k]) throw new Error(`${where}: unknown rule "${k}" (rules: ${Object.keys(RULE_DEFAULTS).join(', ')})`);
     if (!isObj(v)) throw new Error(`${where}.${k} must be an object`);
     for (const [p, x] of Object.entries(v)) {
       if (!(p in RULE_DEFAULTS[k])) throw new Error(`${where}.${k}: unknown key "${p}"`);
       const bad = p === 'token' ? !(x === null || (typeof x === 'string' && x))
-        : p === 'spinner' ? typeof x !== 'boolean'
+        : p === 'spinner' || p === 'draw' ? typeof x !== 'boolean'
           : p === 'width' ? !(typeof x === 'number' && x > 0 && x <= 16)
             : !(typeof x === 'number' && x > 0 && x <= 1);
-      if (bad) throw new Error(`${where}.${k}.${p}: ${JSON.stringify(x)} is not allowed (${p === 'token' ? 'null or a token path' : p === 'spinner' ? 'true or false' : p === 'width' ? 'a number of px, 0 to 16' : 'a fraction, 0 to 1'})`);
+      if (bad) throw new Error(`${where}.${k}.${p}: ${JSON.stringify(x)} is not allowed (${p === 'token' ? 'null or a token path' : p === 'spinner' || p === 'draw' ? 'true or false' : p === 'width' ? 'a number of px, 0 to 16' : 'a fraction, 0 to 1'})`);
       out.rules[k][p] = x;
     }
   }
   out.approved = s.approved === true;
   return out;
+}
+
+// the colour token paths a states token may name (role tokens first): the states form suggests them
+export function colourTokenPaths(tokens) {
+  const out = [];
+  const w = (o, path) => {
+    if (!isObj(o)) return;
+    if (o.$type) { if (o.$type === 'color') out.push(path.join('.')); return; }
+    for (const k of Object.keys(o)) if (!k.startsWith('$')) w(o[k], [...path, k]);
+  };
+  w(tokens, []);
+  return [...out.filter((x) => x.startsWith('role.')), ...out.filter((x) => !x.startsWith('role.'))];
 }
 
 export function statesDraft(rules) {
@@ -174,6 +188,7 @@ function contentColor(root) {
 const findNode = (n, id) => { if (n.id === id) return n; for (const k of n.kids || []) { const x = findNode(k, id); if (x) return x; } return null; };
 
 function patchFor(state, root, R, tokens) {
+  if (R[state] && R[state].draw === false) return { reason: `the ${state} rule is switched off (states.${state}.draw false)` };
   const p = root.paint || {};
   const hasBg = visible(p.bg);
   const hasStroke = Array.isArray(p.border) && p.border.some((b) => b && b.w > 0 && visible(b.color));

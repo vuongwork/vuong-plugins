@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, cpSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { main, localScreen, resultHash, RUNTIME_VERSION } from '../core/figma.mjs';
 import { compactIds, jsLiteral } from '../core/figma-encode.mjs';
@@ -354,6 +354,37 @@ test('plan warns when a vars batch failed and screen batches are still scheduled
   const q2 = quiet();
   await main(['plan', '--ds', h.ds, '--out', h.out], { log: q2.log });
   assert.ok(!q2.lines.some((l) => /failed when last sent/.test(l)), q2.lines.join('\n'));
+  rmSync(h.d, { recursive: true, force: true });
+});
+
+test('plan checks the gates next.mjs checks: open questions, failing screens and no components.json warn; a stale components.json stops it', async () => {
+  const h = handDs();
+  const e = async (argv) => { const x = quiet(); const c = await main(argv, { log: x.log }); return [c, x.lines.join('\n')]; };
+  // a hand-built ds folder: no components.json -> warn, plan still made
+  let [c, m] = await e(['plan', '--ds', h.ds, '--out', h.out]);
+  assert.equal(c, 0, m);
+  assert.match(m, /^warning: no components\.json in .*plain layers/m);
+  // --no-components: on purpose, no warning
+  [, m] = await e(['plan', '--ds', h.ds, '--out', h.out, '--no-components']);
+  assert.doesNotMatch(m, /no components\.json/);
+  // an open question and a failing screen warn
+  save(h.ds, 'questions.json', [{ key: 'k', options: [1, 2] }, { key: 'j', options: [1, 2], answered: 1 }]);
+  save(h.ds, 'report.json', { screens: [{ summary: { pass: false } }, { summary: { pass: true } }] });
+  [c, m] = await e(['plan', '--ds', h.ds, '--out', h.out, '--no-components']);
+  assert.equal(c, 0, m);
+  assert.match(m, /^warning: 1 open question in the design system/m);
+  assert.match(m, /^warning: 1 screen do not pass the ds check yet/m);
+  // components.json older than the ds report: the plan stops, nothing rewritten
+  const cj = save(h.ds, 'components.json', { components: [] });
+  const old = statSync(join(h.ds, 'report.json')).mtimeMs / 1000 - 60;
+  utimesSync(cj, old, old);
+  const before = readFileSync(join(h.F, 'state.json'), 'utf8');
+  [c, m] = await e(['plan', '--ds', h.ds, '--out', h.out]);
+  assert.equal(c, 2);
+  assert.match(m, /components\.json is older than the ds report.*run cmp\.mjs/);
+  assert.equal(readFileSync(join(h.F, 'state.json'), 'utf8'), before);
+  // --no-components still plans
+  assert.equal((await e(['plan', '--ds', h.ds, '--out', h.out, '--no-components']))[0], 0);
   rmSync(h.d, { recursive: true, force: true });
 });
 

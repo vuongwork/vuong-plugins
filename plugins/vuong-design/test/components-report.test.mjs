@@ -178,3 +178,29 @@ test('the preview names the uses built as layers and the contrast of each propos
   assert.match(html, /rule pressed: [^<]*; contrast text 0 [\d.]+:1 \(WCAG 4\.5:1, (ok|below); [\d.]+:1 without the overlay\)/);
   assert.match(html, /rule disabled: [^<]*; contrast: exempt \(disabled\)/);
 });
+
+test('R101 statesForm: one row per rule with what it draws here, the WCAG count, token suggestions and the two buttons', async () => {
+  const { statesForm } = await import('../core/components-report.mjs');
+  const states = { approved: false, components: [{ name: 'btn', states: [{ source: 'html' }], proposed: [{ state: 'pressed', contrast: { ok: false } }, { state: 'pressed', contrast: { ok: true } }] }],
+    missing: [{ component: 'btn', state: 'focus', reason: 'no focus colour token' }] };
+  const html = statesForm({ states, rulesDraft: { approved: '', pressed: { overlay: 0.1 }, disabled: { content: 0.38, container: 0.12 }, focus: { width: 2, token: null }, error: { width: 1, token: null }, loading: { spinner: true } }, tokenPaths: ['role.color-primary'] });
+  assert.match(html, /2 proposed cells .*1 below WCAG contrast/);
+  assert.match(html, /data-rule="pressed" data-key="draw" data-t="bool" checked/);
+  assert.match(html, /tr data-row="pressed"/);
+  assert.match(html, /<code>pressed<\/code><\/td><td class="st-what">2 variants of btn · <b class="low">1 below WCAG contrast<\/b>/);
+  assert.match(html, /<code>focus<\/code><\/td><td class="st-what"><span class="low">not drawn: no focus colour token/);
+  assert.match(html, /data-rule="pressed" data-key="overlay" data-t="num" value="0\.1"/);
+  assert.match(html, /<option value="role\.color-primary">/);
+  assert.match(html, /id="st-approve"[\s\S]*id="st-skip"/);
+  assert.equal(statesForm({ states, rulesDraft: null }), '');
+});
+
+test('R101 reviewBox: one row per proposed state (cells, components, below WCAG) with a filter button; proposed cells carry data-state / data-low', async () => {
+  const { reviewBox } = await import('../core/components-report.mjs');
+  const states = { components: [{ name: 'btn', proposed: [{ state: 'pressed', contrast: { ok: false } }, { state: 'pressed' }, { state: 'loading' }] }, { name: 'box', proposed: [{ state: 'disabled' }] }] };
+  const html = reviewBox({ states });
+  assert.match(html, /To review: 4 proposed cells \(3 states\)/);
+  assert.match(html, /<td><code>pressed<\/code><\/td><td>2<\/td><td><a href="#c-btn">btn<\/a><\/td><td><b class="low">1<\/b><\/td><td><button type="button" class="rv" data-show="pressed">/);
+  assert.match(html, /data-show="low">Only below WCAG/);
+  assert.equal(reviewBox({ states: { components: [] } }), '');
+});

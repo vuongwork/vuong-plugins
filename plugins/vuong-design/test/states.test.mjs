@@ -172,7 +172,7 @@ test('the result does not depend on the order of screens', () => {
 test('stateRules: defaults, user values, and errors that name the key; the draft leaves approved empty', () => {
   const d = stateRules(undefined);
   assert.equal(d.approved, false);
-  assert.deepEqual(d.rules.disabled, { content: 0.38, container: 0.12 });
+  assert.deepEqual(d.rules.disabled, { draw: true, content: 0.38, container: 0.12 });
   assert.equal(stateRules({ states: { pressed: { overlay: 0.08 } } }).rules.pressed.overlay, 0.08);
   assert.throws(() => stateRules({ states: { hover: {} } }), /unknown rule "hover"/);
   assert.throws(() => stateRules({ states: { pressed: { overlay: 10 } } }), /states\.pressed\.overlay: 10 is not allowed/);
@@ -180,7 +180,11 @@ test('stateRules: defaults, user values, and errors that name the key; the draft
   assert.throws(() => stateRules({ states: { approved: 'yes' } }), /approved must be true, false or ""/);
   const dr = statesDraft(undefined);
   assert.equal(dr.approved, '');
-  assert.deepEqual(dr.loading, { spinner: true });
+  assert.deepEqual(dr.loading, { draw: true, spinner: true });
+  // R101: draw false switches one rule off (the state is then missing, with that reason); decided is a string
+  assert.equal(stateRules({ states: { pressed: { draw: false } } }).rules.pressed.draw, false);
+  assert.throws(() => stateRules({ states: { pressed: { draw: 'no' } } }), /states\.pressed\.draw/);
+  assert.throws(() => stateRules({ states: { decided: 3 } }), /decided must be a string/);
   assert.equal(stateRules({ states: dr }).approved, false);
 });
 

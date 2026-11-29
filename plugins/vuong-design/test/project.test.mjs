@@ -1,7 +1,7 @@
 // R91: the project file and next.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
@@ -9,6 +9,7 @@ import { parseCli } from '../core/layout.mjs';
 import { main as approveMain } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
 import { nextSteps, main as nextMain } from '../core/next.mjs';
+import { rulesDsKey } from '../core/gates.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'vd-project-'));
 const put = (dir, name, body) => { const p = join(dir, name); writeFileSync(p, typeof body === 'string' ? body : JSON.stringify(body)); return p; };
@@ -125,6 +126,8 @@ test('next: the Figma steps follow once every screen passes: plan, send, shots, 
   const s = stage();
   ds(s.out, [screen(true)]);
   const F = join(s.d, 'fig', 'figma'); // figma.mjs writes into <figma.out>/figma/
+  assert.equal(nextSteps(s.project()).next.id, 'components', 'no components step skipped on the way to Figma');
+  age(put(s.out, 'components.json', { components: [] }), 2500);
   assert.equal(nextSteps(s.project()).next.id, 'figma-plan');
   mkdirSync(F, { recursive: true });
   const state = (batch, t) => age(put(F, 'state.json', { batches: { 'batch-01': { status: batch } }, screens: { s0: { status: batch === 'done' ? 'done' : 'pending' } } }), t);
@@ -145,7 +148,112 @@ test('next: the Figma steps follow once every screen passes: plan, send, shots, 
   const logs = [];
   assert.equal(nextMain(['--project', s.path], { log: (x) => logs.push(x) }), 0);
   assert.match(logs.join('\n'), /all done/);
-  // the design system runs again: plan again
+  // the design system runs again: the components first, then plan again
   ds(s.out, [screen(true)], [], 5000);
+  assert.equal(nextSteps(s.project()).next.id, 'components');
+  age(put(s.out, 'components.json', { components: [] }), 5100);
   assert.equal(nextSteps(s.project()).next.id, 'figma-plan');
+});
+
+test('next: the components step is always there; a project without the key stops at it, false skips it', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  // no "components" key, nothing built: stop before Figma, cmp.mjs is the command
+  let n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'components');
+  assert.match(n.cmd, /cmp\.mjs/);
+  assert.match(n.why, /plain layers/);
+  // built without a declarations file: Figma goes on, the note says how to declare
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const st = nextSteps(s.project());
+  assert.equal(st.next.id, 'figma-plan');
+  assert.match(st.steps.find((x) => x.id === 'components').note, /no "components" in the project.*vd-components\.draft\.json/);
+  // declared but the file is missing: stop, the draft is the way to write it
+  const decl = { version: 1, html: 'ui.html', out: 'ds', figma: { out: 'fig' }, components: 'vd-components.json' };
+  n = nextSteps(readProject(put(s.d, 'p2.json', decl))).next;
+  assert.equal(n.id, 'components');
+  assert.match(n.why, /draft/);
+  // declared and the file is newer than components.json: out of date
+  age(put(s.d, 'vd-components.json', { version: 1, classes: {} }), 2600);
+  n = nextSteps(readProject(join(s.d, 'p2.json'))).next;
+  assert.equal(n.id, 'components');
+  assert.match(n.why, /older than the components file/);
+  age(put(s.out, 'components.json', { components: [] }), 2700);
+  assert.equal(nextSteps(readProject(join(s.d, 'p2.json'))).next.id, 'figma-plan');
+  // "components": false: no stop, the plan is made with --no-components
+  const off = readProject(put(s.d, 'p3.json', { ...decl, components: false }));
+  assert.equal(off.components, false);
+  age(join(s.out, 'components.json'), 1); // even a stale one is not asked for
+  n = nextSteps(off).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.match(n.cmd, / --no-components/);
+  assert.throws(() => readProject(put(s.d, 'bad.json', { version: 1, html: 'a', components: true })), /non-empty string or false/);
+});
+
+test('next (R101): a screen edited by hand in Figma names both ways out: approve keeps it, plan --force rebuilds it', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const F = join(s.d, 'fig', 'figma');
+  mkdirSync(F, { recursive: true });
+  age(put(F, 'state.json', { batches: { 'batch-01': { status: 'done' } }, screens: { s0: { status: 'skippedEdited' } } }), 3000);
+  const ed = screen(false, { allowlistDraft: [{ kind: 'edited', node: 'n', width: 'A' }] });
+  ed.summary.edited = 'open';
+  age(put(F, 'report.json', { screens: [ed] }), 3200);
+  const n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'figma-approve');
+  assert.match(n.cmd, /approve\.mjs.* --figma/);
+  assert.match(n.why, /s0 edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with .*plan .* --force s0/);
+});
+
+test('next (R101): proposed states with no decision stop before Figma; approve or decline lets it go on, after cmp again', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  age(put(s.out, 'states.json', { approved: false, components: [{ name: 'btn', proposed: [{ state: 'pressed', contrast: { ok: false } }, { state: 'disabled' }] }] }), 2500);
+  let n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'states');
+  assert.match(n.cmd, /answer\.mjs.* --states/);
+  assert.match(n.why, /2 proposed states \(2 variants\) on btn; 1 variant below WCAG contrast/);
+  // approved in the rules file (newer than components.json): cmp again first, then Figma; ds is not asked again
+  // when only the states section changed (report args.rulesKey = the rest of the file)
+  const rp = put(s.d, 'vd-rules.json', { version: 1, answers: {} });
+  const rep = JSON.parse(readFileSync(join(s.out, 'report.json'), 'utf8'));
+  rep.args = { rulesKey: rulesDsKey(rp) };
+  age(put(s.out, 'report.json', rep), 2000);
+  age(put(s.d, 'vd-rules.json', { version: 1, answers: {}, states: { approved: true } }), 2600);
+  assert.equal(nextSteps(s.project()).next.id, 'components');
+  age(put(s.out, 'components.json', { components: [] }), 2700);
+  const st = nextSteps(s.project());
+  assert.equal(st.next.id, 'figma-plan');
+  assert.match(st.steps.find((x) => x.id === 'states').note, /approved/);
+  // declined counts as decided
+  age(put(s.d, 'vd-rules.json', { version: 1, answers: {}, states: { approved: false } }), 2600);
+  assert.match(nextSteps(s.project()).steps.find((x) => x.id === 'states').note, /not drawn/);
+  // an answer changed too: ds again
+  age(put(s.d, 'vd-rules.json', { version: 1, answers: { k: 1 }, states: { approved: false } }), 2600);
+  assert.equal(nextSteps(s.project()).next.id, 'ds');
+});
+
+test('next (R101): approvals of the Figma check added to the allowlist do not ask for ds again when ds passed and its entries remain', () => {
+  const s = stage();
+  const used = { kind: 'approval', id: 'n.1', width: 'A', delta: [2.8, 0, 0.69, 0], why: [] };
+  const sc = screen(true);
+  sc.gate.allowed = { roots: [], approvals: [used], crops: [], cropsLinked: [] };
+  ds(s.out, [sc]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const entry = { file: 'ui.html', screen: 's0', kind: 'approval', node: 'n.1', width: 'A', delta: [2.8, 0, 0.69, 0], why: [], approved: true };
+  age(put(s.d, 'vd-allowlist.json', { allowlist: [entry, { ...entry, node: 'n.9' }] }), 3000);
+  assert.equal(nextSteps(s.project()).next.id, 'figma-plan', 'an added entry: no ds');
+  age(put(s.d, 'vd-allowlist.json', { allowlist: [{ ...entry, node: 'n.9' }] }), 3000);
+  assert.equal(nextSteps(s.project()).next.id, 'ds', 'an entry ds used is gone: ds again');
+  // R102: a figma check entry of the same node (stage figma, its own measurement) next to the ds one: no ds
+  const fig = { ...entry, stage: 'figma', delta: [2.8, 0, -0.31, 0] };
+  age(put(s.d, 'vd-allowlist.json', { allowlist: [entry, fig] }), 3000);
+  assert.equal(nextSteps(s.project()).next.id, 'figma-plan', 'a figma entry kept beside the ds one: no ds');
+  // the ds entry replaced by the figma measurement (what the shared key did before R102): ds would fail, so ds again
+  age(put(s.d, 'vd-allowlist.json', { allowlist: [{ ...entry, delta: [2.8, 0, -0.31, 0] }] }), 3000);
+  assert.equal(nextSteps(s.project()).next.id, 'ds', 'the ds entry no longer covers what ds measured: ds again');
+  age(put(s.d, 'vd-allowlist.json', { allowlist: [fig] }), 3000);
+  assert.equal(nextSteps(s.project()).next.id, 'ds', 'only a figma entry: ds does not honour it, ds again');
 });

@@ -373,3 +373,13 @@ test('a measured override (opts.overridable) keeps a use that the safe default d
   assert.equal(c.detached, undefined);
   assert.deepEqual(allNodes(c)[1].ov, { 1: { 'abs.x': 30 } });
 });
+
+test('R101: a stroke overlay the template does not have (or has) detaches the occurrence, never a failing Figma plan', () => {
+  const s = [scr('s1', row('A'), row('B')), scr('s2', row('C'))];
+  for (const [sc, id] of [[0, 'n.0'], [0, 'n.1'], [1, 'n.0']]) nodeAt(s[sc].spec, id).paint.border = [1, 1, 1, 1].map(() => ({ w: 1, style: 'solid', color: 'rgb(0, 0, 0)' }));
+  nodeAt(s[1].spec, 'n.0').paint.strokeOverlay = true; // a FILL row elsewhere: Figma draws its border as a layer
+  const c = findComponents(s).components.find((x) => x.name === 'row');
+  assert.deepEqual(allNodes(c).map((x) => `${x.screen} ${x.node}`), ['s1 n.0', 's1 n.1']);
+  assert.equal(c.detached.length, 1);
+  assert.match(c.detached[0].reason, /paint\.strokeOverlay.*not overridable/);
+});

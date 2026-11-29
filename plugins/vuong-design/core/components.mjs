@@ -314,10 +314,13 @@ export function findComponents(screens, opts = {}) {
 // OVERRIDABLE is the safe default: structure, layout direction, wrap, absolute placement, clip, transforms, image fills
 // and icon refs (those go through INSTANCE_SWAP) are not overridable. overridableFrom(facts.cmp) applies what the
 // Figma probe measured (figma-probe.mjs, case ov); findComponents takes it as opts.overridable.
+// paint.strokeOverlay is not overridable (R101): the overlay is a layer of its own (figma-encode), and an instance can
+// neither add nor remove a layer, so an occurrence that differs from its template there is detached (built as layers)
+// here, with its reason, instead of failing the Figma plan (figma-cmp.mjs keeps the check as an assertion).
 const OBJ_KEYS = new Set(['paint', 'font', 'icon', 'lay', 'abs']);
 export const OVERRIDABLE = new Set([
   'w', 'h', 'sz', 'runs',
-  'paint.bg', 'paint.radius', 'paint.border', 'paint.strokeOverlay', 'paint.opacity', 'paint.shadow', 'paint.textDecoration',
+  'paint.bg', 'paint.radius', 'paint.border', 'paint.opacity', 'paint.shadow', 'paint.textDecoration',
   'font.ff', 'font.fs', 'font.fw', 'font.fst', 'font.lh', 'font.ls', 'font.c', 'font.td', 'font.tt', 'font.ta', 'font.ws', 'font.remeasure',
   'icon.color', 'icon.fill', 'icon.stroke', 'icon.sw',
   'lay.p', 'lay.g', 'lay.cg', 'lay.pa', 'lay.ca', 'lay.sb',

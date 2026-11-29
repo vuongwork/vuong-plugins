@@ -12,6 +12,9 @@
 //   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens" }
 // }
 //
+// "components": the vd-components.json declarations (cmp.mjs). Leave it in: without it next.mjs stops at the
+// components step until components.json is built. false = send the screens to Figma as plain layers, no components.
+//
 // Paths are relative to the folder of the project file. Every key but version and html is optional; an unknown key is
 // an error (a typo would otherwise be ignored silently).
 //
@@ -41,8 +44,9 @@ export function readProject(path) {
   const out = { path: abs, dir };
   for (const [k, v] of Object.entries(j)) {
     if (k === 'version' || k === 'about') continue;
+    if (k === 'components' && v === false) { out.components = false; continue; }
     if (STR.includes(k)) {
-      if (typeof v !== 'string' || !v.trim()) throw new ProjectError(`${abs}: "${k}" must be a non-empty string`);
+      if (typeof v !== 'string' || !v.trim()) throw new ProjectError(`${abs}: "${k}" must be a non-empty string${k === 'components' ? ' or false' : ''}`);
       out[k] = PATHS.has(k) ? resolve(dir, v) : v;
     } else if (NUM.includes(k)) {
       if (typeof v !== 'number' || !(v > 0)) throw new ProjectError(`${abs}: "${k}" must be a number > 0`);
@@ -78,7 +82,7 @@ export function projectDefaults(project, have, wanted, { create = [] } = {}) {
     if (opt === 'no-webfonts') { if (project.webFonts === false) d[opt] = true; continue; }
     const k = OPT[opt];
     const v = k && project[k];
-    if (v === undefined) continue;
+    if (v === undefined || v === false) continue;
     if (OPTIONAL_FILES.has(k) && !create.includes(opt) && !existsSync(v)) continue;
     d[opt] = typeof v === 'number' ? String(v) : v;
   }

@@ -33,11 +33,13 @@ import { parseArgs } from 'node:util';
 import { openBrowser } from './answer.mjs';
 import { readAllowlist } from './layout.mjs';
 import { readProject, projectDefaults } from './project-file.mjs';
+import { entryCovers, stageOf } from './pipeline.mjs';
 
 const REASON_MAX = 500;
 const BODY_MAX = 1 << 20;
-const KINDS = new Set(['root', 'approval', 'crop']);
-const same = (a, b) => a.file === b.file && a.screen === b.screen && a.node === b.node && a.width === b.width && a.kind === b.kind;
+const KINDS = new Set(['root', 'approval', 'crop', 'edited']); // edited (R101): keep a screen edited by hand in Figma
+// R102: an entry of the other stage (ds / figma) is not the same entry: an approval on a figma check keeps the ds one
+const same = (a, b) => a.file === b.file && a.screen === b.screen && a.node === b.node && a.width === b.width && a.kind === b.kind && stageOf(a) === stageOf(b);
 
 export function mergeApprovals({ file, report, approve, today = new Date().toISOString().slice(0, 10) }) {
   const errors = [];
@@ -103,7 +105,14 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
     if (req.method === 'GET' && path === '/allowlist') {
       try {
         const raw = readRaw(allowlistPath);
-        const entries = (Array.isArray(raw) ? raw : raw.allowlist).filter((e) => e && e.approved === true)
+        // R101: an entry for a finding the report still lists as open, made from another measurement (it no longer
+        // covers it), is not "saved": the box stays open so the finding can be approved again with today's numbers
+        const rep = existsSync(join(dir, 'report.json')) ? JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')) : { screens: [] };
+        // R102: only the entries of this report's stage (a figma check report: figmaReal) are its saved ones
+        const stage = rep.screens.some((s) => s.report && s.report.figmaReal) ? 'figma' : 'ds';
+        const drafts = new Map(rep.screens.flatMap((s) => (s.allowlistDraft || []).map((d) => [[d.file, d.screen, d.kind, d.node, d.width].join('|'), d])));
+        const entries = (Array.isArray(raw) ? raw : raw.allowlist).filter((e) => e && e.approved === true && stageOf(e) === stage)
+          .filter((e) => { const d = drafts.get([e.file, e.screen, e.kind, e.node, e.width].join('|')); return !d || entryCovers(e, d); })
           .map(({ file, screen, node, width, kind }) => ({ file, screen, node, width, kind }));
         return reply(res, 200, { entries });
       } catch (e) { return reply(res, 400, { error: e.message }); }

@@ -93,7 +93,7 @@ export function parseCli(argv, env = process.env, extra = null) {
     viewport: number('viewport', values.viewport, { positive: true }),
     verify, webFonts: !values['no-webfonts'], noLint: !!values['no-lint'], noCache: !!values['no-cache'], out: values.out, allowlist: values.allowlist,
     mutate: !!values.mutate, mutateSample: number('mutate-sample', values['mutate-sample'], { positive: true, int: true }),
-    corpus: values.corpus, corpusDir,
+    corpus: values.corpus, corpusDir, ...(values.project ? { project: values.project } : {}),
     ...(extra ? Object.fromEntries(Object.keys(extra.options || {}).map((k) => [k, values[k]])) : {}),
   };
 }

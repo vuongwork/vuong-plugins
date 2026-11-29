@@ -40,7 +40,7 @@ function ctx(screen) {
   return { ...res, inodes, snodes, byId, node, box };
 }
 
-const FIXTURES = ['row-gap', 'push', 'proximity', 'overlap', 'overflow', 'sizing', 'text', 'flags', 'baseline', 'raster', 'noflags', 'zorder', 'percent', 'spacer'];
+const FIXTURES = ['row-gap', 'push', 'proximity', 'overlap', 'overflow', 'sizing', 'text', 'flags', 'baseline', 'raster', 'noflags', 'zorder', 'percent', 'spacer', 'fixedfill'];
 const C = {};
 before(async () => {
   if (skip) return;
@@ -136,7 +136,7 @@ test('flags: shrink, weightedFill and spaceAround on the right nodes', { skip },
 });
 
 test('no flags on fixtures without unsupported behaviour (scroll row, fixed nowrap text, fitting items)', { skip }, () => {
-  for (const f of FIXTURES.filter((x) => x !== 'flags' && x !== 'raster')) {
+  for (const f of FIXTURES.filter((x) => x !== 'flags' && x !== 'raster' && x !== 'fixedfill')) {
     assert.deepEqual(C[f].flags, [], `${f}: ${JSON.stringify(C[f].flags)}`);
   }
 });
@@ -663,4 +663,19 @@ test('absPct: % positioned nodes that overlap nothing leave the flow (segments S
   })), { facts: facts() });
   assert.ok(px.spec.lay);
   assert.equal(px.flags.filter((f) => f.kind === 'absPct').length, 0);
+});
+
+test('R101 fixedfill: flex: 1 items in a container of fixed size are FILL (flex intent breaks the geometry tie); fixed-width items stay', { skip }, () => {
+  const c = C.fixedfill;
+  // in the fixed 280 px column the slots have the same size at A and B: geometry alone cannot tell FILL from FIXED
+  assert.equal(c.node('s1').sz[0], 'FILL', JSON.stringify(c.node('s1')));
+  assert.ok(c.flags.some((f) => f.kind === 'fillFromFlex' && f.id === c.node('s1').id), JSON.stringify(c.flags));
+  // the same class in a row that grows with the screen is FILL from geometry, no flag needed
+  assert.equal(c.node('w1').sz[0], 'FILL');
+  assert.ok(!c.flags.some((f) => f.kind === 'fillFromFlex' && f.id === c.node('w1').id));
+  // flex: none, fixed width: unchanged
+  assert.notEqual(c.node('f1').sz[0], 'FILL');
+  assert.ok(!c.flags.some((f) => f.kind === 'fillFromFlex' && f.id === c.node('f1').id));
+  // the row of FILL items is no longer HUG (a FILL child needs a sized parent)
+  assert.notEqual(c.node('fillrow').sz[0], 'HUG');
 });

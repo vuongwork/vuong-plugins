@@ -72,10 +72,12 @@ or to set `VTRANS_FONT_DIR`.
      `--fit report`, then:
      `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx> --work $W`
      It renders both decks once (LibreOffice + pdftotext), keeps only issues the SOURCE slide does not already have —
-     text on text, text crossing the edge of its coloured box, a word cut in two by wrapping — and per slide loops
-     (one-slide copy, ~5 s per render): rebalance table column widths (same table width), widen into free space,
-     no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. What is left is printed per
-     slide → give it to the user as manual fixes. While FIXING a script, test on one slide only:
+     text on text (incl. a 2-line title sitting on its subtitle), words off the slide, text crossing the edge of its
+     coloured box, a word cut in two by wrapping — and fixes up to `--jobs 4` slides at once (one-slide copy, ~5 s per
+     render): a card whose text runs past its bottom grows with its row (into free space, else the part of the slide
+     below moves down), a title running onto the shape below is fixed alone, table columns rebalanced, widen into free
+     space, no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. Text inside charts is
+     not fixed. What is left is printed per slide → give it to the user as manual fixes. While FIXING a script, test on one slide only:
      `slide_subset.py <deck> one.pptx --slides 5`, then `check_render.py one.pptx` / `fit_render.py one.pptx --source src_one.pptx --slides 1`.
      Never shorten the translation to fit.
    - xlsx: zip XML is edited in place (sharedStrings, drawings, comments, cached formula results, sheet names); renamed sheets
@@ -131,10 +133,13 @@ or to set `VTRANS_FONT_DIR`.
   and one showing master text. Look for overflow, overlaps, leftover source language. Images: overlay agents viewed every
   check sheet; text inside images is no longer editable — say so.
 - xlsx: spot-check a few sheets with `pdftotext` or openpyxl; formulas still compute; no sheet name > 31 chars.
-- Report to the user — paste `python3 $SK/scripts/runlog.py report $W` (time per step and end to end, subagent tokens,
+- Record the main session's own tokens (read from the Claude Code transcript): `python3 $SK/scripts/runlog.py session $W`.
+- Report to the user — paste `python3 $SK/scripts/runlog.py report $W` (time per step and end to end, subagent and main-session tokens,
   strings/characters sent vs re-used from TM, images total / duplicate / given to agents, LEFT / REVIEW / OVER counts;
   add `--usd-per-mtok <price>` only when the user gives a price), plus output paths, project name, what could not be done
-  well, and terms the agents flagged as uncertain.
+  well, and terms the agents flagged as uncertain. Comparing runs: only the SAME work counts (same input files, same
+  slides) — `runlog.py compare $W` groups those. After changing a fit/check script, re-run the fixed sample
+  (`$W/bench`: a few hard slides + their source, `fit_render.py … --slides 1,2,… --work $W/bench`) and paste its table.
 
 ## Pitfalls learned
 - Large output: overlays are saved at 2×; a 100-slide deck can reach ~50 MB.

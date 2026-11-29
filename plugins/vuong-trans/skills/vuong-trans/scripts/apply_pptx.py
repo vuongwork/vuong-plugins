@@ -93,15 +93,20 @@ def free_area(slide, s, sw, sh, width=None):
     return right, bottom
 
 
+def container_of(slide, s):
+    """The smallest shape that fully contains `s` (the card a text box sits in), or None."""
+    boxes = [x for x in slide.shapes if x.shape_id != s.shape_id and x.left <= s.left and x.top <= s.top
+             and x.left + x.width >= s.left + s.width and x.top + x.height >= s.top + s.height]
+    return min(boxes, key=lambda x: x.width * x.height) if boxes else None
+
+
 def push_down(slide, s, extra):
     """Make room under `s` by moving the shapes stacked below it (same card / container) down into the container's
     free space at the bottom. Returns the EMU gained (0 when there is no container or no slack)."""
     others = [x for x in slide.shapes if x.shape_id != s.shape_id]
-    boxes = [x for x in others if x.left <= s.left and x.top <= s.top and x.left + x.width >= s.left + s.width
-             and x.top + x.height >= s.top + s.height]
-    if not boxes:
+    box = container_of(slide, s)                                         # the card s sits in
+    if box is None:
         return 0
-    box = min(boxes, key=lambda x: x.width * x.height)                 # the card s sits in
     inside = lambda x: (x is not box and x.left >= box.left - EMU and x.top >= box.top - EMU
                         and x.left + x.width <= box.left + box.width + EMU and x.top + x.height <= box.top + box.height + EMU)
     below = [x for x in others if inside(x) and x.top >= s.top + 4 * EMU

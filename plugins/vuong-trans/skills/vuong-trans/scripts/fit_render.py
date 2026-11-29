@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Make translated slides readable and free of text running into other text, judged on the REAL render.
 
-  python3 fit_render.py OUT.pptx --source SRC.pptx --slides auto|5,18 [--min-pt 8] [--rounds 8] [--out FIXED.pptx] [--work $W]
+  python3 fit_render.py OUT.pptx --source SRC.pptx --slides auto|5,18 [--min-pt 8] [--rounds 8] [--jobs 4]
+                        [--out FIXED.pptx] [--work $W]
   auto = render both decks once, fix only slides with issues the source does not have.
 
 The overflow estimate in apply_pptx.py cannot see how LibreOffice/PowerPoint really wrap text (table rows grow,
@@ -14,14 +15,15 @@ autofit boxes grow). So, one slide at a time (a one-slide copy renders in ~5 s i
 The same edits are replayed on the full deck, which is written to --out (default: overwrite OUT.pptx in place).
 """
 import argparse, os, shutil, sys, tempfile
+from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: F401
-from runlog import track
+from runlog import track, file_id
 from pptx import Presentation
 from pptx.util import Pt
 from slide_subset import keep_slides
 from check_render import problems, pages, to_pdf
-from apply_pptx import free_area, run_size, height_needed, EMU
+from apply_pptx import free_area, container_of, run_size, height_needed, EMU
 
 STEP = 0.93
 
@@ -115,6 +117,32 @@ def owners(slide, x, y):
     return inside
 
 
+def collision_owners(slide, c):
+    """(shapes to fix first, shapes to try when those cannot change) for a collision / broken word.
+    Text on text where the shape holding the upper word ends above the lower word: that shape's text grew past its own
+    box onto the next one (a title wrapping onto its subtitle) — fix it alone first, the shape below only as a fallback."""
+    mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+    up, lo = sorted((c['a'], c['b']), key=lambda b: b[1])
+    (ux, uy), (lx, ly) = mid(up), mid(lo)
+    if c['kind'] == 'COLLISION':
+        grew = [s for s in owners(slide, ux, uy) if s.top / EMU <= uy <= (s.top + s.height) / EMU < ly]
+        if grew:
+            return grew, [s for s in owners(slide, lx, ly) if s.shape_id not in {g.shape_id for g in grew}]
+    return owners(slide, ux, uy) + owners(slide, lx, ly), []
+
+
+def nudge_down(s, need):
+    """Room for the text above, taken from the empty bottom of the text shape below: its top moves down by `need` EMU,
+    its bottom stays. Returns [(shape_id, 'top' | 'height', EMU)], or [] when its own text needs that room."""
+    if not s.has_text_frame or s.shape_type == 6:
+        return []
+    items = [(''.join(r.text for r in p.runs), run_size(p, p.runs[0])) for p in s.text_frame.paragraphs if p.runs]
+    text_h = (height_needed(items, s.width / EMU - 10, 1.0) + 6) * EMU if items else 0
+    if s.height - text_h < need:
+        return []
+    return [(s.shape_id, 'top', s.top + need), (s.shape_id, 'height', s.height - need)]
+
+
 def off_owners(slide, box):
     """Shape a word drawn OFF the slide belongs to: a one-line (no-wrap) text whose rendered line spills past its own
     box, so the word lies outside every shape — match on the vertical band only."""
@@ -152,9 +180,45 @@ def box_spills(slide, words):
         for s in boxes:
             l, t, r, b = s.left / EMU, s.top / EMU, (s.left + s.width) / EMU, (s.top + s.height) / EMU
             if l <= cx <= r and y1 > t and y0 < b and (y0 < t - 1 or y1 > b + 1 or x0 < l - 1 or x1 > r + 1):
-                out.append({'page': 1, 'kind': 'SPILL', 'text': w[4], 'a': [x0, y0, x1, y1], 'b': [x0, y0, x1, y1]})
+                out.append({'page': 1, 'kind': 'SPILL', 'text': w[4], 'a': [x0, y0, x1, y1], 'b': [x0, y0, x1, y1],
+                            'box': s.shape_id})
                 break
     return out
+
+
+def room_below(slide, box, sh):
+    """Free EMU under a card before the next shape below it (shapes drawn inside the card do not count)."""
+    bottom = box.top + box.height
+    inner = lambda x: (x.left >= box.left - EMU and x.left + x.width <= box.left + box.width + EMU
+                       and box.top - EMU <= x.top < bottom)
+    lim = sh - 4 * EMU
+    for x in slide.shapes:
+        if x.shape_id != box.shape_id and not inner(x) and x.top >= bottom - EMU \
+                and x.left < box.left + box.width and x.left + x.width > box.left:
+            lim = min(lim, x.top - 3 * EMU)
+    return lim - bottom
+
+
+def grow_box(slide, box, y1, sh):
+    """Text running past the bottom of its card: make the card taller — with the cards beside it of the same top and
+    height, so the row stays even. Into the free space below the row; when the next shapes sit right under it, the
+    whole part of the slide below the row moves down together into the empty bottom of the slide.
+    Returns [(shape_id, 'height' | 'top', EMU)], or [] when there is no room either way."""
+    need = int((y1 + 3) * EMU) - (box.top + box.height)
+    row = [x for x in slide.shapes if visible_box(x) and abs(x.top - box.top) <= EMU and abs(x.height - box.height) <= EMU]
+    if need <= 0 or box.height < 24 * EMU:
+        return []                     # a one-line label (12 pt high) is widened / shrunk instead
+    taller = [(x.shape_id, 'height', x.height + need) for x in row]
+    if min(room_below(slide, x, sh) for x in row) >= need:
+        return taller
+    bottom = max(x.top + x.height for x in row)
+    left, right = min(x.left for x in row), max(x.left + x.width for x in row)
+    below = [x for x in slide.shapes if x.top >= bottom - EMU]
+    rest = [x for x in slide.shapes if x.top < bottom - EMU and x.top + x.height > bottom + EMU
+            and x.left < right and x.left + x.width > left and not any(x.top >= r.top - EMU for r in row)]
+    if not below or rest or max(x.top + x.height for x in below) + need > sh - 4 * EMU:
+        return []                     # a shape spans the row's bottom edge, or the slide has no empty bottom
+    return taller + [(x.shape_id, 'top', x.top + need) for x in below]
 
 
 def broken_words(slide, words):
@@ -197,33 +261,54 @@ def collisions(pptx, baseline=()):
     return new_issues(issues(pptx).get(1, []), baseline)
 
 
-def fix_slide(full, src, no, min_pt, rounds, tmp):
-    """Returns (edits [(shape_id, op, value)], remaining collisions)."""
-    base_p = os.path.join(tmp, f'src_{no}.pptx')
-    keep_slides(src, base_p, {no})
-    baseline = collisions(base_p)
+def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None):
+    """Returns (edits [(shape_id, op, value)], remaining collisions). `baseline` = issues of the source slide when
+    already known (auto mode rendered the whole source deck): saves one render per slide."""
+    if baseline is None:
+        base_p = os.path.join(tmp, f'src_{no}.pptx')
+        keep_slides(src, base_p, {no})
+        baseline = collisions(base_p)
     one = os.path.join(tmp, f'one_{no}.pptx')
     keep_slides(full, one, {no})
-    edits, widened = [], set()
+    edits, widened, grown = [], set(), set()
     for _ in range(rounds):
         left = collisions(one, baseline)
         if not left:
             return edits, []
         prs = Presentation(one)
         sl, sw, sh = prs.slides[0], prs.slide_width, prs.slide_height
-        targets, broken, off = {}, set(), set()
+        targets, fallback, nudges, broken, off = {}, {}, [], set(), set()
+        changed = False
+        low = {}                          # card -> lowest word spilling out of it
         for c in left:
+            if c['kind'] == 'SPILL' and c.get('box'):
+                low[c['box']] = max(low.get(c['box'], 0), c['a'][3])
+        cards = {s.shape_id: s for s in sl.shapes}
+        for bid, y1 in low.items():       # 1st choice for a card: grow it into the free space below (no smaller text)
+            if bid in grown or bid not in cards:
+                continue
+            grown.add(bid)
+            for sid, op, v in grow_box(sl, cards[bid], y1, sh):
+                setattr(cards[sid], op, v)
+                edits.append((sid, op, v))
+                changed = True
+        for c in left:
+            if c['kind'] == 'SPILL' and c.get('box') in grown and changed:
+                continue                  # re-render first: growing may already have fixed it
             if c['kind'] == 'OFF':
                 for s in off_owners(sl, c['a']):
                     targets[s.shape_id] = s
                     off.add(s.shape_id)
                 continue
-            for box in (c['a'], c['b']):
-                for s in owners(sl, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2):
-                    targets[s.shape_id] = s
-                    if c['kind'] == 'BROKEN':
-                        broken.add(s.shape_id)
-        changed = False
+            first, then = collision_owners(sl, c)
+            for s in first:
+                targets[s.shape_id] = s
+                if c['kind'] == 'BROKEN':
+                    broken.add(s.shape_id)
+            for s in then:
+                fallback[s.shape_id] = s
+                up, lo = sorted((c['a'], c['b']), key=lambda b: b[1])
+                nudges.append((s, int((up[3] - lo[1] + 2) * EMU)))
         for sid in list(off):             # a one-line title longer than the slide: wrap it over the text column
             s = targets[sid]
             if s.text_frame.word_wrap is False and (sid, 'nowrap', None) not in edits:   # no wrap/no-wrap ping-pong
@@ -242,25 +327,45 @@ def fix_slide(full, src, no, min_pt, rounds, tmp):
                 edits.append((sid, 'nowrap', None))
                 targets.pop(sid)
                 changed = True
-        for sid, s in targets.items():
+        def change(sid, s):
+            """Rebalance a table / widen into free space once, then shrink 7 %. True when something changed."""
             if sid not in widened and getattr(s, 'has_table', False) and s.has_table:
                 widened.add(sid)
                 if rebalance_columns(s):
                     edits.append((sid, 'columns', [c.width for c in s.table.columns]))
-                    changed = True
-                    continue
+                    return True
             if sid not in widened and s.has_text_frame and s.shape_type != 6:
                 widened.add(sid)
                 right, _ = free_area(sl, s, sw, sh)
+                box = container_of(sl, s)
+                if right - (s.left + s.width) <= 6 * EMU and box is not None and box.shape_id not in widened:
+                    widened.add(box.shape_id)     # held by its card: widen the card into free space first
+                    b_right, _ = free_area(sl, box, sw, sh)
+                    if b_right - (box.left + box.width) > 6 * EMU:
+                        edits.append((box.shape_id, 'width', int(b_right - box.left)))
+                        box.width = int(b_right - box.left)
+                        right, _ = free_area(sl, s, sw, sh)
                 if right - (s.left + s.width) > 6 * EMU:
                     edits.append((sid, 'width', int(right - s.left)))
                     s.width = int(right - s.left)
-                    changed = True
-                    continue
+                    return True
             if min_size(s) * STEP >= min_pt:
                 edits.append((sid, 'shrink', STEP))
                 shrink(s, STEP)
-                changed = True
+                return True
+            return False
+
+        for sid, s in targets.items():
+            changed = change(sid, s) or changed
+        if not changed:                   # the shape whose text grew cannot change: make room in the shape below
+            for s, need in nudges:
+                for sid, op, v in nudge_down(s, need):
+                    setattr(s, op, v)
+                    edits.append((sid, op, v))
+                    changed = True
+        if not changed:
+            for sid, s in fallback.items():
+                changed = change(sid, s) or changed
         if not changed:
             return edits, left
         prs.save(one)
@@ -272,30 +377,41 @@ def main():
     ap.add_argument('deck'); ap.add_argument('--source', required=True); ap.add_argument('--slides', required=True)
     ap.add_argument('--min-pt', type=float, default=8.0); ap.add_argument('--rounds', type=int, default=8)
     ap.add_argument('--out'); ap.add_argument('--work', help='work dir: run time is logged there (never next to the output)')
+    ap.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
+                    help='slides fixed at the same time (one process + LibreOffice each)')
     a = ap.parse_args()
-    if a.work:
-        track(a.work, 'fit_render')
+    info = track(a.work, 'fit_render') if a.work else {}
     tmp = tempfile.mkdtemp(prefix='vt_fit_')
     plan, manual = {}, {}
-    if a.slides == 'auto':                # one render of each deck finds the slides with NEW issues
-        src_i, out_i = issues(a.source), issues(a.deck)
-        slides = sorted(no for no, found in out_i.items() if new_issues(found, src_i.get(no, [])))
-        print(f'auto: {len(slides)} slide(s) with new issues: {slides}')
-    else:
-        slides = [int(x) for x in a.slides.split(',')]
-    for no in slides:
-        edits, left = fix_slide(a.deck, a.source, no, a.min_pt, a.rounds, tmp)
+    with ProcessPoolExecutor(max(1, a.jobs)) as pool:
+        if a.slides == 'auto':            # one render of each deck (both at once) finds the slides with NEW issues
+            src_i, out_i = pool.map(issues, (a.source, a.deck))
+            slides = sorted(no for no, found in out_i.items() if new_issues(found, src_i.get(no, [])))
+            bases = [src_i.get(no, []) for no in slides]
+            print(f'auto: {len(slides)} slide(s) with new issues: {slides}')
+        else:
+            slides = [int(x) for x in a.slides.split(',')]
+            bases = [None] * len(slides)
+        n = len(slides)
+        results = list(pool.map(fix_slide, [a.deck] * n, [a.source] * n, slides, [a.min_pt] * n, [a.rounds] * n,
+                                [tmp] * n, bases))
+    for no, (edits, left) in zip(slides, results):
         plan[no] = edits
-        print(f'slide {no}: {len(edits)} edit(s); ' + ('clean' if not left else f'{len(left)} collision(s) left: '
+        print(f'slide {no}: {len(edits)} edit(s); ' + ('clean' if not left else f'{len(left)} issue(s) left: '
               + '; '.join(c['text'] for c in left[:4])))
         if left:
             manual[no] = [c['text'] for c in left]
+    if a.work:
+        info.update(input=file_id(a.deck, a.source), slides=a.slides, jobs=a.jobs,
+                    result=f'{len(slides)} slide(s) fixed, {len(manual)} left' + (f' {sorted(manual)}' if manual else ''))
     prs = Presentation(a.deck)
     for no, edits in plan.items():
         shapes = {s.shape_id: s for s in prs.slides[no - 1].shapes}
         for sid, op, v in edits:
             if op == 'width':
                 shapes[sid].width = v
+            elif op in ('height', 'top'):
+                setattr(shapes[sid], op, v)
             elif op == 'wrap':
                 shapes[sid].text_frame.word_wrap = True
                 shapes[sid].left, shapes[sid].width = v

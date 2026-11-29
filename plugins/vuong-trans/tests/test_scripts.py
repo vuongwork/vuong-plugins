@@ -251,6 +251,72 @@ class FitRenderTests(Tmp):
         self.assertEqual(left, Inches(.5))                                       # the subtitle's margin
         self.assertAlmostEqual(left + width / 2, Inches(5), delta=2)             # same centre
 
+    def test_touching_text_of_two_frames_is_a_collision(self):
+        """Same overlap (title descender on subtitle accents, ~13 % of the box): two lines of ONE frame are fine
+        (tight line spacing), lines of two different frames are a collision."""
+        import check_render
+        title = (46.8, 59.1, 85.7, 81.6, 'Web)')
+        sub = (46.8, 76.7, 78.6, 89.7, 'Sub')
+        real = check_render.pages
+        try:
+            check_render.pages = lambda pdf: [(720, 405, [(*title, 0, 0), (*sub, 1, 0)])]
+            self.assertEqual(check_render.problems('x.pdf'), [])                      # one frame
+            check_render.pages = lambda pdf: [(720, 405, [(*title, 0, 0), (*sub, 1, 1)])]
+            self.assertEqual([r['kind'] for r in check_render.problems('x.pdf')], ['COLLISION'])
+        finally:
+            check_render.pages = real
+
+    def _cards(self, below_top):
+        """Two filled cards side by side (top 1", height 1"), a text box inside each, a box below starting at below_top."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from pptx.enum.shapes import MSO_SHAPE
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        cards = []
+        for x in (1, 3):
+            c = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(1), Inches(1.8), Inches(1))
+            c.fill.solid()
+            cards.append(c)
+            sl.shapes.add_textbox(Inches(x + .05), Inches(1.05), Inches(1.7), Inches(.9)).text_frame.text = 'card text'
+        low = sl.shapes.add_textbox(Inches(1), below_top, Inches(4), Inches(.5))
+        low.text_frame.text = 'below'
+        return prs, sl, cards, low
+
+    def test_spilling_card_grows_with_its_row(self):
+        """Text 6 pt below a card's bottom, free space under the row: both cards of the row grow by the same amount,
+        nothing moves (the text boxes inside the cards do not count as obstacles)."""
+        from pptx.util import Inches
+        from fit_render import grow_box, EMU
+        prs, sl, cards, low = self._cards(Inches(3))
+        y1 = Inches(2) / EMU + 6
+        out = grow_box(sl, cards[0], y1, prs.slide_height)
+        self.assertEqual({(sid, op) for sid, op, _ in out}, {(c.shape_id, 'height') for c in cards})
+        self.assertEqual(len({v for _, _, v in out}), 1)
+
+    def test_spilling_card_pushes_the_part_below_down(self):
+        """The next box sits right under the row: the row grows and everything below it moves down by the same amount."""
+        from pptx.util import Inches
+        from fit_render import grow_box, EMU
+        prs, sl, cards, low = self._cards(Inches(2.05))
+        out = dict(((sid, op), v) for sid, op, v in grow_box(sl, cards[0], Inches(2) / EMU + 6, prs.slide_height))
+        grow = out[(cards[0].shape_id, 'height')] - cards[0].height
+        self.assertEqual(out[(low.shape_id, 'top')] - low.top, grow)
+        self.assertEqual(grow_box(sl, cards[0], prs.slide_height / EMU + 50, prs.slide_height), [])   # no room at all
+
+    def test_title_wrapping_onto_subtitle_fixes_only_the_title(self):
+        """A title whose 2nd line is drawn over the subtitle under it: only the title is a target, not the subtitle."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from fit_render import collision_owners, EMU
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        title = sl.shapes.add_textbox(Inches(.5), Inches(.5), Inches(9), Inches(.4)); title.text_frame.text = 'title'
+        sub = sl.shapes.add_textbox(Inches(.5), Inches(.9), Inches(9), Inches(.3)); sub.text_frame.text = 'subtitle'
+        top = Inches(.5) / EMU
+        c = {'kind': 'COLLISION', 'a': [40, top + 14, 80, top + 40], 'b': [40, top + 30, 80, top + 44]}
+        first, then = collision_owners(sl, c)
+        self.assertEqual([s.shape_id for s in first], [title.shape_id])
+        self.assertEqual([s.shape_id for s in then], [sub.shape_id])                 # only if the title cannot change
+
 
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):
@@ -317,6 +383,32 @@ class RunlogTests(Tmp):
         self.assertIn('1,000 token', out)
         self.assertIn('0.01 USD', out)
         self.assertIn('bớt 82 %', out)            # 2 of 11 chars sent
+
+    def test_compare_groups_only_the_same_work(self):
+        """Runs with the same step + input + slides form one table; a one-off run is not compared."""
+        from runlog import _append, compare
+        w = self.p('w')
+        for sec, inp in ((99.8, 'aaa'), (64.7, 'aaa'), (20.0, 'bbb')):
+            _append(w, {'kind': 'script', 'step': 'fit_render', 'sec': sec, 'start': 1, 'exit': 0, 'code': 'x',
+                        'input': inp, 'slides': '1,2', 'result': 'ok'})
+        out = compare(w)
+        self.assertIn('input aaa', out); self.assertIn('99.8s', out); self.assertIn('64.7s', out)
+        self.assertNotIn('bbb', out)
+
+    def test_session_usage_counts_each_main_reply_once(self):
+        """A reply logged once per content block counts once; subagent (sidechain) replies and replies outside the time
+        window do not count."""
+        from runlog import session_usage
+        u = {'input_tokens': 2, 'cache_creation_input_tokens': 100, 'cache_read_input_tokens': 1000, 'output_tokens': 50}
+        rec = lambda mid, ts, side=False: json.dumps({'type': 'assistant', 'timestamp': ts, 'isSidechain': side,
+                                                      'message': {'id': mid, 'usage': u}})
+        p = self.p('t.jsonl')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write('\n'.join([rec('m1', '2026-01-01T00:00:10Z'), rec('m1', '2026-01-01T00:00:11Z'),
+                               rec('m2', '2026-01-01T00:00:20Z', side=True), rec('m3', '2026-01-01T05:00:00Z')]))
+        t0 = 1767225600                               # 2026-01-01T00:00:00Z
+        got = session_usage(p, t0, t0 + 60)
+        self.assertEqual((got['turns'], got['output'], got['cache_read']), (1, 50, 1000))
 
 
 class OverlayTests(Tmp):

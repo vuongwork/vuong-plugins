@@ -70,6 +70,142 @@ def group_key(shape, size):
     return (name, round(size, 1))
 
 
+EMU = 12700
+
+
+def free_area(slide, s, sw, sh, width=None):
+    """Right / bottom limit (EMU) the frame `s` can grow to without touching another shape or leaving the shape
+    that contains it (a text box on a coloured card stays inside the card)."""
+    w = width or s.width
+    others = [x for x in slide.shapes if x.shape_id != s.shape_id]
+    inside = lambda x: (x.left <= s.left and x.top <= s.top and x.left + x.width >= s.left + w
+                        and x.top + x.height >= s.top + s.height)
+    gap = 2 * EMU
+    right = min([sw - 4 * EMU] + [x.left + x.width - gap for x in others if inside(x)])
+    bottom = min([sh - 4 * EMU] + [x.top + x.height - gap for x in others if inside(x)])
+    for x in others:
+        if inside(x):
+            continue
+        if x.left < s.left + w and x.left + x.width > s.left and x.top >= s.top + 4 * EMU:
+            bottom = min(bottom, x.top - gap)                       # shape starting below s's top (stacked boxes may touch)
+        if x.top < s.top + s.height and x.top + x.height > s.top and x.left >= s.left + s.width - gap:
+            right = min(right, x.left - gap)                        # shape to the right
+    return right, bottom
+
+
+def container_of(slide, s):
+    """The smallest shape that fully contains `s` (the card a text box sits in), or None."""
+    boxes = [x for x in slide.shapes if x.shape_id != s.shape_id and x.left <= s.left and x.top <= s.top
+             and x.left + x.width >= s.left + s.width and x.top + x.height >= s.top + s.height]
+    return min(boxes, key=lambda x: x.width * x.height) if boxes else None
+
+
+def push_down(slide, s, extra):
+    """Make room under `s` by moving the shapes stacked below it (same card / container) down into the container's
+    free space at the bottom. Returns the EMU gained (0 when there is no container or no slack)."""
+    others = [x for x in slide.shapes if x.shape_id != s.shape_id]
+    box = container_of(slide, s)                                         # the card s sits in
+    if box is None:
+        return 0
+    inside = lambda x: (x is not box and x.left >= box.left - EMU and x.top >= box.top - EMU
+                        and x.left + x.width <= box.left + box.width + EMU and x.top + x.height <= box.top + box.height + EMU)
+    below = [x for x in others if inside(x) and x.top >= s.top + 4 * EMU
+             and x.left < s.left + s.width and x.left + x.width > s.left]
+    if not below:
+        return 0
+    stack = [x for x in others if inside(x) and x.top >= min(b.top for b in below)]   # everything lower in the card
+    slack = box.top + box.height - 4 * EMU - max(x.top + x.height for x in stack)
+    d = int(min(extra, slack))
+    if d <= 0:
+        return 0
+    for x in stack:
+        x.top = x.top + d
+    return d
+
+
+def scale_runs(tf, k):
+    for para in tf.paragraphs:
+        for r in para.runs:
+            r.font.size = Pt(round(run_size(para, r) * k, 1))
+
+
+def fit_auto(prs, over, min_pt):
+    """Readable and not over other content, per frame: 1) grow the frame into free space below, 2) then to the right,
+    3) only then shrink the font, never under `min_pt`. The overflow estimate is pessimistic (sample deck: 210 frames
+    estimated, 17 slides really collided), so a frame that "still does not fit" gets all free space + the floor size;
+    check_render.py on the result is the judge, and what it still reports is fixed by hand."""
+    sw, sh = prs.slide_width, prs.slide_height
+    log = []
+    for o in over:
+        s, tf, tr = o['_shape'], o['_tf'], o['_tr']
+        where = f"slide {o['slide']} {s.name if s is not None else 'table cell'}"
+        floor = min(1.0, min_pt / min(sz for _, sz in tr))
+        movable = s is not None and not s._element.getparent().tag.endswith('grpSp')
+        if o['_nowrap']:
+            need = max(max(em(l) for l in t.split('\n')) * sz for t, sz in tr) + 14
+            if movable:
+                right, _ = free_area(prs.slides[o['slide'] - 1], s, sw, sh)
+                if s.left + need * EMU <= right:
+                    s.width = int(need * EMU)
+                    log.append(f'{where}: widened to {need:.0f}pt')
+                    continue
+                room = (right - s.left) / EMU
+            else:
+                room = o['_w'] + 14
+            k = room / need
+            if k >= floor:
+                scale_runs(tf, k)
+                log.append(f'{where}: font x{k:.2f}')
+            else:
+                scale_runs(tf, floor)
+                log.append(f'{where}: font x{floor:.2f} (floor {min_pt}pt; needs {need:.0f}pt width, {room:.0f}pt free)')
+            continue
+        if not movable:                   # table cell / grouped shape: cannot move, only a readable shrink
+            k = 1.0
+            while k > floor and height_needed(tr, o['_w'], k) > o['_h']:
+                k -= 0.05
+            if height_needed(tr, o['_w'], k) <= o['_h']:
+                scale_runs(tf, k)
+                log.append(f'{where}: font x{k:.2f}')
+            else:                         # the estimate is pessimistic: go to the readable floor, check_render decides
+                scale_runs(tf, floor)
+                log.append(f'{where}: font x{floor:.2f} (floor {min_pt}pt; estimate says still tight)')
+            continue
+        slide = prs.slides[o['slide'] - 1]
+        right, bottom = free_area(slide, s, sw, sh)
+        h_need = lambda w_pt, k: height_needed(tr, w_pt - 14, k) + 7
+        short = s.top + h_need(s.width.pt, 1.0) * EMU - bottom
+        if short > 0:                     # stacked text in a card: push the lower shapes down into the card's slack
+            got = push_down(slide, s, short)
+            if got:
+                bottom += got
+                log.append(f'{where}: pushed shapes below down {got / EMU:.0f}pt')
+        if s.top + h_need(s.width.pt, 1.0) * EMU <= bottom:
+            s.height = int(h_need(s.width.pt, 1.0) * EMU)
+            log.append(f'{where}: taller ({s.height.pt:.0f}pt)')
+            continue
+        w2 = right - s.left
+        _, bottom2 = free_area(slide, s, sw, sh, width=w2)
+        if w2 > s.width and s.top + h_need(w2 / EMU, 1.0) * EMU <= bottom2:
+            s.width, s.height = int(w2), int(h_need(w2 / EMU, 1.0) * EMU)
+            log.append(f'{where}: wider + taller ({s.width.pt:.0f}x{s.height.pt:.0f}pt)')
+            continue
+        best_w, best_b = (w2, bottom2) if w2 > s.width else (s.width, bottom)
+        avail = (best_b - s.top) / EMU
+        k = 1.0
+        while k > floor and h_need(best_w / EMU, k) > avail:
+            k -= 0.05
+        if h_need(best_w / EMU, k) <= avail and k >= floor - 1e-9:
+            s.width, s.height = int(best_w), int(min(avail, h_need(best_w / EMU, k)) * EMU)
+            scale_runs(tf, k)
+            log.append(f'{where}: grown + font x{k:.2f}')
+        else:                             # best effort: all free space + readable floor; check_render decides
+            s.width, s.height = int(best_w), int(max(EMU, best_b - s.top))
+            scale_runs(tf, floor)
+            log.append(f'{where}: grown + font x{floor:.2f} (floor {min_pt}pt; estimate says still tight)')
+    return log
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('src')
@@ -78,12 +214,14 @@ def main():
     ap.add_argument('--images')
     ap.add_argument('--target', choices=['vi', 'en', 'ja'], help='target language; enables the leftover check for every source language')
     ap.add_argument('--keep', help='keep.txt (terms allowed to stay as written)')
-    ap.add_argument('--fit', choices=['report', 'shrink', 'widen'], default='report',
+    ap.add_argument('--fit', choices=['report', 'shrink', 'widen', 'auto'], default='report',
                     help='overflowing frames: report = change nothing, list them (default; ask the user); '
                          'shrink = smaller font, the same scale for every frame of the same kind; '
                          'widen = keep the original size, widen the frame and push right-hand neighbours')
     ap.add_argument('--report', help='write overflow + leftover lists as JSON here (work dir, not the user folder)')
     ap.add_argument('--min-scale', type=float, default=0.6)
+    ap.add_argument('--min-pt', type=float, default=8.0, help='auto: never shrink text below this size (readability)')
+    ap.add_argument('--only-slides', help='auto: fix only these slides (comma list, e.g. the slides check_render.py reported)')
     ap.add_argument('--annotate-vi', action='store_true',
                     help='append Vietnamese meaning in brackets to English WMS terms, first occurrence per slide (annotate_vi.py)')
     a = ap.parse_args()
@@ -143,7 +281,8 @@ def main():
             over.append({'slide': slide_no, 'shape': shape.name if shape is not None else '(table cell/notes)',
                          'text': tr[0][0][:60], 'size': tr[0][1], 'scale_to_fit': round(k, 2),
                          'extra_width_pt': round(line_w(tr, 1.0) - width), '_tf': tf, '_shape': shape,
-                         '_key': group_key(shape, tr[0][1]), '_k': k, '_need_w': line_w(tr, 1.0) + 14})
+                         '_key': group_key(shape, tr[0][1]), '_k': k, '_need_w': line_w(tr, 1.0) + 14,
+                         '_tr': tr, '_nowrap': True, '_w': width, '_h': height})
             continue
         if height_needed(tr, width, 1.0) <= budget * 1.05:
             continue
@@ -156,7 +295,8 @@ def main():
         over.append({'slide': slide_no, 'shape': shape.name if shape is not None else '(table cell/notes)',
                      'text': tr[0][0][:60], 'size': tr[0][1], 'scale_to_fit': round(k, 2),
                      'extra_width_pt': round(need_w - width), '_tf': tf, '_shape': shape,
-                     '_key': group_key(shape, tr[0][1]), '_k': k, '_need_w': need_w + 14})
+                     '_key': group_key(shape, tr[0][1]), '_k': k, '_need_w': need_w + 14,
+                     '_tr': tr, '_nowrap': False, '_w': width, '_h': budget * 1.05})
 
     changed = []
     if a.fit == 'shrink':
@@ -194,6 +334,9 @@ def main():
             changed.append(f'slide {o["slide"]} {s.name}: +{delta / 12700:.0f}pt' + (f'  (touches: {", ".join(hits[:3])})' if hits else ''))
             if new_w < o['_need_w'] * 12700:
                 changed[-1] += '  (slide edge reached: still overflows)'
+    elif a.fit == 'auto':
+        only = {int(x) for x in a.only_slides.split(',')} if a.only_slides else None
+        changed += fit_auto(prs, [o for o in over if only is None or o['slide'] in only], a.min_pt)
     # master / layout text boxes (document numbers, footers drawn as plain text) — same paragraph keys as extract.py
     for tf in master_layout_frames(prs):
         for para in tf.paragraphs:

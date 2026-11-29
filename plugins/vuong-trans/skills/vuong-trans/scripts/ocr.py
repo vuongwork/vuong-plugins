@@ -20,7 +20,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
 from langcheck import needs_translation, load_keep, worth_translating
 from contact import sheets
+from common import on_white
 from PIL import Image
+import numpy as np
 from common import vt_home
 
 ap = argparse.ArgumentParser(); ap.add_argument('imgdir'); ap.add_argument('--langs', default='ja,en')
@@ -37,7 +39,8 @@ FAST = 1600
 
 def read(path, **kw):
     out = []
-    for box, text, conf in reader.readtext(path, text_threshold=0.5, low_text=0.3, **kw):
+    img = np.array(on_white(Image.open(path)))            # transparent icons would read as black
+    for box, text, conf in reader.readtext(img, text_threshold=0.5, low_text=0.3, **kw):
         xs, ys = [p[0] for p in box], [p[1] for p in box]
         out.append({'box': [int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))], 'text': text,
                     'conf': round(float(conf), 2), 'jp': bool(JP.search(text)),

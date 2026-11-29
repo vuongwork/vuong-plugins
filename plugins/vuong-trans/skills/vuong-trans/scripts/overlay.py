@@ -11,7 +11,7 @@ Usage: overlay.py IMGDIR --lang vi [NAME ...]     (no NAME = every region file o
 import argparse, glob, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
-from common import find_font, fonts           # also switches stdout to UTF-8 (Windows)
+from common import find_font, fonts, on_white           # also switches stdout to UTF-8 (Windows)
 from PIL import Image, ImageDraw, ImageFont
 
 SCALE = 2
@@ -62,11 +62,12 @@ def wrap(draw, text, font, width):
     return lines
 
 
-def fit(draw, text, box, bold):
-    """Largest font (≤ 80 % of box height, ≤ 60 px) whose wrapped text fits the box."""
+def fit(draw, text, box, bold, cap=60):
+    """Largest font (≤ 80 % of box height, ≤ cap px) whose wrapped text fits the box. The cap keeps a short label in a
+    tall box from getting huge; it grows with the image (a fixed 60 px made a 120 px sign label on a 2000 px photo tiny)."""
     x1, y1, x2, y2 = box
     w, h = x2 - x1, y2 - y1
-    size = max(8, int(min(h * 0.8, 60)))
+    size = max(8, int(min(h * 0.8, cap)))
     while size >= 7:
         font = ImageFont.truetype(FONT_B if bold else FONT, size)
         lines = wrap(draw, text, font, w)
@@ -114,7 +115,9 @@ def check_sheet(before, after, boxes, margin=16 * SCALE, gap=6):
 
 
 def render(d, name, lang):
-    src = Image.open(f'{d}/{name}.png').convert('RGB')
+    raw = Image.open(f'{d}/{name}.png')
+    src = on_white(raw)
+    alpha = raw.convert('RGBA').split()[3].resize((src.width * SCALE, src.height * SCALE)) if raw.mode in ('RGBA', 'LA') else None
     im = src.resize((src.width * SCALE, src.height * SCALE), Image.LANCZOS)
     before = im.copy()
     boxes = []
@@ -129,7 +132,7 @@ def render(d, name, lang):
         if not text.strip():
             continue                      # blank cover region
         fg = hexrgb(r['fg']) if r.get('fg') else ((0, 0, 0) if sum(bg) > 380 else (255, 255, 255))
-        font, lines, lh = fit(draw, text, box, r.get('bold', False))
+        font, lines, lh = fit(draw, text, box, r.get('bold', False), max(60, im.height * 0.06))
         fb = ImageFont.truetype(FALLBACK, font.size)
         y = box[1] + max(0, (box[3] - box[1] - len(lines) * lh) // 2)
         for l in lines:
@@ -140,7 +143,14 @@ def render(d, name, lang):
                 x += draw.textlength(ch, font=f)
             y += lh
     os.makedirs(f'{d}/out', exist_ok=True)
-    im.save(f'{d}/out/{name}.png', optimize=True)
+    if alpha is not None:                 # keep the picture transparent where nothing was painted
+        for b in boxes:
+            ImageDraw.Draw(alpha).rectangle(b, fill=255)
+        out = im.convert('RGBA')
+        out.putalpha(alpha)
+        out.save(f'{d}/out/{name}.png', optimize=True)
+    else:
+        im.save(f'{d}/out/{name}.png', optimize=True)
     if boxes:
         sheet = check_sheet(before, im, boxes)
         sheet.save(f'{d}/out/check_{name}.png', optimize=True)

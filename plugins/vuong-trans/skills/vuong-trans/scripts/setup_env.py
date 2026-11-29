@@ -5,7 +5,7 @@ Usage:  python3 setup_env.py pdf    venv with PyMuPDF                      hosts
                                     hosts: pypi.org, files.pythonhosted.org, download.pytorch.org,
                                     download-r2.pytorch.org, github.com, objects/release-assets.githubusercontent.com
 The LAST line printed is the venv's python: use it as $PY (pdf) / $OCRPY (ocr).
-Folder: $VTRANS_HOME/<kind>, else <system temp>/vtrans_<kind> ($VTRANS_OCR also selects the OCR folder).
+Folder: $VTRANS_HOME/<kind>, else ~/.vuong-trans/env/<kind> (kept across restarts) ($VTRANS_OCR also selects the OCR folder).
 Re-running is cheap: an existing venv / installed packages / downloaded models are reused.
 """
 import os, subprocess, sys, venv

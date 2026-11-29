@@ -89,6 +89,23 @@ class PptxTests(Tmp):
         self.assertIn('Reference No.', list(pptx_strings(self.p('o.pptx'))))
         self.assertNotIn('整理番号', list(pptx_strings(self.p('o.pptx'))))
 
+    def test_fit_auto_grows_into_free_space_before_shrinking(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(0.4))
+        tb.text_frame.word_wrap = True
+        r = tb.text_frame.paragraphs[0].add_run(); r.text = '入荷検品'; r.font.size = Pt(14)
+        prs.save(self.p('f.pptx'))
+        json.dump({'入荷検品': 'Kiểm tra hàng nhập kho theo từng lô và đối chiếu chứng từ giao hàng'},
+                  open(self.p('m.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(f'{SK}/apply_pptx.py', self.p('f.pptx'), '--maps', self.p('m.json'), '--out', self.p('o.pptx'),
+                '--target', 'vi', '--fit', 'auto')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = Presentation(self.p('o.pptx')).slides[0].shapes[0]
+        self.assertGreater(s.height, Inches(0.4))                                 # grew into the empty space below
+        self.assertEqual(s.text_frame.paragraphs[0].runs[0].font.size, Pt(14))   # so no shrink was needed
+
     def test_master_text_in_other_language_is_left_alone(self):
         from pptx import Presentation
         from pptx.util import Inches
@@ -180,6 +197,127 @@ class EntityTests(Tmp):
         self.assertIn('Zeta', latin)
 
 
+class FitRenderTests(Tmp):
+    def test_slide_subset_keeps_only_asked_slides(self):
+        from pptx import Presentation
+        from slide_subset import keep_slides
+        prs = Presentation()
+        for i in range(3):
+            prs.slides.add_slide(prs.slide_layouts[5]).shapes.title.text = f'S{i + 1}'
+        prs.save(self.p('d.pptx'))
+        keep_slides(self.p('d.pptx'), self.p('one.pptx'), {2})
+        one = Presentation(self.p('one.pptx'))
+        self.assertEqual([s.shapes.title.text for s in one.slides], ['S2'])
+
+    def test_table_columns_rebalanced_to_unwrap_labels(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        from fit_render import rebalance_columns, table_height, EMU
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        t = sl.shapes.add_table(4, 2, Inches(0.5), Inches(0.5), Inches(4), Inches(1.2))
+        t.table.columns[0].width = Inches(0.6); t.table.columns[1].width = Inches(3.4)
+        for r, (k, v) in enumerate([('Tên công ty', 'ABC'), ('Thành lập', '2012'), ('Vốn điều lệ', '600'), ('Người đại diện', 'X')]):
+            for c, txt in enumerate((k, v)):
+                run = t.table.cell(r, c).text_frame.paragraphs[0].add_run(); run.text = txt; run.font.size = Pt(8)
+        before = table_height(t.table, [c.width / EMU for c in t.table.columns])
+        self.assertTrue(rebalance_columns(t))
+        cols = [c.width for c in t.table.columns]
+        self.assertGreater(cols[0], Inches(0.6))                       # label column got wider
+        self.assertAlmostEqual(sum(cols), Inches(4), delta=EMU * 2)    # same table width
+        self.assertLess(table_height(t.table, [c.width / EMU for c in t.table.columns]), before)
+
+    def test_broken_word_detected(self):
+        from pptx import Presentation
+        from pptx.util import Inches
+        from fit_render import broken_words
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        sl.shapes.add_textbox(Inches(1), Inches(1), Inches(1), Inches(1)).text_frame.text = 'Berlin Munich EMEA(除く本社)'
+        words = [(0, 0, 1, 1, 'Berlin', 0), (0, 0, 1, 1, 'Munic', 1), (0, 0, 1, 1, 'h', 2), (0, 0, 1, 1, 'EMEA(', 3)]
+        self.assertEqual([w['text'] for w in broken_words(sl, words)], ['Munic', 'h'])
+
+    def test_off_slide_title_wraps_centered(self):
+        """A one-line title longer than the slide (word boxes left of 0 / right of the page) is found by its vertical
+        band and wrapped over the text column, keeping its centre."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from fit_render import off_owners, wrap_centered, EMU
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        title = sl.shapes.add_textbox(Inches(3), Inches(2), Inches(4), Inches(.5))
+        title.text_frame.text = 'A very long translated title'; title.text_frame.word_wrap = False
+        sl.shapes.add_textbox(Inches(.5), Inches(3), Inches(9), Inches(.5)).text_frame.text = 'subtitle'
+        y = Inches(2.2) / EMU
+        self.assertEqual([s.shape_id for s in off_owners(sl, [-10, y - 5, 20, y + 5])], [title.shape_id])
+        left, width = wrap_centered(sl, title, prs.slide_width)
+        self.assertEqual(left, Inches(.5))                                       # the subtitle's margin
+        self.assertAlmostEqual(left + width / 2, Inches(5), delta=2)             # same centre
+
+    def test_touching_text_of_two_frames_is_a_collision(self):
+        """Same overlap (title descender on subtitle accents, ~13 % of the box): two lines of ONE frame are fine
+        (tight line spacing), lines of two different frames are a collision."""
+        import check_render
+        title = (46.8, 59.1, 85.7, 81.6, 'Web)')
+        sub = (46.8, 76.7, 78.6, 89.7, 'Sub')
+        real = check_render.pages
+        try:
+            check_render.pages = lambda pdf: [(720, 405, [(*title, 0, 0), (*sub, 1, 0)])]
+            self.assertEqual(check_render.problems('x.pdf'), [])                      # one frame
+            check_render.pages = lambda pdf: [(720, 405, [(*title, 0, 0), (*sub, 1, 1)])]
+            self.assertEqual([r['kind'] for r in check_render.problems('x.pdf')], ['COLLISION'])
+        finally:
+            check_render.pages = real
+
+    def _cards(self, below_top):
+        """Two filled cards side by side (top 1", height 1"), a text box inside each, a box below starting at below_top."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from pptx.enum.shapes import MSO_SHAPE
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        cards = []
+        for x in (1, 3):
+            c = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(1), Inches(1.8), Inches(1))
+            c.fill.solid()
+            cards.append(c)
+            sl.shapes.add_textbox(Inches(x + .05), Inches(1.05), Inches(1.7), Inches(.9)).text_frame.text = 'card text'
+        low = sl.shapes.add_textbox(Inches(1), below_top, Inches(4), Inches(.5))
+        low.text_frame.text = 'below'
+        return prs, sl, cards, low
+
+    def test_spilling_card_grows_with_its_row(self):
+        """Text 6 pt below a card's bottom, free space under the row: both cards of the row grow by the same amount,
+        nothing moves (the text boxes inside the cards do not count as obstacles)."""
+        from pptx.util import Inches
+        from fit_render import grow_box, EMU
+        prs, sl, cards, low = self._cards(Inches(3))
+        y1 = Inches(2) / EMU + 6
+        out = grow_box(sl, cards[0], y1, prs.slide_height)
+        self.assertEqual({(sid, op) for sid, op, _ in out}, {(c.shape_id, 'height') for c in cards})
+        self.assertEqual(len({v for _, _, v in out}), 1)
+
+    def test_spilling_card_pushes_the_part_below_down(self):
+        """The next box sits right under the row: the row grows and everything below it moves down by the same amount."""
+        from pptx.util import Inches
+        from fit_render import grow_box, EMU
+        prs, sl, cards, low = self._cards(Inches(2.05))
+        out = dict(((sid, op), v) for sid, op, v in grow_box(sl, cards[0], Inches(2) / EMU + 6, prs.slide_height))
+        grow = out[(cards[0].shape_id, 'height')] - cards[0].height
+        self.assertEqual(out[(low.shape_id, 'top')] - low.top, grow)
+        self.assertEqual(grow_box(sl, cards[0], prs.slide_height / EMU + 50, prs.slide_height), [])   # no room at all
+
+    def test_title_wrapping_onto_subtitle_fixes_only_the_title(self):
+        """A title whose 2nd line is drawn over the subtitle under it: only the title is a target, not the subtitle."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from fit_render import collision_owners, EMU
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        title = sl.shapes.add_textbox(Inches(.5), Inches(.5), Inches(9), Inches(.4)); title.text_frame.text = 'title'
+        sub = sl.shapes.add_textbox(Inches(.5), Inches(.9), Inches(9), Inches(.3)); sub.text_frame.text = 'subtitle'
+        top = Inches(.5) / EMU
+        c = {'kind': 'COLLISION', 'a': [40, top + 14, 80, top + 40], 'b': [40, top + 30, 80, top + 44]}
+        first, then = collision_owners(sl, c)
+        self.assertEqual([s.shape_id for s in first], [title.shape_id])
+        self.assertEqual([s.shape_id for s in then], [sub.shape_id])                 # only if the title cannot change
+
+
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):
         from langcheck import worth_translating
@@ -189,6 +327,35 @@ class ImageGateTests(Tmp):
         self.assertFalse(worth_translating([box('井', 0.9)]))                   # one kanji
         self.assertFalse(worth_translating([box('く〉', 0.51)]))
         self.assertTrue(worth_translating([box('a', 0.1), box('b', 0.1)]))     # >= 2 boxes as before
+
+
+class AlphaTests(Tmp):
+    def test_transparent_icon_is_not_a_black_square(self):
+        from PIL import Image, ImageDraw
+        from common import on_white
+        from contact import sheets
+        im = Image.new('RGBA', (100, 100), (0, 0, 0, 0))
+        ImageDraw.Draw(im).rectangle([40, 40, 60, 60], fill=(0, 0, 0, 255))     # black glyph on transparent
+        im.save(self.p('icon.png'))
+        flat = on_white(Image.open(self.p('icon.png')))
+        self.assertEqual(flat.getpixel((5, 5)), (255, 255, 255))
+        self.assertEqual(flat.getpixel((50, 50)), (0, 0, 0))
+        page = Image.open(sheets([('icon', self.p('icon.png'))], self.p('s'))[0])
+        self.assertEqual(page.getpixel((20, 20)), (255, 255, 255))
+
+    def test_overlay_keeps_transparency_outside_painted_boxes(self):
+        from PIL import Image
+        os.makedirs(self.p('img'))
+        Image.new('RGBA', (200, 100), (0, 0, 0, 0)).save(self.p('img', 'a.png'))
+        json.dump([{'box': [10, 10, 90, 40], 'text': 'Xin chào'}], open(self.p('img', 'vi_a.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(f'{SK}/overlay.py', self.p('img'), '--lang', 'vi', 'a')
+        if 'no font found' in r.stdout + r.stderr:
+            self.skipTest('no font')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = Image.open(self.p('img', 'out', 'a.png'))
+        self.assertEqual(out.mode, 'RGBA')
+        self.assertEqual(out.getpixel((380, 180))[3], 0)        # untouched corner stays transparent
+        self.assertEqual(out.getpixel((60, 40))[3], 255)        # painted region opaque
 
 
 class ContactSheetTests(Tmp):
@@ -216,6 +383,32 @@ class RunlogTests(Tmp):
         self.assertIn('1,000 token', out)
         self.assertIn('0.01 USD', out)
         self.assertIn('bớt 82 %', out)            # 2 of 11 chars sent
+
+    def test_compare_groups_only_the_same_work(self):
+        """Runs with the same step + input + slides form one table; a one-off run is not compared."""
+        from runlog import _append, compare
+        w = self.p('w')
+        for sec, inp in ((99.8, 'aaa'), (64.7, 'aaa'), (20.0, 'bbb')):
+            _append(w, {'kind': 'script', 'step': 'fit_render', 'sec': sec, 'start': 1, 'exit': 0, 'code': 'x',
+                        'input': inp, 'slides': '1,2', 'result': 'ok'})
+        out = compare(w)
+        self.assertIn('input aaa', out); self.assertIn('99.8s', out); self.assertIn('64.7s', out)
+        self.assertNotIn('bbb', out)
+
+    def test_session_usage_counts_each_main_reply_once(self):
+        """A reply logged once per content block counts once; subagent (sidechain) replies and replies outside the time
+        window do not count."""
+        from runlog import session_usage
+        u = {'input_tokens': 2, 'cache_creation_input_tokens': 100, 'cache_read_input_tokens': 1000, 'output_tokens': 50}
+        rec = lambda mid, ts, side=False: json.dumps({'type': 'assistant', 'timestamp': ts, 'isSidechain': side,
+                                                      'message': {'id': mid, 'usage': u}})
+        p = self.p('t.jsonl')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write('\n'.join([rec('m1', '2026-01-01T00:00:10Z'), rec('m1', '2026-01-01T00:00:11Z'),
+                               rec('m2', '2026-01-01T00:00:20Z', side=True), rec('m3', '2026-01-01T05:00:00Z')]))
+        t0 = 1767225600                               # 2026-01-01T00:00:00Z
+        got = session_usage(p, t0, t0 + 60)
+        self.assertEqual((got['turns'], got['output'], got['cache_read']), (1, 50, 1000))
 
 
 class OverlayTests(Tmp):

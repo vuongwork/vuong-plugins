@@ -6,7 +6,7 @@
   searched first), instead of hard-coded Linux paths.
 - vt_home(kind) / venv_python(base): where setup_env.py puts its private venvs and models.
 """
-import functools, os, sys, tempfile
+import functools, os, sys
 
 
 def utf8_stdio():
@@ -22,13 +22,14 @@ utf8_stdio()
 
 # ---------- private venvs (setup_env.py) ----------
 def vt_home(kind):
-    """Base folder of the venv + models for `kind` ('ocr' | 'pdf'): $VTRANS_HOME/<kind>, else <system temp>/vtrans_<kind>.
+    """Base folder of the venv + models for `kind` ('ocr' | 'pdf'): $VTRANS_HOME/<kind>, else <vt_data()>/env/<kind>.
+    Not the system temp folder: a restart once wiped ~1 GB of venv + models there and setup had to download it again.
     $VTRANS_OCR (older name) still selects the OCR folder."""
     if kind == 'ocr' and os.environ.get('VTRANS_OCR'):
         return os.environ['VTRANS_OCR']
     if os.environ.get('VTRANS_HOME'):
         return os.path.join(os.environ['VTRANS_HOME'], kind)
-    return os.path.join(tempfile.gettempdir(), f'vtrans_{kind}')
+    return os.path.join(vt_data(), 'env', kind)
 
 
 def venv_python(base):
@@ -110,3 +111,15 @@ def fonts(lang, semibold=False):
     if lang == 'ja':
         return find_font('cjk'), find_font('cjk_bold')
     return find_font('regular'), find_font('semibold' if semibold else 'bold')
+
+
+def on_white(im):
+    """RGB copy of a Pillow image with transparent parts on white. Icons are often black on transparent: a plain
+    convert('RGB') turns them into a black square (OCR, thumbnails and overlays then see nothing)."""
+    from PIL import Image
+    if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
+        rgba = im.convert('RGBA')
+        bg = Image.new('RGB', rgba.size, 'white')
+        bg.paste(rgba, mask=rgba.split()[3])
+        return bg
+    return im.convert('RGB')

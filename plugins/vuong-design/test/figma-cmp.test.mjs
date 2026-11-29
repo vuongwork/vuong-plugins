@@ -23,10 +23,10 @@ const installed = (src) => src.replace(/\r\n/g, '\n').replace('const D = __DATA_
 const BG = 'rgb(255, 255, 255)', INK = 'rgb(38, 51, 92)';
 const F = (cls, o = {}, ...kids) => ({ t: 'F', cls, ...o, kids });
 const T = (text, cls = 't', o = {}) => ({ t: 'T', cls, text, ...o });
-const V = (ref, cls = 'ic') => ({ t: 'V', cls, icon: ref, tag: 'svg' });
+const V = (ref, cls = 'ic', size) => ({ t: 'V', cls, icon: ref, tag: 'svg', ...(size ? { size } : {}) });
 const SVG = Object.fromEntries(['i-a', 'i-b', 'i-c'].map((r) => [r, `<symbol id="${r}" viewBox="0 0 24 24"><path d="M1 1h${r.length}" stroke="currentColor"></path></symbol>`]));
 function specOf(d, id) {
-  const sn = { id, t: d.t, w: d.t === 'V' ? 24 : 80, h: d.t === 'V' ? 24 : 20, sz: d.t === 'V' ? ['FIXED', 'FIXED'] : ['HUG', 'HUG'] };
+  const sn = { id, t: d.t, w: d.t === 'V' ? d.size || 24 : 80, h: d.t === 'V' ? d.size || 24 : 20, sz: d.t === 'V' ? ['FIXED', 'FIXED'] : ['HUG', 'HUG'] };
   if (d.t === 'F') sn.lay = { d: d.d || 'H', p: d.p || [4, 8, 4, 8], g: 4, pa: 'S', ca: 'C' };
   if (d.bg) sn.paint = { bg: d.bg };
   if (d.text != null) { sn.runs = [{ t: d.text }]; sn.font = { ff: 'Inter', fs: d.fs || '14px', fw: '400', fst: 'normal', lh: 20, ls: 'normal', c: d.c || INK, ta: 'start', td: 'none', tt: 'none' }; }
@@ -57,8 +57,8 @@ const SCREENS = () => [
   scr('s2', F('card', { bg: 'rgb(240, 240, 240)', d: 'V' }, row('C1'), row('C2')), F('card', { bg: 'rgb(240, 240, 240)', d: 'V' }, row('D1'), row('D2'))),
 ];
 
-function setup({ components = true, map = {}, vars = [] } = {}) {
-  const src = SCREENS();
+function setup({ components = true, map = {}, vars = [], screens: mk = SCREENS } = {}) {
+  const src = mk();
   const found = findComponents(src, { decl: DECL });
   const screens = src.map((s) => ({ id: s.screen.id, W: [320, 420], svgDefs: SVG, spec: s.spec }));
   const tables = newTables(vars);
@@ -211,6 +211,36 @@ test('R102: an instance swap to the icon the instance already shows is not set (
   const tabs = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
   for (const o of ['n.3.0', 'n.4.0', 'n.5.0']) assert.deepEqual(Object.keys(tabs[o].boundVariables).sort(), ['height', 'width'], o);
   for (const r of res.screens) for (const x of r.screens || []) assert.deepEqual((x.nodes || []).filter((n) => n[3] && n[3].vars), [], x.screen);
+});
+
+test('R104: an icon both hidden by a BOOLEAN and swapped by an INSTANCE_SWAP keeps both references (a row without an icon hides it)', async () => {
+  // rows with icon i-a, with icon i-b and without an icon: the icon layer is bound to show-ic (visible) and to the icon
+  // property (mainComponent). Real Figma 2026-11-29: assigning componentPropertyReferences replaces the object, so the
+  // second binding used to drop the first, and the row without an icon showed it (20 px wider)
+  const s = setup({ screens: () => [scr('s1', F('row', { bg: BG }, V('i-a'), T('Alpha')), F('row', { bg: BG }, V('i-b'), T('Beta')), row('Gamma'))] });
+  const { fig, res } = await build(s);
+  for (const r of [...res.cmp, ...res.screens]) for (const x of r.screens || []) assert.deepEqual(x.errors, [], x.screen);
+  const main = cmpOf(fig).find((n) => n.type === 'COMPONENT' && n.name === 'row');
+  const refs = main.children[0].componentPropertyReferences;
+  assert.deepEqual(Object.keys(refs).sort(), ['mainComponent', 'visible'], JSON.stringify(refs));
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  assert.equal(s1['n.1.0'].mainComponent.name, 'icon/i-b');
+  assert.equal(s1['n.2'].children[0].visible, false, 'the row without an icon hides it');
+});
+
+test('R105: a swapped icon drawn larger than its icon component keeps the stroke weight of its own size', async () => {
+  // chip (first by name) binds its icons at 20 px: the icon components are 20 px, strokes 1 x 20 / 24. row shows them at
+  // 32 px: real Figma 2026-11-29 keeps the main's stroke weight on a resized instance (1.67 instead of 2.67, thin icons)
+  const chip = (ref, t) => F('chip', { bg: BG }, V(ref, 'ic', 20), T(t));
+  const big = (ref, t) => F('row', { bg: BG }, V(ref, 'ic', 32), T(t));
+  const s = setup({ screens: () => [scr('s1', chip('i-a', 'A'), chip('i-b', 'B'), big('i-a', 'C'), big('i-b', 'D'), big('i-c', 'E'))] });
+  const { fig, res } = await build(s);
+  for (const r of [...res.cmp, ...res.screens]) for (const x of r.screens || []) assert.deepEqual(x.errors, [], x.screen);
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  const sw = (n) => all(n).filter((x) => x.type === 'VECTOR').map((x) => Math.round(x.strokeWeight * 100) / 100);
+  assert.equal(s1['n.3.0'].mainComponent.width, 20, 'the icon component is 20 px');
+  for (const o of ['n.3.0', 'n.4.0']) assert.deepEqual(sw(s1[o]), [1.33], o); // stroke-width 1 (the fixture svg) x 32 / 24
+  assert.deepEqual(sw(s1['n.1.0']), [0.83], 'the chip icon stays at its own size');
 });
 
 test('override kept: a row with its own fill is an instance whose root fill is overridden; the main keeps its own', async () => {

@@ -57,9 +57,10 @@ if(!l.sb)q('itemSpacing',l.g||0);q('primaryAxisAlignItems',l.sb?'SPACE_BETWEEN':
 q('layoutWrap',l.wr?'WRAP':'NO_WRAP');if(l.wr)q('counterAxisSpacing',l.cg||0)}
 // an icon bound to INSTANCE_SWAP or with an icon override: its colours as its own svg draws them
 if(e.rc&&e.ic&&e.ic.i!=U){const t=F.createNodeFromSvg(svg(e));try{const a=t.findAll(()=>1),b=n.findAll(()=>1),B={fills:gv(o,'vf',v.vf),strokes:gv(o,'vs',v.vs)},Q={fills:e.ic.f,strokes:e.ic.s};
-// colours and the colour variables (vf / vs, bound as mk binds them) of each vector
+// colours and the colour variables (vf / vs, bound as mk binds them) of each vector, and its stroke weight: an instance
+// resized from its icon component keeps the main's weight (real Figma 2026-11-29), the svg drawn at e's size has the right one (R105)
 const Y=ps=>J([pl(ps),ps==MX?0:(ps||[]).map(z=>BC(z)&&BC(z).id)]);
-if(a.length==b.length)a.forEach((y,i)=>{for(const k of['fills','strokes'])if(Array.isArray(y[k])&&Array.isArray(b[i][k])){let w=y[k];if(B[k]&&Q[k]!=U&&Q[k]!=-1)w=w.map(z=>z.type=='SOLID'&&HX(z.color)==D.C[Q[k]].slice(0,7).toLowerCase()?bv(o,k=='fills'?'vf':'vs',B[k],z):z);if(Y(w)!=Y(b[i][k]))b[i][k]=w}});
+if(a.length==b.length)a.forEach((y,i)=>{const W=y.strokeWeight;if(typeof W=='number'&&typeof b[i].strokeWeight=='number'&&Math.abs(W-b[i].strokeWeight)>.01)b[i].strokeWeight=W;for(const k of['fills','strokes'])if(Array.isArray(y[k])&&Array.isArray(b[i][k])){let w=y[k];if(B[k]&&Q[k]!=U&&Q[k]!=-1)w=w.map(z=>z.type=='SOLID'&&HX(z.color)==D.C[Q[k]].slice(0,7).toLowerCase()?bv(o,k=='fills'?'vf':'vs',B[k],z):z);if(Y(w)!=Y(b[i][k]))b[i][k]=w}});
 else ub(o,'rc','','icon layers differ')}finally{t.remove()}}}
 if(d.op)n.opacity=e.op!=U?e.op:1;
 if(!top&&p)XZ(n,e,!!p.layoutMode&&p.layoutMode!='NONE',T)},
@@ -81,8 +82,10 @@ XD=async nm=>{const L=XC.filter(x=>x[1].cm.n==nm);let o=L[0][0];XF2.add(nm);
 for(const[m,sc]of L){const e=sc.T,s=e.s||'XX';m.name=sc.cm.v||nm;if(e.l)XA.forEach((f,i)=>{if(s[i]=='H')m['layoutSizing'+f]='HUG'})}
 try{if(L[0][1].cm.v){o=F.combineAsVariants(L.map(x=>x[0]),pg);o.name=nm;pd(o,'cmp',nm)}
 const P=L[0][1].cm.p||{};
+// a layer can take several properties (an icon: visible and mainComponent): assigning the references replaces them all
+// (real Figma 2026-11-29), so each property adds its field to the ones already there (R104)
 for(const k in P){const[t,d]=P[k],q=o.addComponentProperty(k,t,t=='INSTANCE_SWAP'?(await XG(d)).id:d),f={TEXT:'characters',BOOLEAN:'visible',INSTANCE_SWAP:'mainComponent'}[t];
-for(const[m,sc]of L){const b=(sc.cm.b||{})[k];if(b==U)continue;const id=b?sc.T.o+'.'+b:sc.T.o,x=b?m.findAll(y=>gd(y,'id')==id)[0]:m;if(!x)throw Error('no node '+id+' for property '+k);x.componentPropertyReferences={[f]:q}}}
+for(const[m,sc]of L){const b=(sc.cm.b||{})[k];if(b==U)continue;const id=b?sc.T.o+'.'+b:sc.T.o,x=b?m.findAll(y=>gd(y,'id')==id)[0]:m;if(!x)throw Error('no node '+id+' for property '+k);x.componentPropertyReferences={...x.componentPropertyReferences,[f]:q}}}
 XR[nm]=o.id}catch(z){XE.push({o:nm,msg:String(z&&z.message||z).slice(0,200)})}},
 PO=async()=>{if(!D.cm)return;
 // a set whose last variant failed: its built variants still form it

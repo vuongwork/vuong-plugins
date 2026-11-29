@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><title>lint</title><style>
+:root{--color-bg:#ffffff;--color-ink:#1a1a1a;--color-line:#dddddd;--space-2:8px;--space-3:12px;--space-4:16px;--radius-md:8px;--font-sans:"Be Vietnam Pro",sans-serif;--size-body:14px;--size-body-lh:20px}
+body{margin:0;background:var(--color-bg);color:var(--color-ink);font-family:var(--font-sans);font-size:var(--size-body);line-height:var(--size-body-lh)}
+.frame{width:360px}
+.screen{padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)}
+.range{display:flex;align-items:center;gap:var(--space-2)}
+.input{width:96px;box-sizing:border-box;display:flex;align-items:center;padding:var(--space-2) var(--space-3);border:1px solid var(--color-line);border-radius:var(--radius-md)}
+.input .val{flex:1 1 0;min-width:0}
+.input.wide{flex:1}
+</style></head><body>
+<div class="frame" data-vd-widen><div class="screen" data-vd-screen="A1">
+  <div class="range"><div class="input"><span class="val">0đ</span></div><div class="input wide"><span class="val">1.000.000đ</span></div></div>
+  <p>Một đoạn văn dài có dấu cách nên xuống dòng bình thường trong khung hẹp của màn hình này.</p>
+</div></div>
+<div class="frame" data-vd-widen><div class="screen" data-vd-screen="A2">
+  <div class="range"><div class="input"><span class="val">0đ</span></div><div class="input"><span class="val">1.000.000.000đ</span></div></div>
+</div></div>
+</body></html>

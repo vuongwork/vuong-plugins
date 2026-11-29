@@ -17,7 +17,7 @@ async function findNode(id) {
   return null;
 }
 
-figma.showUI(__html__, { width: 300, height: 170, themeColors: true });
+figma.showUI(__html__, { width: 300, height: 220, themeColors: true });
 
 // the bridge serves a run's jobs only to a plugin in the run's target file: tell the UI this file's name (again when the
 // file is renamed), and refuse a job addressed to another file in case one gets here anyway

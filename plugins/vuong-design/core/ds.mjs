@@ -43,6 +43,7 @@ import { renderDsReport, typeSamples } from './ds-report.mjs';
 import { answerImpact } from './report-html.mjs';
 import { specJson } from './pipeline.mjs';
 import { timed } from './runs.mjs';
+import { rulesDsKey } from './gates.mjs';
 
 export const DS_USAGE = `usage: node core/ds.mjs --html <file> --root <selector> --out <dir> [--rules <json>] [--names <json>] [layout options]
        node core/ds.mjs --corpus <corpus.json> [--corpus-dir <dir>] --out <dir> [--rules <json>] [--names <json>] [layout options]
@@ -124,7 +125,7 @@ export const DS_EXT = {
     if (o.rules && !existsSync(rulesPath)) throw new UsageError(`rules file not found: ${rulesPath}`);
     if (o.names && !existsSync(namesPath)) throw new UsageError(`names file not found: ${namesPath}`);
     const rules = readRules(rulesPath), names = readNames(namesPath), checklist = loadChecklist();
-    return { rules, names, checklist, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath } };
+    return { rules, names, checklist, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath, ...(rulesPath ? { rulesKey: rulesDsKey(rulesPath) } : {}) } };
   },
   normalize(job, items, state) {
     const dark = hasDarkMode(job.path);

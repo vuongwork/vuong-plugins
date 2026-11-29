@@ -17,6 +17,8 @@ Find `vd-project.json` in the project (it is usually next to `vd-rules.json`). I
 - `rules` and `allowlist` (e.g. `vd-rules.json`, `vd-allowlist.json`), even before those files exist.
 - `root` and `widen`: only when the page does not follow the input profile (no `[data-vd-screen]`). Ask the user which
   element is one screen, or find it in the HTML.
+- `components`: `"vd-components.json"`, even before the file exists. Without the key next.mjs still stops at the
+  components step before Figma; `false` only when the user wants the screens in Figma without components.
 - `figma`: `{ "out": "build/vd-figma", "file": "<Figma file name>" }`, once the user wants Figma.
 
 All keys are listed in `PLUGIN/README.md` under "Project file". Paths are relative to the project file.
@@ -43,7 +45,15 @@ What each step needs from you:
 - **Nothing to approve** (next.mjs prints no command): a layout error the plugin cannot explain is a plugin bug, so
   report it with the screen and node. A data finding or an unchecked node means the HTML must change. Read
   `report.html` for that one screen only.
-- **components** (`cmp.mjs --project`): no browser, quick.
+- **components** (`cmp.mjs --project`): no browser, quick. It must come before the first Figma send (next.mjs and
+  `figma.mjs plan` enforce it). Without a declarations file, show the user `vd-components.draft.json` and
+  `components.html`; the user decides which classes become components and saves `vd-components.json` (never copy the
+  draft over it yourself), then run cmp again.
+- **states** (`answer.mjs --project --states`): start it in the background; it opens the component preview at its
+  states form. Tell the user in one message: how many proposed states and variants, which components, how many are
+  below WCAG contrast, the URL, and the two buttons (Approve / Do not draw them). Never write the states section
+  yourself. After Submit: stop the server, run cmp again.
+- Never run a `figma.mjs` step that next.mjs has not printed yet: its gates are the order.
 - **figma-plan**: run it, and give the user the estimate it prints (calls, KB).
 - **figma-send / figma-shots**: these write to the user's Figma file.
   - Before the first send, confirm the file and which batches: the user names them; never widen a test into a full run.

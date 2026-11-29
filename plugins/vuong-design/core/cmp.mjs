@@ -26,7 +26,7 @@ import { readProject, projectDefaults } from './project-file.mjs';
 import { fileURLToPath } from 'node:url';
 import { findComponents, componentsDraft, readComponentsFile, overridableFrom } from './components.mjs';
 import { loadFacts } from './figma-probe.mjs';
-import { componentStates, statesDraft, stateRules, stateCss, STATE_CSS_MARK } from './states.mjs';
+import { componentStates, statesDraft, stateRules, stateCss, STATE_CSS_MARK, colourTokenPaths } from './states.mjs';
 import { readRules } from './rules-file.mjs';
 import { renderComponents, componentsSummary } from './components-report.mjs';
 import { defaultFontMap } from './font-map.mjs';
@@ -56,7 +56,7 @@ export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), 
   const draft = componentsDraft(screens);
   const rulesDraft = statesDraft(rules);
   const html = renderComponents({
-    cmps, states, specs, fontMap, draft, rulesDraft, generated, title: `Components: ${ir.file || dsDir}`,
+    cmps, states, specs, fontMap, draft, rulesDraft, generated, title: `Components: ${ir.file || dsDir}`, tokenPaths: colourTokenPaths(tokens),
     screens: Object.fromEntries(screens.map((s) => [String(s.screen.id ?? s.screen.name), { svgDefs: s.screen.svgDefs || {}, fontCss: s.screen.fontCss || {} }])),
   });
   return { cmps, states, draft, rulesDraft, html };

@@ -12,7 +12,12 @@
 //   approve     every screen passes (report.json pass). Open findings with a draft entry the gate can allowlist:
 //               approve.mjs --project, then ds again. Others (an unexplained norm root, a data finding, an unchecked
 //               node) cannot be approved: the HTML or the plugin must change; next.mjs stops there.
-//   components  only with "components" in the project: <out>/components.json newer than that file (else: cmp.mjs)
+//   states      (R101) proposed states (states.json) with no decision in the rules file: answer.mjs --states opens
+//               the preview's form (approve or do not draw); then cmp again (components.json older than the rules)
+//   components  <out>/components.json newer than the ds report, the components and the rules file (else: cmp.mjs). Always a
+//               step, so the screens never reach Figma without components unnoticed: a project without "components"
+//               stops here until cmp ran (its draft vd-components.draft.json is the file to review and declare);
+//               "components": false skips the step and plans with --no-components.
 //   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report), send
 //               (every batch done; serve --send pending --shots through the Figma bridge), shots (shot-<id>.png of
 //               every done screen), check (<figma out>/report.json newer than the state and the shots), approve
@@ -25,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readProject } from './project-file.mjs';
 import { costLine, costSummary, projectRuns } from './runs.mjs';
+import { cmpState, isOpenQuestion, statesDecision, rulesDsKey, allowlistSameForDs } from './gates.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const mtime = (p) => (p && existsSync(p) ? statSync(p).mtimeMs : 0);
@@ -63,7 +69,10 @@ export function nextSteps(p) {
   const rep = readJson(repPath);
   const dsHtml = join(p.out, 'design-system.html');
   const inputs = [['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist]].filter(([, f]) => f && existsSync(f));
-  const newer = rep ? inputs.filter(([, f]) => mtime(f) > mtime(repPath)).map(([n]) => n) : [];
+  // R101: a rules file changed only in its states section (answer.mjs --states) is not a ds input change
+  const sameForDs = (n, f) => (n === 'the rules' && rep.args && rep.args.rulesKey && rep.args.rulesKey === rulesDsKey(f)) ||
+    (n === 'the allowlist' && allowlistSameForDs(rep, f));
+  const newer = rep ? inputs.filter(([n, f]) => mtime(f) > mtime(repPath) && !sameForDs(n, f)).map(([n]) => n) : [];
   const dsCmd = tool('ds.mjs', proj);
   if (!rep || !existsSync(dsHtml)) { step('ds', false, 'not run yet', dsCmd, 'build the design system (about 10 s per screen)'); return { steps, next }; }
   if (newer.length) { step('ds', false, `${newer.join(', ')} changed since the last run`, dsCmd, `run ds again: ${newer.join(', ')} changed since the last run`); return { steps, next }; }
@@ -71,7 +80,7 @@ export function nextSteps(p) {
   step('ds', true, `${g.total - g.failing}/${plural(g.total, 'screen', 'screens')} pass (${new Date(mtime(repPath)).toLocaleString()})`);
 
   const questions = readJson(join(p.out, 'questions.json')) || [];
-  const open = questions.filter((x) => x.answered === undefined && !x.resolved).length;
+  const open = questions.filter(isOpenQuestion).length;
   if (!step('questions', !open, open ? `${plural(open, 'open question', 'open questions')}` : 'all answered', tool('answer.mjs', proj),
     `answer ${plural(open, 'question', 'questions')} in the browser, Submit, then run ds again`)) return { steps, next };
 
@@ -88,10 +97,26 @@ export function nextSteps(p) {
   }
   step('approve', true, 'every screen passes');
 
-  if (p.components) {
-    const cj = join(p.out, 'components.json');
-    const ok = existsSync(cj) && mtime(cj) >= mtime(p.components) && mtime(cj) >= mtime(repPath);
-    if (!step('components', ok, ok ? 'built' : existsSync(cj) ? 'out of date' : 'not built yet', tool('cmp.mjs', proj), 'build the components from the components file')) return { steps, next };
+  if (p.components === false) step('components', true, 'off ("components": false in the project): the screens go to Figma as plain layers');
+  else {
+    const declared = !!p.components && existsSync(p.components);
+    const c = cmpState(p.out, declared ? p.components : null, p.rules);
+    const cmd = tool('cmp.mjs', proj);
+    const draft = join(p.out, 'vd-components.draft.json');
+    const declare = `review ${draft} and save the classes you want as ${p.components || `vd-components.json, then add "components": "vd-components.json" to ${p.path}`}`;
+    if (p.components && !declared) { step('components', false, `${p.components} does not exist`, cmd, `build the components (writes the draft), then ${declare}`); return { steps, next }; }
+    if (c.state !== 'fresh') {
+      step('components', false, c.state === 'stale' ? 'out of date' : 'not built yet', cmd,
+        c.state === 'stale' ? `build the components again: ${c.why}` : 'build the components before Figma, else the screens go there as plain layers');
+      return { steps, next };
+    }
+    // built without a declarations file: the detected classes go to Figma; the note says how to choose them
+    step('components', true, declared ? 'built' : `built from the detected classes (no "components" in the project: ${declare}; "components": false for none)`);
+    // R101: states the HTML does not have, proposed by cmp: the user approves their rules or declines them, on the page
+    const sd = statesDecision(p.out, p.rules);
+    const sNote = `${plural(sd.kinds, 'proposed state', 'proposed states')} (${plural(sd.total, 'variant', 'variants')}) on ${sd.comps.join(', ')}${sd.low ? `; ${plural(sd.low, 'variant', 'variants')} below WCAG contrast` : ''}`;
+    if (!step('states', !sd.open, sd.open ? `${sNote}: not decided` : sd.total ? `${sNote}: ${sd.approved ? 'approved' : 'not drawn'}` : 'none proposed',
+      tool('answer.mjs', `${proj} --states`), `${sNote}. The command opens the component preview at its states form: look at the cells tagged "proposed", then Approve or Do not draw them; then run cmp again`)) return { steps, next };
   }
 
   if (!p.figma || !p.figma.out) return { steps, next };
@@ -99,7 +124,7 @@ export function nextSteps(p) {
   const FD = join(F, 'figma'); // figma.mjs writes everything into <out>/figma/
   const fig = (args) => tool('figma.mjs', args);
   const st = readJson(join(FD, 'state.json'));
-  const planCmd = fig(`plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}`);
+  const planCmd = fig(`plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${p.components === false ? ' --no-components' : ''}`);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run
   if (mtime(repPath) > mtime(join(FD, 'state.json'))) { step('figma-plan', false, 'the design system changed since the plan', planCmd, 'plan again (only changed screens are sent again)'); return { steps, next }; }
@@ -122,8 +147,11 @@ export function nextSteps(p) {
   const fr = readJson(chk);
   const fg = gateState(fr);
   if (fg.failing) {
-    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
-      fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`);
+    // R101: screens edited by hand in Figma: keep the edit (approve) or rebuild them (the edit is lost)
+    const ed = fr.screens.filter((x) => x.summary && x.summary.edited === 'open').map((x) => x.summary.screen);
+    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${fig(`plan --ds ${q(p.out)} --out ${q(F)} --force ${ed.join(' --force ')}`)} then send (the edit is lost)` : '';
+    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length ? ` (${ed.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
+      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote);
     return { steps, next };
   }
   step('figma-approve', true, `${fg.total}/${plural(fg.total, 'screen', 'screens')} pass on Figma`);

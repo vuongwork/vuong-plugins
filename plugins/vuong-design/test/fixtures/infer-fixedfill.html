@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>infer-fixedfill</title>
+<style>
+  body { margin: 0; font-family: Arial, sans-serif; }
+  .scr { width: 400px; background: #ffffff; display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .side { width: 280px; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 8px; }
+  .slot { flex: 1 1 0; min-width: 0; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid #94a3b8; border-radius: 6px; }
+  .fix { flex: none; width: 88px; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid #94a3b8; }
+  .wide { display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="scr">
+  <div class="side">
+    <div class="row fillrow"><div class="slot s1">08:30</div><div class="slot">09:00</div><div class="slot">10:30</div></div>
+    <div class="row fixrow"><div class="fix f1">08:30</div><div class="fix">09:00</div><div class="fix">10:30</div></div>
+  </div>
+  <div class="wide"><div class="slot w1">07:30</div><div class="slot">08:00</div></div>
+</div>
+</body>
+</html>

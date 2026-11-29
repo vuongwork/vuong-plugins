@@ -89,6 +89,18 @@ const entry = (where, kind, node, width, approved, rep = fakeReport()) => {
   return { ...allowlistEntry(kind, x, where), kind, reason: 'test', approved };
 };
 
+test('R102 gate: an entry approved on a figma check (stage figma) counts only there; a ds entry counts at both stages', () => {
+  const ds = { file: 'f.html', screen: 's0', tree: FAKE_TREE }, fig = { ...ds, stage: 'figma' };
+  const r = fakeReport({ roots: [], crop: [] });
+  const eDs = entry(ds, 'approval', 'n.3', 'B', true), eFig = entry(fig, 'approval', 'n.3', 'B', true);
+  assert.equal(eDs.stage, undefined, 'a ds entry has no stage field (files written before R102 read as ds)');
+  assert.equal(eFig.stage, 'figma');
+  assert.equal(gate(r, [eFig], ds).pass, false, 'ds ignores a figma entry');
+  assert.equal(gate(r, [eFig], fig).pass, true);
+  assert.equal(gate(r, [eDs], ds).pass, true);
+  assert.equal(gate(r, [eDs], fig).pass, true, 'figma check honours a ds entry');
+});
+
 test('gate: only approved allowlist entries are honoured, and only for roots, approvals and crops', () => {
   const where = { file: 'f.html', screen: 's0', tree: FAKE_TREE };
   const r = fakeReport();

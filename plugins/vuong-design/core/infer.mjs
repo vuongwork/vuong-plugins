@@ -554,7 +554,7 @@ export function inferScreen(screen, opts = {}) {
         }
       }
       // child sizing
-      const fills = [];
+      const fills = [], itemSpecs = [];
       for (let i = 0; i < items.length; i++) {
         const it = items[i]; const c = finalItems[i].c;
         nameSyn(L.id, it);
@@ -576,7 +576,26 @@ export function inferScreen(screen, opts = {}) {
         if (it.syn === 'track' && prim === 'FILL') cs.min = r2(it.min); // R42: the grid's min-content floor
         if (prim === 'FILL') { inf.fillAx[P] = true; fills.push([it, cs]); }
         if (cnt === 'FILL') inf.fillAx[C] = true;
-        childSpecs.push(cs);
+        childSpecs.push(cs); itemSpecs.push(cs);
+      }
+      // R101: when the container's main size is the same at both widths, geometry cannot tell FILL from the items' own
+      // sizes: both give the same boxes. Flex intent breaks that tie and only that tie: the items with equal
+      // flex-grow > 0 on a zero basis, equal sizes at A and B, that fill the main axis with no free space, become FILL,
+      // as the CSS grows them when the container is wider. Flag `fillFromFlex` (info).
+      if (!fills.length && !lay.sb && !lay.wrap && Math.abs(L.B[Z] - L.A[Z]) <= GROW) {
+        const fx = items.map((it) => (it.src && it.src.flex && it.src.flex.ax === (P === 0 ? 'x' : 'y') && it.src.flex.g > 0 ? it.src.flex : null));
+        const gi = items.map((_, k) => k).filter((k) => fx[k]);
+        const zeroBasis = (b) => /^0(\.0+)?(px|%)?$/.test(String(b).trim());
+        const spread = (M) => Math.max(...gi.map((k) => items[k][M][Z])) - Math.min(...gi.map((k) => items[k][M][Z]));
+        const [padS0, padE0] = P === 0 ? [lay.p[3], lay.p[1]] : [lay.p[0], lay.p[2]];
+        const free = L.A[Z] - padS0 - padE0 - items.reduce((sum, it) => sum + it.A[Z], 0) - (lay.g || 0) * (items.length - 1);
+        if (gi.length && new Set(gi.map((k) => fx[k].g)).size === 1 && gi.every((k) => zeroBasis(fx[k].b)) &&
+          spread('A') <= 1 && spread('B') <= 1 && Math.abs(free) <= 1) {
+          for (const k of gi) {
+            itemSpecs[k].sz[P] = 'FILL'; inf.fillAx[P] = true; fills.push([items[k], itemSpecs[k]]);
+            flag(items[k].id, 'fillFromFlex', `FILL from flex-grow ${fx[k].g} (the container's size does not change between the widths)`);
+          }
+        }
       }
       // facts.shrinkFill (header): of the squeezed FILL items, the most squeezed one stays FILL (+ max at its unshrunk
       // size); the others become FIXED at their size at A, so the one FILL item gets exactly the rest of the row at A.

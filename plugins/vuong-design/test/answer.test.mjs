@@ -107,3 +107,40 @@ test('main: the rules path comes from the page; a missing rules file is created 
   assert.equal((await main(['--out', none], { log: () => {}, open: () => {} })).code, 2, 'no rules path anywhere');
   assert.equal((await main([], { log: () => {} })).code, 2);
 });
+
+test('R101 mergeStates: approve or decline the states rules; bad values save nothing; other keys kept', async () => {
+  const { mergeStates } = await import('../core/answer.mjs');
+  const rules = { version: 1, answers: { a: 1 }, notes: { x: 'y' } };
+  const ok = mergeStates({ rules, states: { pressed: { overlay: 0.12 }, focus: { width: 2, token: 'role.color-primary' } }, approved: true });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.rules.states, { approved: true, pressed: { overlay: 0.12 }, focus: { width: 2, token: 'role.color-primary' } });
+  assert.deepEqual([ok.rules.answers, ok.rules.notes, Object.keys(ok.rules)[0]], [{ a: 1 }, { x: 'y' }, 'version']);
+  assert.equal(mergeStates({ rules, states: {}, approved: false }).rules.states.approved, false);
+  for (const [states, approved] of [[{ pressed: { overlay: 3 } }, true], [{ nope: {} }, true], [{}, 'yes'], [null, true]]) {
+    const r = mergeStates({ rules, states, approved });
+    assert.equal(r.errors.length, 1, JSON.stringify(states));
+    assert.equal(r.rules, rules);
+  }
+});
+
+test('R101 answer.mjs --states: serves components.html, POST /states writes the states section (backup kept)', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'vd-states-'));
+  for (const [f, b] of [['design-system.html', '<p>ds</p>'], ['questions.json', '[]'], ['components.html', '<p id="states-rules">form</p>']]) writeFileSync(join(d, f), b);
+  const rulesPath = join(d, 'vd-rules.json');
+  writeFileSync(rulesPath, JSON.stringify({ version: 1, answers: { k: 1 } }));
+  const logs = [];
+  let opened = null;
+  const r = await main(['--out', d, '--rules', rulesPath, '--states'], { log: (x) => logs.push(x), open: (u) => { opened = u; } });
+  try {
+    assert.equal(r.code, 0, logs.join('\n'));
+    assert.match(opened, /\/components\.html#states-rules$/);
+    assert.match(await (await fetch(`${r.url.replace(/#.*/, '')}`)).text(), /states-rules/);
+    const res = await fetch(r.url.replace(/components\.html#.*/, 'states'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ states: { pressed: { overlay: 0.1 } }, approved: true }) });
+    assert.equal(res.status, 200);
+    const saved = JSON.parse(readFileSync(rulesPath, 'utf8'));
+    assert.deepEqual([saved.states.approved, saved.answers.k], [true, 1]);
+    assert.ok(existsSync(`${rulesPath}.bak`));
+    const bad = await fetch(r.url.replace(/components\.html#.*/, 'states'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ states: { pressed: { overlay: 9 } }, approved: true }) });
+    assert.equal(bad.status, 400);
+  } finally { await r.close(); }
+});

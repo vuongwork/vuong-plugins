@@ -224,6 +224,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       this._ok();
       if (!NUM_FIELDS.has(field)) throw new Error('setBoundVariable: field ' + field + ' is not bindable');
       if (v === null) { const b = { ...this.boundVariables }; delete b[field]; this.boundVariables = b; return; } // unbind, as real Figma
+      if (this._noSizeBind && (field === 'width' || field === 'height')) return; // see setProperties INSTANCE_SWAP
       if (!v || !VARS.includes(v)) throw new Error('setBoundVariable: unknown variable');
       // real Figma: a text field (VariableBindableTextField) of a TEXT node is a VariableAlias[] (one per range)
       this.boundVariables = { ...this.boundVariables, [field]: this.type === 'TEXT' && TEXT_FIELDS.has(field) ? [alias(v)] : alias(v) };
@@ -417,7 +418,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
   // min / max width are kept unchanged without an error. Every other property set on a sublayer is recorded in its
   // _ov (the overrides). setProperties({ key: value }): variant axes (no '#') pick the variant of the set; TEXT sets the
   // referenced text's characters, BOOLEAN its visible, INSTANCE_SWAP swaps the referenced nested instance to the
-  // component of that id. swapComponent(c) rebuilds the instance from c. getInstancesAsync() on a component.
+  // component of that id (to the one it already shows: drops its width / height variables, as real Figma). swapComponent(c) rebuilds the instance from c. getInstancesAsync() on a component.
   const DEFS = new WeakMap(); // set or component -> { key: { type, defaultValue } }
   let propSeq = 0;
   const NO_OV = new Set(['x', 'y', 'relativeTransform', 'rotation', 'layoutMode']);
@@ -514,7 +515,12 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
         const w = (n) => {
           const r = n.componentPropertyReferences || {};
           if (r[field] === k) {
-            if (d.type === 'INSTANCE_SWAP') { const c = allNodes().find((x) => x.id === v); n.swapComponent(c); } else n[field] = v;
+            if (d.type === 'INSTANCE_SWAP') {
+              const c = allNodes().find((x) => x.id === v);
+              // real Figma (probe 2026-11-29): swapping to the component the nested instance already shows drops the
+              // width / height variables it inherits from the main, and binding them again then has no effect
+              if (n._main === c) { const b = { ...n.boundVariables }; delete b.width; delete b.height; n.boundVariables = b; n._noSizeBind = true; } else n.swapComponent(c);
+            } else n[field] = v;
           }
           if (n !== this && n.type === 'INSTANCE') return;
           for (const c of n._kids || []) w(c);

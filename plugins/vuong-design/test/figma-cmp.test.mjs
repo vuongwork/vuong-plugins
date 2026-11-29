@@ -57,14 +57,14 @@ const SCREENS = () => [
   scr('s2', F('card', { bg: 'rgb(240, 240, 240)', d: 'V' }, row('C1'), row('C2')), F('card', { bg: 'rgb(240, 240, 240)', d: 'V' }, row('D1'), row('D2'))),
 ];
 
-function setup({ components = true } = {}) {
+function setup({ components = true, map = {}, vars = [] } = {}) {
   const src = SCREENS();
   const found = findComponents(src, { decl: DECL });
   const screens = src.map((s) => ({ id: s.screen.id, W: [320, 420], svgDefs: SVG, spec: s.spec }));
-  const tables = newTables([]);
-  const encs = screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: 'f.html', W: s.W, map: {}, svgDefs: s.svgDefs, tables }));
+  const tables = newTables(vars);
+  const encs = screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: 'f.html', W: s.W, map, svgDefs: s.svgDefs, tables }));
   let cmp = null;
-  if (components) { cmp = cmpEncode(found, screens, { file: 'f.html', map: {}, tables }); for (const e of encs) cmp.mark(e); }
+  if (components) { cmp = cmpEncode(found, screens, { file: 'f.html', map, tables }); for (const e of encs) cmp.mark(e); }
   const cmpBatches = cmp ? planBatches(cmp.items, { wrap: loaderCode, page: 'Components', extra: { cm: 1 }, unit: (x) => x.cm.n }) : [];
   const batches = planBatches(encs, { wrap: loaderCode, ...(cmp ? { extra: { cp: 'Components' } } : {}) });
   return { found, screens, encs, cmp, cmpBatches, batches };
@@ -181,6 +181,36 @@ test('cmpCheckOne: a state overlay stretched to a parent grown by the property d
   // the same readback in a variant whose text is the default (nothing grew): the root and the overlay are checked
   const D2 = JSON.parse(JSON.stringify(D)); D2.screens[0].T.k[0].tx = 'A much longer label';
   assert.deepEqual(cmpCheckOne({ N: N(110) }, D2, 'tag/state=disabled').sizes.map((x) => x.o), ['n', 'n.~disabled']);
+});
+
+test('cmpCheckOne R102: a hug auto-layout frame is checked against its children as read back plus its padding and gap', () => {
+  // an invented key/value row: the encoder rounds the texts to Figma's widths (40 + 61) but keeps the frame at the
+  // browser's 121.2; Figma lays the frame out from the texts: 8 + 40 + 6 + 61 + 8 = 123
+  const T = { o: 'n', w: 121.2, h: 36, s: 'HH', l: { d: 'H', p: [8, 8, 8, 8], g: 6 }, k: [
+    { o: 'n.0', t: 'T', tx: 'Key', w: 40, h: 20, s: 'HH' }, { o: 'n.1', t: 'T', tx: 'Value', w: 61, h: 20, s: 'HH' },
+    { o: 'n.~x', w: 10, h: 10, s: 'XX', a: 1 }] };
+  const D = { screens: [{ screen: 'cmp:kv', T }] };
+  const N = (w, h = 36) => ({ n: { A: [0, 0, w, h] }, 'n.0': { A: [8, 8, 40, 20] }, 'n.1': { A: [54, 8, 61, 20] }, 'n.~x': { A: [0, 0, 10, 10] } });
+  assert.deepEqual(cmpCheckOne({ N: N(123) }, D, 'kv').sizes, []);
+  // a wrong gap or padding is still caught: 2 px more than the children, padding and gap add up to
+  assert.deepEqual(cmpCheckOne({ N: N(125) }, D, 'kv').sizes.map((x) => x.o), ['n']);
+  // the cross axis: the tallest child plus the vertical padding
+  assert.deepEqual(cmpCheckOne({ N: N(123, 39) }, D, 'kv').sizes.map((x) => x.o), ['n']);
+  // a child not read back: the frame falls back to its encoded size
+  const M = N(121.5); delete M['n.1'];
+  assert.deepEqual(cmpCheckOne({ N: M }, D, 'kv').sizes.map((x) => x.o), []);
+  const M2 = N(125); delete M2['n.1'];
+  assert.deepEqual(cmpCheckOne({ N: M2 }, D, 'kv').sizes.map((x) => x.o), ['n']);
+});
+
+test('R102: an instance swap to the icon the instance already shows is not set (real Figma drops the icon size variables then)', async () => {
+  // the tab icons' size bound to a token; tab default icon is i-a, the first tab shows i-a: its swap is the default
+  const ic = { 'icon-width': 'role.icon-w', 'icon-height': 'role.icon-h' };
+  const s = setup({ map: { s1: { 'n.3.0': ic, 'n.4.0': ic, 'n.5.0': ic } }, vars: ['role/icon-w', 'role/icon-h'] });
+  const { fig, res } = await build(s, makeFakeFigma({ variables: ['role/icon-w', 'role/icon-h'] }));
+  const tabs = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  for (const o of ['n.3.0', 'n.4.0', 'n.5.0']) assert.deepEqual(Object.keys(tabs[o].boundVariables).sort(), ['height', 'width'], o);
+  for (const r of res.screens) for (const x of r.screens || []) assert.deepEqual((x.nodes || []).filter((n) => n[3] && n[3].vars), [], x.screen);
 });
 
 test('override kept: a row with its own fill is an instance whose root fill is overridden; the main keeps its own', async () => {

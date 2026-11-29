@@ -65,6 +65,7 @@ import { installPlugin, installLines } from './figma-plugin-install.mjs';
 import { cmpEncode } from './figma-cmp.mjs';
 import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
+import { cmpState, openQuestions, failingScreens } from './gates.mjs';
 
 const RUNTIME = readFileSync(new URL('./figma-runtime.js', import.meta.url), 'utf8');
 const shaOf = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -228,8 +229,20 @@ async function plan(argv, log) {
   if (!o.out) throw new UsageError('--out <dir> is required');
   const maxCalls = num('max-calls', o['max-calls'], 40);
   const dsData = readDs(o.ds);
+  // the gates next.mjs checks (gates.mjs), so a plan run by hand does not skip them unnoticed: open questions and
+  // failing screens warn (a trial send stays possible); a stale components.json stops the plan (the component batches
+  // would come from screens that changed); none warns (the screens would go as plain layers)
+  const pre = [];
+  const nq = openQuestions(dsData.ds), nf = failingScreens(dsData.ds);
+  if (nq) pre.push(`${nq} open question${nq === 1 ? '' : 's'} in the design system (answer.mjs, then ds again): the screens sent now change after the answers`);
+  if (nf) pre.push(`${nf} screen${nf === 1 ? '' : 's'} do not pass the ds check yet (approve.mjs, then ds again)`);
   // components (plan 3b): components.json of cmp.mjs in the ds folder, unless --no-components
   const cmpFile = join(dsData.ds, 'components.json');
+  if (!o['no-components']) {
+    const c = cmpState(dsData.ds);
+    if (c.state === 'stale') throw new UsageError(`${c.why}: run cmp.mjs --ds ${dsData.ds} again (or --project), or plan with --no-components`);
+    if (c.state === 'none') pre.push(`no components.json in ${dsData.ds}: the screens go to Figma as plain layers, without components; run cmp.mjs first (next.mjs shows the step), or pass --no-components to plan without them on purpose`);
+  }
   if (!o['no-components'] && existsSync(cmpFile)) {
     dsData.components = readJson(cmpFile, 'components.json');
     // proposed states (Task 6 part 2): states.json of cmp.mjs; approved rules add the State variables
@@ -341,7 +354,7 @@ async function plan(argv, log) {
   if (ks.length) log(`screens unchanged since they were built (not sent again): ${ks.join(', ')}`);
   log(`this run (--max-calls ${maxCalls}): send ${send.length ? send.join(', ') : 'nothing'} (${used} calls)${stopBefore ? `; stops before ${stopBefore}` : ''}`);
   if (tot.screenshot) log('screenshots: after the screen batches run figma.mjs shots --out <dir> (2x clones on page _vd-shots, then ingest-shots and shots-clean: 2 more use_figma calls; README "Figma CLI" step 3)');
-  for (const w of warnings) log(`warning: ${w}`);
+  for (const w of [...pre, ...warnings]) log(`warning: ${w}`);
   if (tot.useFigma + tot.screenshot > maxCalls) log(`warning: the plan needs ${tot.useFigma + tot.screenshot} calls, over --max-calls ${maxCalls}: after this run, ingest the results and run plan again to continue`);
   return 0;
 }
@@ -886,15 +899,17 @@ async function check(argv, log, deps) {
         proxyVsFigma: { ref: normOn ? 'norm' : 'modelled', ...proxyVsFigma(normOn ? normP : modP, fig, ids) },
       };
       const entry = { screen: sc, inferred, modelled, report, proxy: normOn ? modP : fig, layout, norm: normOn ? fig : null, normLayout, figma: fig, ...(normOn ? { target } : {}), ...(mutations ? { mutations } : {}) };
-      const where = { file: inp.ir.file, screen: x.id, tree: sc.tree };
+      const where = { file: inp.ir.file, screen: x.id, tree: sc.tree, stage: 'figma' };
+      // R101: edited by hand in Figma (the runtime kept it, no readback): the gate offers to keep the edit
+      if (ss.edited && ss.sig) report.edited = { root: sc.tree.id, sig: ss.sig };
       const g = gate(report, allowlist, where);
       const summary = summarize(inp.ir.file, entry, g);
       const allowlistDraft = [...g.open.roots.map((r) => allowlistEntry('root', r, where)), ...g.open.approvals.map((r) => allowlistEntry('approval', r, where)),
-        ...g.open.crops.map((r) => allowlistEntry('crop', r, where))];
+        ...g.open.crops.map((r) => allowlistEntry('crop', r, where)), ...(g.open.edited || []).map((r) => allowlistEntry('edited', r, where))];
       const out = { summary, gate: g, report, flags: report.flags, allowlistDraft, figma, ...(mutations ? { mutations } : {}) };
       const v = await screenView(browser, inp.ir.file, entry, g, summary, { crop: 'figma', approval: 'figma', label: 'Figma' });
       const view = { ...v, figma };
-      return { out, view, line: `  ${x.id}: ${summary.pass ? 'pass' : 'fail'}${sres ? '' : ` (no readback: ${ss.status})`}${shot ? '' : x.staleShot ? ' (screenshot of an earlier build: take new shots)' : ' (no screenshot)'}` };
+      return { out, view, line: `  ${x.id}: ${summary.pass ? 'pass' : 'fail'}${summary.edited === 'kept' ? ' (edited by hand in Figma, kept: not compared)' : summary.edited ? ` (edited by hand in Figma: approve.mjs --figma keeps it, or plan --force ${x.id} rebuilds it from the HTML)` : sres ? '' : ` (no readback: ${ss.status})`}${shot ? '' : x.staleShot ? ' (screenshot of an earlier build: take new shots)' : ' (no screenshot)'}` };
     };
     const { jobsOf, pool } = await import('./pipeline.mjs');
     const jobs = Math.min(jobsOf(), inp.screens.length);

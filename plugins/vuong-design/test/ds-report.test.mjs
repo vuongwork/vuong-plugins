@@ -212,3 +212,11 @@ test('R97: an answer that failing findings name is listed first and marked in th
   assert.match(html, /<code>major\|space\|13\|12<\/code>: answered 12 <b class="breaks">named by 4 failing findings on s0, s3: change this answer<\/b>/);
   assert.doesNotMatch(renderDsReport({ tokens: f.tokens, entries: f.norm.entries, questions: f.questions, coverage: f.cov, title: 't', generated: '' }), /class="breaks-box"/);
 });
+
+test('a free question: the proposed value is a button that puts it in the answer box (an empty box stays unanswered)', () => {
+  const f = fixture({});
+  const free = { key: 'project.adjectives', kind: 'project', default: 'balanced, clear, calm', affects: 20, text: 'Three words?' };
+  const html = renderDsReport({ tokens: f.tokens, entries: f.norm.entries, questions: [...f.questions, free], coverage: f.cov, title: 't', generated: '' });
+  assert.match(html, /<button type="button" class="v opt def usedef"[^>]*>balanced, clear, calm<\/button> <input type="text" class="free" name="project\.adjectives"/);
+  assert.match(html, /closest\('\.usedef'\)/);
+});

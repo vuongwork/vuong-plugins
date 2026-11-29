@@ -37,6 +37,23 @@ export function usesOf(D, screen) {
   return out;
 }
 
+// R102: Figma lays a HUG auto-layout frame (no wrap, no space-between) out from what it holds: on axis i (0 width,
+// 1 height) its in-flow children as read back plus its padding and gaps (main axis: their sum, cross axis: the
+// largest). The encoded size is the browser's, and the encoder rounds the texts inside to Figma's widths without
+// settling the frames around them (real Figma 2026-11-29: 478 encoded, texts 64 + 138 and gap 277.78 = 479.78 built).
+// A HUG frame passes at its encoded size or at this one (a wrong padding or gap matches neither); the children's own
+// sizes are checked on their own (frames here, texts on the screens). null when a child is not read back.
+function hugFromKids(e, N, i) {
+  const l = e.l;
+  if (!l || l.wr || l.sb || !l.d) return null;
+  const kids = (e.k || []).filter((k) => !k.a);
+  if (!kids.length || kids.some((k) => !(N[k.o] && N[k.o].A))) return null;
+  const P = l.p || [0, 0, 0, 0], pad = i ? P[0] + P[2] : P[3] + P[1];
+  const ks = kids.map((k) => N[k.o].A[2 + i]);
+  const main = (l.d === 'H') === (i === 0);
+  return pad + (main ? ks.reduce((t, v) => t + v, 0) + (l.g || 0) * (ks.length - 1) : Math.max(...ks));
+}
+
 export function cmpCheckOne(s, D, key) {
   const sc = D.screens.find((x) => x.screen === `cmp:${key}`);
   const ord = ordOf(sc.T), N = s.N || {};
@@ -63,7 +80,8 @@ export function cmpCheckOne(s, D, key) {
     // tolerances (the components page has no source). A HUG frame takes TOL_TEXT: Figma rounds the texts it holds.
     const own = (i) => !(o.split('.').pop().startsWith('~') && grown.has(o)) && (s2[i] === 'X' || (s2[i] === 'H' && e.t !== 'T' && !grown.has(o)));
     const tol = (i) => (e.t === 'T' || s2[i] === 'H' ? TOL_TEXT : TOL_FRAME);
-    const off = [0, 1].some((i) => own(i) && e[i ? 'h' : 'w'] != null && Math.abs(x.A[2 + i] - e[i ? 'h' : 'w']) > tol(i));
+    const far = (i, w) => w == null || Math.abs(x.A[2 + i] - w) > tol(i);
+    const off = [0, 1].some((i) => own(i) && e[i ? 'h' : 'w'] != null && far(i, e[i ? 'h' : 'w']) && (s2[i] !== 'H' || e.t === 'T' || far(i, hugFromKids(e, N, i))));
     if (off) sizes.push({ o, A: [r2(x.A[2]), r2(x.A[3])], e: [e.w, e.h] });
   }
   return { readback: { nodes: ord.length, missing: ord.filter((o) => !N[o]).length }, diffs, sizes, propertyTexts };

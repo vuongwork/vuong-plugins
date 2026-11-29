@@ -284,8 +284,8 @@ const W = ['A', 'B'];
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const SELF_ONLY = new Set(['mixedRunHeight']);
-// shrinkModelled, textCap, anchorOffset, absPct: info only (infer, plan 3)
-const NEVER_EXPLAINS = new Set(['fontSubstitution', 'unsafeWiden', 'shrinkModelled', 'textCap', 'anchorOffset', 'absPct']);
+// shrinkModelled, textCap, anchorOffset, absPct, fillFromFlex (R101): info only (infer)
+const NEVER_EXPLAINS = new Set(['fontSubstitution', 'unsafeWiden', 'shrinkModelled', 'textCap', 'anchorOffset', 'absPct', 'fillFromFlex']);
 
 // ---- R66 helpers ----
 const NORM_APPLY = new Set(['auto', 'answered']);

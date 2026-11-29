@@ -82,6 +82,38 @@ test('report.html: an approve box on every finding that can be approved, a note 
   assert.doesNotMatch(renderReportHtml({ screens: [view([items[1]])] }), /id="approvebar"/);
 });
 
+test('R101: small Figma-model approvals carry data-size=small for the bulk tick; large ones are marked and left out; norm-caused ones never', () => {
+  const ap = (id, magnitude, o = {}) => it('approval', id, { delta: [magnitude, 0, 0, 0], why: ['w'], magnitude, explainedBy: 'figmaModel' }, { approvable: true, ...o });
+  const html = renderReportHtml({ screens: [view([ap('n.1', 2.56), ap('n.2', 4), ap('n.3', 6), ap('n.4', 12), ap('n.5', 3, { normCause: ['n.5 w 1 → 4 (GRID4)'] })])] });
+  const size = (id) => (html.match(new RegExp(`data-node="${id.replace('.', '\\.')}"[^>]*?data-anchor="[^"]+"(?: data-size="(\\w+)")?`)) || [])[1];
+  assert.deepEqual(['n.1', 'n.2', 'n.3', 'n.4', 'n.5'].map(size), ['small', 'small', undefined, 'large', undefined]);
+  assert.match(html, /class="approve large"[^>]*data-node="n\.4"/);
+  assert.match(html, /Large: 12 px, over 8 px/);
+  assert.match(html, /<button type="button" id="ap-small">Tick small Figma-model mismatches \(up to 4 px\)<\/button>/);
+  assert.match(html, /dataset\.size==='small'/);
+});
+
+test('R101: a screen edited by hand in Figma: one open edited finding; an approved entry with the same sig keeps it (pass), another sig does not', async () => {
+  const { gate, allowlistEntry } = await import('../core/pipeline.mjs');
+  const tree = { id: 'n', tag: 'div', kids: [] };
+  const where = { file: 'f.html', screen: 's0', tree };
+  const report = { roots: [], needsApproval: [], crop: [], cropLinked: [], unchecked: ['n', 'n.0'], skipped: [], data: [], edited: { root: 'n', sig: 'abc' } };
+  const g = gate(report, [], where);
+  assert.equal(g.pass, false);
+  assert.deepEqual(g.open.edited.map((x) => [x.id, x.sig]), [['n', 'abc']]);
+  const draft = allowlistEntry('edited', g.open.edited[0], where);
+  assert.deepEqual([draft.kind, draft.node, draft.width, draft.sig], ['edited', 'n', 'A', 'abc']);
+  const merged = mergeApprovals({ file: { allowlist: [] }, report: { screens: [{ summary: { file: 'f.html', screen: 's0' }, gate: g, allowlistDraft: [draft] }] }, approve: [{ file: 'f.html', screen: 's0', kind: 'edited', node: 'n', width: 'A', reason: 'designer moved the CTA' }], today: '2026-11-29' });
+  assert.deepEqual(merged.errors, []);
+  const kept = gate(report, merged.file.allowlist, where);
+  assert.equal(kept.pass, true, 'kept: unchecked nodes do not fail it');
+  assert.equal(kept.allowed.edited[0].allowedBy, 'designer moved the CTA');
+  // edited again: another frame signature, the old approval does not cover it
+  assert.equal(gate({ ...report, edited: { root: 'n', sig: 'def' } }, merged.file.allowlist, where).pass, false);
+  // a screen not edited is unaffected by an edited entry
+  assert.equal(gate({ ...report, edited: undefined }, merged.file.allowlist, where).pass, false);
+});
+
 async function post(url, body, headers = {}) {
   const r = await fetch(new URL('approve', url), { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   return { status: r.status, j: await r.json() };
@@ -144,4 +176,43 @@ test('R97 answerImpact: entries named by failing findings, per entry, allowliste
     v('s10', [{ normEntries: ['e1'] }]), v('s2', [{ normEntries: [] }, {}]),
   ]);
   assert.deepEqual(rows, [{ entry: 'e1', screens: ['s1', 's10'], findings: 2 }, { entry: 'e2', screens: ['s1'], findings: 1 }]);
+});
+
+test('R102: approving a figma check finding keeps the ds entry of the same node; GET /allowlist lists only the entries of the report\'s stage', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'vd-ap-stage-'));
+  const fp = { tag: 'span', cls: '', text: 'x' };
+  const draft = { file: 'f.html', screen: 's0', node: 'n.1', width: 'A', kind: 'approval', stage: 'figma', delta: [2.8, 0, -0.31, 0], why: [], fingerprint: fp, reason: '', approved: false };
+  const dsEntry = { ...draft, delta: [2.8, 0, 0.69, 0], approved: true }; delete dsEntry.stage;
+  const report = { screens: [{ summary: { file: 'f.html', screen: 's0' }, gate: { open: { roots: [], approvals: [], crops: [], cropsLinked: [] } }, report: { figmaReal: true }, allowlistDraft: [draft] }] };
+  const r = mergeApprovals({ file: { allowlist: [dsEntry] }, report, approve: [{ file: 'f.html', screen: 's0', node: 'n.1', width: 'A', kind: 'approval' }], today: '2026-11-29' });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.file.allowlist.map((e) => [e.stage || 'ds', e.delta[2]]), [['ds', 0.69], ['figma', -0.31]], 'both kept');
+  writeFileSync(join(d, 'report.html'), '<p>r</p>');
+  writeFileSync(join(d, 'report.json'), JSON.stringify(report));
+  const al = join(d, 'vd-allowlist.json');
+  writeFileSync(al, JSON.stringify({ allowlist: [dsEntry] }));
+  const srv = await startApproveServer({ dir: d, allowlistPath: al });
+  try {
+    assert.deepEqual((await (await fetch(`${srv.url}allowlist`)).json()).entries, [], 'the ds entry is not a saved figma approval');
+    writeFileSync(al, JSON.stringify(r.file));
+    assert.deepEqual((await (await fetch(`${srv.url}allowlist`)).json()).entries.map((e) => e.node), ['n.1']);
+  } finally { await srv.close(); }
+});
+
+test('R101 GET /allowlist: an entry made from another measurement of a finding still open is not reported as saved', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'vd-ap-stale-'));
+  const fp = { tag: 'span', cls: '', text: 'x' };
+  const draft = { file: 'f.html', screen: 's0', node: 'n.1', width: 'A', kind: 'approval', delta: [2.8, 0, -0.31, 0], why: [], fingerprint: fp, reason: '', approved: false };
+  writeFileSync(join(d, 'report.html'), '<p>r</p>');
+  writeFileSync(join(d, 'report.json'), JSON.stringify({ screens: [{ summary: { file: 'f.html', screen: 's0' }, gate: { open: { roots: [], approvals: [], crops: [], cropsLinked: [] } }, allowlistDraft: [draft] }] }));
+  const al = join(d, 'vd-allowlist.json');
+  const stale = { ...draft, delta: [2.8, 0, 0.69, 0], approved: true }, other = { ...draft, node: 'n.2', approved: true };
+  writeFileSync(al, JSON.stringify({ allowlist: [stale, other] }));
+  const srv = await startApproveServer({ dir: d, allowlistPath: al });
+  try {
+    const j = await (await fetch(`${srv.url}allowlist`)).json();
+    assert.deepEqual(j.entries.map((e) => e.node), ['n.2'], 'the stale n.1 entry stays open');
+    writeFileSync(al, JSON.stringify({ allowlist: [{ ...draft, approved: true }] }));
+    assert.deepEqual((await (await fetch(`${srv.url}allowlist`)).json()).entries.map((e) => e.node), ['n.1'], 'the same numbers: saved');
+  } finally { await srv.close(); }
 });

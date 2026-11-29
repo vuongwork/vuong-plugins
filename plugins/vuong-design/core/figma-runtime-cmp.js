@@ -7,8 +7,9 @@
 const XM=new Map,XC=[],XO=[],XA=['Horizontal','Vertical'],
 XN=async()=>{const p=F.root.children.find(p=>p.name==(D.cp||'Components'));if(p){await p.loadAsync();for(const n of p.findAll(n=>n.type=='COMPONENT'&&gd(n,'cmp')))XM.set(gd(n,'cmp'),n)}},
 XG=async i=>{const c=XM.get(D.K[i]);if(!c)throw Error('component missing in the file: '+D.K[i]);return c},
-// property names -> the instance's keys ('<name>#<id>'); INSTANCE_SWAP values are K indices of icon components
-XP=async(n,p)=>{const r={},cp=n.componentProperties;for(const k in p){const q=Object.keys(cp).find(x=>x.split('#')[0]==k);if(!q)throw Error('no property '+k);r[q]=typeof p[k]=='number'?(await XG(p[k])).id:p[k]}return r},
+// property names -> the instance's keys ('<name>#<id>'); INSTANCE_SWAP values are K indices of icon components. A swap
+// to the component the instance shows already is left out: real Figma (2026-11-29) drops the nested icon's size variables
+XP=async(n,p)=>{const r={},cp=n.componentProperties;for(const k in p){const q=Object.keys(cp).find(x=>x.split('#')[0]==k);if(!q)throw Error('no property '+k);const v=typeof p[k]=='number'?(await XG(p[k])).id:p[k];if(!(typeof p[k]=='number'&&cp[q].value==v))r[q]=v}return r},
 // a TEXT property writes characters: the fonts of the instance's texts must be loaded first
 XL=async n=>{for(const t of n.findAll(x=>x.type=='TEXT'))for(const f of t.characters.length?t.getRangeAllFontNames(0,t.characters.length):[t.fontName]){const u=f.family+' '+f.style;if(f!=MX&&!LD.has(u)){await F.loadFontAsync(f);LD.add(u)}}},
 // sizing as mk sets it: FILL only in an auto-layout parent (not absolute), HUG only with auto layout or on text
@@ -17,7 +18,7 @@ XZ=(n,e,al,T)=>{const s=e.s||'XX',ia=al&&!e.a;if(ia||e.l)XA.forEach((f,i)=>{cons
 XI=async(e,par,sc,ex)=>{const o=e.o;let n=ex;
 try{const M=await XG(e.i);
 if(!n){n=M.createInstance();if(par)par.appendChild(n)}else if(await n.getMainComponentAsync()!=M)n.swapComponent(M);
-if(e.p){if(Object.values(e.p).some(x=>typeof x=='string'))await XL(n);n.setProperties(await XP(n,e.p))}
+if(e.p){if(Object.values(e.p).some(x=>typeof x=='string'))await XL(n);const r=await XP(n,e.p);if(Object.keys(r)[0])n.setProperties(r)}
 pd(n,'id',o);
 await XF(n,e,o,!ex);
 if(!ex){const s=e.s||'XX',v=e.v||{};n.resize(Math.max(e.w,.01),Math.max(e.h,.01));XZ(n,e,isAL(par),0);if(e.mn!=U)n.minWidth=e.mn;if(e.mx!=U)n.maxWidth=e.mx;

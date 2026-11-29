@@ -117,7 +117,8 @@ def main():
                 if max(im.size) < a.min_px:
                     skipped += 1
                     continue
-                im.convert('RGB').save(f'{a.out}/{name}.png')
+                keep_alpha = im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info)
+                im.convert('RGBA' if keep_alpha else 'RGB').save(f'{a.out}/{name}.png')   # alpha kept: icons on transparent
                 m['px'] = list(im.size)
             first[h] = name
             meta.append(m)

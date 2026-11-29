@@ -89,6 +89,23 @@ class PptxTests(Tmp):
         self.assertIn('Reference No.', list(pptx_strings(self.p('o.pptx'))))
         self.assertNotIn('整理番号', list(pptx_strings(self.p('o.pptx'))))
 
+    def test_fit_auto_grows_into_free_space_before_shrinking(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(0.4))
+        tb.text_frame.word_wrap = True
+        r = tb.text_frame.paragraphs[0].add_run(); r.text = '入荷検品'; r.font.size = Pt(14)
+        prs.save(self.p('f.pptx'))
+        json.dump({'入荷検品': 'Kiểm tra hàng nhập kho theo từng lô và đối chiếu chứng từ giao hàng'},
+                  open(self.p('m.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(f'{SK}/apply_pptx.py', self.p('f.pptx'), '--maps', self.p('m.json'), '--out', self.p('o.pptx'),
+                '--target', 'vi', '--fit', 'auto')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = Presentation(self.p('o.pptx')).slides[0].shapes[0]
+        self.assertGreater(s.height, Inches(0.4))                                 # grew into the empty space below
+        self.assertEqual(s.text_frame.paragraphs[0].runs[0].font.size, Pt(14))   # so no shrink was needed
+
     def test_master_text_in_other_language_is_left_alone(self):
         from pptx import Presentation
         from pptx.util import Inches
@@ -180,6 +197,45 @@ class EntityTests(Tmp):
         self.assertIn('Zeta', latin)
 
 
+class FitRenderTests(Tmp):
+    def test_slide_subset_keeps_only_asked_slides(self):
+        from pptx import Presentation
+        from slide_subset import keep_slides
+        prs = Presentation()
+        for i in range(3):
+            prs.slides.add_slide(prs.slide_layouts[5]).shapes.title.text = f'S{i + 1}'
+        prs.save(self.p('d.pptx'))
+        keep_slides(self.p('d.pptx'), self.p('one.pptx'), {2})
+        one = Presentation(self.p('one.pptx'))
+        self.assertEqual([s.shapes.title.text for s in one.slides], ['S2'])
+
+    def test_table_columns_rebalanced_to_unwrap_labels(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        from fit_render import rebalance_columns, table_height, EMU
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        t = sl.shapes.add_table(4, 2, Inches(0.5), Inches(0.5), Inches(4), Inches(1.2))
+        t.table.columns[0].width = Inches(0.6); t.table.columns[1].width = Inches(3.4)
+        for r, (k, v) in enumerate([('Tên công ty', 'ABC'), ('Thành lập', '2012'), ('Vốn điều lệ', '600'), ('Người đại diện', 'X')]):
+            for c, txt in enumerate((k, v)):
+                run = t.table.cell(r, c).text_frame.paragraphs[0].add_run(); run.text = txt; run.font.size = Pt(8)
+        before = table_height(t.table, [c.width / EMU for c in t.table.columns])
+        self.assertTrue(rebalance_columns(t))
+        cols = [c.width for c in t.table.columns]
+        self.assertGreater(cols[0], Inches(0.6))                       # label column got wider
+        self.assertAlmostEqual(sum(cols), Inches(4), delta=EMU * 2)    # same table width
+        self.assertLess(table_height(t.table, [c.width / EMU for c in t.table.columns]), before)
+
+    def test_broken_word_detected(self):
+        from pptx import Presentation
+        from pptx.util import Inches
+        from fit_render import broken_words
+        prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+        sl.shapes.add_textbox(Inches(1), Inches(1), Inches(1), Inches(1)).text_frame.text = 'Osaka Nagoya EMEA(除く本社)'
+        words = [(0, 0, 1, 1, 'Osaka', 0), (0, 0, 1, 1, 'Nagoy', 1), (0, 0, 1, 1, 'a', 2), (0, 0, 1, 1, 'EMEA(', 3)]
+        self.assertEqual([w['text'] for w in broken_words(sl, words)], ['Nagoy', 'a'])
+
+
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):
         from langcheck import worth_translating
@@ -189,6 +245,35 @@ class ImageGateTests(Tmp):
         self.assertFalse(worth_translating([box('井', 0.9)]))                   # one kanji
         self.assertFalse(worth_translating([box('く〉', 0.51)]))
         self.assertTrue(worth_translating([box('a', 0.1), box('b', 0.1)]))     # >= 2 boxes as before
+
+
+class AlphaTests(Tmp):
+    def test_transparent_icon_is_not_a_black_square(self):
+        from PIL import Image, ImageDraw
+        from common import on_white
+        from contact import sheets
+        im = Image.new('RGBA', (100, 100), (0, 0, 0, 0))
+        ImageDraw.Draw(im).rectangle([40, 40, 60, 60], fill=(0, 0, 0, 255))     # black glyph on transparent
+        im.save(self.p('icon.png'))
+        flat = on_white(Image.open(self.p('icon.png')))
+        self.assertEqual(flat.getpixel((5, 5)), (255, 255, 255))
+        self.assertEqual(flat.getpixel((50, 50)), (0, 0, 0))
+        page = Image.open(sheets([('icon', self.p('icon.png'))], self.p('s'))[0])
+        self.assertEqual(page.getpixel((20, 20)), (255, 255, 255))
+
+    def test_overlay_keeps_transparency_outside_painted_boxes(self):
+        from PIL import Image
+        os.makedirs(self.p('img'))
+        Image.new('RGBA', (200, 100), (0, 0, 0, 0)).save(self.p('img', 'a.png'))
+        json.dump([{'box': [10, 10, 90, 40], 'text': 'Xin chào'}], open(self.p('img', 'vi_a.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(f'{SK}/overlay.py', self.p('img'), '--lang', 'vi', 'a')
+        if 'no font found' in r.stdout + r.stderr:
+            self.skipTest('no font')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = Image.open(self.p('img', 'out', 'a.png'))
+        self.assertEqual(out.mode, 'RGBA')
+        self.assertEqual(out.getpixel((380, 180))[3], 0)        # untouched corner stays transparent
+        self.assertEqual(out.getpixel((60, 40))[3], 255)        # painted region opaque
 
 
 class ContactSheetTests(Tmp):

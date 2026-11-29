@@ -17,7 +17,8 @@ subagents so the main session never holds slide contents or full images (only on
 strings) and strings translated before in the same project come from the translation memory (next version of a deck:
 84–89 % of characters re-used on a sample deck).
 
-`$SK` = this skill's folder. Work files in `$W=<scratchpad>/vtrans/<docname>` — never in the user's folder. Outputs go next
+`$SK` = this skill's folder. Work files in `$W=$VTRANS_DATA/projects/<P>/runs/<date>_<docname>` (default `~/.vuong-trans/`),
+not the scratchpad or temp folder: a restart once cleared a whole run's translations there. Never in the user's folder. Outputs go next
 to the source in `VN/`, `EN/` or `JP/` with that suffix (`<name>_VN.pptx`); `<SUF>` below = `VN|EN|JP`.
 `python3` = system Python 3 (Windows: `python` / `py -3`). Fonts come from the OS font folders (Noto Sans / DejaVu / Noto Sans
 CJK JP, fallbacks Segoe UI / Arial / Yu Gothic / Meiryo / Hiragino); on "no font found" tell the user which font to install
@@ -66,9 +67,17 @@ or to set `VTRANS_FONT_DIR`.
        --target <lang> --keep $W/keep.txt --report $W/check.json [--images $W/img] [--annotate-vi]
    python3 $SK/scripts/apply_xlsx.py <src.xlsx> --maps "$W/<lang>_chunk_*.json" --out <dir>/<SUF>/<name>_<SUF>.xlsx --target <lang> --keep $W/keep.txt --report $W/check_xlsx.json
    ```
-   - pptx overflow is the USER's choice: the default `--fit report` changes nothing and lists `OVER` frames. Show them and ask
-     (AskUserQuestion): `--fit shrink` (same scale for every frame of the same kind) or `--fit widen` (keep size, widen frame,
-     push right-hand neighbours). Never shorten the translation to fit.
+   - pptx overflow — goal: readable text that never runs into other content, judged on the REAL render (the overflow
+     estimate is pessimistic: sample deck 210 frames estimated, 17 slides really collided). Write back with the default
+     `--fit report`, then:
+     `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx>`
+     It renders both decks once (LibreOffice + pdftotext), keeps only issues the SOURCE slide does not already have —
+     text on text, text crossing the edge of its coloured box, a word cut in two by wrapping — and per slide loops
+     (one-slide copy, ~5 s per render): rebalance table column widths (same table width), widen into free space,
+     no-wrap for a cut word, and only then shrink 7 % per step, never under `--min-pt 8`. What is left is printed per
+     slide → give it to the user as manual fixes. While FIXING a script, test on one slide only:
+     `slide_subset.py <deck> one.pptx --slides 5`, then `check_render.py one.pptx` / `fit_render.py one.pptx --source src_one.pptx --slides 1`.
+     Never shorten the translation to fit.
    - xlsx: zip XML is edited in place (sharedStrings, drawings, comments, cached formula results, sheet names); renamed sheets
      are fixed in formulas / defined names / charts / validations; names cut to 31 chars; `fullCalcOnLoad` set. Tell the user:
      formula/validation literals auto-kept (extract.py prints them), rich-text cells merged to the first run's format (list

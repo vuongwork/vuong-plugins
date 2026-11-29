@@ -82,12 +82,18 @@ def effectiveness(w):
     if imgs['total']:
         out['images'] = imgs
     checks = {}
-    for p in glob.glob(os.path.join(w, 'check*.json')):
-        c = _j(p, {})
-        if isinstance(c, dict):
-            for k in ('left', 'review', 'overflow', 'missing'):
-                if isinstance(c.get(k), list):
-                    checks[k] = checks.get(k, 0) + len(c[k])
+    reps = sorted(glob.glob(os.path.join(w, 'check*.json')), key=os.path.getmtime)
+    c = _j(reps[-1], {}) if reps else {}             # the latest write-back only (drafts are re-runs, not extra issues)
+    if isinstance(c, dict):
+        for k in ('left', 'review', 'overflow', 'missing'):
+            if isinstance(c.get(k), list):
+                checks[k] = len(c[k])
+    renders = sorted(glob.glob(os.path.join(w, 'render*.json')), key=os.path.getmtime)
+    if renders:
+        r = _j(renders[-1], [])
+        checks['collision'] = sum(1 for x in r if x.get('kind') == 'COLLISION')
+        checks['off'] = sum(1 for x in r if x.get('kind') == 'OFF')
+        checks['slides'] = sorted({x['page'] for x in r})
     if checks:
         out['checks'] = checks
     return out
@@ -130,7 +136,9 @@ def report(w, usd_per_mtok=None):
                      + (f", không đọc được {i['missing']}" if i['missing'] else '') + '.')
     if 'checks' in e:
         c = e['checks']
-        lines.append('Kiểm tra: ' + ', '.join(f'{k.upper()} {v}' for k, v in c.items()) + ' (LEFT/REVIEW phải = 0 hoặc đã được duyệt).')
+        sl = c.pop('slides', None)
+        lines.append('Kiểm tra (lần ghi cuối): ' + ', '.join(f'{k.upper()} {v}' for k, v in c.items())
+                     + (f' — chữ đè chữ còn trên slide {sl}' if sl else '') + ' (LEFT/REVIEW phải = 0 hoặc đã được duyệt; OVERFLOW là ước tính).')
     return '\n'.join(lines)
 
 

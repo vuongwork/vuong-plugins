@@ -6,6 +6,7 @@ thumbnails does not. Pillow only (works in the OCR venv and the system Python).
 """
 import math, os
 from PIL import Image, ImageDraw, ImageFont
+from common import on_white
 
 CELL, COLS, ROWS, LABEL = 256, 6, 6, 18          # 6×6 cells of 256 px -> 1536 px wide: one view at full detail
 
@@ -23,7 +24,7 @@ def sheets(items, out_prefix):
         for i, (name, path) in enumerate(chunk):
             x, y = (i % COLS) * CELL, (i // COLS) * (CELL + LABEL)
             try:
-                im = Image.open(path).convert('RGB')
+                im = on_white(Image.open(path))
             except OSError:
                 d.text((x + 4, y + 4), 'unreadable', fill='red', font=font)
                 continue

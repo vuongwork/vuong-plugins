@@ -247,6 +247,14 @@ test('a move with two equal candidates is uncertain; the answer keeps the chosen
   const a = approve(r.ledger, { matches: { 'n.1.2': 'XYZ01-BO-04' } });
   assert.deepEqual([byId(a, 'XYZ01-BO-04').node, byId(a, 'XYZ01-BO-04').parent], ['n.1.2', 'XYZ01-SI']);
   assert.deepEqual(assign(proposeScreen(scr([], [T('p', '', 'Hi')]), null), a).gone, ['XYZ01-BO-03']);
+  // the answer 'new' is final: next number, nothing left to ask
+  const n = approve(r.ledger, { matches: { 'n.1.2': 'new' } });
+  assert.equal(byNode(n, 'n.1.2').id, 'XYZ01-SI-03');
+  assert.deepEqual(n.pending, []);
+  assert.deepEqual([byId(n, 'XYZ01-BO-03').node, byId(n, 'XYZ01-BO-04').node], [null, null]);
+  // an answer naming an ID that is deleted or already taken says why
+  const d = { ...r.ledger, nodes: r.ledger.nodes.map((e) => (e.id === 'XYZ01-BO-03' ? { ...e, status: 'deleted' } : e)) };
+  assert.throws(() => approve(d, { matches: { 'n.1.2': 'XYZ01-BO-03' } }), /n\.1\.2 -> XYZ01-BO-03: XYZ01-BO-03 is deleted/);
 });
 
 test('components: an unclear rename (two candidates) waits with no ID; approveComponents resolves it', () => {
@@ -264,6 +272,12 @@ test('components: an unclear rename (two candidates) waits with no ID; approveCo
   const N = approveComponents(R, { matches: { TabX: 'new' } });
   assert.ok(N.components.some((c) => c.id === 'C-TabX' && c.nodes.length === 1));
   assert.throws(() => approveComponents(R, { matches: { TabX: 'C-Button' } }), IdError);
+  // a deleted component ID is never given again, even when the same name comes back
+  const gone = assignComponents(tabs([['Tab2', 'n.3.1']]), approveComponents(C, {}), IR.screens);
+  const del = approveComponents(gone, { deleted: ['C-Tab'] });
+  const back = assignComponents(tabs([['Tab', 'n.3.0'], ['Tab2', 'n.3.1']]), del, IR.screens);
+  assert.deepEqual(back.components.map((c) => [c.id, c.key, c.status, c.node]),
+    [['C-Tab', 'Tab', 'deleted', null], ['C-Tab2', 'Tab2', 'official', 'n.3.1'], ['C-Tab-2', 'Tab', 'proposed', 'n.3.0']]);
   assert.deepEqual(assignComponents(tabs([['TabX', 'n.3.0']]), A, IR.screens), A, 'stable after the answer');
 });
 

@@ -23,6 +23,8 @@
 // File: JSON, keys in the order above, one section / node / pending entry per line, nodes sorted by id (numbers
 // compared as numbers), trailing newline. writeLedger skips a file whose bytes would not change.
 //
+// approve: a section can change code only while every ID in it is 'proposed' (any official or deleted ID blocks it).
+//
 // Matching (spec 7). Top down: the kids of a matched parent are matched only with the unclaimed old kids of the old
 // entry (same parent ID, origin html, not deleted). Fingerprint parts (ids-infer): tag, class, text|@icon, kid count,
 // index among same tag+class siblings; parentKey is not used (the parent is already matched). Rounds, each on what is
@@ -74,6 +76,8 @@ export function natCmp(a, b) {
   return x.length - y.length;
 }
 
+// why an answer cannot take this old entry
+const notFree = (e, id) => (!e ? `no ID ${id}` : e.status === 'deleted' ? `${id} is deleted` : e.node != null ? `${id} is already used by ${e.node}` : `${id} is not an HTML ID`);
 const fpParts = (fp) => { try { const a = JSON.parse(fp); return Array.isArray(a) && a.length >= 6 ? a : null; } catch { return null; } };
 const ROUNDS = [(a) => [a[1], a[2], a[3], a[4]], (a) => [a[1], a[2], a[3]], (a) => [a[1], a[2]]];
 
@@ -154,7 +158,7 @@ function place(L, items, forced = {}) {
         else if (typeof r === 'string') claim(g, byId.get(r));
         else if (r.global) {
           const e = byId.get(r.global);
-          if (!e || !free(e)) throw new IdError(`${g.node}: ${r.global} is not a free old ID`);
+          if (!e || !free(e)) throw new IdError(`answer ${g.node} -> ${r.global}: ${notFree(e, r.global)}`);
           claim(g, e);
         } else { decided.set(g.node, 'wait'); cand.set(g.node, r.candidates); }
       }
@@ -168,7 +172,7 @@ function place(L, items, forced = {}) {
   const k4 = (fp, sec) => { const p = fpParts(fp); return p && JSON.stringify([sec, p[1], p[2], p[3], p[4]]); };
   const k2 = (fp, sec) => { const p = fpParts(fp); return p && JSON.stringify([sec, p[1], p[2]]); };
   for (const it of items) {
-    if (decided.get(it.node) !== 'new') continue;
+    if (decided.get(it.node) !== 'new' || forced[it.node] === 'new') continue; // an answer 'new' is final
     const asked = new Set([...cand.values()].flat());
     const olds = L.nodes.filter((e) => free(e) && !asked.has(e.id));
     if (!olds.length) break;
@@ -308,7 +312,7 @@ export function approve(ledger, answers = {}) {
     for (const [from, to] of Object.entries(ren)) {
       if (!L.sections[from]) throw new IdError(`no section ${from} on ${L.screen}`);
       if (!SEC_RE.test(to)) throw new IdError(`section code '${to}' must be 2 capital letters`);
-      if (from !== to && L.nodes.some((e) => inSection(L, e.id, from) && e.status !== 'proposed')) throw new IdError(`section ${from} has official IDs and cannot change code`);
+      if (from !== to && L.nodes.some((e) => inSection(L, e.id, from) && e.status !== 'proposed')) throw new IdError(`section ${from} has official IDs and cannot change code (only all-proposed sections can)`);
     }
     const codes = Object.keys(L.sections).map((c) => ren[c] ?? c);
     if (new Set(codes).size !== codes.length) throw new IdError(`section code taken: ${codes.join(', ')}`);
@@ -388,8 +392,9 @@ function placeComponentNodes(c, recs, forced = {}) {
     for (const g of group) {
       const x = res.get(g.node);
       if (x && typeof x === 'object' && !x.global) { state.set(g.node, 'wait'); cand.set(g.node, x.candidates); continue; }
-      let e = x === 'new' ? null : c.nodes.find((k) => k.id === (x.global || x) && k.node == null && k.status !== 'deleted');
-      if (x !== 'new' && !e) throw new IdError(`${g.node}: ${x.global || x} is not a free ID of ${c.id}`);
+      const want = x === 'new' ? null : x.global || x;
+      let e = want && c.nodes.find((k) => k.id === want);
+      if (want && (!e || e.node != null || e.status === 'deleted')) throw new IdError(`answer ${g.node} -> ${want}: ${notFree(e, want)}`);
       if (!e) { e = { id: `${c.id}-${String(c.next++).padStart(2, '0')}`, kind: null, status: 'proposed', parent: pid, fp: '', node: null, name: '' }; c.nodes.push(e); }
       Object.assign(e, { kind: g.kind, parent: pid, fp: g.fp, node: g.node, name: g.name });
       state.set(g.node, e.id);
@@ -413,7 +418,7 @@ export function assignComponents(components, old, irScreens = []) {
   const C = old ? clone(old) : { v: 1, components: [], pending: [] };
   C.pending = [];
   const screens = new Map((irScreens || []).map((s) => [String(s.id ?? s.name), s]));
-  const free = new Set(C.components);
+  const free = new Set(C.components.filter((c) => c.status !== 'deleted')); // a deleted ID never comes back
   const plan = ((components && components.components) || []).map((c) => {
     const t = c.variants?.[0]?.template;
     const s = t && screens.get(String(t.screen));

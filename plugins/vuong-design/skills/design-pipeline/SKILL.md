@@ -1,6 +1,6 @@
 ---
 name: design-pipeline
-description: Use when the user wants to take a static HTML page (or a vuong-design project) through the vuong-design pipeline - design system, normalisation questions, approvals, components, Figma - or asks what to run next, how to continue, or why a step fails. Drives the steps with core/next.mjs and a vd-project.json; never edits rules or allowlist files by hand. For writing the HTML from a spec, use spec-to-html first.
+description: Use when the user wants to take a static HTML page (or a vuong-design project) through the vuong-design pipeline - design system, normalisation questions, approvals, components, IDs, Figma, design-data export - or asks what to run next, how to continue, or why a step fails. Drives the steps with core/next.mjs and a vd-project.json; never edits rules or allowlist files by hand. For writing the HTML from a spec, use spec-to-html first.
 ---
 
 # design-pipeline: HTML -> design system -> Figma, one step at a time
@@ -58,6 +58,12 @@ What each step needs from you:
   states form. Tell the user in one message: how many proposed states and variants, which components, how many are
   below WCAG contrast, the URL, and the two buttons (Approve / Do not draw them). Never write the states section
   yourself. After Submit: stop the server, run cmp again.
+- **ids** (`ids.mjs --project`): no browser, under a second. It gives every node a stable ID (`ABC1002-IN-01`) in the
+  ledger folder (`ids` key, default `<project folder>/ids`). It runs again whenever the HTML, the components or a Figma
+  scan changed something; IDs already given are kept. Then next.mjs prints `answer.mjs --project --ids`: start it in
+  the background and give the user the URL. Tell them in one message how many IDs wait (proposed, unclear matches, gone
+  from the HTML, nodes added by hand in Figma) and what Submit does (every ID of that screen becomes official; only
+  official IDs go to Figma). Never write or edit a ledger file yourself. After Submit: stop the server.
 - Never run a `figma.mjs` step that next.mjs has not printed yet: its gates are the order.
 - **figma-plan**: run it, and give the user the estimate it prints (calls, KB).
 - **figma-send / figma-shots**: these write to the user's Figma file.
@@ -70,9 +76,20 @@ What each step needs from you:
     - Then run the `serve` command next.mjs prints.
   - Without Desktop, use the `vd-figma-courier` agent for the `.js` files and `figma.mjs ingest` for each result. It
     costs model tokens, so say so first. See "Figma bridge" and "Figma CLI" in the README.
+- **figma-ids**: the official IDs go to Figma in an ids batch (layer names get the ID in front, plugin data `vid`; no
+  screen is rebuilt). A new file needs plan → send → plan again: the batch needs the Figma node ids of the built
+  screens. next.mjs prints the second plan, then `serve --send pending --scan`. It writes to the user's file: same
+  confirmation as figma-send.
+- **figma-scan** (`serve --scan`): reads the screens for nodes added, copied, deleted or moved by hand. It rides in the
+  shots call; next.mjs asks for it only when a scan was planned and not ingested, or a screen with IDs has no scan of
+  its current build. When the scan found hand edits, next.mjs goes back to **ids** (then the ID page, then figma-ids).
 - **figma-check**: needs Playwright, like ds.
 - **figma-approve** (`approve.mjs --project --figma`): the user approves what Figma draws differently, then check
   runs again.
+- **export** (`export.mjs --project`): offered only when nothing blocks it. It writes
+  `<figma out>/figma/export/design-data.json` (schema `schemas/design-data.v1.schema.json`) and one numbered image per
+  screen (labels `<section>-<NN>`, Playwright needed; without it only the JSON). Give the user the path it prints and
+  any warning line (crowded labels, a screen edited by hand not scanned).
 
 ## Rules
 

@@ -403,6 +403,15 @@ test('export after hand edits in Figma: a scan not yet through the ids step is r
   assert.equal(added.origin, 'figma');
   assert.equal(added.parent, 's3-HE');
   assert.equal('tokens' in added || 'cmp' in added, false);
+  // a shot taken, then a scan planned but not ingested: the screen with nodes added by hand is warned about
+  writeFileSync(join(h.F, 'shot-s3.png'), Buffer.from('png'));
+  r = await exportRun(h, { launchBrowser: async () => ({ close: async () => {} }), numberedShot: async (b, png) => ({ png, split: false, ok: true, items: [], parts: [] }) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(!r.lines.some((l) => /not scanned/.test(l)), r.lines.join('\n'));
+  assert.equal(await figma(['scan', '--out', h.out, '--ids', h.ids, '--all'], { log: () => {} }), 0);
+  r = await exportRun(h, { launchBrowser: async () => ({ close: async () => {} }), numberedShot: async (b, png) => ({ png, split: false, ok: true, items: [], parts: [] }) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => /warning: 1 screen edited by hand not scanned since the shot or the build \(s3\)/.test(l)), r.lines.join('\n'));
 });
 
 test('export writes the numbered screen image from shot-<screen>.png', { skip: PW_SKIP }, async () => {
@@ -421,7 +430,7 @@ test('export writes the numbered screen image from shot-<screen>.png', { skip: P
   assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['design-data.json', 's3.png']);
 });
 
-test('export: design-data.json is written before the images (a failing image step keeps it); crowded section images are reported on stdout and in imagesCrowded; a shot without a scan since is warned', async () => {
+test('export: design-data.json is written before the images (a failing image step keeps it); crowded section images are reported on stdout and in imagesCrowded; a screen never edited by hand is not warned about its scan', async () => {
   const h = await built();
   await plan(h);
   await sendAll(h);
@@ -432,7 +441,7 @@ test('export: design-data.json is written before the images (a failing image ste
   assert.equal(code, 0, lines.join('\n'));
   assert.ok(lines.length <= 15);
   assert.ok(lines.some((l) => /warning: labels still overlap in 1 image \(s3\.LI\.2\.png/.test(l)), lines.join('\n'));
-  assert.ok(lines.some((l) => /warning: 1 screen not scanned since the shot or the build \(s3\)/.test(l)), lines.join('\n'));
+  assert.ok(!lines.some((l) => /not scanned/.test(l)), `s3 has no scan but was never edited by hand: no warning\n${lines.join('\n')}`);
   const d = rj(h.F, 'export', 'design-data.json');
   assert.deepEqual(checkSchema(SCHEMA, d), []);
   assert.deepEqual([d.screens[0].image, d.screens[0].images, d.screens[0].imagesCrowded], ['s3.png', ['s3.HE.png', 's3.LI.1.png', 's3.LI.2.png'], ['s3.LI.2.png']]);

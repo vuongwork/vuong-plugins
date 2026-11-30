@@ -14,8 +14,9 @@
 // relative to the screen) down to 240 screen px: <screen>.<section>.<k>.png. Images whose labels still overlap are
 // listed on stdout and in the screen's imagesCrowded (the whole-screen image of a split screen is an overview: its
 // labels may overlap). Every *.png of the previous export is removed first; design-data.json is written before the
-// images and again with their paths. A warning names the screens with a shot but no scan since (pending scan job, or
-// no scan of the current build). No Figma call: the images are drawn by
+// images and again with their paths. A warning names the screens edited by hand (check / ingest, or nodes added by
+// hand in the ledger) with a shot but no scan since (pending scan job, or no scan of the current build); a screen never
+// edited is not named (next.mjs leads to its scan). No Figma call: the images are drawn by
 // the local Chromium (browser.mjs, VD_PLAYWRIGHT_FROM); without Playwright design-data.json is written and the images
 // are skipped (one stdout line).
 //
@@ -47,6 +48,9 @@
 //   within `reach` label heights of its node.
 // numberedShot(browser, png, labels, { docWidth = 900, width, sections: [{ code, box }] }) -> { png, split, parts:
 //   [{ section, tile (1.. or null), png, ok, crop }], items, ok }
+// exportContext(out, idsDir?, dsDir?) -> { F, st, dsDir, ir, dir, ledger, hands, rawOf, edited, handOk }   what export
+//   reads (next.mjs too); blocker(ctx + { cmd }) -> { kind, why } | null   why export would refuse; idsWaiting(ledger,
+//   codes) -> [screen label]; scanState(ctx) -> { pending, unscanned }   (next.mjs steps ids, figma-ids, figma-scan, export)
 // main(argv, { log, now, launchBrowser }) -> exit code (0 written, 1 refused / data check failed, 2 usage).
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -358,14 +362,13 @@ export async function numberedShot(browser, png, labels, { docWidth = 900, width
 // ---- readiness ----
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const list = (xs) => `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ` and ${xs.length - 3} more` : ''}`;
-function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) {
-  const codes = (ir.screens || []).map((s) => [String(s.id ?? s.name), screenCode(s.id ?? s.name)]);
-  const noLedger = codes.filter(([, c]) => !ledger.screens[c]).map(([, c]) => c);
-  if (noLedger.length) return `${plural(noLedger.length, 'screen')} without IDs (${list(noLedger)}): run ${cmd('ids.mjs')}`;
-  // IDs waiting for the user
+// IDs waiting for the user: proposed IDs and list items added by hand, unclear matches, IDs gone from the HTML, components
+// to answer -> ['<screen> (2 proposed, 1 gone)', ...] (next.mjs uses it too)
+export function idsWaiting(ledger, codes) {
   const wait = [];
-  for (const [, c] of codes) {
+  for (const c of codes) {
     const L = ledger.screens[c];
+    if (!L) continue;
     const prop = L.nodes.filter((e) => e.status === 'proposed').length + L.nodes.reduce((n, e) => n + (e.copies || []).filter((x) => x.origin === 'figma' && x.status === 'proposed').length, 0);
     const gone = L.nodes.filter((e) => e.status !== 'deleted' && e.origin !== 'figma' && e.node == null && e.id !== c).length;
     const pend = (L.pending || []).length;
@@ -374,7 +377,30 @@ function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) {
   const C = ledger.components || { components: [], pending: [] };
   const cw = (C.pending || []).length + (C.components || []).filter((x) => x.status === 'proposed' || (x.pending || []).length || (x.nodes || []).some((k) => k.status === 'proposed')).length;
   if (cw) wait.push(`${plural(cw, 'component')} to answer`);
-  if (wait.length) return `IDs wait for approval: ${list(wait)}: open ${cmd('answer.mjs', '--ids')} and Submit`;
+  return wait;
+}
+
+// The scan of hand edits (next.mjs step figma-scan, the export warning): pending = screens of a scan file planned but
+// not ingested; unscanned = screens with IDs written in Figma (state.json ids) and no usable scan of their current build
+// (in a pending scan file, or no hand file of the frame built now). -> { pending: [code], unscanned: [code] }
+export function scanState(ctx) {
+  const { st, hands, handOk, rawOf } = ctx;
+  const pend = new Set(Object.values(st.scanJobs || {}).filter((j) => j.status === 'pending').flatMap((j) => j.screens || []));
+  const unscanned = [...rawOf.keys()].filter((c) => st.ids && st.ids[c] && (pend.has(c) || !(hands[c] && handOk(c))));
+  return { pending: [...pend].filter((c) => !c.startsWith('_components')), unscanned };
+}
+
+// Why export would refuse -> { kind, why } | null. kind: 'ids' (a screen has no ledger), 'approve' (IDs wait for the
+// user), 'hand' (the last scan found hand edits the ledger lacks), 'build' (a screen is not built), 'send' (an ids batch
+// planned, not ingested), 'plan' (official IDs not written to Figma yet), 'scan' (a screen edited by hand has no usable
+// scan). cmd(tool, extra) names a command of this package.
+export function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) {
+  const codes = (ir.screens || []).map((s) => [String(s.id ?? s.name), screenCode(s.id ?? s.name)]);
+  const noLedger = codes.filter(([, c]) => !ledger.screens[c]).map(([, c]) => c);
+  if (noLedger.length) return { kind: 'ids', why: `${plural(noLedger.length, 'screen')} without IDs (${list(noLedger)}): run ${cmd('ids.mjs')}` };
+  const wait = idsWaiting(ledger, codes.map(([, c]) => c));
+  if (wait.length) return { kind: 'approve', why: `IDs wait for approval: ${list(wait)}: open ${cmd('answer.mjs', '--ids')} and Submit` };
+  const C = ledger.components || { components: [], pending: [] };
   // the last scan found hand edits the ledger does not have yet
   const handWait = [];
   for (const [k, h] of Object.entries(hands)) {
@@ -385,24 +411,51 @@ function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) {
     const t = n.added + n.copies + n.deleted + n.moved + n.unclear;
     if (t) handWait.push(`${k} (${t})`);
   }
-  if (handWait.length) return `hand edits found by the last scan are not in the ID ledger: ${list(handWait)}: run ${cmd('ids.mjs')}, then ${cmd('answer.mjs', '--ids')}`;
+  if (handWait.length) return { kind: 'hand', why: `hand edits found by the last scan are not in the ID ledger: ${list(handWait)}: run ${cmd('ids.mjs')}, then ${cmd('answer.mjs', '--ids')}` };
   // built?
   const unbuilt = codes.filter(([raw]) => !st.screens[raw] || !['done', 'skippedEdited'].includes(st.screens[raw].status)).map(([raw]) => raw);
-  if (unbuilt.length) return `${plural(unbuilt.length, 'screen')} not built in Figma (${list(unbuilt)}): run figma.mjs plan and send the screen batches`;
+  if (unbuilt.length) return { kind: 'build', why: `${plural(unbuilt.length, 'screen')} not built in Figma (${list(unbuilt)}): run figma.mjs plan and send the screen batches` };
   // the ids batches
   const open = (st.order || []).filter((k) => st.batches[k] && st.batches[k].kind === 'ids' && st.batches[k].status !== 'done');
-  if (open.length) return `ids batch ${list(open)} planned but not ingested: send it (figma.mjs serve --send ${open[0]} or use_figma) and run figma.mjs ingest`;
+  if (open.length) return { kind: 'send', why: `ids batch ${list(open)} planned but not ingested: send it (figma.mjs serve --send ${open[0]} or use_figma) and run figma.mjs ingest` };
   const done = st.ids || {};
   const { jobs, waiting } = idsJobs(st, F, dir, ledger);
   const todo = jobs.filter((j) => !done[j.screen] || done[j.screen].hash !== j.hash || (j.unw && done[j.screen].unw !== j.unw)).map((j) => j.screen);
-  if (todo.length || waiting.length) return `official IDs not written to Figma yet (${list([...todo, ...waiting])}): run figma.mjs plan --ids ${dir}, then send the ids batch`;
+  if (todo.length || waiting.length) return { kind: 'plan', why: `official IDs not written to Figma yet (${list([...todo, ...waiting])}): run figma.mjs plan --ids ${dir}, then send the ids batch` };
   // a screen edited by hand needs its scan
   const noScan = codes.filter(([, c]) => {
     const L = ledger.screens[c];
     return (edited.has(c) || handNodes(L)) && !(hands[c] && handOk(c));
   }).map(([, c]) => c);
-  if (noScan.length) return `${plural(noScan.length, 'screen')} edited by hand without a scan of the current build (${list(noScan)}): run figma.mjs scan --all and ingest-scan`;
+  if (noScan.length) return { kind: 'scan', why: `${plural(noScan.length, 'screen')} edited by hand without a scan of the current build (${list(noScan)}): run figma.mjs scan --all and ingest-scan` };
   return null;
+}
+
+// What export (and next.mjs) read from a figma.mjs out folder: the state, ir.json, the ledger (null when its folder does
+// not exist), the hand files. idsDir: the ledger folder (else state.json idsDir, else <ds>/ids); dsDir: the ds folder
+// (else state.json ds). Throws UsageError.
+// -> { F, st, dsDir, ir, dir, ledger, hands, rawOf: Map(code -> raw screen id), edited: Set(code), handOk(code) }
+export function exportContext(out, idsDir = null, dsOpt = null) {
+  const F = join(out, 'figma');
+  const st = readJson(join(F, 'state.json'), 'state.json (run figma.mjs plan first)');
+  st.screens ||= {}; st.batches ||= {}; st.order ||= [];
+  const dsDir = dsOpt || resolve(F, st.ds || '');
+  const ir = readJson(join(dsDir, 'ir.json'), 'ir.json');
+  const dir = idsDir || (st.idsDir ? resolve(F, st.idsDir) : join(dsDir, 'ids'));
+  let ledger = null;
+  if (existsSync(dir)) { try { ledger = readLedger(dir); } catch (e) { throw new UsageError(e.message); } }
+  let hands;
+  try { hands = readHandFiles(out); } catch (e) { throw new UsageError(e.message); }
+  const rawOf = new Map((ir.screens || []).map((s) => [screenCode(s.id ?? s.name), String(s.id ?? s.name)]));
+  const edited = new Set([...rawOf].filter(([, raw]) => st.screens[raw] && st.screens[raw].edited === true).map(([c]) => c));
+  // a hand file of an earlier build of the screen (its root is another frame) is not used
+  const handOk = (k) => {
+    if (k.startsWith('_components')) return true;
+    const h = hands[k], sc = st.screens[rawOf.get(k)];
+    const root = h && (h.nodes || []).find((x) => x[0] === k && !x[1]);
+    return !!h && (!root || !sc || !sc.root || root[2] === sc.root);
+  };
+  return { F, st, dsDir, ir, dir, ledger, hands, rawOf, edited, handOk };
 }
 
 // ---- files ----
@@ -436,28 +489,13 @@ export async function main(argv, deps = {}) {
       if (!o.ids) Object.assign(o, projectDefaults(project, o, ['ids']));
     }
     if (!o.out) throw new UsageError('--out <figma.mjs out folder> is required (or --project with "figma": { "out" })');
-    const out = resolve(cwd, o.out), F = join(out, 'figma');
-    const st = readJson(join(F, 'state.json'), 'state.json (run figma.mjs plan first)');
-    const dsDir = resolve(F, st.ds || '');
-    const ir = readJson(join(dsDir, 'ir.json'), 'ir.json');
-    const dir = o.ids ? resolve(cwd, o.ids) : st.idsDir ? resolve(F, st.idsDir) : join(dsDir, 'ids');
+    const out = resolve(cwd, o.out);
+    const ctx = exportContext(out, o.ids ? resolve(cwd, o.ids) : null);
+    const { F, st, dsDir, ir, dir, ledger, hands, rawOf, edited, handOk } = ctx;
     const cmd = (tool, extra = '') => (project ? `node core/${tool}${extra ? ` ${extra}` : ''} --project ${o.project}` : `node core/${tool}${extra ? ` ${extra}` : ''}${tool === 'ids.mjs' ? ` --out ${dsDir} --ids ${dir} --figma ${out}` : ` --out ${dsDir}${extra === '--ids' ? ` --ids-dir ${dir}` : ''}`}`);
-    if (!existsSync(dir)) { log(`export: not ready: no ID ledger at ${dir}: run ${cmd('ids.mjs')}`); return 1; }
-    let ledger;
-    try { ledger = readLedger(dir); } catch (e) { throw new UsageError(e.message); }
-    let hands;
-    try { hands = readHandFiles(out); } catch (e) { throw new UsageError(e.message); }
-    const rawOf = new Map((ir.screens || []).map((s) => [screenCode(s.id ?? s.name), String(s.id ?? s.name)]));
-    const edited = new Set([...rawOf].filter(([, raw]) => st.screens[raw] && st.screens[raw].edited === true).map(([c]) => c));
-    // a hand file of an earlier build of the screen (its root is another frame) is not used
-    const handOk = (k) => {
-      if (k.startsWith('_components')) return true;
-      const h = hands[k], sc = st.screens[rawOf.get(k)];
-      const root = h && (h.nodes || []).find((x) => x[0] === k && !x[1]);
-      return !!h && (!root || !sc || !sc.root || root[2] === sc.root);
-    };
-    const why = blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd });
-    if (why) { log(`export: not ready: ${why}`); return 1; }
+    if (!ledger) { log(`export: not ready: no ID ledger at ${dir}: run ${cmd('ids.mjs')}`); return 1; }
+    const block = blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd });
+    if (block) { log(`export: not ready: ${block.why}`); return 1; }
 
     // the build readback of every built screen
     const decoded = {}, cache = new Map();
@@ -496,10 +534,10 @@ export async function main(argv, deps = {}) {
     // the images of the previous export go (a screen code may contain '-': no prefix matching)
     for (const f of readdirSync(exp)) if (f.endsWith('.png')) rmSync(join(exp, f));
     const lines = [];
-    // a shot taken after the last scan of a screen (or no scan of its build): the image may show hand edits the data lacks
-    const pendScan = new Set(Object.values(st.scanJobs || {}).filter((j) => j.status === 'pending').flatMap((j) => j.screens || []));
-    const unscanned = [...rawOf].filter(([c, raw]) => existsSync(join(F, `shot-${safe(raw)}.png`)) && st.ids && st.ids[c] && (pendScan.has(c) || !(hands[c] && handOk(c)))).map(([c]) => c);
-    if (unscanned.length) lines.push(`warning: ${plural(unscanned.length, 'screen')} not scanned since the shot or the build (${list(unscanned)}): hand edits may be missing from the data; run figma.mjs scan and ingest-scan`);
+    // a shot taken after the last scan of a screen (or no scan of its build): the image may show hand edits the data
+    // lacks. Only screens edited by hand (check / ingest) or with nodes added by hand in the ledger are named
+    const unscanned = scanState(ctx).unscanned.filter((c) => existsSync(join(F, `shot-${safe(rawOf.get(c))}.png`)) && (edited.has(c) || handNodes(ledger.screens[c])));
+    if (unscanned.length) lines.push(`warning: ${plural(unscanned.length, 'screen')} edited by hand not scanned since the shot or the build (${list(unscanned)}): hand edits may be missing from the data; run figma.mjs scan and ingest-scan`);
     const shotFn = deps.numberedShot || numberedShot;
     if (o['no-images']) lines.push('images: not drawn (--no-images)');
     else {

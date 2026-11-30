@@ -1,7 +1,7 @@
 // R91: the project file and next.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
@@ -10,6 +10,12 @@ import { main as approveMain } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
 import { nextSteps, main as nextMain } from '../core/next.mjs';
 import { rulesDsKey } from '../core/gates.mjs';
+import { main as idsMain } from '../core/ids.mjs';
+import { approve, approveComponents, readLedger, writeLedger } from '../core/ids-ledger.mjs';
+import { main as figma } from '../core/figma.mjs';
+import { main as exportMain } from '../core/export.mjs';
+import { SetupError } from '../core/browser.mjs';
+import { makeFakeFigma } from './fake-figma.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'vd-project-'));
 const put = (dir, name, body) => { const p = join(dir, name); writeFileSync(p, typeof body === 'string' ? body : JSON.stringify(body)); return p; };
@@ -91,8 +97,11 @@ function stage() {
 const screen = (pass, extra = {}) => ({ summary: { file: 'ui.html', screen: 's0', pass }, gate: { pass, open: { roots: [], approvals: [], crops: [], cropsLinked: [] } }, report: { data: [], unchecked: [] }, allowlistDraft: [], ...extra });
 function ds(out, screens, questions = [], t = 2000) {
   mkdirSync(out, { recursive: true });
-  for (const [f, b] of [['report.json', { screens }], ['design-system.html', '<p>ds</p>'], ['questions.json', questions]]) age(put(out, f, b), t);
+  for (const [f, b] of [['report.json', { screens }], ['design-system.html', '<p>ds</p>'], ['questions.json', questions], ['ir.json', { screens: [] }]]) age(put(out, f, b), t);
+  // plan 6: the ID ledger of a tree without screens (only _components.json), so the ids step is done
+  writeLedger(join(out, '..', 'ids'), { screens: {}, components: { v: 1, components: [], pending: [] } });
 }
+const IDS_DIR = '../../ids'; // state.json idsDir: <project>/ids seen from <project>/fig/figma
 
 test('next: html, ds, a changed input, open questions, findings to approve and a plugin bug, in that order', () => {
   const s = stage();
@@ -130,7 +139,7 @@ test('next: the Figma steps follow once every screen passes: plan, send, shots, 
   age(put(s.out, 'components.json', { components: [] }), 2500);
   assert.equal(nextSteps(s.project()).next.id, 'figma-plan');
   mkdirSync(F, { recursive: true });
-  const state = (batch, t) => age(put(F, 'state.json', { batches: { 'batch-01': { status: batch } }, screens: { s0: { status: batch === 'done' ? 'done' : 'pending' } } }), t);
+  const state = (batch, t) => age(put(F, 'state.json', { idsDir: IDS_DIR, batches: { 'batch-01': { status: batch } }, screens: { s0: { status: batch === 'done' ? 'done' : 'pending' } } }), t);
   state('pending', 3000);
   let n = nextSteps(s.project()).next;
   assert.equal(n.id, 'figma-send');
@@ -144,10 +153,18 @@ test('next: the Figma steps follow once every screen passes: plan, send, shots, 
   assert.equal(n.id, 'figma-approve');
   assert.match(n.cmd, /approve\.mjs.* --figma/);
   age(put(F, 'report.json', { screens: [screen(true)] }), 3200);
+  // plan 6: then the export (nothing blocks it on a tree without screens)
+  n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'export');
+  assert.match(n.cmd, /export\.mjs"? --project/);
+  mkdirSync(join(F, 'export'));
+  put(F, 'export/design-data.json', '{}');
   assert.equal(nextSteps(s.project()).next, null);
   const logs = [];
   assert.equal(nextMain(['--project', s.path], { log: (x) => logs.push(x) }), 0);
   assert.match(logs.join('\n'), /all done/);
+  assert.ok(logs.length <= 15, logs.join('\n'));
+  assert.match(logs[0], /^\[x\] html, ds, questions, approve, components, states, ids, figma-plan, figma-send, figma-ids, figma-shots, figma-scan, figma-check$/);
   // the design system runs again: the components first, then plan again
   ds(s.out, [screen(true)], [], 5000);
   assert.equal(nextSteps(s.project()).next.id, 'components');
@@ -197,7 +214,7 @@ test('next (R101): a screen edited by hand in Figma names both ways out: approve
   age(put(s.out, 'components.json', { components: [] }), 2500);
   const F = join(s.d, 'fig', 'figma');
   mkdirSync(F, { recursive: true });
-  age(put(F, 'state.json', { batches: { 'batch-01': { status: 'done' } }, screens: { s0: { status: 'skippedEdited' } } }), 3000);
+  age(put(F, 'state.json', { idsDir: IDS_DIR, batches: { 'batch-01': { status: 'done' } }, screens: { s0: { status: 'skippedEdited' } } }), 3000);
   const ed = screen(false, { allowlistDraft: [{ kind: 'edited', node: 'n', width: 'A' }] });
   ed.summary.edited = 'open';
   age(put(F, 'report.json', { screens: [ed] }), 3200);
@@ -269,4 +286,197 @@ test('"ids" key: a path against the project folder; projectDefaults falls back t
   assert.deepEqual(projectDefaults(q, {}, ['ids']), { ids: join(d, 'ids') });
   assert.deepEqual(projectDefaults(q, { ids: 'x' }, ['ids']), {});
   assert.throws(() => readProject(put(d, 'r.json', { version: 1, html: 'a.html', ids: '' })), ProjectError);
+});
+
+// ---- plan 6: the ID steps (ids, figma-ids, figma-scan, export) ----
+const quiet = { log: () => {}, err: () => {} };
+const approveAll = (dir) => {
+  const L = readLedger(dir);
+  for (const k of Object.keys(L.screens)) L.screens[k] = approve(L.screens[k]);
+  L.components = approveComponents(L.components);
+  writeLedger(dir, L);
+};
+
+test('next (ids): after components: no ledger -> ids; proposed IDs -> answer.mjs --ids; approved -> figma plan with --ids; the HTML changed -> ids again', async () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  rmSync(join(s.out, 'ir.json'));
+  rmSync(join(s.d, 'ids'), { recursive: true });
+  // no ir.json (a ds output of an older plugin): ds again
+  let n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /ds\.mjs/);
+  const ir = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
+  age(put(s.out, 'ir.json', ir), 2000);
+  n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /ids\.mjs"? --project/);
+  assert.match(nextSteps(s.project()).steps.find((x) => x.id === 'ids').note, /not run yet/);
+  assert.equal(await idsMain(['--project', s.path], quiet), 0);
+  const ids = join(s.d, 'ids');
+  n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /answer\.mjs"? --project .* --ids$/);
+  assert.match(n.why, /ABC1002 \(\d+ proposed\)/);
+  approveAll(ids);
+  const st = nextSteps(s.project());
+  assert.equal(st.next.id, 'figma-plan');
+  assert.match(st.next.cmd, new RegExp(` --ids "?${ids.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.match(st.steps.find((x) => x.id === 'ids').note, /\d+ official IDs, 1 screen/);
+  // running ids again changes nothing: still done (no mtime test: ids rewrites no unchanged byte)
+  assert.equal(await idsMain(['--project', s.path], quiet), 0);
+  assert.equal(nextSteps(s.project()).next.id, 'figma-plan');
+  // a node inserted in the HTML: the ledger is out of date
+  ir.screens[0].tree.kids.push({ id: `n.${ir.screens[0].tree.kids.length}`, kind: 'text', tag: 'p', cls: 'note', rA: [0, 20, 300, 20], paint: {}, tok: {}, runs: [{ t: 'A new note' }], kids: [] });
+  age(put(s.out, 'ir.json', ir), 2000);
+  n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /ids\.mjs"? --project/);
+  assert.match(n.why, /changed since/);
+});
+
+// a one-screen project built on the fake Figma (as test/export.test.mjs)
+const BG = 'rgb(255, 255, 255)', INK = 'rgb(38, 51, 92)';
+const Fr = (cls, o = {}, ...kids) => ({ t: 'F', cls, ...o, kids });
+const Tx = (text, cls = 't') => ({ t: 'T', cls, text });
+function srcNode(dd, id) {
+  const sn = { id, t: dd.t, w: 80, h: 20, sz: ['HUG', 'HUG'] };
+  if (dd.t === 'F') sn.lay = { d: dd.d || 'H', p: [4, 8, 4, 8], g: 4, pa: 'S', ca: 'C' };
+  if (dd.bg) sn.paint = { bg: dd.bg };
+  if (dd.text != null) { sn.runs = [{ t: dd.text }]; sn.font = { ff: 'Inter', fs: '14px', fw: '400', fst: 'normal', lh: 20, ls: 'normal', c: INK, ta: 'start', td: 'none', tt: 'none' }; }
+  const ir = { id, kind: dd.t === 'T' ? 'text' : 'frame', tag: dd.t === 'T' ? 'span' : 'div', cls: dd.cls || '', paint: {}, ...(dd.text != null ? { runs: [{ t: dd.text }] } : {}), tok: dd.t === 'T' ? { fontSize: '--size-body' } : {} };
+  const xs = (dd.kids || []).map((k, i) => srcNode(k, `${id}.${i}`));
+  if (xs.length) { sn.kids = xs.map((x) => x.sn); ir.kids = xs.map((x) => x.ir); }
+  return { sn, ir };
+}
+const AsyncFunction = (async () => {}).constructor;
+const runCode = (code, fig) => new AsyncFunction('figma', code)(fig);
+const rj = (...p) => JSON.parse(readFileSync(join(...p), 'utf8'));
+const NS = 'vuongdesign';
+const allNodes = (nd, out = []) => { out.push(nd); for (const k of nd.children || []) allNodes(k, out); return out; };
+
+function figmaProject() {
+  const d = tmp(), dsDir = join(d, 'ds');
+  mkdirSync(dsDir);
+  const path = put(d, 'p.json', { version: 1, html: 'ui.html', out: 'ds', components: false, figma: { out: 'fig', file: 'Design' } });
+  age(put(d, 'ui.html', '<p>ui</p>'), 1000);
+  const row = (text) => Fr('row', { bg: BG }, Tx(text));
+  const { sn, ir } = srcNode(Fr('sc', { bg: BG, d: 'V' }, Fr('head', { bg: BG }, Tx('Title'), Fr('btn', { bg: BG }, Tx('Go'))), Fr('list', { bg: BG, d: 'V' }, row('A'), row('B'), row('C'))), 'n');
+  sn.w = 320; sn.h = 600; sn.sz = ['FIXED', 'HUG'];
+  const files = [['ir.json', { file: 'ui.html', root: '.sc', widen: null, screens: [{ id: 's3', name: 'Fake screen', W: [320, 420], svgDefs: {}, tree: ir }] }],
+    ['spec-norm-s3.json', sn], ['token-map.json', {}], ['report.json', { screens: [screen(true)] }], ['design-system.html', '<p>ds</p>'], ['questions.json', []],
+    ['tokens.json', { primitive: { color: { c01: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } } } } }]];
+  for (const [f, b] of files) age(put(dsDir, f, b), 2000);
+  return { d, ds: dsDir, path, out: join(d, 'fig'), F: join(d, 'fig', 'figma'), ids: join(d, 'ids'), fig: makeFakeFigma(), project: () => readProject(path) };
+}
+async function sendPending(h) {
+  const st = rj(h.F, 'state.json');
+  for (const k of st.order.filter((x) => st.batches[x].status !== 'done')) {
+    const r = await runCode(readFileSync(join(h.F, st.batches[k].file), 'utf8'), h.fig);
+    const p = join(h.d, `${k}-${Math.random()}.json`);
+    writeFileSync(p, JSON.stringify(r));
+    const lines = [];
+    assert.equal(await figma(['ingest', '--out', h.out, '--result', p, '--batch', k], { log: (m) => lines.push(m) }), 0, lines.join('\n'));
+  }
+}
+async function scanAll(h) {
+  assert.equal(await figma(['scan', '--out', h.out, '--ids', h.ids], quiet), 0);
+  const st = rj(h.F, 'state.json');
+  for (const [k, j] of Object.entries(st.scanJobs || {})) {
+    if (j.status === 'done') continue;
+    const r = await runCode(readFileSync(join(h.F, j.file), 'utf8'), h.fig);
+    const p = join(h.d, `${k}-${Math.random()}.json`);
+    writeFileSync(p, JSON.stringify(r));
+    assert.equal(await figma(['ingest-scan', '--out', h.out, '--result', p, '--ids', h.ids], quiet), 0);
+  }
+}
+const later = (p) => { const t = Date.now() / 1000 + 5; utimesSync(p, t, t); };
+const noPw = async () => { throw new SetupError('Playwright not found (test)', 'hint'); };
+
+test('next (ids): a new Figma file: plan, send, plan again for the ids batch, send it with the scan, shots, scan, check, export; a hand edit goes back through ids', async () => {
+  const h = figmaProject();
+  const nx = () => nextSteps(h.project());
+  assert.equal(nx().next.id, 'ids');
+  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  approveAll(h.ids);
+  let n = nx().next;
+  assert.equal(n.id, 'figma-plan');
+  assert.match(n.cmd, /plan --ds .* --ids .* --no-components/);
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  n = nx().next;
+  assert.equal(n.id, 'figma-send');
+  await sendPending(h);
+  // the screens are built: their Figma node ids exist only now, so the ids batch needs a second plan
+  n = nx().next;
+  assert.equal(n.id, 'figma-ids');
+  assert.match(n.cmd, /figma\.mjs"? plan --ds .* --ids /);
+  assert.match(n.why, /plan again/);
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  n = nx().next;
+  assert.equal(n.id, 'figma-ids');
+  assert.match(n.cmd, /serve --out .* --send pending --scan$/);
+  assert.match(nx().steps.find((x) => x.id === 'figma-send').note, /every batch built/, 'the ids batch is not a screen batch');
+  await sendPending(h);
+  n = nx().next;
+  assert.equal(n.id, 'figma-shots');
+  writeFileSync(join(h.F, 'shot-s3.png'), 'png');
+  n = nx().next;
+  assert.equal(n.id, 'figma-scan');
+  assert.match(n.cmd, /serve --out .* --scan$/);
+  // a scan planned but not ingested is not a scan
+  assert.equal(await figma(['scan', '--out', h.out, '--ids', h.ids], quiet), 0);
+  assert.equal(nx().next.id, 'figma-scan');
+  assert.match(nx().next.why, /not ingested/);
+  await scanAll(h);
+  n = nx().next;
+  assert.equal(n.id, 'figma-check');
+  later(put(h.F, 'report.json', { screens: [screen(true)] }));
+  n = nx().next;
+  assert.equal(n.id, 'export');
+  assert.match(n.cmd, /export\.mjs"? --project/);
+  assert.equal(await exportMain(['--project', h.path], { log: () => {}, launchBrowser: noPw }), 0);
+  assert.equal(nx().next, null);
+  assert.match(nx().steps.find((x) => x.id === 'export').note, /design-data\.json/);
+  age(join(h.F, 'report.json'), Date.now() / 1000 - 100); // the check was before what follows
+
+  // a node added by hand in Figma, found by the scan: ids, then the review page, then the ids batch again
+  const head = allNodes(h.fig.root).find((x) => x.getSharedPluginData(NS, 'vid') === 's3-HE');
+  const f = h.fig.createFrame(); f.name = 'note';
+  head.appendChild(f);
+  assert.equal(await figma(['scan', '--out', h.out, '--ids', h.ids, '--all'], quiet), 0);
+  await scanAll(h);
+  n = nx().next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /ids\.mjs"? --project/);
+  assert.match(n.why, /hand/);
+  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  n = nx().next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /answer\.mjs"? --project .* --ids$/);
+  approveAll(h.ids);
+  n = nx().next;
+  assert.equal(n.id, 'figma-ids');
+  assert.match(n.cmd, /plan --ds/);
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  assert.match(nx().next.cmd, /--send pending --scan$/);
+  await sendPending(h);
+  n = nx().next;
+  assert.equal(n.id, 'figma-check', 'the scan of this build is in: check again (the state changed), then export');
+  later(put(h.F, 'report.json', { screens: [screen(true)] }));
+  assert.equal(nx().next.id, 'export');
+});
+
+test('next (ids): a plan made without the project ID folder is made again; figma commands carry --ids', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  age(put(s.out, 'ir.json', { screens: [] }), 2000);
+  const F = join(s.d, 'fig', 'figma');
+  mkdirSync(F, { recursive: true });
+  age(put(F, 'state.json', { ds: '../../ds', idsDir: '../../ds/ids', order: ['batch-01'], batches: { 'batch-01': { status: 'done' } }, screens: {} }), 3000);
+  const n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.match(n.why, /ID ledger folder/);
+  assert.match(n.cmd, / --ids /);
 });

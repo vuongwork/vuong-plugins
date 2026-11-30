@@ -2,7 +2,7 @@
 
 Static HTML → design system → Figma with variables, components and IDs, verified node by node.
 
-Status: the steps from HTML to a checked Figma file all work (design system, questions, approvals, components, Figma send and check). Not built yet: the ID system and the `design-data.json` export for documentation.
+Status: the steps from HTML to a checked Figma file all work (design system, questions, approvals, components, Figma send and check), and so do the IDs (stable node IDs, a review page, IDs written to Figma, a scan of hand edits) and the `design-data.json` export with numbered screen images ([IDs](#ids)). The ID steps are tested on the fake Figma only; they have not been run on a real Figma file yet.
 
 ## Quick start
 
@@ -24,14 +24,18 @@ In Claude Code you can also just ask, e.g. "take design/screens.html to Figma" o
 5. **Approve what is fine** in the browser: `node PLUGIN/core/approve.mjs --project vd-project.json`. Tick the findings that are fine, Submit, run ds again. Repeat 4-5 until every screen passes.
 6. **Components**, before the first Figma send: `node PLUGIN/core/cmp.mjs --project vd-project.json`. It writes `components.json`, `components.html` (preview) and `vd-components.draft.json`. Then choose the components in the browser: `node PLUGIN/core/answer.mjs --project vd-project.json --components` opens one row per class, the recommended ones ticked (a control, or a painted block used on 2 screens or more; left out: no paint of its own, always inside another component, 1 screen only, more than 3 structures). Check counts what the choice builds; Submit saves `vd-components.json` (the old one kept as `.bak`) and runs cmp. Classes not ticked are dropped by name, so they are built as layers. `next.mjs` stops here until `components.json` is newer than the ds report and the declarations, and `figma.mjs plan` refuses a stale one: the component batches go to Figma before the screens, which use them as instances. Components added after the screens were sent rebuild those screens in place (a frame edited by hand is kept unless `--force`).
 6b. **States** the HTML does not have (pressed, disabled, loading...), proposed by cmp: `node PLUGIN/core/answer.mjs --project vd-project.json --states` opens the component preview at its form. Look at the cells tagged "proposed", change a value if needed, then Approve (Figma gets them) or Do not draw them. It is saved into `vd-rules.json`; run cmp again. `next.mjs` stops at this step until you decide; a change in the states section alone does not ask for ds again.
+6c. **IDs**: `node PLUGIN/core/ids.mjs --project vd-project.json` gives every node a stable ID (`ABC1002-IN-01`) in the ledger folder (`ids`, default `<project folder>/ids`), then `node PLUGIN/core/answer.mjs --project vd-project.json --ids` opens the review page: Submit makes the IDs of that screen official. Only official IDs go to Figma. See [IDs](#ids).
 7. **Figma.**
    - Once per machine: `figma.mjs serve` copies the plugin to `~/.vuong-design/figma-plugin/` (`VD_FIGMA_PLUGIN_DIR` overrides it) and prints the manifest path on a line of its own. In Figma Desktop, Plugins → Development → Import plugin from manifest…, paste that path. A plugin update needs no new import: serve copies the new files there and asks to reopen the plugin window (only a changed manifest asks for a new import).
    - Each time: open the file and run the "vuong-design bridge" plugin, leaving its window open.
    - Then run the commands `next.mjs` prints, in order:
-     - `figma.mjs plan`
+     - `figma.mjs plan … --ids <ledger folder>`
      - `figma.mjs serve … --send pending --shots`
+     - on a new file, `figma.mjs plan` again, then `figma.mjs serve … --send pending --scan`: the ids batch needs the Figma node ids of the built screens
+     - `figma.mjs serve … --scan` when a screen with IDs has no scan of its current build (the scan otherwise rides in the shots call)
      - `figma.mjs check`
      - `approve.mjs --project … --figma` for what Figma draws differently.
+8. **Export**: `node PLUGIN/core/export.mjs --project vd-project.json` writes `design-data.json` and the numbered screen images. `next.mjs` offers it only when nothing blocks it.
 
 Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `layout`, `figma check`); see [Setup](#setup).
 
@@ -51,9 +55,10 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 | `rules`, `names` | ds, answer, cmp | the rules and names files; used once they exist (answer creates the rules file) |
 | `allowlist` | layout, ds, approve, figma check | the allowlist; used once it exists (approve creates it) |
 | `components` | cmp, next, figma plan (via next) | the components file; `false`: no components (next.mjs skips the step and plans with `--no-components`) |
+| `ids` | ids, answer `--ids`, export, figma plan (via next: `--ids`) | the ID ledger folder; default `<project folder>/ids` |
 | `figma.out`, `figma.file`, `figma.page` | next, approve `--figma` | the `figma.mjs` folder, the Figma file name (`serve --file`) and page (`plan --page`) |
 
-`next.mjs` never runs a step. It reads what the steps wrote and compares file times: a page, rules, names or allowlist file newer than `report.json` means ds must run again, and a ds report newer than the Figma `state.json` means plan must run again. Then it prints the first step not done, with its command. A failing screen with nothing to approve (an unexplained norm root, a data finding, an unchecked node) stops it with the reason: the HTML or the plugin must change.
+`next.mjs` never runs a step. It reads what the steps wrote and compares file times: a page, rules, names or allowlist file newer than `report.json` means ds must run again, and a ds report newer than the Figma `state.json` means plan must run again. The ids step is not a file time: next.mjs runs the ids step in memory and compares with the ledger on disk (113-161 ms on the 20-screen corpus; `next.mjs` itself 0.30-0.34 s). Then it prints the first step not done, with its command; the steps done before the last two are named on one line, so stdout stays within 15 lines. A failing screen with nothing to approve (an unexplained norm root, a data finding, an unchecked node) stops it with the reason: the HTML or the plugin must change.
 
 ## Setup
 
@@ -614,10 +619,11 @@ Numbers are rounded to 0.01.
 `core/figma.mjs` (plan 3 Task 7) turns a `ds.mjs` output folder into `use_figma` calls, takes the results back and checks the real Figma screens with the plan 1-2 verifier. The script never calls Figma itself: the AI sends each batch.
 
 ```
-node core/figma.mjs plan   --ds <ds output> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--no-components] [--cmp-page Components]
-node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | N]
-node core/figma.mjs shots --out <dir>    # then ingest-shots --out <dir> --result <file>, shots-clean --out <dir>
-node core/figma.mjs serve  --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--port 8787] [--wait <s>]   # Figma bridge, below
+node core/figma.mjs plan   --ds <ds output> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--no-components] [--cmp-page Components] [--ids <ledger folder>]
+node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | ids-NN | N]
+node core/figma.mjs shots --out <dir> [--ids <dir>] [--all]   # then ingest-shots --out <dir> --result <file> [--ids <dir>], shots-clean --out <dir>
+node core/figma.mjs scan --out <dir> [--ids <dir>] [--all]    # then ingest-scan --out <dir> --result <file> [--ids <dir>] ([IDs](#ids))
+node core/figma.mjs serve  --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--scan] [--port 8787] [--wait <s>]   # Figma bridge, below
 node core/figma.mjs check  --out <dir> [--mutate] [--allowlist <json>] [--html <file> --root <sel> ...capture options] [--tol-* <px>]
 ```
 
@@ -702,6 +708,11 @@ Files in `<out>/figma/`:
 | `shots.js`, `shots-clean.js` | shots, shots-clean | `use_figma` code: the 2x clones on `_vd-shots`, and their removal |
 | `result-shots.json` | ingest-shots | the shots result as returned |
 | `shot-<screen>.png` | the AI, or serve --shots | `get_screenshot` of the screen's 2x clone, or the frame exported at 2x by the plugin |
+| `ids-NN.js`, `ids-NN.data.json` | plan | an ids batch: official IDs onto the built nodes ([IDs](#ids)) |
+| `scan-NN.js` | shots, scan, serve | the scan of hand edits that does not fit in `shots.js` (or `scan` alone) |
+| `hand-<screen>.json` | ingest-shots, ingest-scan | the last scan of a screen, classified against the ledger (read by `ids.mjs`) |
+| `force-lost.json` | plan `--force` | the official IDs of nodes added by hand that the rebuild removes |
+| `export/design-data.json`, `export/<screen>.png` | export | the design data and the numbered screen images |
 | `inbox/<key>.json` | serve | the result text as the plugin returned it (then ingested) |
 | `runs.jsonl` | serve | one line per bridge run: ok, seconds, KB sent and back, per job key / ms / bytes |
 | `report.json`, `report.html` | check | as layout.mjs, plus `figma` per screen |
@@ -742,3 +753,37 @@ AI workflow with the bridge:
 1. `ds.mjs`, then `figma.mjs plan`. Tell the user which batches and screens will be written and wait for a go-ahead.
 2. Ask the user to open the plugin in the target file, then run `figma.mjs serve --out <dir> --file <its name> --send <the agreed batches> [--shots]`. It prints one line per job and a summary.
 3. `figma.mjs check --out <dir> [--mutate]`.
+
+## IDs
+
+Plan 6 (spec `docs/superpowers/specs/2026-11-30-vuong-design-ids-design.md`). Every node of every screen gets an ID that stays when the HTML changes, goes into Figma (layer name and plugin data) and into `design-data.json`, so a document, the Figma file and the code can name the same node.
+
+```
+layout → ds → cmp → ids → figma plan → send → (plan → send the ids batch) → shots + scan → check → export
+                     ▲                                                         │
+                     └────────── nodes added, copied, deleted, moved by hand ◄─┘
+```
+
+Numbers below: the 20-screen corpus (`ir.json`, 2420 nodes; no components). Figma numbers come from `test/fake-figma.mjs` with the real runtime and a synthetic readback, not from real Figma.
+
+**Format** (`core/ids-format.mjs`). `<screen>-<section>-<NN>`: section codes are 2 capital letters, unique in the screen; numbers have 2 digits (3 above 99). Layout nodes take `<screen>-<section>-L<NN>`, the screen root is `<screen>`, a section root `<screen>-<section>`, a component `C-<name>` and its nodes `C-<name>-<NN>`. A screen code starting with a digit gets `S` in front; two screens with the same code after cleaning stop the step with an error and nothing is written. A list (`core/ids-infer.mjs`) gives IDs to its template only; the copies carry the template's ID and an index (`[3]`, nested `[3.2]`). A list of 1 or 0 rows in the mockup is not guessed: the review page marks it.
+
+**Ledger** (`core/ids.mjs`, `core/ids-ledger.mjs`). `ids.mjs --project` writes `<ids>/<screen>.json` per screen and `<ids>/_components.json` (one node per line, sorted by ID), and `<out>/ids-report.json`. Each series only counts up: a deleted ID is never given again, an official ID never changes. A run on unchanged input rewrites no byte. Nodes whose match is unclear wait in `pending`, without an ID, for the review page.
+- Corpus: 1781 IDs (20 screen roots, 914 content, 847 layout), 639 nodes only in list copies, 62 lists (55 at level 1, 7 at level 2). Ledger 502 644 B, about 282 B per entry.
+- Time: `ids.mjs` 0.15-0.17 s (CLI, node start-up included; in memory 41-67 ms). The second run: 0 of 21 files written.
+- One text node inserted in a section of every screen: 20 new IDs, 0 unclear, every other ID kept. The first text of every screen changed: 0 new IDs.
+
+**Review page** (`answer.mjs --project --ids`, `core/ids-page.mjs`). Served on 127.0.0.1 only (a page opened as a file cannot save). Per screen, over a sketch of the sections and lists: rename section codes, confirm or drop lists, mark a list template, answer unclear matches (an old ID or a new one), confirm IDs gone from the HTML or deleted in Figma, keep or skip nodes added by hand, and pick which of two copies keeps an ID. Submit writes the ledger (the old file kept as `.bak`) and makes every ID of that screen official.
+
+**ids batch** (`core/figma-ids.mjs`). `figma.mjs plan --ids <ledger>` puts the official IDs of the built screens in `ids-NN.js` batches (at most 50 000 B with the estimated result). The batch finds each node by its Figma node id and writes plugin data `vid` (the ID) and `vi` (the list index), and the ID in front of the layer name (`ABC1002-IN-01 field`, `ABC1002-LS-02 [3] row`), so Dev Mode shows it without the plugin. Screen batches, their hashes and the runtime do not change: a screen is never rebuilt for its IDs. The runtime's anti-overwrite signature reads only plugin data `id` (`figma-runtime.js`), so an ids batch never changes `sig`. A new file needs plan, send, plan again: the Figma node ids exist only once the screen batches are ingested. Only screens whose IDs changed go again.
+- Corpus: 2420 nodes in 1 call (`ids-01` 37 346 B, result 1 081 B). With 30 % of the nodes inside instances (synthetic fids): 2 calls.
+
+**Scan of hand edits.** The scan rides in the shots call (`shots.js`; the bridge: `serve --shots` or `--scan` sends it as `scan-NN` code jobs). It reads the screens whose IDs are written: nodes added (no `vid`), copied (two nodes with one `vid`), deleted, moved. A screen whose structure hash equals its plugin data `vscan` answers `same`. `ingest-shots` / `ingest-scan` write `hand-<screen>.json`; the ids step turns it into proposed IDs (a row added to a list joins the list's copies), deleted IDs and new parents, all reviewed on the page, then the next ids batch writes them. A screen over one call is reported (`tooBig`), not scanned.
+- Corpus, first scan of 20 screens: results 31 809 + 33 259 + 23 026 B in 3 `scan` calls; with the shots, `shots.js` (4 311 B) carries 8 screens and 2 `scan-NN` calls follow. Nothing changed: results 421 + 418 + 238 B, but the calls are planned from the node counts (the worst case), so the 2 extra calls stay. Over the bridge they cost seconds and no model tokens; through `use_figma` they are 2 calls.
+- Synthetic 20 screens × 125 nodes: 90.7 KB on the first scan. One screen of 3 000 nodes: result 97 B (`tooBig`).
+
+**Export** (`export.mjs --project`, `core/export.mjs`). Writes `<figma out>/figma/export/design-data.json` (checked against `schemas/design-data.v1.schema.json` with `core/schema-check.mjs` before it is written) and per screen with a shot `<screen>.png`: the 2x shot with a label `<section>-<NN>` at the top-left of every content node, at the template of a list only, ≥ 12 px high at 900 px wide, never overlapping (a moved label gets a leader line). A screen whose labels do not fit gets one more image per section (`<screen>.<section>[.<k>].png`). No Figma call: Chromium draws the labels. A screen edited by hand takes its boxes, parents and Figma ids from its last scan (`source: scan`). Export refuses, with the step to run, while IDs wait for review, a scan found edits the ledger lacks, a screen is not built, or official IDs are not written to Figma yet. It warns when a screen edited by hand has no scan since the shot.
+- Corpus: 20 screens, 1781 IDs, 62 lists, `design-data.json` 497.4 KB; 99-127 ms in memory (`--no-images`), 0.22 s CLI.
+- Images (synthetic 2x shots, 2560 × 1600): 210 ms per screen on average, 912 labels, no screen split.
+
+**Schemas** (`schemas/` at the repo root): `design-data.v1.schema.json` (what export writes) and `spec-data.v1.schema.json` (IDs from documents, defined only; nothing reads it yet). Closed for the writer; an optional field may be added within v1 by changing the schema and the exporter together; readers ignore unknown fields; a change of meaning bumps `schemaVersion`.

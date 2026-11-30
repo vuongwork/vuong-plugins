@@ -120,7 +120,7 @@ Chạy lại trên cây không đổi phải ra sổ giống từng byte.
 - Lô `ids` chỉ ghi ID `official`. ID `proposed` không bao giờ lên Figma. Vì vậy `figma plan` không cần chờ duyệt ID: màn vẫn dựng được, ID lên sau khi duyệt.
 - Lô `ids` tìm node theo plugin data `id` (đường dẫn, mọi node do plugin dựng đều có) hoặc theo mã node Figma (node thêm tay). Nó ghi plugin data `vid` (ID) và `vi` (chỉ số lặp), và thêm ID vào đầu tên layer (`ABC1002-IN-01 field`, bản lặp `ABC1002-LS-02 [3.2]`) để dev thấy ID trong Dev Mode mà không cần plugin.
 - Chỉ màn có ID thay đổi so với lần ghi trước mới vào lô. Dữ liệu khoảng 20 B/node, tức khoảng 2,4 KB/màn, nên một lần gọi chở được khoảng 20 màn. Bộ mẫu 20 màn: 1 lượt gọi thêm cho lần đầu, 0 cho lần sau nếu không đổi.
-- **Chữ ký chống đè (sig) không được mất tác dụng.** Lô `ids` tính chữ ký của màn trước khi ghi. Màn chưa bị sửa tay (chữ ký khớp) thì ký lại sau khi ghi, để lần sau không coi tên layer mới là sửa tay. Màn đã bị sửa tay thì giữ nguyên chữ ký cũ, nên màn vẫn được bảo vệ khỏi việc dựng lại. Trạng thái "đã quét" lưu riêng ở plugin data `vscan` (§10), không dùng chung với `sig`.
+- **Chữ ký chống đè (sig) không được mất tác dụng.** (Quyết định lúc làm, thay cho cách "ký lại" của bản trước.) Chữ ký `sig` của runtime chỉ đọc plugin data `id` của các layer (`figma-runtime.js` dòng 129-140), không đọc tên layer, `vid` hay `vi`. Lô `ids` không ghi `id`, nên nó không đổi `sig` của màn nào và **không bao giờ ký lại**: màn chưa sửa tay vẫn khớp chữ ký, màn đã sửa tay vẫn giữ chữ ký cũ và vẫn được bảo vệ khỏi việc dựng lại. Test khẳng định `sig` không đổi sau lô `ids`. Trạng thái "đã quét" lưu riêng ở plugin data `vscan` (§10), không dùng chung với `sig`.
 - Mã node Figma của từng node (cả bản lặp) do lô `ids` trả về, `ingest` ghi vào trường `figma` của sổ.
 - Code của lô `ids` và của lượt quét là payload riêng (như `shots.js`), không nằm trong runtime dựng màn.
 
@@ -130,7 +130,7 @@ Mọi node do plugin dựng đã có plugin data `id` (đường dẫn). Bước
 
 ## 10. Node thêm tay, copy, xoá, di chuyển trong Figma
 
-Bước chụp màn (`figma.mjs shots`) đã đi qua gốc của mọi màn trước `check`. Thêm vào đó một lượt quét, **không thêm lượt gọi**:
+Bước chụp màn (`figma.mjs shots`) đã đi qua gốc của mọi màn trước `check`. Lượt quét **đi cùng lượt gọi chụp màn** (`shots.js`; qua bridge thì `serve --shots` / `--scan` gửi thành job `scan-NN`). (Quyết định lúc làm, đã đo:) "không thêm lượt gọi" chỉ đúng khi kết quả vừa một lượt. Lần quét đầu của một file có thể cần thêm lượt `scan-02`…: đo trên Figma giả, 20 màn × 125 node cho 90,7 KB kết quả, thêm 2 lượt; quét lại khi không đổi trả về khoảng 1 KB, không thêm lượt. Một màn mà riêng nó đã quá một lượt thì báo `tooBig`, không quét.
 - Chỉ quét màn có cấu trúc khác lần quét trước. Plugin data `vscan` của gốc màn giữ mã băm cấu trúc lúc quét gần nhất, tách khỏi `sig` chống đè. Màn không đổi thì không quét.
 - Kết quả quét mỗi màn: danh sách `[vid, vi, mã node Figma, vid của cha, hộp]` của mọi node có `vid`, và các node **không có `vid`** (loại, tên layer, hộp, vid của cha). Builder đo kích thước; quá 50 KB thì chia màn ra nhiều lượt. Kết quả quét là nguồn dữ liệu cho `export` của màn sửa tay (§11).
 - `ingest` so với sổ và ghi `hand-<screen>.json`:
@@ -160,6 +160,7 @@ Bước `figma.mjs export` (sau `check`):
 - `spec-data.v1`: màn, phần, item (số, tên, loại, ID đã có, message ID). Bản này chỉ định nghĩa, chưa đọc.
 - `export` kiểm `design-data.json` theo schema trước khi ghi, bằng một bộ kiểm nhỏ viết trong plugin (chỉ phần JSON Schema mà hai schema dùng), không thêm thư viện.
 - Đổi nghĩa một trường = tăng phiên bản schema.
+- (Quyết định lúc làm) Chính sách tương thích: schema **đóng** với bên ghi (`export` tự kiểm đầu ra của mình, trường lạ là lỗi). Trong v1 được thêm trường tuỳ chọn, nhưng phải sửa schema và bộ xuất cùng lúc. Bên đọc bỏ qua trường không biết và không dùng schema đóng này để kiểm dữ liệu vào. Đổi nghĩa một trường thì tăng `schemaVersion`.
 
 ## 13. Vị trí trong quy trình
 

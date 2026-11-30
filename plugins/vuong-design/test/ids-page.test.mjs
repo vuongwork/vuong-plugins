@@ -117,7 +117,14 @@ test('server: GET /ids serves the page; check writes nothing; save writes, keeps
     assert.equal(c.status, 200);
     const cj = await c.json();
     assert.equal(cj.screens.ABC1002.official, 23);
+    const pv = cj.preview.ABC1002;
+    for (const k of ['kept', 'new', 'retired', 'pending']) assert.equal(typeof pv[k], 'number', k);
+    assert.deepEqual(pv.retiredInFigma, []);
+    assert.ok(Object.values(pv.ids).includes('ABC1002-HD-01') || Object.values(pv.ids).some((x) => /^ABC1002-HD-/.test(x)), 'the section rename shows in the ids table');
+    const dr = await (await post(srv.url, 'ids/check', { screens: { ABC1002: { loopsDropped: ['ABC1002-LI-L01'] } } })).json();
+    assert.ok(dr.preview.ABC1002.new > 0, 'dropping a list shows new IDs');
     assert.equal(readFileSync(f, 'utf8'), old);
+    assert.equal(existsSync(join(s.out, 'ids-report.json')) ? readFileSync(join(s.out, 'ids-report.json'), 'utf8') : '', JSON.stringify(s.report, null, 2) + '\n');
     for (const path of ['ids/check', 'ids/save']) {
       const bad = await post(srv.url, path, { screens: { ABC1002: { sections: { HE: 'x1' } } } });
       assert.equal(bad.status, 400);

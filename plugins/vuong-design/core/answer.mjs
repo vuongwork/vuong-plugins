@@ -134,8 +134,11 @@ export function pageContext(html) {
 // componentsPath: the declarations cmp reads (the project's "components"), for the states preview and the cmp run after
 // a states decision (R101)
 // idsDir (--ids): the ID ledger folder, served as the ID review page at /ids; idsArgs: the argv of the ids step that runs
-// again after the user changed the lists (ids.mjs)
-export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, port = 0, host = '127.0.0.1', log = () => {} }) {
+// again after the user changed the lists (ids.mjs); figmaOut: the figma.mjs out folder whose hand-<screen>.json files
+// the /ids/check preview reads (once at start, again after each /ids/save), else the --figma value of idsArgs
+export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, figmaOut = null, port = 0, host = '127.0.0.1', log = () => {} }) {
+  let handCache = null;
+  const fOut = figmaOut || (idsArgs && idsArgs.includes('--figma') ? idsArgs[idsArgs.indexOf('--figma') + 1] : null);
   const cmpArgs = () => ['--ds', dir, ...(componentsPath && existsSync(componentsPath) ? ['--components', componentsPath] : []), ...(existsSync(rulesPath) ? ['--rules', rulesPath] : [])];
   // R108: the chooser reads the ds run as cmp does; the draft (with its advice) is made fresh from the screens
   const chooser = async () => {
@@ -191,9 +194,18 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
           const { readLedger } = await import('./ids-ledger.mjs');
           const { applyIdsAnswers, saveIdsLedger } = await import('./ids-page.mjs');
           const r = applyIdsAnswers(readLedger(idsDir), body);
-          if (path === '/ids/check') return reply(res, 200, r.counts);
+          if (path === '/ids/check') {
+            // the preview runs the ids step in memory on the answers: ir.json and components.json are read each time
+            // (small), the hand files are cached (readHand)
+            const { previewIds, readHandFiles } = await import('./ids.mjs');
+            const jp = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, '')) : null);
+            if (!handCache) handCache = { v: fOut ? readHandFiles(fOut) : null };
+            const preview = previewIds({ ir: jp(join(dir, 'ir.json')) || { screens: [] }, components: jp(join(dir, 'components.json')), ledger: readLedger(idsDir), hand: handCache.v, body });
+            return reply(res, 200, { ...r.counts, preview });
+          }
           const saved = saveIdsLedger(idsDir, r.ledger);
           log(`saved ${saved.length} ledger file(s) into ${idsDir}`);
+          handCache = null;
           const out = { saved, rerun: false };
           if (r.loopsChanged && idsArgs) {
             // the loop answers change which nodes are copies: the ids step runs again, so the new proposed IDs exist
@@ -337,7 +349,9 @@ export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), 
     if (!figmaOut && !o.project) { try { figmaOut = JSON.parse(readFileSync(join(dir, 'ids-report.json'), 'utf8')).figma || null; } catch { figmaOut = null; } }
     const idsArgs = [...(o.project ? ['--project', resolve(cwd, o.project)] : ['--out', dir, '--ids', idsDir]), ...(figmaOut ? ['--figma', figmaOut] : [])];
     const idsCmd = `node ${fileURLToPath(import.meta.url)} --ids ${o.project ? `--project ${resolve(cwd, o.project)}` : `--out ${dir} --ids-dir ${idsDir}`}${o.figma ? ` --figma ${figmaOut}` : ''}`;
-    const srv = await startAnswerServer({ dir, rulesPath: join(dir, 'vd-rules.json'), idsDir, idsArgs, idsCmd, port: port0, log });
+    // with a project and no --figma the ids step takes figma.out from the project; the preview needs the same folder
+    if (!figmaOut && o.project) { try { figmaOut = readProject(resolve(cwd, o.project)).figma?.out || null; } catch { figmaOut = null; } }
+    const srv = await startAnswerServer({ dir, rulesPath: join(dir, 'vd-rules.json'), idsDir, idsArgs, idsCmd, figmaOut, port: port0, log });
     const url = `${srv.url}ids`;
     log(`the IDs of the ledger in ${idsDir} are made official on Submit`);
     log(`open ${url} : check the sections and the lists, answer the questions, Check, then Submit; Ctrl+C to stop`);

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, statSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { main } from '../core/ids.mjs';
+import { main, previewIds } from '../core/ids.mjs';
 import { readRuns } from '../core/runs.mjs';
 import { timed } from '../core/runs.mjs';
 import { approve, readLedger, writeLedger } from '../core/ids-ledger.mjs';
@@ -231,5 +231,54 @@ test('ids: an HTML edit that turns separate items into a repeat retires nothing'
     const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).screens.ABC1002;
     assert.ok(L.pending.length || rep.gone.length, 'the old IDs are asked about on the page: ' + JSON.stringify([L.pending.length, rep.gone]));
     for (const id of before) assert.notEqual(L.nodes.find((e) => e.id === id).status, 'deleted', id);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('preview: dropping a list shows its new IDs, undropping shows the retired ones, toggling twice is zero; nothing is written', async () => {
+  const s = setup(IR.screens);
+  try {
+    await run(['--project', s.project]);
+    const save = (fn) => { const all = readLedger(s.ids); all.screens.ABC1002 = fn(all.screens.ABC1002); writeLedger(s.ids, all); };
+    save((L) => approve(L, {}));
+    const snap = () => Object.fromEntries(readdirSync(s.ids).map((f) => [f, [statSync(join(s.ids, f)).mtimeMs, readFileSync(join(s.ids, f), 'utf8')]]));
+    const before = snap();
+    const ir = JSON.parse(readFileSync(join(s.out, 'ir.json'), 'utf8'));
+    const tpl = 'ABC1002-LI-L01';
+    const prev = (ledger, body) => previewIds({ ir, components: null, ledger, hand: null, body });
+    const L0 = readLedger(s.ids);
+    // nothing changed: no new, no retired
+    const same = prev(L0, { screens: { ABC1002: {} } }).ABC1002;
+    assert.equal(same.new, 0); assert.equal(same.retired, 0);
+    assert.equal(same.kept, L0.screens.ABC1002.nodes.filter((e) => e.status === 'official').length);
+    // drop the list: the other rows get new IDs; the same result as really running the ids step
+    const drop = prev(L0, { screens: { ABC1002: { loopsDropped: [tpl] } } }).ABC1002;
+    const tplE = L0.screens.ABC1002.nodes.find((e) => e.id === tpl);
+    assert.ok(drop.new >= tplE.copies.length, `new ${drop.new}`);
+    assert.equal(drop.retired, 0);
+    assert.equal(drop.pending, 0);
+    assert.equal(typeof drop.ids[tplE.node], 'string');
+    for (const c of tplE.copies) assert.ok(!drop.ids[c.node].includes('['), 'a dropped row is its own item');
+
+    const same2 = prev(L0, { screens: { ABC1002: {} } }).ABC1002;
+    assert.equal(same2.ids[tplE.copies[0].node], `${tpl} [${tplE.copies[0].i}]`);
+    // really apply it in a copy of the folder: same number of new IDs, then undrop = retired
+    const d2 = join(s.d, 'ids2'); cpSync(s.ids, d2, { recursive: true });
+    const all = readLedger(d2); all.screens.ABC1002 = approve(all.screens.ABC1002, { loops: { dropped: [tpl], added: [] } }); writeLedger(d2, all);
+    assert.equal((await run(['--out', s.out, '--ids', d2])).code, 0);
+    const all2 = readLedger(d2); all2.screens.ABC1002 = approve(all2.screens.ABC1002, {}); writeLedger(d2, all2);
+    const L1 = readLedger(d2);
+    const realNew = L1.screens.ABC1002.nodes.filter((e) => !L0.screens.ABC1002.nodes.some((o) => o.id === e.id)).length;
+    assert.equal(drop.new, realNew);
+    // undrop on the approved ledger with the list dropped
+    const figmaId = L1.screens.ABC1002.nodes.find((e) => e.node === tplE.copies[0].node);
+    const L1f = { ...L1, screens: { ...L1.screens, ABC1002: { ...L1.screens.ABC1002, nodes: L1.screens.ABC1002.nodes.map((e) => (e.id === figmaId.id ? { ...e, figma: '1:2' } : e)) } } };
+    const un = prev(L1f, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
+    assert.equal(un.retired, realNew);
+    assert.deepEqual(un.retiredInFigma, [figmaId.id]);
+    assert.equal(un.new, 0);
+    // toggling twice (drop, then undrop on the state the preview made) is zero
+    const back = prev(L0, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
+    assert.equal(back.new, 0); assert.equal(back.retired, 0);
+    assert.deepEqual(snap(), before, 'no file written or touched');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

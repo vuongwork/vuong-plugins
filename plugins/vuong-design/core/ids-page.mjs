@@ -6,7 +6,8 @@
 //                          deleted: [ID of a gone node, or of a node added by hand to skip], figmaDeleted: [ID deleted in
 //                          Figma while still in the HTML], copiesSkipped: ['<ID> [<i>]' list item added by hand to
 //                          leave without ID], figmaPick: { 'ID' | 'ID [i]': Figma node id that keeps the ID },
-//                          loopsDropped: [template ID], loopsAdded: [node ID] } },
+//                          loopsDropped: [template ID], loopsAdded: [node ID] (both add to the ledger's),
+//                          loops: { dropped: [template ID], added: [node ID] } (the whole state; wins over the two) } },
 //     components: { matches: { [key | template path]: C-ID | 'new' }, deleted: [C-ID] } }
 // Every key is optional. Only the screens named in body.screens are submitted (spec 8: every ID of that screen becomes
 // official; {} submits a screen with no answer); a screen not named, and the components when "components" is absent, are
@@ -58,6 +59,15 @@ export function applyIdsAnswers(ledger, body) {
     const ans = { sections: strMap(a.sections, `${code} sections`), matches: strMap(a.matches, `${code} matches`), deleted: strs(a.deleted, `${code} deleted`), figmaDeleted: strs(a.figmaDeleted, `${code} figmaDeleted`), copiesSkipped: strs(a.copiesSkipped, `${code} copiesSkipped`), figmaPick: strMap(a.figmaPick, `${code} figmaPick`),
       loopsDropped: strs(a.loopsDropped, `${code} loopsDropped`), loopsAdded: strs(a.loopsAdded, `${code} loopsAdded`) };
     if (ans.loopsDropped.length || ans.loopsAdded.length) loopsChanged = true;
+    // loops: the whole list state { dropped, added } (approve records what was turned on again); changed = differs from the ledger's
+    if (a.loops !== undefined) {
+      if (!isObj(a.loops)) throw new IdError(`${code} loops must be { dropped, added }`);
+      if (ans.loopsDropped.length || ans.loopsAdded.length) throw new IdError(`${code}: loops and loopsDropped/loopsAdded together`);
+      ans.loopsDropped = undefined; ans.loopsAdded = undefined;
+      ans.loops = { dropped: strs(a.loops.dropped, `${code} loops.dropped`), added: strs(a.loops.added, `${code} loops.added`) };
+      const cur = L.loops || {}, same = (x, y) => x.length === (y || []).length && x.every((v) => (y || []).includes(v));
+      if (!same(ans.loops.dropped, cur.dropped) || !same(ans.loops.added, cur.added)) loopsChanged = true;
+    }
     const R = approve(L, ans);
     out.screens[code] = R;
     const n = (st) => R.nodes.filter((e) => e.status === st).length;

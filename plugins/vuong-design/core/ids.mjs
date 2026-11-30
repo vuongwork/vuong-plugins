@@ -23,6 +23,9 @@
 // lacks, a screen kept as edited by hand while the HTML changed; shown on the page as "not in Figma yet", never as
 // deleted in Figma).
 //
+// previewIds({ ir, components, ledger, hand, body }) -> per screen { kept, new, retired, pending, retiredInFigma, ids }:
+// what the review page's answers would do, in memory (answer.mjs POST /ids/check); runIdsOn is the ids step on a ledger object.
+//
 // Exit: 0 done; 1 the ledger cannot be written (a screen code that is invalid or twice the same after cleaning:
 // nothing is written); 2 usage (no ir.json: run ds.mjs first; an unreadable ledger file, named; bad arguments). stdout <= 15 lines; the report has the rest.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
@@ -31,10 +34,11 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { readProject, projectDefaults } from './project-file.mjs';
 import { proposeScreen } from './ids-infer.mjs';
-import { assign, assignComponents, readLedger, writeLedger } from './ids-ledger.mjs';
+import { assign, assignComponents, approve, readLedger, writeLedger } from './ids-ledger.mjs';
 import { screenCode, IdError } from './ids-format.mjs';
 import { classifyScan, applyHand, applyHandComponents, handCounts, notInFigma } from './figma-ids.mjs';
 import { timed } from './runs.mjs';
+import { applyIdsAnswers } from './ids-page.mjs';
 
 class UsageError extends Error {}
 const USAGE = 'usage: ids.mjs --project <vd-project.json> | --out <ds folder> [--ids <folder>] [--components <components.json>] [--figma <figma.mjs out folder>]';
@@ -81,6 +85,11 @@ function loopPaths(answers, first, old) {
 }
 
 export function runIds({ ir, components, dir, hand = null }) {
+  return runIdsOn({ ir, components, old: readLedger(dir), hand });
+}
+
+// The core of the ids step on a ledger object (old = { screens, components } as readLedger returns it); writes nothing.
+export function runIdsOn({ ir, components, old, hand = null }) {
   const screens = ir.screens || [];
   const seen = new Map();
   for (const s of screens) {
@@ -89,7 +98,6 @@ export function runIds({ ir, components, dir, hand = null }) {
     if (seen.has(code)) throw new IdError(`screens '${seen.get(code)}' and '${raw}' both give the screen code '${code}'; rename one of them`);
     seen.set(code, raw);
   }
-  const old = readLedger(dir);
   let cl = assignComponents(components || { components: [] }, old.components, screens);
   let cHand = null;
   // a move counts while the ledger on disk does not have it yet (assign puts the HTML parent back, applyHand moves it
@@ -166,6 +174,37 @@ export function runIds({ ir, components, dir, hand = null }) {
     if (notApplied) report[code].loopsNotApplied = notApplied;
   }
   return { ledger: out, report, components: cl, ...(cHand ? { componentsHand: cHand } : {}) };
+}
+
+// Preview of what the review page's answers would do (spec 6.5), all in memory: applyIdsAnswers, then the ids step on that
+// ledger when a list answer changed, then Submit's approval of the submitted screens. Compared with `ledger` (as on disk):
+//   { [screen code]: { kept: official IDs still official, new: IDs the ledger did not have, retired: IDs that become
+//     deleted, pending: open match questions, retiredInFigma: [retired IDs that have a Figma node],
+//     ids: { [node path]: 'ID' | 'ID [i]' } } }
+// Throws IdError for a bad answer. No file is read or written (ledger, ir, components and hand come from the caller).
+export function previewIds({ ir, components, ledger, hand = null, body }) {
+  const r = applyIdsAnswers(ledger, body);
+  let next = r.ledger;
+  if (r.loopsChanged) {
+    const run = runIdsOn({ ir, components, old: next, hand });
+    next = { ...run.ledger, screens: { ...run.ledger.screens } };
+    for (const code of Object.keys(((body || {}).screens) || {})) if (next.screens[code]) next.screens[code] = approve(next.screens[code], {});
+  }
+  const out = {};
+  for (const [code, L] of Object.entries(next.screens)) {
+    const was = new Map((ledger.screens[code] ? ledger.screens[code].nodes : []).map((e) => [e.id, e]));
+    const x = { kept: 0, new: 0, retired: 0, pending: (L.pending || []).length, retiredInFigma: [], ids: {} };
+    for (const e of L.nodes) {
+      const o = was.get(e.id);
+      if (!o) { if (e.status !== 'deleted') x.new++; } else if (o.status === 'official' && e.status === 'official') x.kept++;
+      else if (o.status !== 'deleted' && e.status === 'deleted') { x.retired++; if (o.figma) x.retiredInFigma.push(e.id); }
+      if (e.status === 'deleted') continue;
+      if (e.node) x.ids[e.node] = e.id;
+      for (const c of e.copies || []) if (c.node && c.status !== 'deleted') x.ids[c.node] = `${e.id} [${c.i}]`;
+    }
+    out[code] = x;
+  }
+  return out;
 }
 
 export async function main(argv, deps = {}) {

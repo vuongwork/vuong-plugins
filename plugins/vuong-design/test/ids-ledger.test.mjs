@@ -294,3 +294,25 @@ test('components: an unclear template node waits; the answer keeps the chosen ID
   assert.deepEqual(A.components[0].nodes.map((k) => [k.id, k.node]), C.components[0].nodes.map((k) => [k.id, k.node]));
   assert.deepEqual(A.components[0].pending, []);
 });
+
+test('ctx.pin forces nodes onto old IDs before matching; a deleted, unknown or taken ID throws', () => {
+  // the tabs stop being a loop: n.3.0 keeps the template's ID, the other tabs are new
+  const tpl = byNode(L0, 'n.3.0');
+  const kid = byNode(L0, 'n.3.0.0');
+  const P = proposeScreen(SCREEN, null, { dropped: ['n.3.0'], added: [] });
+  const r = assign(P, L0, { pin: { 'n.3.0': tpl.id, 'n.3.0.0': kid.id } });
+  assert.equal(byNode(r.ledger, 'n.3.0').id, tpl.id);
+  assert.equal(byNode(r.ledger, 'n.3.0.0').id, kid.id);
+  assert.equal(byNode(r.ledger, 'n.3.0').loop, null, 'no longer its own loop');
+  assert.deepEqual(r.ledger.pending, []);
+  assert.deepEqual(r.uncertain, []);
+  for (const n of ['n.3.1', 'n.3.2']) assert.ok(!L0.nodes.some((e) => e.id === byNode(r.ledger, n).id), n);
+  // an official pinned ID keeps its status
+  const off = approve(L0);
+  assert.equal(byNode(assign(P, off, { pin: { 'n.3.0': tpl.id } }).ledger, 'n.3.0').status, 'official');
+  // conflicts
+  const del = { ...L0, nodes: L0.nodes.map((e) => (e.id === tpl.id ? { ...e, status: 'deleted', node: null } : e)) };
+  assert.throws(() => assign(P, del, { pin: { 'n.3.0': tpl.id } }), IdError);
+  assert.throws(() => assign(P, L0, { pin: { 'n.3.0': 'ABC1002-ZZ-99' } }), IdError);
+  assert.throws(() => assign(P, L0, { pin: { 'n.3.0': tpl.id, 'n.3.1': tpl.id } }), IdError);
+});

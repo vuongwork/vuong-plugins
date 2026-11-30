@@ -51,7 +51,7 @@
 // rename keeps the ID, key updated; several -> top `pending`, no ID); template nodes (variants[0].template) match
 // in-parent as above, one number series, unclear ones in the component's `pending`. approveComponents resolves both
 // with { matches: { [key | template path]: id | 'new' } } and makes present IDs official.
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatId, sectionCode, componentId, IdError } from './ids-format.mjs';
 import { fingerprint } from './ids-infer.mjs';
@@ -274,6 +274,9 @@ function itemsOf(proposal, components) {
   return proposal.nodes.map((n) => ({ ...n, cmp: cmpRef(n), hint: hints.get(n.node) ?? null, copies: copies.get(n.node) || [] }));
 }
 
+// ctx = { components, pin }: pin = { [node path]: id } forces those nodes onto those old IDs before the matching rounds
+// (the old ID must be a free html entry of the screen, else IdError: an official ID never changes, a deleted ID is never
+// reused). Used for the user's loop answers, which already say what the nodes are.
 export function assign(proposal, old, ctx = {}) {
   const L = old ? clone(old) : { v: 1, screen: proposal.screen, sections: {}, nodes: [], pending: [], loops: { dropped: [], added: [] } };
   L.screen = proposal.screen;
@@ -289,7 +292,7 @@ export function assign(proposal, old, ctx = {}) {
     L.nodes.push(root);
   }
   root.node = rootPath;
-  place(L, itemsOf(proposal, ctx.components), {});
+  place(L, itemsOf(proposal, ctx.components), ctx.pin || {});
   for (const e of L.nodes) if (e.origin === 'html' && e.node == null) e.copies = [];
   const ledger = normalize(L);
   // gone: unclaimed html entries, except candidates of a pending node and what is below them
@@ -510,7 +513,8 @@ export function readLedger(dir) {
   const out = { screens: {}, components: { v: 1, components: [], pending: [] } };
   if (!existsSync(dir)) return out;
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
-    const j = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+    let j;
+    try { j = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch (e) { throw Object.assign(new Error(`${join(dir, f)}: not valid JSON (${e.message})`), { ledgerFile: join(dir, f) }); }
     if (f === '_components.json') out.components = j;
     else out.screens[j.screen] = j;
   }
@@ -524,7 +528,8 @@ export function writeLedger(dir, ledger) {
   const written = [];
   for (const [f, text] of files) {
     if (existsSync(f) && readFileSync(f, 'utf8') === text) continue;
-    writeFileSync(f, text);
+    writeFileSync(`${f}.tmp`, text);
+    renameSync(`${f}.tmp`, f);
     written.push(f);
   }
   return written;

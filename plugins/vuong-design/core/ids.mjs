@@ -10,10 +10,11 @@
 // (counts for proposed / official). The ids folder is the project key "ids" (default <project folder>/ids), else --ids,
 // else <out>/ids. Nodes with an unclear match wait in the ledger's `pending` without an ID.
 // The user's loop answers stored in a ledger's `loops` (template IDs to drop, node IDs to mark as a template) are
-// turned into node paths and fed to proposeScreen. Running it twice on the same input rewrites no ledger byte.
+// turned into node paths and fed to proposeScreen; a dropped loop keeps the IDs of its template and everything below it
+// (assign ctx.pin), its former copies get new IDs. Running it twice on the same input rewrites no ledger byte.
 //
 // Exit: 0 done; 1 the ledger cannot be written (a screen code that is invalid or twice the same after cleaning:
-// nothing is written); 2 usage (no ir.json: run ds.mjs first, bad arguments). stdout <= 15 lines; the report has the rest.
+// nothing is written); 2 usage (no ir.json: run ds.mjs first; an unreadable ledger file, named; bad arguments). stdout <= 15 lines; the report has the rest.
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -32,12 +33,26 @@ function readJson(p, what) {
   try { return JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, '')); } catch (e) { throw new UsageError(`${p}: not valid JSON (${e.message})`); }
 }
 
-// the screen's ledger answers (IDs) as node paths of this run, found in the first-pass ledger (else the old one)
+// The screen's loop answers (IDs) as node paths of this run, from the first-pass ledger (else the old one).
+// A dropped template pins its node and every node below it to their old IDs (the user said what they are), so the
+// former copies are the only new IDs. -> { opts: { dropped, added }, pin, unmapped }
 function loopPaths(answers, first, old) {
   const path = new Map();
   for (const L of [old, first]) for (const e of (L && L.nodes) || []) if (e.node) path.set(e.id, e.node);
-  const of = (ids) => (ids || []).map((id) => path.get(id)).filter(Boolean);
-  return { dropped: of(answers.dropped), added: of(answers.added) };
+  const dropped = [], added = [], pin = {};
+  let unmapped = 0;
+  const kidsOf = new Map();
+  for (const e of first.nodes) { if (!kidsOf.has(e.parent)) kidsOf.set(e.parent, []); kidsOf.get(e.parent).push(e); }
+  for (const id of answers.dropped || []) {
+    const p = path.get(id);
+    if (!p) { unmapped++; continue; }
+    dropped.push(p);
+    const walk = (x) => { if (x.node) pin[x.node] = x.id; for (const k of kidsOf.get(x.id) || []) if (k.origin === 'html' && k.status !== 'deleted') walk(k); };
+    const root = first.nodes.find((e) => e.id === id);
+    if (root && root.node) walk(root); else pin[p] = id;
+  }
+  for (const id of answers.added || []) { const p = path.get(id); if (p) added.push(p); else unmapped++; }
+  return { opts: { dropped, added }, pin, unmapped };
 }
 
 export function runIds({ ir, components, dir }) {
@@ -58,13 +73,20 @@ export function runIds({ ir, components, dir }) {
     const oldL = old.screens[code] || null;
     let r = assign(proposeScreen(s, components), oldL, { components: cl });
     const lp = oldL && oldL.loops;
-    if (lp && (lp.dropped.length || lp.added.length)) {
-      const opts = loopPaths(lp, r.ledger, oldL);
-      if (opts.dropped.length || opts.added.length) r = assign(proposeScreen(s, components, opts), oldL, { components: cl });
+    let notApplied = 0;
+    if (lp && ((lp.dropped || []).length || (lp.added || []).length)) {
+      const w = loopPaths({ dropped: lp.dropped || [], added: lp.added || [] }, r.ledger, oldL);
+      notApplied = w.unmapped;
+      if (w.opts.dropped.length || w.opts.added.length) {
+        const prop = proposeScreen(s, components, w.opts);
+        notApplied += w.opts.added.filter((p) => !prop.loops.some((l) => l.tpl === p)).length;
+        r = assign(prop, oldL, { components: cl, pin: w.pin });
+      }
     }
     out.screens[code] = r.ledger;
     const count = (st) => r.ledger.nodes.filter((e) => e.status === st).length;
     report[code] = { proposed: count('proposed'), official: count('official'), uncertain: r.uncertain, gone: r.gone };
+    if (notApplied) report[code].loopsNotApplied = notApplied;
   }
   return { ledger: out, report, components: cl };
 }
@@ -92,7 +114,7 @@ export async function main(argv, deps = {}) {
       if (existsSync(cp)) components = readJson(cp, 'components.json');
     }
     let r;
-    try { r = runIds({ ir, components, dir }); } catch (e) { if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }
+    try { r = runIds({ ir, components, dir }); } catch (e) { if (e && e.ledgerFile) throw new UsageError(e.message); if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }
     const written = writeLedger(dir, r.ledger);
     const reportPath = join(out, 'ids-report.json');
     const text = `${JSON.stringify({ screens: r.report }, null, 2)}\n`;
@@ -105,6 +127,8 @@ export async function main(argv, deps = {}) {
     log(`ids: ${rows.length} screens, ${sum((x) => x.proposed + x.official)} nodes (${sum((x) => x.proposed)} proposed, ${sum((x) => x.official)} official), ${cmpN} components`);
     log(`ledger: ${dir} (${written.length} of ${rows.length + 1} files written${written.length ? '' : ', all unchanged'})`);
     if (ask.length) log(`unclear matches: ${sum((x) => x.uncertain.length)} node(s) in ${ask.length} screen(s) (${ask.slice(0, 5).map(([c]) => c).join(', ')}${ask.length > 5 ? ', ...' : ''}); they wait without an ID until answered`);
+    const naN = sum((x) => x.loopsNotApplied || 0);
+    if (naN) log(`${naN} loop answer(s) not applied (the node is no longer in the HTML or cannot be a loop); see loopsNotApplied in the report`);
     if (goneN) log(`gone from the HTML: ${goneN} ID(s), kept in the ledger until deleted on purpose`);
     if (r.components.pending.length) log(`components waiting for an answer: ${r.components.pending.length}`);
     log(`report: ${reportPath}`);

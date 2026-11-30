@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { main } from '../core/ids.mjs';
 import { readRuns } from '../core/runs.mjs';
 import { timed } from '../core/runs.mjs';
+import { approve, readLedger, writeLedger } from '../core/ids-ledger.mjs';
 
 const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
 const T = (id, tag, cls, text) => ({ id, kind: 'text', tag, cls, runs: [{ t: text }], kids: [] });
@@ -46,12 +47,14 @@ test('two screens: two ledgers, _components, ids-report; stdout <= 15 lines; a s
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('an HTML edit keeps the old IDs; an official ID stays', async () => {
+test('an HTML edit keeps the old IDs of an approved ledger (they stay official); the new node is proposed', async () => {
   const s = setup([second('XYZ01')]);
   try {
     await run(['--project', s.project]);
     const p = join(s.ids, 'XYZ01.json');
+    writeLedger(s.ids, { screens: { XYZ01: approve(readLedger(s.ids).screens.XYZ01) } });
     const L = JSON.parse(readFileSync(p, 'utf8'));
+    assert.ok(L.nodes.every((e) => e.status === 'official'));
     const ids = Object.fromEntries(L.nodes.map((e) => [e.node, e.id]));
     const scr = second('XYZ01');
     scr.tree.kids[1].kids = [T('n.1.0', 'p', 'intro', 'New'), T('n.1.1', 'p', 'line', 'World Changed'), T('n.1.2', 'p', 'foot', 'End')];
@@ -61,6 +64,8 @@ test('an HTML edit keeps the old IDs; an official ID stays', async () => {
     assert.equal(L2.nodes.find((e) => e.node === 'n.1.1').id, ids['n.1.0']);
     assert.equal(L2.nodes.find((e) => e.node === 'n.1.2').id, ids['n.1.1']);
     assert.equal(L2.nodes.find((e) => e.node === 'n.1.0').id.slice(-2), '03');
+    assert.equal(L2.nodes.find((e) => e.node === 'n.1.0').status, 'proposed');
+    for (const n of ['n.1.1', 'n.1.2']) assert.equal(L2.nodes.find((e) => e.node === n).status, 'official');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -113,9 +118,16 @@ test('stored loop answers reach the proposal: a dropped template is no loop on t
     await run(['--project', s.project]);
     const L2 = JSON.parse(readFileSync(p, 'utf8'));
     assert.deepEqual(L2.loops.dropped, [tabs.id]);
-    // the three tabs are separate nodes now, not copies; the old template ID has 3 candidates, so they wait for an answer
-    assert.deepEqual(L2.pending.filter((x) => /^n\.3\.\d$/.test(x.node)).map((x) => x.node), ['n.3.0', 'n.3.1', 'n.3.2']);
+    // the dropped template keeps its ID and everything below it; the two former copies get new proposed IDs; nothing waits
+    const t0 = L2.nodes.find((e) => e.node === 'n.3.0');
+    assert.deepEqual([t0.id, t0.loop, t0.copies.length], [tabs.id, null, 0]);
+    assert.equal(L2.nodes.find((e) => e.node === 'n.3.0.0').id, L.nodes.find((e) => e.node === 'n.3.0.0').id);
+    assert.deepEqual(L2.pending, []);
+    for (const n of ['n.3.1', 'n.3.2']) { const e = L2.nodes.find((x) => x.node === n); assert.ok(e && e.status === 'proposed' && !L.nodes.some((o) => o.id === e.id), n); }
     assert.ok(L2.nodes.every((e) => e.copies.every((c) => !/^n\.3\./.test(c.node))), 'no tab is a copy');
+    const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8'));
+    assert.deepEqual(rep.screens.ABC1002.uncertain, []);
+    assert.equal(rep.screens.ABC1002.loopsNotApplied, undefined);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -126,5 +138,24 @@ test('timed("ids") logs one runs.jsonl line', async () => {
     await timed('ids', argv, () => main(argv, { log() {}, err() {} }));
     const rows = readRuns(join(s.out, 'runs.jsonl'));
     assert.deepEqual(rows.map((x) => x.tool), ['ids']);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('a loop answer for a node that is gone is reported as not applied; a broken ledger file exits 2 naming the file', async () => {
+  const s = setup([second('XYZ01')]);
+  try {
+    await run(['--project', s.project]);
+    const p = join(s.ids, 'XYZ01.json');
+    const L = JSON.parse(readFileSync(p, 'utf8'));
+    L.loops = { dropped: ['XYZ01-ZZ-99'] };
+    writeFileSync(p, JSON.stringify(L));
+    const r = await run(['--project', s.project]);
+    assert.equal(r.code, 0);
+    assert.match(r.lines.join('\n'), /1 loop answer\(s\) not applied/);
+    assert.equal(JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).screens.XYZ01.loopsNotApplied, 1);
+    writeFileSync(p, '<<<<<<< HEAD\n{}');
+    const b = await run(['--project', s.project]);
+    assert.equal(b.code, 2);
+    assert.ok(b.errs.join('\n').includes('XYZ01.json'));
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

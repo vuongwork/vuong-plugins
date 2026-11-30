@@ -11,7 +11,7 @@ import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseCases, parseDiff, parseTriage, parseDataCreated, tablesStartingWith, casesWithStatus } from "./parsers.mjs";
+import { parseCases, parseDiff, parseTriage, parseDataCreated, tablesStartingWith, casesWithStatus, isApproved } from "./parsers.mjs";
 
 const argv = process.argv.slice(2);
 const ci = argv.indexOf("--config");
@@ -54,12 +54,14 @@ const short = (s, n = 60) => {
 };
 
 const C = has("cases.md") ? parseCases(f("cases.md")) : null;
-const questions = (tablesStartingWith(read("spec-sources.md"), "Q")[0]?.rows || []).filter((r) => r.q && !/^</.test(r.q) && !(r.answer || "").trim());
+// answers.md: the user's answers (Q / D / X refs), maybe not yet copied into spec-sources.md / diff.md by the writer
+const answered = new Set((tablesStartingWith(read("answers.md"), "Ref")[0]?.rows || []).filter((r) => (r.answer || "").trim()).map((r) => (r.ref || "").trim()));
+const questions = (tablesStartingWith(read("spec-sources.md"), "Q")[0]?.rows || []).filter((r) => r.q && !/^</.test(r.q) && !(r.answer || "").trim() && !answered.has(r.q.trim()));
 const diffs = has("diff.md") ? parseDiff(f("diff.md")).filter((r) => r.id && !/^</.test(r.id)) : [];
-const openDiffs = diffs.filter((r) => !r.decision.trim() || /\bopen\b|^</i.test(r.decision));
+const openDiffs = diffs.filter((r) => (!r.decision.trim() || /\bopen\b|^</i.test(r.decision)) && !answered.has(r.id.trim()));
 const needs = (tablesStartingWith(read("data-plan.md"), "Need")[0]?.rows || []).filter((r) => r.need && !/^</.test(r["concrete data (key / state / file)"] || ""));
 const notReady = needs.filter((r) => !/^(ready|ok|done|✓)/i.test((r.status || "").trim()));
-const approved = C && C.approvedBy && !/^</.test(C.approvedBy);
+const approved = isApproved(C);
 const out = [];
 const step = (n, file, ...what) => out.push(`  ${n}. ${file}${what.filter(Boolean).map((w) => `\n     → ${w}`).join("")}`);
 const scope = C?.scope || path.basename(path.resolve(W));
@@ -86,7 +88,7 @@ if (!C || !C.cases.length) {
   const unasked = assumption.filter((c) => !asked.has(c.id)).map((c) => c.id);
   out.push(`[${scope}] Giai đoạn: DUYỆT CASE (bước 5) — ${C.cases.length} case, chưa duyệt. Đọc theo thứ tự:`);
   let n = 0;
-  if (gaps.length) step(++n, `Luồng chưa có case (${rel("flows.md")})`, `${gaps.join("; ")} — mỗi cái: thêm case, hoặc ghi vào Not covered kèm lý do`);
+  if (gaps.length) step(++n, `Luồng chưa có case (${rel("flows.md")})`, `${gaps.join("; ")} — mỗi cái: thêm case (ghi ref vào cột Flow), hoặc thêm một dòng vào bảng "## Not covered" cuối cases.md: \`| <ref> | <lý do> |\` (ô Flow ref chỉ chứa đúng một ref)`);
   step(
     ++n,
     rel("cases.md"),

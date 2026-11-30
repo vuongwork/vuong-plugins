@@ -86,9 +86,11 @@
       "id": "e2e",
       "stack": "playwright",
       "dir": ".",
-      "run": "node test-work/<scope>/e2e.mjs",
+      "$comment": "each: one run per file (parallel groups W/e2e-a.mjs …), {file} = that file; results in W/<file name>/",
+      "each": "test-work/<scope>/e2e*.mjs",
+      "run": "node {file}",
       "results": {
-        "e2e-json": "test-work/<scope>/e2e-results.json"
+        "e2e-json": "test-work/<scope>/e2e/e2e-results.json"
       }
     },
     {
@@ -106,7 +108,8 @@
       "baseUrl": "http://localhost:3000",
       "writesAllowed": true,
       "writable": true,
-      "apiBase": "http://localhost:8080/api"
+      "apiBase": "http://localhost:8080/api",
+      "server": { "$comment": "optional: core/run.mjs starts this before the stacks that need it and stops it after; fresh = per-stack | once | none; portEnv = env var the server reads its port from (a run finding the port busy gets its own server on a free port instead of waiting; only when its data is per instance)", "start": "npm start", "ready": "http://localhost:3000/", "fresh": "per-stack" }
     },
     "test": {
       "baseUrl": "<url>",

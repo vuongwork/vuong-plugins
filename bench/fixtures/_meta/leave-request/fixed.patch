@@ -1,0 +1,137 @@
+diff --git a/lib/leave.js b/lib/leave.js
+index 9ca91e6..a6fc047 100644
+--- a/lib/leave.js
++++ b/lib/leave.js
+@@ -3,11 +3,11 @@
+   const TYPES = { annual: 'Phép năm', sick: 'Nghỉ ốm', personal: 'Việc riêng', other: 'Khác' };
+   const PARTS = { full: 'Cả ngày', am: 'Sáng', pm: 'Chiều' };
+   const STATUS = { draft: 'Nháp', pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Từ chối', cancelled: 'Đã huỷ' };
+-  const REASON_MAX = 255;
++  const REASON_MAX = 200;
+ 
+   const MESSAGES = {
+     'LV-E01': 'Vui lòng chọn loại nghỉ.',
+-    'LV-E02': 'Ngày bắt đầu phải từ hôm nay trở đi.',
++    'LV-E02': 'Ngày bắt đầu không được trước hôm nay.',
+     'LV-E03': 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.',
+     'LV-E04': 'Số ngày nghỉ vượt quá số dư phép năm (còn {n} ngày).',
+     'LV-E05': 'Vui lòng nhập lý do.',
+@@ -42,7 +42,7 @@
+ 
+   function isWeekend(d) {
+     const day = d.getDay();
+-    return day === 0 || day === 7;
++    return day === 0 || day === 6;
+   }
+ 
+   // Working days from `from` to `to`, both included; a half day (am / pm) on a single day counts 0.5.
+@@ -56,7 +56,7 @@
+   }
+ 
+   function formatDays(n) {
+-    return Number(n || 0).toFixed(1);
++    return Number(n || 0).toFixed(1).replace('.', ',');
+   }
+ 
+   // Field errors in display order. `today` is 'YYYY-MM-DD'.
+diff --git a/public/app.js b/public/app.js
+index 3169ca9..15e0b2b 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -17,11 +17,12 @@
+       method, headers: { 'X-User': user, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+     });
+     const data = await res.json().catch(() => ({}));
+-    if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status });
++    if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status, text: data.message });
+     return data;
+   }
+ 
+   let snackTimer = null;
++  const apiError = (e) => e.text || (e.code && L.MESSAGES[e.code]) || 'Không kết nối được máy chủ, vui lòng thử lại.';
+   function snack(text, isError) {
+     const s = $('snackbar');
+     s.textContent = text;
+@@ -84,7 +85,7 @@
+     const status = leave && leave.status;
+     $('btn-save').hidden = $('btn-submit').hidden = ro;
+     $('btn-edit').hidden = !(ro && status === 'draft');
+-    $('btn-cancel').hidden = !(mode !== 'new' && status !== 'approved');
++    $('btn-cancel').hidden = !(mode !== 'new' && (status === 'draft' || status === 'pending'));
+     recalc();
+   }
+ 
+@@ -104,6 +105,7 @@
+     dirty = false;
+     showErrors([]);
+     render();
++    if (m === 'edit') loadBalance();
+   }
+ 
+   async function loadBalance() {
+@@ -120,7 +122,7 @@
+     const errors = L.validate(values(), today());
+     showErrors(errors);
+     if (errors.length) return;
+-    try { await persist(); snack(L.message('LV-I01')); setMode('edit'); } catch (e) { snack(L.message(e.code), true); }
++    try { await persist(); snack(L.message('LV-I01')); setMode('edit'); } catch (e) { snack(apiError(e), true); }
+   }
+ 
+   async function onSubmit() {
+@@ -136,12 +138,12 @@
+       leave = await call('POST', '/leaves/' + leave.id + '/submit');
+       snack(L.message('LV-I02'));
+       setMode('view');
+-    } catch (e) { snack(L.message(e.code), true); }
++    } catch (e) { snack(apiError(e), true); }
+   }
+ 
+   async function onCancel() {
+     if (!(await confirmBox('Xác nhận huỷ đơn', 'LV-C02'))) return;
+-    try { leave = await call('POST', '/leaves/' + leave.id + '/cancel'); snack(L.message('LV-I03')); setMode('view'); } catch (e) { snack(L.message(e.code), true); }
++    try { leave = await call('POST', '/leaves/' + leave.id + '/cancel'); snack(L.message('LV-I03')); setMode('view'); } catch (e) { snack(apiError(e), true); }
+   }
+ 
+   async function onBack() {
+@@ -169,6 +171,7 @@
+         $('form').hidden = true;
+         $('notice').hidden = false;
+         $('notice').textContent = L.message(e.code);
++        $('title').textContent = 'Chi tiết đơn nghỉ phép';
+         for (const id of ['btn-save', 'btn-submit', 'btn-edit', 'btn-cancel']) $(id).hidden = true;
+         return;
+       }
+diff --git a/public/index.html b/public/index.html
+index 0c2ca02..a09db41 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -31,7 +31,7 @@
+         <div class="field" id="field-balance"><span class="label">Số dư phép năm</span><div class="input ro"><span class="val num" id="balance">–</span></div></div>
+       </div>
+       <div class="field"><span class="label">Lý do</span><div class="textarea" id="box-reason"><textarea id="reason" rows="3"></textarea></div>
+-        <div class="help-row"><p class="err-text" id="err-reason" hidden></p><span class="counter" id="counter">0/255</span></div></div>
++        <div class="help-row"><p class="err-text" id="err-reason" hidden></p><span class="counter" id="counter">0/200</span></div></div>
+     </div>
+   </div>
+   <div class="snackbar" id="snackbar" hidden></div>
+diff --git a/server.js b/server.js
+index 59ac9e3..2e5d688 100644
+--- a/server.js
++++ b/server.js
+@@ -76,6 +76,7 @@ async function api(req, res, url, user) {
+ 
+   if (req.method === 'GET' && !action) return send(res, 200, l);
+   if (req.method === 'PUT' && !action) {
++    if (l.status !== 'draft') return fail(res, 409, 'LV-E409');
+     const f = fields(await readBody(req));
+     const errors = L.validate(f, today());
+     if (errors.length) return fail(res, 400, errors[0].code);
+@@ -90,7 +91,7 @@ async function api(req, res, url, user) {
+     return send(res, 200, l);
+   }
+   if (req.method === 'POST' && action === 'cancel') {
+-    if (!['draft', 'pending', 'approved'].includes(l.status)) return fail(res, 409, 'LV-E409');
++    if (!['draft', 'pending'].includes(l.status)) return fail(res, 409, 'LV-E409');
+     Object.assign(l, { status: 'cancelled', updatedAt: now() });
+     return send(res, 200, l);
+   }

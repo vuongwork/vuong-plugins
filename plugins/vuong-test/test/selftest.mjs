@@ -94,6 +94,12 @@ section("lint-cases");
   const unapproved = w("lc/unapproved.md", casesMd([["A-001", "e2e", "E1", "s", "3 rows", "SRS 1", "record R1", "N"]], { approved: false }));
   r = run("core/lint-cases.mjs", [unapproved, "--require-approval"]);
   check("--require-approval fails when not approved", r.code === 1 && /not approved/.test(r.out), r.all);
+  // "pending" header looks filled but is no approval (next.mjs would move on to step 6); fragments before the title
+  const okMd = casesMd([["A-001", "e2e", "E1", "s", "3 rows", "SRS 1", "record R1", "N"]], { approved: false });
+  r = run("core/lint-cases.mjs", [w("lc/pending.md", okMd.replace(/- Approved by:.*/, "- Approved by: pending (Vuong)   ·   Date: pending")), "--no-next"]);
+  check("lint: 'Approved by: pending' is an error (not an approval)", r.code === 1 && /is not an approval/.test(r.out), r.all);
+  r = run("core/lint-cases.mjs", [w("lc/glued.md", `| x | N |${okMd}`), "--no-next"]);
+  check("lint: text before the # title is an error (broken write)", r.code === 1 && /line 1 must be the "# Cases/.test(r.out), r.all);
   r = run("core/lint-cases.mjs", []);
   check("no args → exit 2", r.code === 2);
 }
@@ -119,6 +125,14 @@ section("lint-tests");
   check("`lint-ok:` exempts the line", r.code === 0, r.all);
   r = run("core/lint-tests.mjs", [path.join(T, "lt/secret.test.js")]);
   check("hard-coded secret → error", r.code === 1 && /hard-coded secret/.test(r.out) && !/:2 /.test(r.out), r.all);
+  const CATCH = ".cat" + "ch(() => {})";
+  w("lt/e2e-a.mjs", `import { createRun } from "./kit/e2e-kit.mjs";
+const run = await createRun({ out: "W/e2e", file: "e2e-a.mjs" });\nawait page.waitForURL(/x/, { timeout: 8000 })${CATCH};\nawait page.locator("#a").waitFor({ timeout: 100 })${CATCH};\n`);
+  w("lt/e2e-b.mjs", `const run = await createRun({ out: "W/e2e-b/" });\nawait page.locator("#a").waitFor({ state: "visible", timeout: 5000 });\n`);
+  r = run("core/lint-tests.mjs", [path.join(T, "lt/e2e-a.mjs")]);
+  check("swallowed 8000 ms wait → error, 100 ms ok; createRun out not named after the file → error", r.code === 1 && /:3 +wait of 8000 ms with its failure swallowed/.test(r.out) && !/:4 /.test(r.out) && /createRun out "W\/e2e" — use a folder named e2e-a/.test(r.out), r.all);
+  r = run("core/lint-tests.mjs", [path.join(T, "lt/e2e-b.mjs")]);
+  check("asserted wait and out folder named after the file pass", r.code === 0, r.all);
   r = run("core/lint-tests.mjs", [path.join(T, "lt/wait.test.js"), "--max-wait", "1000"]);
   check("--max-wait raises the limit", r.code === 0, r.all);
   r = run("core/lint-tests.mjs", [path.join(PLUGIN, "kit"), path.join(PLUGIN, "hooks"), path.join(PLUGIN, "test")]);
@@ -224,6 +238,8 @@ let results; // used by render-html
   check("--coverage istanbul (50% statements)", tot[0]?.format === "istanbul" && Math.round(tot[0].statements) === 50, JSON.stringify(tot));
   check("--coverage jacoco (75% instructions, lines 100%)", tot[1]?.format === "jacoco" && tot[1].statements === 75 && tot[1].lines === 100 && tot[1].branches === null, JSON.stringify(tot));
   check("not covered table parsed", results.notCovered?.[0]?.ref === "E9");
+  const cs = (id) => results.cases.find((c) => c.id === id);
+  check("results.json cases carry status (no tests array)", cs("F-001")?.status === "failed" && cs("P-001")?.status === "passed" && !("tests" in (cs("F-001") || {})), JSON.stringify(results.cases?.slice(0, 2)));
 
   const out2 = path.join(T, "W/results2.json");
   const e2eA = path.join(T, "W/e2e-a/e2e-results.json");
@@ -565,6 +581,20 @@ await run.tc("K-002", "read-only case", async ({ page, settle, expect }) => {
 await run.tc("K-003", "writes:true", async ({ page, settle }) => {
   await page.evaluate(() => save()); await settle(); return await page.textContent("#out");
 }, { writes: true });
+await run.tc("K-005", "mock a 500", async ({ page, settle }) => {
+  await page.route("**/api/list", (r) => r.fulfill({ status: 500, body: "{}" }));
+  await page.goto(base); await settle();
+});
+await run.tc("K-006", "mock of K-005 is gone", async ({ page, settle }) => {
+  const res = page.waitForResponse("**/api/list");
+  await page.goto(base); await settle();
+  return String((await res).status());
+});
+await run.tc("K-004", "isolate with a request in flight", async ({ settle }) => {
+  await run.page.goto(base); // /api/list still running (400 ms) when the context closes
+  await run.isolate();
+  await settle({ timeout: 2000 });
+});
 const v1 = await run.cache("probe", async () => ({ n: Math.random() }));
 const v2 = await run.cache("probe", async () => ({ n: -1 }));
 console.log("cache hit:", v1.n === v2.n);
@@ -590,9 +620,42 @@ srv.close();
     check("kit: write guard aborts POST, readOnlyPosts pass", ro.by("K-002").status === "passed" && (ro.by("K-002").aborted || []).some((a) => /\/api\/save/.test(a.url)), JSON.stringify(ro.by("K-002")));
     check("kit: env guard BLOCKED when not writable", ro.by("K-003").status === "blocked", JSON.stringify(ro.by("K-003")));
     check("kit: FE→BE trace — API calls recorded per case", (ro.by("K-001").exchanges || []).some((x) => /\/api\/list$/.test(x.url) && x.status === 200 && x.ms >= 300), JSON.stringify(ro.by("K-001").exchanges));
+    check("kit: isolate() drops requests of the closed context (settle does not wait on them)", ro.by("K-004").status === "passed", JSON.stringify(ro.by("K-004")));
+    check("kit: a route a case adds ends with the case", ro.by("K-006").note === "200", JSON.stringify(ro.by("K-006")));
     check("kit: cache returns the stored value", /cache hit: true/.test(ro.r.stdout), ro.all);
     const wr = runKit(true);
     check("kit: writable env → writes:true case PASS with writes logged", wr.by("K-003").status === "passed" && (wr.by("K-003").writes || []).length >= 1, wr.all + JSON.stringify(wr.by("K-003")));
+
+    // core/page-map.mjs: a page served by a child process (page-map runs as its own process meanwhile)
+    const pmHtml = `<!doctype html><title>PM</title><body><button id="save">Save</button><button data-part="am">AM</button>
+<button>Dup</button><button>Dup</button><label for="q">Query</label><input id="q" name="q"><select name="kind"><option value="a">A</option></select>
+<div id="dlg" hidden><div style="position:fixed;top:0;left:0;width:200px;height:100px"><button id="yes">Yes</button></div></div>
+<script>fetch('/api/x',{method:'POST'}).then(()=>document.title='WROTE').catch(()=>{})</script></body>`;
+    const pmServer = w("kit/pm-server.mjs", `import http from "node:http";
+const writes = [];
+const srv = http.createServer((q, s) => { if (q.method !== "GET") writes.push(q.url); s.setHeader("content-type", "text/html"); s.end(${JSON.stringify(pmHtml)}); });
+srv.listen(0, "127.0.0.1", () => console.log("PORT " + srv.address().port));
+process.stdin.on("data", () => { console.log("WRITES " + writes.length); process.exit(0); });`);
+    const { spawn: spawnAsync } = await import("node:child_process");
+    const ps = spawnAsync(process.execPath, [pmServer], { stdio: ["pipe", "pipe", "inherit"] });
+    let psOut = "";
+    ps.stdout.on("data", (d) => (psOut += d));
+    for (let i = 0; i < 100 && !/PORT \d+/.test(psOut); i++) await new Promise((r) => setTimeout(r, 50));
+    const pmPort = psOut.match(/PORT (\d+)/)?.[1];
+    const pmOut = path.join(T, "kit", "page-map.md");
+    const pm = await new Promise((res) => {
+      const c = spawnAsync(process.execPath, [path.join(PLUGIN, "core/page-map.mjs"), "--base", `http://127.0.0.1:${pmPort}`, "--out", pmOut, "--from", path.resolve(from)], { stdio: "pipe" });
+      let o = "";
+      c.stdout.on("data", (d) => (o += d));
+      c.stderr.on("data", (d) => (o += d));
+      c.on("close", (code) => res({ code, o }));
+    });
+    ps.stdin.write("x\n");
+    await new Promise((r) => ps.on("close", r));
+    const pmMd = existsSync(pmOut) ? readFileSync(pmOut, "utf8") : "";
+    check("page-map: id / data-* / name selectors, label, select options", pm.code === 0 && /\| #save \| button \| Save \|/.test(pmMd) && /button\[data-part="am"\]/.test(pmMd) && /#q \| input\[text\] \| Query/.test(pmMd) && /select\[name="kind"\].*options: a/.test(pmMd), pm.o + pmMd);
+    check("page-map: duplicate text marked (×n), hidden container with 0×0 box flagged", /button:has-text\("Dup"\) \(×2\)/.test(pmMd) && /#dlg \|.*hidden, 0×0 box when shown/.test(pmMd) && /#yes \| button \| Yes \| hidden \|/.test(pmMd), pmMd);
+    check("page-map: read-only (POST aborted)", /WRITES 0/.test(psOut) && /## \. — PM/.test(pmMd), psOut + pmMd);
   }
 }
 
@@ -943,6 +1006,12 @@ section("manual runbook / collect --manual / Pre");
   r = run("core/collect.mjs", ["--cases", chain, "--out", path.join(T, "rb/chain-results.json"), "--e2e-json", path.join(T, "rb/chain.json")]);
   const C = r.code === 0 ? readJson(path.join(T, "rb/chain-results.json")) : { tests: [] };
   check("collect: Pre blocking follows the chain", ["C-2", "C-3"].every((id) => C.tests.some((x) => x.ids.includes(id) && x.status === "blocked")), r.all);
+  // the dependent case ran anyway (another file / group, no gate in the script) → still BLOCKED, own result kept
+  j("rb/chain2.json", { tests: [{ name: "[C-1] a", status: "failed", error: "x" }, { name: "[C-2] b", status: "passed" }, { name: "[C-3] c", status: "failed", error: "y" }] });
+  r = run("core/collect.mjs", ["--cases", chain, "--out", path.join(T, "rb/chain2-results.json"), "--e2e-json", path.join(T, "rb/chain2.json")]);
+  const C2 = r.code === 0 ? readJson(path.join(T, "rb/chain2-results.json")) : { cases: [], tests: [] };
+  const cs = Object.fromEntries((C2.cases || []).map((c) => [c.id, c.status]));
+  check("collect: a case run despite a failed Pre is BLOCKED (chain too), own result noted", cs["C-1"] === "failed" && cs["C-2"] === "blocked" && cs["C-3"] === "blocked" && C2.tests.some((x) => x.ids.includes("C-2") && /own result PASSED not counted/.test(x.note || "")), JSON.stringify(cs));
   r = run("core/render-html.mjs", [path.join(T, "rb/results.json"), "--out", path.join(T, "rb/report")]);
   // render-html exits non-zero when cases failed; the file is still written
   const html = existsSync(path.join(T, "rb/report")) ? readFileSync(path.join(T, "rb/report", readdirSync(path.join(T, "rb/report"))[0]), "utf8") : "";
@@ -952,6 +1021,111 @@ section("manual runbook / collect --manual / Pre");
 }
 
 // ── next (what to read now) + self-contained rows ─────────────────────────────
+section("check-refs");
+{
+  const R = path.join(T, "refs");
+  w("refs/src/app.js", "a\nb\nc\n");
+  w("refs/lib/app.js", "x\n");
+  w("refs/server.js", "1\n2\n3\n4\n5\n");
+  w("refs/test-work/_spec/S.xlsx.md", "# S\n\n## Sheet: Giao dien\n\n- **Giao dien!A9** text\n- **Giao dien!A22** Mã | **B22** Trạng thái\n\n## Sheet: Item\n\n- **Item!E10** x\n");
+  w("refs/test-work/L/flows.md", "| E1 | server.js:2-4 | yes (S.xlsx › Giao dien!A9) | Item!E10 | Giao dien!B22 |\n| E2 | src/app.js:3 | xem Item!E10 |\n");
+  let r = run("core/check-refs.mjs", ["test-work/L/flows.md"], { cwd: R });
+  check("check-refs: lines, ranges, cell labels and row cells found → exit 0", r.code === 0 && /2 file:line, 3 spec cells — 0 bad/.test(r.out), r.all);
+  w("refs/test-work/L/diff.md", "| D1 | server.js:9 | gone.js:1 | app.js:1 | Giao dien!A99 | Item!E10-E12 |\n");
+  r = run("core/check-refs.mjs", ["test-work/L/diff.md"], { cwd: R });
+  check("check-refs: line past end, missing file, missing cell, range end → exit 1; same-name file ambiguous", r.code === 1 && /server\.js:9: server\.js has 5 lines/.test(r.out) && /gone\.js:1: no such file/.test(r.out) && /Giao dien!A99: no such cell/.test(r.out) && /Item!E12: no such cell/.test(r.out) && /2 files named app\.js/.test(r.out), r.out);
+  check("check-refs: no files → exit 2", run("core/check-refs.mjs", [], { cwd: R }).code === 2);
+}
+
+section("sync-tables");
+{
+  w("st/W/spec-sources.md", "# Sources\n\n## Conflicts\n\n| X | Topic | A | B | Resolved by |\n|---|---|---|---|---|\n| X1 | t | a | b | open |\n\n## Questions for BA\n\n| Q | Question | Cases blocked | Asked to | Date | Answer |\n|---|---|---|---|---|---|\n| Q1 | q1? | | BA | 2026-11-25 | |\n| Q2 | q2? | | BA | 2026-11-25 | |\n| Q3 | q3? | | BA | 2026-11-25 | already: no |\n");
+  w("st/W/diff.md", "# Diff\n\n| Diff | Area | Spec says | Source | Code does | file:line | Cases | Decision |\n|---|---|---|---|---|---|---|---|\n| D1 | a | s | x.xlsx › Item!D8 | c | a.js:1 | (step 4) | open — Vuong |\n| D2 | a | s | x | c | a.js:2 | (step 4) | open |\n");
+  w("st/W/cases.md", casesMd([["C-1", "ut", "B1 (diff D1)", "s", "e", "x.xlsx › Item!D2", "none: x", "N"], ["C-2", "e2e", "B2 (diff D1, D2)", "s", "e", "x", "none: x", "N"]]));
+  w("st/W/answers.md", "| Ref | Answer | By | Date |\n|---|---|---|---|\n| <Q3> | <x> | <y> | <z> |\n| Q1–Q3 | yes \\| as assumed | BA An | 2026-11-25 |\n| D1-D2 | follow spec | Vuong | 2026-11-25 |\n| X1 | API wins | Vuong | 2026-11-25 |\n");
+  let r = run("core/sync-tables.mjs", [path.join(T, "st/W")]);
+  const S = readFileSync(path.join(T, "st/W/spec-sources.md"), "utf8");
+  const D = readFileSync(path.join(T, "st/W/diff.md"), "utf8");
+  check("sync-tables: range Q1–Q3 → Answer cells (escaped |), X → Resolved by, D → Decision", /\| Q1 \|.*\| yes \\\| as assumed — BA An, 2026-11-25 \(answers\.md › Q1–Q3\) \|/.test(S) && /\| X1 \|.*API wins — Vuong, 2026-11-25 \(answers\.md › X1\) \|/.test(S) && /\| D2 \|.*follow spec — Vuong/.test(D), S + D);
+  check("sync-tables: diff Cases from '(diff Dn)' in cases.md, not from a spec cell (Item!D2)", /\| D1 \|.*\| C-1, C-2 \| follow/.test(D) && /\| D2 \|.*\| C-2 \| follow/.test(D), D);
+  check("sync-tables: a different answer already written is a conflict, left as is", r.code === 1 && /CONFLICT Q3/.test(r.out) && /already: no/.test(S), r.all);
+  r = run("core/sync-tables.mjs", [path.join(T, "st/W")]);
+  check("sync-tables: second run changes nothing", /0 cells changed/.test(r.out), r.out);
+}
+
+section("split");
+{
+  const row = (id, layer, writes = "N") => [id, layer, "F1", "s", "e", "spec.xlsx › A1", "-", writes];
+  const num = (p, n) => Array.from({ length: n }, (_, i) => `${p}${String(i + 1).padStart(2, "0")}`);
+  const big = [...num("S-U", 18).map((x) => row(x, "ut")), ...num("S-A", 27).map((x) => row(x, "api")), ...num("S-E", 45).map((x) => row(x, "e2e", "Y")), row("S-M01", "manual")];
+  let r = run("core/split.mjs", [w("sp/W/cases.md", casesMd(big)), "--per", "75", "--max", "5"]);
+  check("split: 90 cases → 3 agents (core 45, e2e 22 + 23, rows in W/_split/), manual left out", r.code === 0 && /→ 3 writer agents · 1 manual/.test(r.out) && /\| `core` \| 45 \(ut 18, api 27\): S-U01\.\.S-U18, S-A01\.\.S-A27/.test(r.out) && /\| `e2e-a` \| 22 .*S-E01\.\.S-E22 \|.*e2e-a\.mjs/.test(r.out) && /\| `e2e-b` \| 23 .*S-E23\.\.S-E45/.test(r.out) && (readFileSync(path.join(T, "sp/W/_split/e2e-b.md"), "utf8").match(/^\| S-E/gm) || []).length === 23 && /^# /.test(readFileSync(path.join(T, "sp/W/_split/core.md"), "utf8")), r.out);
+  // long steps / Writes = Y weigh more when placing the boundary (not when counting agents)
+  const heavy = [...num("H-U", 18).map((x) => row(x, "ut")), ...num("H-A", 27).map((x) => row(x, "api")), ...num("H-E", 45).map((x, i) => (i < 30 ? row(x, "e2e") : [x, "e2e", "F1", "s ".repeat(120), "e", "spec.xlsx › A1", "-", "Y"]))];
+  r = run("core/split.mjs", [w("sp2/W/cases.md", casesMd(heavy)), "--per", "75", "--max", "5"]);
+  const ea = +(r.out.match(/\| `e2e-a` \| (\d+)/) || [])[1];
+  check("split: complex E2E cases (long steps, writes) → boundary moves, still 3 agents", r.code === 0 && /→ 3 writer agents/.test(r.out) && ea > 23, r.out);
+  r = run("core/split.mjs", [w("sp/W2/cases.md", casesMd([...num("T-U", 5).map((x) => row(x, "ut")), ...num("T-E", 6).map((x) => row(x, "e2e"))]))]);
+  check("split: small scope → one agent for every layer", r.code === 0 && /→ 1 writer agent/.test(r.out) && /\| `all` \| 11 /.test(r.out), r.out);
+  check("split: no file → exit 2", run("core/split.mjs", []).code === 2);
+  // default = cost first: --per 75 --max 5
+  r = run("core/split.mjs", [path.join(T, "sp/W/cases.md")]);
+  check("split: default cost first — 90 cases → 3 agents", r.code === 0 && /→ 3 writer agents/.test(r.out), r.out);
+
+  // step 4: split flows.md by entry point + its branches, merge the writers' files
+  const flows = [
+    "# Flows — S1", "", "## Entry points", "", "| Ref | Kind | Name | file:line | In spec? |", "|---|---|---|---|---|",
+    ...Array.from({ length: 4 }, (_, i) => `| E${i + 1} | screen | entry ${i + 1} | a.js:${i + 1} | yes |`), "",
+    "## Branches", "", "### Area", "", "| Ref | Under | Condition | Result / error code | file:line | In spec? |", "|---|---|---|---|---|---|",
+    ...Array.from({ length: 12 }, (_, i) => `| B${i + 1} | E${(i % 4) + 1} x | cond ${i + 1} | r | a.js:${i + 10} | yes |`), "",
+  ].join("\n");
+  const FW = path.join(T, "sf/W");
+  w("sf/W/flows.md", flows);
+  w("sf/W/spec-sources.md", "# Sources\n\n## Questions for BA\n\n| Q | Question | Giả định tạm | Cases blocked | Asked to | Date | Answer |\n|---|---|---|---|---|---|---|\n| Q1 | old? | x | | BA | 2026-11-01 | |\n");
+  w("sf/W/cases.md", "# Cases — S1\n\n- Scope: S1 · layers ut, e2e\n- Approved by: <name>   ·   Date: <YYYY-MM-DD>\n\n| ID | Layer | Flow | Steps | Expected | Source | Data | Writes |\n|---|---|---|---|---|---|---|---|\n| X-001 | e2e | E1 | s | e | a | none: x | N |\n\nLayer: legend kept.\n\n## Not covered\n\n| Flow ref | Reason |\n|---|---|\n| E5 | example |\n");
+  r = run("core/split.mjs", [path.join(FW, "flows.md"), "--per", "8"]);
+  const groups = existsSync(path.join(FW, "_split4/groups.json")) ? JSON.parse(readFileSync(path.join(FW, "_split4/groups.json"), "utf8")) : [];
+  const a = existsSync(path.join(FW, "_split4/cases-a.md")) ? readFileSync(path.join(FW, "_split4/cases-a.md"), "utf8") : "";
+  check("split flows.md: 16 items → 2 writers, an entry point stays with its branches, rows filtered", r.code === 0 && /16 flow items → 2 step-4 writers/.test(r.out) && groups.length === 2 && JSON.stringify(groups[0].refs) === JSON.stringify(["E1", "B1", "B5", "B9", "E2", "B2", "B6", "B10"]) && /\| B5 \|/.test(a) && !/\| B3 \|/.test(a) && /Writer `cases-a`/.test(a), r.out + a);
+  r = run("core/split.mjs", [path.join(FW, "flows.md")]);
+  check("split flows.md: small → one writer, no _split4", r.code === 0 && /→ 1 step-4 writer/.test(r.out) && !existsSync(path.join(FW, "_split4")), r.out);
+  run("core/split.mjs", [path.join(FW, "flows.md"), "--per", "8"]);
+  const H = "| ID | Layer | Flow | Pre | Steps | Expected | Source | Data | Writes |\n|---|---|---|---|---|---|---|---|---|\n";
+  const DP = "## Data plan\n\n| Need | Concrete data (key / state / file) | How to get | Found / created by | Cases | Status |\n|---|---|---|---|---|---|\n";
+  w("sf/W/_cases/cases-a.md", "# Cases — S1 · cases-a\n\n" + H +
+    "| S1-E01 | e2e | E1 / B1 | | s | e1 | spec.xlsx › A1 | rec R1 draft | N |\n| S1-U01 | ut | E2 / B2 | | s | 2 | assumption (NQ1) | none: pure | N |\n| S1-E02 | e2e | E2 / B6 | S1-E01 | s | e2 | spec.xlsx › A2 | rec R1 draft | N |\n\n" +
+    "## Not covered\n\n| Flow ref | Reason |\n|---|---|\n| B5 | out |\n| B9 | out |\n| B10 | out |\n| E2 | via B2 |\n\n" + DP + "| N1 | rec R1 draft | exists | list | S1-E01, S1-E02 | ready |\n\n" +
+    "## New BA questions\n\n| Q | Question | Giả định tạm | Cases blocked | Asked to | Date | Answer |\n|---|---|---|---|---|---|---|\n| NQ1 | two? | 2 | S1-U01 | BA | 2026-11-27 | |\n");
+  r = run("core/merge-cases.mjs", [FW]);
+  check("merge-cases: a writer file missing → exit 1, nothing written", r.code === 1 && /missing _cases\/cases-b\.md/.test(r.out) && /X-001/.test(readFileSync(path.join(FW, "cases.md"), "utf8")), r.out);
+  w("sf/W/_cases/cases-b.md", "# Cases — S1 · cases-b\n\n" + H +
+    "| S1-E01 | e2e | E3 / B3 | | s | e3 | spec.xlsx › A3 | rec R1 draft | N |\n| S1-E02 | e2e | E4 / B4 | S1-E01 | s | e4 | spec.xlsx › A4 | user U2 | N |\n\n" +
+    "## Not covered\n\n| Flow ref | Reason |\n|---|---|\n| B5 | dup |\n| B7 | out |\n| B8 | out |\n| B11 | out |\n| B12 | out |\n| E3 | via B3 |\n| E4 | via B4 |\n\n" + DP +
+    "| N1 | rec R1 draft | exists | list | S1-E01 | ready |\n| N2 | user U2 | user-provides | — | S1-E02 | waiting |\n");
+  r = run("core/merge-cases.mjs", [FW]);
+  const cm = readFileSync(path.join(FW, "cases.md"), "utf8");
+  const dp = existsSync(path.join(FW, "data-plan.md")) ? readFileSync(path.join(FW, "data-plan.md"), "utf8") : "";
+  const ssm = readFileSync(path.join(FW, "spec-sources.md"), "utf8");
+  check("merge-cases: renumbered by layer, Pre follows (writer b's E01 → E03, its E02 needs E03)", r.code === 0 && /\| S1-U01 \| ut [\s\S]*\| S1-E01 \| e2e \| E1 \/ B1[\s\S]*\| S1-E02 \| e2e \| E2 \/ B6 \| S1-E01 [\s\S]*\| S1-E03 \| e2e \| E3 \/ B3 \|[\s\S]*\| S1-E04 \| e2e \| E4 \/ B4 \| S1-E03 \|/.test(cm) && !/X-001/.test(cm), r.out + cm);
+  check("merge-cases: header + legend kept, Not covered joined once per ref", /- Scope: S1/.test(cm) && /Layer: legend kept\./.test(cm) && (cm.match(/^\| B5 \|/gm) || []).length === 1 && /^\| B12 \| out \|/m.test(cm) && !/\| E5 \| example/.test(cm), cm);
+  check("merge-cases: data plan joins the same need (cases mapped), asks for user-provides", /\| N1 \| rec R1 draft \| exists \| list \| S1-E01, S1-E02, S1-E03 \|/.test(dp) && /\| N2 \| user U2 \| user-provides \| — \| S1-E04 \|/.test(dp) && /- N2 user U2 \(user-provides\): cases S1-E04/.test(dp), dp);
+  check("merge-cases: new BA question → next Q in spec-sources.md, case cites it", /\| Q2 \| two\? \| 2 \| S1-U01 \| BA/.test(ssm) && /assumption \(Q2\)/.test(cm), ssm);
+  w("sf/W2/cases.md", "# Cases — S1\n\n- Approved by: Vuong   ·   Date: 2026-11-27\n\n" + H + "| A-1 | ut | E1 | | s | e | a | none: x | N |\n");
+  w("sf/W2/_split4/groups.json", "[]");
+  check("merge-cases: refuses an approved cases.md", run("core/merge-cases.mjs", [path.join(T, "sf/W2")]).code === 2);
+}
+
+section("fill-rows");
+{
+  const tgt = w("fr/existing-tests.md", "# Existing\n\n| # | Test | Case | Matches Expected? | Decision |\n|---|---|---|---|---|\n| T1 | a \\| b | | | |\n| T2 | c | | | keep |\n");
+  let r = run("core/fill-rows.mjs", [tgt, w("fr/fill.md", "| # | Case | Matches Expected? |\n|---|---|---|\n| T1 | X-1 | yes: 1 = 1 |\n| `T2` | — | no value |\n")]);
+  const t = readFileSync(tgt, "utf8");
+  check("fill-rows: cells set by key, other cells (escaped pipe, Decision) kept", r.code === 0 && /\| T1 \| a \\\| b \| X-1 \| yes: 1 = 1 \|  \|/.test(t) && /\| T2 \| c \| — \| no value \| keep \|/.test(t), r.out + t);
+  r = run("core/fill-rows.mjs", [tgt, w("fr/bad.md", "| # | Case |\n|---|---|\n| T9 | X |\n")]);
+  check("fill-rows: unknown key → exit 1, file unchanged", r.code === 1 && /T9: no such row/.test(r.out) && readFileSync(tgt, "utf8") === t, r.out);
+}
+
+
 section("next / readable rows");
 {
   const lint = run("core/lint-cases.mjs", [w("wi/codes.md", casesMd([["A-001", "e2e", "E1 New", "s", "3 rows", "R12", "record R1 open", "N"], ["A-002", "e2e", "E1 New", "s", "3 rows", "S2 › Items!C14", "record R1 open", "N"], ["A-003", "e2e", "E1 New", "s", "3 rows", "SRS_v3.xlsx › Items!C14 (R12)", "record R1 open", "N"]]))]);
@@ -968,6 +1142,10 @@ section("next / readable rows");
   check("next: approve — important rows, cases waiting on a question (with its text), data, open diff", /xem trước \(ưu tiên cao \/ ghi dữ liệu\): A-001/.test(r.out) && /chờ Q1 "limit\?": A-002/.test(r.out) && /N2 admin account — waiting, case A-001/.test(r.out) && /D1 Save: spec "x" ↔ code "y"/.test(r.out) && !/Q2/.test(r.out), r.out);
   check("next: paths relative to where it runs, no extra command to run", /^\s+\d\. test-work\/demo\/cases\.md$/m.test(r.out) && !/cases-summary\.mjs/.test(r.out), r.out);
   check("next: writes no file", readdirSync(path.join(P, "test-work/demo")).sort().join() === "cases.md,data-plan.md,diff.md,spec-sources.md");
+  w("wi/test-work/demo/answers.md", ["# Answers", "", table(["Ref", "Answer", "By", "Date"], [["Q1", "max 200", "BA An", "2026-11-26"], ["D1", "fix code", "Lan", "2026-11-26"]])].join("\n"));
+  r = run("core/next.mjs", ["demo"], { cwd: P });
+  check("next: answers.md rows count as answered before the writer copies them", !/chờ Q1/.test(r.out) && !/D1 Save: spec/.test(r.out) && /DUYỆT CASE/.test(r.out), r.out);
+  rmSync(path.join(P, "test-work/demo/answers.md"));
   w("wi/test-work/demo/cases.md", casesMd(rows));
   r = run("core/next.mjs", ["demo"], { cwd: P });
   check("next: approved, no run → write / run stage with missing data", /VIẾT \/ CHẠY TEST/.test(r.out) && /còn thiếu: N2 \(case A-001\)/.test(r.out), r.out);
@@ -1087,7 +1265,7 @@ section("review-tests");
   const out = path.join(T, "rt/out/existing-tests.md");
   const r = run("core/review-tests.mjs", ["rt/js", "rt/java", "rt/notes.py", "--cases", cases, "--out", out]);
   const md = existsSync(out) ? readFileSync(out, "utf8") : "";
-  const row = (name) => md.split("\n").find((l) => l.startsWith("| T") && l.includes(`| ${name} |`)) || "";
+  const row = (name) => md.split("\n").find((l) => l.startsWith("| T") && l.split("|")[2]?.trim() === name) || "";
   check("review-tests: errors → exit 1, summary line", r.code === 1 && /3 files, 20 tests/.test(r.out), r.all);
   check("review-tests: test inside a comment is not counted, describe tag inherited", !md.includes("in a comment") && /\| \[A-004\] group › inner \|.*\| A-004 \|/.test(md), md);
   check("review-tests: tagged value check has no finding", /\| \[A-001\] fee for 10 items \|[^|]*\| A-001 \| ✓ toBe\(15000\) \| — \| A-001 \|/.test(md), row("[A-001] fee for 10 items"));
@@ -1113,6 +1291,103 @@ section("help");
   const f = run("core/help.mjs", ["api"]);
   check("help <word> filters", /api-kit/.test(f.out) && !/read-spec/.test(f.out), f.out);
   check("commands/help.md runs core/help.mjs", /core\/help\.mjs/.test(readFileSync(path.join(PLUGIN, "commands/help.md"), "utf8")));
+}
+
+// ── run (step 7 in one command) ───────────────────────────────────────────────
+section("run");
+{
+  const R = path.join(T, "runrepo");
+  const port = 41000 + Math.floor(Math.random() * 2000);
+  const url = `http://127.0.0.1:${port}/`;
+  w("runrepo/test-work/S1/cases.md", casesMd([
+    ["S1-U01", "ut", "F1", "call f", "returns 1", "spec.xlsx › A1", "-", "N"],
+    ["S1-A01", "api", "F1", "GET /", "200", "spec.xlsx › A2", "-", "N"],
+  ]));
+  w("runrepo/test-work/S1/diff.md", "# Diff\n");
+  w("runrepo/srv.js", `require("http").createServer((q, s) => s.end("ok")).listen(${port});\n`);
+  const jestOut = (id, status) => ({ testResults: [{ name: "x.test.js", assertionResults: [{ title: `[${id}] t`, fullName: `[${id}] t`, status, ancestorTitles: [] }] }] });
+  w("runrepo/ut.js", `require("fs").mkdirSync("out", { recursive: true }); require("fs").writeFileSync("out/ut-" + process.argv[2] + ".json", ${JSON.stringify(JSON.stringify(jestOut("S1-U01", "passed")))}); process.exit(1);\n`);
+  // passes only while the server answers: proves it was started before this stack
+  w("runrepo/api.js", `fetch(${JSON.stringify(url)}).then(() => { require("fs").mkdirSync("out", { recursive: true }); require("fs").writeFileSync("out/api.json", ${JSON.stringify(JSON.stringify(jestOut("S1-A01", "passed")))}); }, () => process.exit(3));\n`);
+  j("runrepo/test.config.json", {
+    workDir: "test-work",
+    stacks: [
+      { id: "ut", stack: "jest", dir: ".", run: "node ut.js <scope>", results: { "jest-json": "out/ut-<scope>.json" }, server: false },
+      { id: "api", stack: "jest", dir: ".", run: "node api.js", results: { "jest-json": "out/api.json" } },
+      { id: "none", stack: "jest", dir: ".", run: "node -e 0", results: { "jest-json": "out/none.json" } },
+    ],
+    environments: { local: { baseUrl: url, server: { start: "node srv.js", ready: url } } },
+  });
+  const d = run("core/run.mjs", ["S1", "--dry"], { cwd: R });
+  check("run --dry: plan with <scope> replaced, server marked, nothing run", d.code === 0 && /ut: \(\.\) node ut\.js S1\b/.test(d.out) && /api: \(\.\) node api\.js \[server\]/.test(d.out) && /--jest-json out[\\/]ut-S1\.json/.test(d.out) && !existsSync(path.join(R, "out")), d.all);
+  w("runrepo/out/none.json", JSON.stringify(jestOut("S1-U01", "failed"))); // stale: must not be collected
+  const r = run("core/run.mjs", ["S1"], { cwd: R });
+  const res = existsSync(path.join(R, "test-work/S1/results.json")) ? readJson(path.join(R, "test-work/S1/results.json")) : { tests: [] };
+  const st = (id) => res.tests.filter((t) => t.ids.includes(id)).map((t) => t.status).join(",");
+  check("run: stacks run, server up for api only, failing exit is a result", st("S1-U01") === "passed" && st("S1-A01") === "passed", r.all);
+  check("run: stale results deleted; stack without results → exit 1, still reported", r.code === 1 && /none: exit 0 .*NO RESULTS FILE/.test(r.out) && existsSync(path.join(R, "test-work/S1/report/index.html")), r.all);
+  const after = await fetch(url).then(() => true, () => false);
+  check("run: server stopped at the end", !after);
+  const { spawn } = await import("node:child_process");
+  const other = spawn(process.execPath, [path.join(R, "srv.js")], { stdio: "ignore" });
+  for (let i = 0; i < 40 && !(await fetch(url).then(() => true, () => false)); i++) await new Promise((ok) => setTimeout(ok, 100));
+  const busy = run("core/run.mjs", ["S1", "--only", "api"], { cwd: R });
+  other.kill();
+  check("run: refuses when something already answers on ready (data not known clean)", busy.code === 1 && /already answers/.test(busy.all), busy.all);
+  check("run: unknown argument → exit 2", run("core/run.mjs", ["S1", "--bogus"], { cwd: R }).code === 2);
+  const LOCK = path.join(R, "test-work/_out/run.lock");
+  check("run: lock released at the end", !existsSync(LOCK));
+  w("runrepo/test-work/_out/run.lock", "999999 S1 old"); // dead owner
+  const stale = run("core/run.mjs", ["S1", "--only", "api"], { cwd: R });
+  check("run: a dead owner's lock is taken over", stale.code === 0 && !/waiting/.test(stale.out) && !existsSync(LOCK), stale.all);
+  const cfg2 = readJson(path.join(R, "test.config.json"));
+  cfg2.environments.local.server.lockWaitSec = 1;
+  j("runrepo/test.config.wait.json", cfg2);
+  w("runrepo/test-work/_out/run.lock", `${process.pid} S1 live`); // live owner: this selftest
+  const wait = run("core/run.mjs", ["S1", "--only", "api", "--config", "test.config.wait.json"], { cwd: R });
+  check("run: a live owner's lock → waits, then gives up (lock kept)", wait.code === 1 && /waiting for it to finish/.test(wait.out) && /waited/.test(wait.all) && existsSync(LOCK), wait.all);
+  rmSync(LOCK);
+  const utOnly = run("core/run.mjs", ["S1", "--only", "ut"], { cwd: R });
+  check("run: stacks without the server take no lock", utOnly.code === 0 && !existsSync(LOCK), utOnly.all);
+  // server.portEnv: own server on a free port (env var set, BASE_URL rewritten), a held lock is not waited for
+  w("runrepo/srvp.js", `require("http").createServer((q, s) => s.end("ok")).listen(+process.env.PORT);\n`);
+  w("runrepo/apip.js", `const u = process.env.BASE_URL; fetch(u).then(() => { require("fs").mkdirSync("out", { recursive: true }); require("fs").writeFileSync("out/api.json", ${JSON.stringify(JSON.stringify(jestOut("S1-A01", "passed")))}); console.log("BASE " + u); }, () => process.exit(3));\n`);
+  const cfgP = readJson(path.join(R, "test.config.json"));
+  cfgP.stacks = cfgP.stacks.map((s) => (s.id === "api" ? { ...s, run: "node apip.js" } : s));
+  cfgP.environments.local.server = { start: "node srvp.js", ready: url, portEnv: "PORT", lockWaitSec: 1 };
+  j("runrepo/test.config.port.json", cfgP);
+  w("runrepo/test-work/_out/run.lock", `${process.pid} S1 live`);
+  const own = run("core/run.mjs", ["S1", "--only", "api", "--config", "test.config.port.json"], { cwd: R });
+  const ownPort = (own.out.match(/BASE http:\/\/127\.0\.0\.1:(\d+)\//) || [])[1];
+  check("run portEnv: port busy (lock held) → own server on a free port, no wait", own.code === 0 && ownPort && +ownPort !== port && !/waiting/.test(own.out) && existsSync(LOCK), own.all);
+  rmSync(LOCK);
+  // nobody else running → the configured port (the user asked for that port), lock taken and released
+  cfgP.environments.local.server.env = { PORT: String(port) };
+  j("runrepo/test.config.port2.json", cfgP);
+  const alone = run("core/run.mjs", ["S1", "--only", "api", "--config", "test.config.port2.json"], { cwd: R });
+  check("run portEnv: alone → configured port", alone.code === 0 && alone.out.includes(`BASE ${url}`) && !existsSync(LOCK), alone.all);
+  // "each": one run per group file, results in W/<file name>/; --files runs one group and keeps the others' results
+  const grp = (id, status) => `const fs=require("fs"),p=require("path");const d=p.join(__dirname,p.basename(__filename).replace(/\\.[^.]+$/,""));fs.mkdirSync(d,{recursive:true});fs.writeFileSync(p.join(d,"e2e-results.json"),${JSON.stringify(JSON.stringify({ tests: [{ name: `[${id}] t`, status }] }))});\n`;
+  w("runrepo/test-work/S1/e2e-a.cjs", grp("S1-U01", "passed"));
+  w("runrepo/test-work/S1/e2e-b.cjs", grp("S1-A01", "passed"));
+  j("runrepo/test.config.each.json", { workDir: "test-work", stacks: [{ id: "e2e", dir: ".", server: false, each: "test-work/<scope>/e2e*.cjs", run: "node {file}", results: { "e2e-json": "test-work/<scope>/e2e/e2e-results.json" } }] });
+  const eDry = run("core/run.mjs", ["S1", "--config", "test.config.each.json", "--dry"], { cwd: R });
+  check("run each --dry: one line per group file", /e2e: \(\.\) node test-work\/S1\/e2e-a\.cjs/.test(eDry.out) && /node test-work\/S1\/e2e-b\.cjs/.test(eDry.out), eDry.all);
+  const each = run("core/run.mjs", ["S1", "--config", "test.config.each.json", "--no-report"], { cwd: R });
+  const rs = () => (existsSync(path.join(R, "test-work/S1/results.json")) ? readJson(path.join(R, "test-work/S1/results.json")).cases : []);
+  const cst = (id) => rs().find((c) => c.id === id)?.status;
+  check("run each: every group file run, results collected from W/e2e-*/", each.code === 0 && cst("S1-U01") === "passed" && cst("S1-A01") === "passed", each.all);
+  w("runrepo/test-work/S1/e2e-b.cjs", grp("S1-A01", "failed"));
+  const one = run("core/run.mjs", ["S1", "--config", "test.config.each.json", "--no-report", "--files", "test-work/S1/e2e-b.cjs"], { cwd: R });
+  check("run --files: only that group rerun, the other group's results kept", one.code === 0 && !/e2e-a\.cjs/.test(one.out) && cst("S1-U01") === "passed" && cst("S1-A01") === "failed", one.all);
+  w("runrepo/test-work/S1/e2e-b.cjs", "process.exit(0);\n"); // writes nothing: --merge must keep the old results
+  run("core/run.mjs", ["S1", "--config", "test.config.each.json", "--no-report", "--files", "test-work/S1/e2e-b.cjs", "--merge"], { cwd: R });
+  check("run --merge: results not deleted before the rerun", existsSync(path.join(R, "test-work/S1/e2e-b/e2e-results.json")));
+  j("runrepo/test.config.env.json", { workDir: "test-work", stacks: [{ id: "envs", dir: ".", server: false, run: `node -e "require('fs').mkdirSync('out',{recursive:true});require('fs').writeFileSync('out/env.txt',[process.env.BASE_URL,process.env.API_BASE,process.env.VT_ENV,process.env.VT_SCOPE].join('|'))"` }], environments: { local: { baseUrl: url, apiBase: "http://api:1/x" } } });
+  run("core/run.mjs", ["S1", "--config", "test.config.env.json", "--no-report"], { cwd: R });
+  const envTxt = existsSync(path.join(R, "out/env.txt")) ? readFileSync(path.join(R, "out/env.txt"), "utf8") : "";
+  check("run: stacks get BASE_URL / API_BASE / VT_ENV / VT_SCOPE from the environment", envTxt === `${url}|http://api:1/x|local|S1`, envTxt);
+  check("run --help: usage, exit 0", (() => { const h = run("core/run.mjs", ["--help"], { cwd: R }); return h.code === 0 && /BASE_URL/.test(h.out); })());
 }
 
 // ── node --check every script ─────────────────────────────────────────────────

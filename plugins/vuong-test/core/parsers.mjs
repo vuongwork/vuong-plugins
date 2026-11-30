@@ -34,6 +34,24 @@ const splitRow = (line) =>
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, "|"));
 
+/** Cells of a table line, `\|` kept escaped (for rewriting the line). */
+export const rawCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
+export const rowLine = (cells) => `| ${cells.join(" | ")} |`;
+/** Every markdown table of `lines`: { header: [names], start: header line index, rows: [line indexes] }. */
+export function tableSpans(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (!/^\s*\|/.test(lines[i]) || !/^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) continue;
+    const t = { header: rawCells(lines[i]), start: i, rows: [] };
+    let j = i + 2;
+    for (; j < lines.length && /^\s*\|/.test(lines[j]); j++) t.rows.push(j);
+    out.push(t);
+    i = j - 1;
+  }
+  return out;
+}
+export const normCell = (s) => String(s ?? "").replace(/`/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
 /** Markdown tables whose first header cell equals `first` (case-insensitive). */
 export function tablesStartingWith(md, first) {
   const lines = md.split(/\r?\n/);
@@ -232,6 +250,8 @@ export function casesWithStatus(R) {
   const status = (ts) => {
     // not run is not blocked: an assumption case is only blocked when its test says so
     if (!ts.length) return "notrun";
+    // a failed / blocked Pre (collect adds stack "pre") outranks the case's own result: its setup did not hold
+    if (ts.some((t) => t.stack === "pre")) return "blocked";
     if (ts.some((t) => t.status === "failed")) return "failed";
     if (ts.some((t) => t.status === "blocked")) return "blocked";
     if (ts.every((t) => t.status === "skipped")) return "notrun";
@@ -242,6 +262,10 @@ export function casesWithStatus(R) {
     return { ...c, status: status(tests), tests };
   });
 }
+
+/** cases.md header records an approval: a name (not the template's `<name>`, not "pending" / "chưa" / "-") and a YYYY-MM-DD date. */
+export const isApproved = (spec) =>
+  !!spec?.approvedBy && !/^\s*(<|-|—|–|n\/?a\b|none\b|pending\b|tbd\b|todo\b|chưa\b|not yet\b|waiting\b|chờ\b)/i.test(spec.approvedBy) && /\d{4}-\d{2}-\d{2}/.test(spec.approvedDate || "");
 
 /** test.config.json caseTemplates entry for a tester's file: by --template name, else by `match` glob on the file name, else the only one. */
 export function pickTemplate(cfg, fileName, wanted) {

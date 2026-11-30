@@ -39,7 +39,11 @@ of them says the code does what its author thought, not what the spec says. Revi
 2. Case per test (when `cases.md` exists): a tagged test is already mapped. For an untagged test, read it and
    propose the case it covers in the **Case** column (or "none: dev test"). The user confirms; never tag on a guess.
 3. **Matches Expected?** for every mapped test: compare the value the test asserts with the case's Expected
-   (which cites the spec). `yes` / `no: asserts <x>, case expects <y>` / `no value checked`. A `no` is a
+   (which cites the spec). `yes` / `no: asserts <x>, case expects <y>` / `no value checked`. No `cases.md` yet →
+   compare with the spec itself: convert it with `node $PLUGIN/core/read-spec.mjs <files>` (never a python / unzip
+   reader) and find the rule for the input the test uses — `no: asserts <x>, <file> › <Sheet!Cell> says <y>`; a
+   rule the spec does not state → `no rule in spec` (a BA question), never the code's value. Fill the column with
+   one Write of a `| # | Case | Matches Expected? | Verdict |` table and `core/fill-rows.mjs`. A `no` is a
    spec ≠ test difference: it goes to the user, and to `diff.md` when the code also follows the test's value.
 4. **Decision** per test, by the user (name + date in the file): `keep` (mapped, matches, no error) ·
    `tag <ID>` (add `[<ID>]` to the test name so the report links it — a name change only) · `fix` (wrong

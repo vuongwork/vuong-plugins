@@ -18,14 +18,36 @@ a dev can ask the same at any time with `/vuong-test:next [scope]`.
 Files others read (`cases.md`, `diff.md`, `data-plan.md`) must read row by row without another file open: spec by
 file name + cell, flow refs with their name, rules in words; codes (`R12`, `S2`, `B3`) only in brackets.
 
+Create and change files with the Write / Edit tools only — never a shell heredoc, `cat >` / `echo >` / `printf >`,
+`sed -i` or `node -e` writing a file (auto mode blocks them, and one stray quote loses the whole file).
+
+**Delegate the writing steps.** Steps 2–3 (spec-sources.md, flows.md, diff.md), step 4 (cases.md + data-plan.md)
+and step 6 (write + dry-run tests) go to the `vuong-test:writer` agent (runs on Sonnet: same score measured, about
+a third cheaper per step) — one agent per scope, or one per group when step 4 or step 6 is split (`core/split.mjs`
+decides, speed first: start the groups together). Before delegating, do not
+read the inputs the agent will read: check they exist (one `ls`). What the user answered (BA answers, diff
+decisions, conflicts) goes, in their words, as rows of `W/answers.md` (`$PLUGIN/templates/answers.md`; one Write, or
+one Edit appending the rows; a range `Q1–Q13` is one row) — never edit spec-sources.md / diff.md yourself: the agent
+runs `core/sync-tables.mjs`, which copies the rows there. Only
+the approval goes in the `cases.md` header. The agent reads answers from files only. Its prompt is only: `PLUGIN`, `W`, the step, the scope, the input paths (step 6: case
+IDs, test file, out dir); no answers, no rulings on what counts as a source, no file contents. Do not read its
+output files again except to show the user what this flow says to show, and do not spot-check its citations
+against code or spec (it ran `check-refs.mjs`), and do not fix them yourself: gaps from
+`cases-summary.mjs`, lint errors or failing dry runs go back to the same agent (SendMessage, else a new writer with
+the list) in one message. Failing tests in the real run are results (step 7 report), not fixes; Pre is applied by
+collect (a case whose Pre failed is BLOCKED), so never add Pre gates to the tests. You keep everything that talks to the user: step 1, the agent's open questions (BA questions, diff decisions), the
+approval gate (5), the run and report (7). No Agent tool available → do the step yourself.
+
 `/vuong-test:vuong-test help` (or `/vuong-test:help [word]`): run `node $PLUGIN/core/help.mjs [word]` and show its output as is; do nothing else.
 
 **Review existing tests** (`/vuong-test:review-tests <tests> [scope]`, or "review the UT that dev / TDD tooling
 wrote"): follow `$PLUGIN/references/review-tests.md` › Existing tests. Run
 `node $PLUGIN/core/review-tests.mjs <tests> [--cases W/cases.md] --out W/existing-tests.md` (`W` of the scope, or
-`test-work/_review/` without one), read every flagged test, fill Case / Matches Expected?, show the user the
+`test-work/_review/` without one), read every flagged test, fill Case / Matches Expected? (one Write of a small
+`| # | Case | Matches Expected? | Verdict |` table, then `node $PLUGIN/core/fill-rows.mjs W/existing-tests.md <that file>`), show the user the
 errors, the `no` rows and the cases without a test, and record their Decision per test. Never edit, rename or
-delete a test before that. No `cases.md` yet → say that matching asserted values to the spec needs steps 1–5.
+delete a test before that. No `cases.md` yet → compare the asserted values with the spec itself (`read-spec.mjs`,
+cite the cell; reference step 3).
 
 ## 0. Setup (once per project)
 
@@ -37,7 +59,8 @@ run `node $PLUGIN/core/config.mjs --check` in the repo. Exit 1 → for each name
 question (the description after `—`; "where is it on your machine?"), then
 `node $PLUGIN/core/config.mjs --set NAME=<answer>` and check again. If it says the local file is committed,
 tell the user the `git rm --cached` line; do not run it yourself. Read stacks, dirs and environments from
-`node $PLUGIN/core/config.mjs --print` (the resolved config), not from the raw file.
+`node $PLUGIN/core/config.mjs --print` (the resolved config), not from the raw file — no `cat` of
+`test.config.json` / `package.json`, no `ls -la` of the repo.
 
 Spec locations (ask, do not guess): ask the user where the documents live (repo folders, shared drive,
 SVN/Git checkout of the design docs). Run `node $PLUGIN/core/scan-specs.mjs <those folders>` and show the
@@ -58,11 +81,14 @@ search for it again and every case needing it is an assumption. Verify with
 
 Ask/confirm: what (screen / feature / endpoint / ticket), which layers, which stack(s), which environment,
 and whether any case may **write data** to a shared environment. Start `W/cases.md` from `$PLUGIN/templates/cases.md`
-with the header filled (Scope, Environment, Writes data; the table comes in step 4) — there is no separate scope file.
+with the header filled (Scope, Environment, Writes data; the table comes in step 4; leave the `Approved by` line as
+the template has it until step 5) — there is no separate scope file.
 **Always ask: "Is there a test case file from the tester for this scope?"** (path; `find-spec.mjs` hits of kind
 `acceptance` are candidates — confirm, do not assume). Record the answer in the cases.md header `Tester file:` (path + sha256, or "none").
 
 ## 2. Clarify spec → `W/spec-sources.md`
+
+**Main session: hand this step to the `vuong-test:writer` agent** (see Delegate the writing steps); the writer does it.
 
 Read `$PLUGIN/references/spec-and-sources.md`. Run `node $PLUGIN/core/find-spec.mjs <scope keyword(s)>` to list the
 documents in `cfg.specPaths` (no hit → ask the user where the spec is and add it to `specPaths`). Convert each xlsx/xlsm/docx hit with `node $PLUGIN/core/read-spec.mjs <file>...` (→ `test-work/_spec/<name>.md`, read-only on the source; header has modified date + sha256 for `spec-sources.md`) and cite the bold `**Sheet!Cell**` / `**¶N**` / `**Table T rRcC**` labels it prints; exit 3 (pdf/pptx/doc/xls) → use a document reader skill. Collect every
@@ -94,6 +120,15 @@ person. The difference list is a deliverable on its own: spec owners use it to u
 components too) cited in the row; no hit → "not found by `<search>`, unverified" (`references/flows.md`).
 
 ## 4. Cases → `W/cases.md`
+
+**Main session: hand this step to the `vuong-test:writer` agent** (see Delegate the writing steps); the writer does it.
+Parallel (no tester file): run `node $PLUGIN/core/split.mjs W/flows.md`. One writer printed → hand it the step as
+usual. More → **suggest** the printed table to the user and start them together (no one to ask: as printed): run
+`node $PLUGIN/core/sync-tables.mjs W` once first, then one `vuong-test:writer` per row (prompt: `PLUGIN`, `W`,
+step 4, the agent name). When all have returned, run `node $PLUGIN/core/merge-cases.mjs W` — it writes cases.md,
+data-plan.md and the new BA questions, then runs sync-tables, lint-cases and cases-summary; errors, gaps and
+data-plan conflicts (one record written by two groups, different fixed dates) go back to the writer whose flow
+items they are (`W/_split4/groups.json`, SendMessage); never edit cases.md / data-plan.md yourself. A tester's file → one writer, no split.
 
 Tester's file given in step 1 → start from it: `node $PLUGIN/core/import-cases.mjs <file> --scope <scope> --out W/cases.md`
 (layout from `cfg.caseTemplates`; no matching entry → read the file with `read-spec.mjs`, ask the user which
@@ -132,25 +167,39 @@ the data now; cases whose data is still missing at run time are BLOCKED, not imp
 
 ## 6. Write and dry-run tests
 
-Follow `$PLUGIN/references/stacks/<stack>.md` and `$PLUGIN/references/review-tests.md`.
+**Main session: hand this step to the `vuong-test:writer` agent** (see Delegate the writing steps); the writer does it.
+
+Follow `$PLUGIN/references/stacks/<stack>.md` and `$PLUGIN/references/review-tests.md`. Kit options and helpers:
+`$PLUGIN/kit/README.md` is the complete API — do not read the kit source.
 - Test names start with the case tag: `[<ID>] ...` (any language) — this links results to cases.
+- E2E selectors: run `node $PLUGIN/core/run.mjs <scope> --page-map [paths]` first (paths relative to baseUrl,
+  comma-separated, no leading `/`: `.,edit?id=1` — the pages / modes your cases open) and take selectors and
+  states from `W/page-map.md` (a parallel group adds `--files W/e2e-<g>.mjs` → `W/page-map-e2e-<g>.md`), not
+  from the page source. A row flagged `0×0 box` is never "visible" to
+  Playwright: wait on its child.
 - You may change HOW a result is reached (selector, data, helper) without re-approval; log each change
   in `W/run-notes.md`. You may NOT change an expected result or add/remove cases — go back to step 5.
 - `manual` cases: no test code. Run `node $PLUGIN/core/manual-runbook.mjs W/cases.md --out W/manual/ [--lang vi]` and
   give the xlsx to the person running them (never regenerate over a file they may have typed into: the script
   refuses to overwrite). When they send it back, it is an input of step 7 (`--manual`).
-- Tests already exist for the scope (dev UT, TDD tooling) → run the review above first; a test with Decision
-  `keep` / `tag <ID>` covers its case, so write new tests only for the cases still without one.
+- Tests already exist for the scope (dev UT, TDD tooling) → the review above is writer work: one writer (the
+  ut group's, if split) runs the scan and fills Case / Matches Expected first. A test with Decision `keep` /
+  `tag <ID>` (the user's, from `answers.md` rows `T<n>`) covers its case; with no decision yet, write new tests
+  for every case and show the user `existing-tests.md` errors / `no` rows at the end.
+- Each test file must be run by a `stacks[]` entry of `test.config.json` (add or narrow its `run`, e.g. the jest
+  `--testMatch` for `W/ut/`; `"server": false` for stacks without the app server): `node $PLUGIN/core/run.mjs
+  <scope> --dry` lists every test file of the scope.
 - Self-review the tests against `$PLUGIN/references/review-tests.md` before the real run, and run
   `node $PLUGIN/core/lint-tests.mjs <test dirs>` (fixed waits, hard-coded secrets) until it passes.
-- Parallel work: split the approved cases by area/flow group and **suggest** a number of parallel agents
-  to the user before starting — about 1 agent per 15–25 E2E cases (1 per 40–60 UT cases), max 5. Show the
-  split and start only after the user agrees. Fixed template, one row per agent `<group>`:
-  | Agent | Cases | Test file (own) | Out dir (own) | Notes (own) | Data |
-  |---|---|---|---|---|---|
-  | `<group>` | IDs | `W/e2e-<group>.mjs` / `W/api-<group>.mjs` | `W/e2e-<group>/` / `W/api-<group>/` (`out`) | `W/run-notes-<group>.md` | data-plan rows it uses |
-  Shared helpers are written and dry-run BEFORE the parallel run and are read-only during it; a needed
-  helper change goes into the agent's run notes and is made afterwards. Only ONE agent — the one owning all
+- Parallel work: run `node $PLUGIN/core/split.mjs W/cases.md` — it prints the split (speed first: groups of about 15 E2E
+  cases or the same weight of other layers, up to 8 `vuong-test:writer` agents, E2E groups split first, equal weight) as the fixed table
+  `| Agent | Cases | Test file (own) | Out dir (own) | Notes (own) | Data |`. **Suggest** it to the user and start
+  only after they agree (no one to ask: use it as printed); never split by hand. Each agent gets its table row; its cases are in `W/_split/<agent>.md` (written by split.mjs).
+  Its last lines say what test.config.json still needs (the e2e stack's `each`, the server's `portEnv` so dry
+  runs need not queue): do only that, before starting — no need to read run.mjs or the config further.
+  A group dry-runs only its file: `run.mjs <scope> --only e2e --files W/e2e-<g>.mjs`. Shared helpers are written and dry-run
+  BEFORE the parallel run and are read-only during it; a needed helper change goes into the agent's run notes
+  and is made afterwards. On a shared environment (no fresh server per run) only ONE agent — the one owning all
   Writes = Y cases — may write data and append to `W/data-created.md`; the others run read-only (write guard on).
 - Accounts: never ask the user to create the account file by hand. Run
   `node $PLUGIN/core/account.mjs ~/.<project>-test-account.sh --vars <names from cfg.accounts.env>`: it creates
@@ -163,7 +212,14 @@ Follow `$PLUGIN/references/stacks/<stack>.md` and `$PLUGIN/references/review-tes
 
 ## 7. Run and report → `W/report/*.html`
 
-Run the stack command(s), then:
+Run `node $PLUGIN/core/run.mjs <scope>` — one command: every `stacks[]` entry of `test.config.json` (`--only` /
+`--skip` ids), the server from `environments.<env>.server` started fresh and stopped, then collect + report; it
+prints the "Cần đọc tiếp" block. Do not write your own run script or build the collect arguments by hand; a stack
+that is missing or wrong for this scope is fixed in `test.config.json` (`--dry` shows the plan). A script the user
+asks for that reruns everything is a wrapper around this command — run it once (its output and `W/results.json`
+are the record; never rerun only to capture a log); it reads `W/results.json` ›
+`cases[]` (`id`, `layer`, `status`: passed · failed · blocked · notrun) — no need to read the plugin source. What `run.mjs` does, by hand (no config entry):
+run the stack command(s), then
 `node $PLUGIN/core/collect.mjs --cases W/cases.md --out W/results.json <inputs>` and
 `node $PLUGIN/core/render-html.mjs W/results.json --out W/report/` (→ `W/report/index.html`, replaced each run; `--keep`
 also keeps a timestamped copy in `report/history/` when the user wants to compare runs); show the "Cần đọc tiếp"
@@ -212,7 +268,7 @@ Record the new commit sha in flows.md and diff.md headings. Changed Expected →
 
 Commit per the project's commit rules: `spec-sources.md`, `flows.md`, `diff.md`, `cases.md`, `triage.md`, `data-plan.md`,
 (the exported Excel goes to the tester / uploader, not into git),
-`data-created.md`, `run-notes*.md`, test code. Not: `report/`, `manual/` (runbooks, filled or not), `cases-summary.md`, screenshots, `e2e*/`, `results.json`,
+`data-created.md`, `run-notes*.md`, test code. Not: `report/`, `_split/`, `manual/` (runbooks, filled or not), `cases-summary.md`, screenshots, `e2e*/`, `results.json`,
 caches (gitignored by `init`). Run `cleanup-list.mjs` once more and tell the user what is still left.
 Never commit credentials.
 

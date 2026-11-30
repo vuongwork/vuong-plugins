@@ -9,7 +9,8 @@
 //
 // Playwright is resolved from the project (cwd or opts.from), so the plugin itself has no dependencies.
 // Env: E2E_HEADED=1 (show browser), E2E_SLOWMO=<ms> (only to watch), E2E_MERGE=1 (rerun of a subset:
-// replace those cases in e2e-results.json, keep the rest).
+// replace those cases in e2e-results.json, keep the rest), E2E_TIMEOUT=<ms> (action / wait timeout; default
+// 5000 when BASE_URL is localhost, else 30000; opts.timeout too).
 //
 // Options (all optional):
 //   api:      RegExp of requests `settle` waits for (default /\/api\//)
@@ -67,7 +68,15 @@ export async function createRun(opts = {}) {
   const inflight = new Set();
   const started = new WeakMap();
 
-  const newContext = () => browser.newContext({ viewport: opts.viewport || { width: 1600, height: 1000 } });
+  // action / wait timeout: a missing element fails in 5 s on a local app (Playwright's 30 s × every broken
+  // selector made a draft run take minutes); 30 s elsewhere. Navigation keeps 30 s (cold dev-server compile).
+  const actionMs = Number(opts.timeout || process.env.E2E_TIMEOUT) || (/\/\/(localhost|127\.0\.0\.1)\b/.test(process.env.BASE_URL || "") ? 5000 : 30000);
+  const newContext = async () => {
+    const c = await browser.newContext({ viewport: opts.viewport || { width: 1600, height: 1000 } });
+    c.setDefaultTimeout(actionMs);
+    c.setDefaultNavigationTimeout(Math.max(actionMs, 30000));
+    return c;
+  };
   const wire = async (c) => {
     c.on("request", (r) => {
       if (!apiRe.test(r.url())) return;
@@ -146,6 +155,9 @@ export async function createRun(opts = {}) {
     /** Fresh browser context (clean cookies/storage) for the next cases. */
     async isolate() {
       await ctx.close();
+      // a request still running in the closed context never fires requestfinished/failed: without this
+      // every later settle() waited its whole timeout on it
+      inflight.clear();
       ctx = await newContext();
       await wire(ctx);
       page = await ctx.newPage();
@@ -173,6 +185,15 @@ export async function createRun(opts = {}) {
       const writesDeclared = !!tcOpts.writes;
       const rec = { file, name: `[${id}] ${title}`, ids: [id], status: "passed", error: null, note: null, shots, writesDeclared, aborted: [], writes: [], exchanges: [] };
       cur = { writes: false, aborted: rec.aborted, writesLog: rec.writes, exchanges: rec.exchanges };
+      // routes a case adds (page.route / ctx.route, e.g. a mocked 500) end with the case: the page is shared, and a
+      // left-over mock made a later case fail (measured: balance 500 from an earlier case)
+      const added = [];
+      const track = (o) => {
+        const orig = o.route;
+        o.route = (url, h, ro) => (added.push([o, url, h]), orig.call(o, url, h, ro));
+        return () => delete o.route;
+      };
+      const untrack = [track(page), track(ctx)];
       try {
         if (writesDeclared) {
           const why = await writeBlockReason();
@@ -188,6 +209,8 @@ export async function createRun(opts = {}) {
         rec.error = e.message;
       }
       await shot("end");
+      untrack.forEach((f) => f());
+      for (const [o, url, h] of added) await o.unroute(url, h).catch(() => {});
       cur = null;
       rec.duration = Date.now() - t0;
       tests.push(rec);

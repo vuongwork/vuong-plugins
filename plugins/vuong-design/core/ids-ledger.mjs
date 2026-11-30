@@ -28,7 +28,8 @@
 //  - loops = the user's loop answers (template IDs to drop, single node IDs to mark as a template). Stored for the
 //    `ids` step to feed back into the proposal; approve does not change IDs for them.
 //  - cmp: { id: 'C-x', node: 'C-x' | 'C-x-NN' | null } on an instance root and its descendants, from the
-//    ComponentsLedger: the node of the component template at the same path relative to the root (null if none).
+//    ComponentsLedger: the node of the component template at the same path relative to the root when of the same kind,
+//    else the only template node of that kind with the same fingerprint head (parent class, tag, class), else null.
 // File: JSON, keys in the order above, one section / node / pending entry per line, nodes sorted by id (numbers
 // compared as numbers), trailing newline. writeLedger skips a file whose bytes would not change.
 //
@@ -284,8 +285,16 @@ function itemsOf(proposal, components) {
       const c = comps.get(x.cmp);
       if (!c) return null;
       if (x === n) return { id: c.id, node: c.id };
+      // the template node at the same relative path, when it is of the same kind; else (the instance lacks a layer
+      // of the template, e.g. a button without its icon) the only template node of that kind with the same parent
+      // class, tag and class in its fingerprint; else none
       const target = c.node && n.node.startsWith(x.node + '.') ? c.node + n.node.slice(x.node.length) : null;
-      return { id: c.id, node: (target && c.nodes.find((k) => k.node === target)?.id) || null };
+      const at = target && c.nodes.find((k) => k.node === target);
+      if (at && at.kind === n.kind) return { id: c.id, node: at.id };
+      const head = (fp) => { try { return JSON.stringify(JSON.parse(fp).slice(0, 3)); } catch { return null; } };
+      const h = head(n.fp);
+      const same = h ? c.nodes.filter((k) => k.kind === n.kind && head(k.fp) === h) : [];
+      return { id: c.id, node: same.length === 1 ? same[0].id : null };
     }
     return null;
   };

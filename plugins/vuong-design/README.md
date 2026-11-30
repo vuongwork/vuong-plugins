@@ -52,8 +52,8 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 | `viewport`, `widenBy` | layout, ds | as `--viewport`, `--widen-by` (px) |
 | `webFonts` | layout, ds | `false` = `--no-webfonts` |
 | `out` | all | the ds output folder (`--out` of layout / ds / answer / approve, `--ds` of cmp / figma plan) |
-| `rules`, `names` | ds, answer, cmp | the rules and names files; used once they exist (answer creates the rules file) |
-| `allowlist` | layout, ds, approve, figma check | the allowlist; used once it exists (approve creates it) |
+| `rules`, `names` | ds, answer, cmp | the rules and names files; used once they exist (answer creates the rules file); `rules` defaults to `vd-rules.json` next to the project file once it exists |
+| `allowlist` | layout, ds, approve, figma check | the allowlist; used once it exists (approve creates it); default `vd-allowlist.json` next to the project file once it exists |
 | `components` | cmp, next, figma plan (via next) | the components file; `false`: no components (next.mjs skips the step and plans with `--no-components`) |
 | `ids` | ids, answer `--ids`, export, figma plan (via next: `--ids`) | the ID ledger folder; default `<project folder>/ids` |
 | `figma.out`, `figma.file`, `figma.page` | next, approve `--figma` | the `figma.mjs` folder, the Figma file name (`serve --file`) and page (`plan --page`) |

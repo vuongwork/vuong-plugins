@@ -213,6 +213,20 @@ test('assignComponents: C-<name>, children C-<name>-NN from the template tree; a
   assert.ok(N.components.some((c) => c.id === 'C-Button-2' && c.key === 'Button'));
 });
 
+test('instances on a screen: an instance without a layer of the template maps its nodes by kind, not by position', () => {
+  // real Figma run: the template button has an icon then a text; a button without its icon has its text at the icon's path
+  const C = assignComponents(CMPS(), null, IR.screens);
+  const b = C.components[0];
+  b.nodes = [{ id: 'C-Button-02', kind: 'icon', status: 'official', parent: 'C-Button', fp: '["div.btn","svg","icon","@ic-check",0,0]', node: 'n.1.1.0', name: 'ic-check' },
+    { ...b.nodes[0], id: 'C-Button-03', node: 'n.1.1.1' }];
+  const L = assign(proposeScreen(SCREEN, CMPS()), null, { components: C }).ledger;
+  assert.equal(byNode(L, 'n.1.1.0').kind, 'text');
+  assert.deepEqual(byNode(L, 'n.1.1.0').cmp, { id: 'C-Button', node: 'C-Button-03' });
+  // two template nodes of that kind and head: none rather than a guess
+  b.nodes.push({ ...b.nodes[1], id: 'C-Button-04', node: 'n.1.1.2' });
+  assert.deepEqual(assign(proposeScreen(SCREEN, CMPS()), null, { components: C }).ledger.nodes.find((e) => e.node === 'n.1.1.0').cmp, { id: 'C-Button', node: null });
+});
+
 test('instances on a screen: root and children carry cmp from the components ledger', () => {
   const C = assignComponents(CMPS(), null, IR.screens);
   const L = assign(proposeScreen(SCREEN, CMPS()), null, { components: C }).ledger;

@@ -383,6 +383,7 @@ export function classifyScan(scan, ledger) {
   if (comp) {
     for (const c of ledger.components || []) {
       ent.set(c.id, { id: c.id, parent: null, status: c.status, origin: 'html', node: c.node, loop: null, copies: [], expect: c.status === 'official' && c.node != null });
+      owner.set(c.id, c.id);
       for (const k of c.nodes || []) {
         ent.set(k.id, { ...k, origin: k.origin || 'html', loop: null, copies: [], expect: k.status !== 'deleted' && (k.origin === 'figma' || (k.status === 'official' && k.node != null)) });
         owner.set(k.id, c.id);
@@ -402,6 +403,19 @@ export function classifyScan(scan, ledger) {
     // nodes waiting for an answer on the page (no ID yet): not hand-made
     for (const p of ledger.pending || []) { atPath.set(p.node, 'pending'); for (const c of p.copies || []) if (c.node != null) atPath.set(c.node, 'pending'); }
   }
+  // Inherited vids (real Figma): a node of an instance shows the plugin data of its main component's node until its own
+  // is written. In a component unit, a vid of another component (a nested instance, e.g. two chips in a card) is
+  // inherited; on a screen, a node inside a known instance (fid 'I<instance fid>;...') whose vid is a component ID the
+  // screen ledger lacks (a layer of the main the HTML instance has not, e.g. a hidden icon) is inherited too. Neither is
+  // a hand edit: they are left out. A node inside an instance added by hand stays with it (its instance is not known).
+  const unit = comp ? ((ledger.components || []).find((c) => `_components:${c.key}` === scan.screen) || {}).id : null;
+  const instOf = (fid) => { const m = /^I([^;]+);/.exec(String(fid)); return m ? m[1] : null; };
+  const inherited = (x) => {
+    if (x.vid == null) return false;
+    if (comp) return unit != null && owner.has(x.vid) && owner.get(x.vid) !== unit;
+    return !ent.has(x.vid) && /^C-/.test(x.vid) && instOf(x.fid) != null && (figOf.has(instOf(x.fid)) || (byFid.get(instOf(x.fid))?.vid != null && ent.has(byFid.get(instOf(x.fid)).vid)));
+  };
+  for (let k = items.length - 1; k >= 0; k--) if (inherited(items[k])) items.splice(k, 1);
   // same vid + vi (per component for '_components'), or two built nodes with the same plugin data id: one original
   // (its Figma id is the ledger's; else the only node of the group the ledger does not know), the others copies.
   // Several unknown and none known: which one keeps the ID is asked (unclear), none is a copy. A node the ledger knows

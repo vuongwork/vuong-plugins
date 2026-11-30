@@ -531,3 +531,24 @@ test('next (ids): a plan made without the project ID folder is made again; figma
   assert.match(n.why, /ID ledger folder/);
   assert.match(n.cmd, / --ids /);
 });
+
+test('a project without "rules" / "allowlist": answer / approve create them next to the project file, every reader finds them once they exist', async () => {
+  const d = tmp();
+  const out = join(d, 'o');
+  mkdirSync(out);
+  put(out, 'report.html', '<p>r</p>');
+  put(out, 'report.json', { screens: [] });
+  put(out, 'design-system.html', '<p>ds</p>');
+  put(out, 'questions.json', []);
+  const path = put(d, 'p.json', { version: 1, html: 'a.html', out: 'o' });
+  const p = readProject(path);
+  assert.deepEqual([p.rules, p.allowlist], [undefined, undefined], 'not there yet: no reader gets a missing file');
+  assert.deepEqual(projectDefaults(p, {}, ['rules', 'allowlist']), {});
+  assert.deepEqual(projectDefaults(p, {}, ['allowlist'], { create: ['allowlist'] }), { allowlist: join(d, 'vd-allowlist.json') });
+  const logs = [];
+  const r = await answerMain(['--project', path, '--no-open'], { log: (s) => logs.push(s) });
+  try { assert.equal(r.code, 0, logs.join('\n')); assert.match(logs.join('\n'), /answers go into .*vd-rules\.json/); } finally { await r.close(); }
+  put(d, 'vd-rules.json', { version: 1, answers: {} });
+  assert.equal(readProject(path).rules, join(d, 'vd-rules.json'));
+  assert.deepEqual(projectDefaults(readProject(path), {}, ['rules']), { rules: join(d, 'vd-rules.json') });
+});

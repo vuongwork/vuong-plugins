@@ -836,7 +836,7 @@ export function scanTargets(st, F, idsOpt, all = false) {
 // a key per planned scan, echoed by its result (an older scan file's result is refused)
 const scanKey = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 // st.scanJobs = { 'scan-NN': { n, k, file, screens } } (the first may be shots.js); old scan-NN.js files go
-function writeScanJobs(st, F, chunks, firstFile, log) {
+function writeScanJobs(st, F, chunks, firstFile, log, bridge = false) {
   const jobs = {};
   for (const c of chunks) {
     if (!c.screens.length) continue;
@@ -849,7 +849,8 @@ function writeScanJobs(st, F, chunks, firstFile, log) {
   if (Object.keys(jobs).length) st.scanJobs = jobs; else delete st.scanJobs;
   writeFileSync(join(F, 'state.json'), json(st));
   const more = Object.entries(jobs).filter(([, j]) => j.file !== firstFile);
-  if (more.length) log(`scan: ${more.map(([k, j]) => `${k}.js (${j.screens.length} screen${j.screens.length === 1 ? '' : 's'})`).join(', ')}: ${firstFile ? 'over the 50 000 B of one call with the shots, ' : ''}send ${more.length === 1 ? 'it' : 'each'} with use_figma and run figma.mjs ingest-scan --out <dir> --result <file>`);
+  // through the bridge, serve sends these itself in the same run: no use_figma hint
+  if (more.length && !bridge) log(`scan: ${more.map(([k, j]) => `${k}.js (${j.screens.length} screen${j.screens.length === 1 ? '' : 's'})`).join(', ')}: ${firstFile ? 'over the 50 000 B of one call with the shots, ' : ''}send ${more.length === 1 ? 'it' : 'each'} with use_figma and run figma.mjs ingest-scan --out <dir> --result <file>`);
 }
 
 // the root (state.json screens) of a screen code; null for '_components:*' or an unknown code
@@ -1037,7 +1038,7 @@ async function serve(argv, log, deps = {}) {
         for (const w of tg.skipped) log(`  scan: ${w}`);
         if (tg.screens.length) {
           const chunks = planScan(tg.screens, { k: scanKey() });
-          writeScanJobs(st, F, chunks, null, log);
+          writeScanJobs(st, F, chunks, null, log, true);
           scanQ = chunks.filter((c) => c.screens.length).map((c) => ({ key: `scan-${pad(c.n)}`, kind: 'code', code: c.code }));
           for (const x of scanQ) scanSent.add(x.key);
         }

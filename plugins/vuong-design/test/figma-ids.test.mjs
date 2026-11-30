@@ -680,6 +680,7 @@ test('serve --scan sends the scan through the Figma bridge as code jobs and inge
   assert.deepEqual(seen, ['scan-01']);
   assert.deepEqual(hand(h, 's3').counts, CN({ added: 1 }));
   assert.match(lines.join('\n'), /scan-01: 1 screen scanned/);
+  assert.doesNotMatch(lines.join('\n'), /send (it|each) with use_figma/, 'serve sends the scan itself');
 });
 
 test('classifyScan: a node carrying the vid of another screen (pasted) is added with a new ID, not taken for that ID', () => {
@@ -948,4 +949,36 @@ test('ingest records a screen reported tooBig with the root it was scanned on (s
   assert.ok(!existsSync(join(h.F, 'hand-XYZ01.json')));
   assert.ok(existsSync(join(h.F, 'hand-XYZ02.json')));
   assert.match(lines.join('\n'), /XYZ01 \(its scan alone is \d+ B, over one call/);
+});
+
+// ---- real Figma run (bridge, starter.html): vids inherited from a main component are not hand edits ----
+const realScan = () => {
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/ids-real-scan.json', import.meta.url), 'utf8'));
+  const dir = mkdtempSync(join(tmpdir(), 'vd-real-scan-'));
+  for (const [k, v] of Object.entries(fx.ledgers)) writeFileSync(join(dir, `${k}.json`), JSON.stringify(v));
+  const L = readLedger(dir);
+  const of = (s) => classifyScan(decodeScan(fx.scan.find((x) => x.screen === s)), s.startsWith('_') ? L.components : L.screens[s]);
+  return { fx, L, of };
+};
+const none = (c) => [c.added.length, c.copies.length, c.deleted.length, c.moved.length, c.unclear.length];
+
+test('classifyScan (real scan): an instance layer showing the vid of its main component (hidden icon, override) is not added', () => {
+  const { of } = realScan();
+  assert.deepEqual(none(of('S3')), [0, 0, 0, 0, 0]);
+  assert.deepEqual(none(of('S5')), [0, 0, 0, 0, 0]);
+});
+
+test('classifyScan (real scan): two instances of another component inside a variant are not copies', () => {
+  const { of } = realScan();
+  assert.deepEqual(none(of('_components:card')), [0, 0, 0, 0, 0]);
+});
+
+test('classifyScan (real scan): an instance dropped by hand on a screen is still added, with the layers below it', () => {
+  const { fx, L } = realScan();
+  const s = structuredClone(fx.scan.find((x) => x.screen === 'S3'));
+  const d = decodeScan(s);
+  const o = d.nodes.length + d.bare.length;
+  d.nodes.push(['C-btn', '', '9:1', 'S3-SH', [16, 780, 100, 40], '1:320', 'INSTANCE', o], ['C-btn-02', '', 'I9:1;1:116', 'C-btn', [20, 790, 30, 20], '9:1', 'TEXT', o + 1]);
+  const c = classifyScan(d, L.screens.S3);
+  assert.deepEqual(c.added.map((a) => [a.fid, a.sub.map((z) => z.fid)]), [['9:1', ['I9:1;1:116']]]);
 });

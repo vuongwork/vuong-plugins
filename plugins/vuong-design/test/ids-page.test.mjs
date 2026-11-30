@@ -71,7 +71,7 @@ test('applyIdsAnswers: everything proposed becomes official; counts after; bad a
   const s = await setup();
   try {
     const L = readLedger(s.ids);
-    const r = applyIdsAnswers(L, {});
+    const r = applyIdsAnswers(L, { screens: { ABC1002: {} } });
     assert.equal(r.counts.screens.ABC1002.proposed, 0);
     assert.equal(r.counts.screens.ABC1002.official, 23);
     assert.equal(L.screens.ABC1002.nodes.every((e) => e.status === 'proposed'), true, 'input not mutated');
@@ -82,7 +82,7 @@ test('applyIdsAnswers: everything proposed becomes official; counts after; bad a
     for (const b of [{ screens: { NOPE: {} } }, { screens: { ABC1002: { sections: { HE: 'x' } } } }, { screens: { ABC1002: { loopsDropped: ['ABC1002-ZZ'] } } }, { screens: { ABC1002: { matches: { 'n.1': 'new' } } } }, { screens: [] }, { screens: { ABC1002: { deleted: 'x' } } }]) {
       assert.throws(() => applyIdsAnswers(L, b), IdError, JSON.stringify(b));
     }
-    const off = applyIdsAnswers(L, {}).ledger;
+    const off = applyIdsAnswers(L, { screens: { ABC1002: {} } }).ledger;
     assert.throws(() => applyIdsAnswers(off, { screens: { ABC1002: { sections: { HE: 'HD' } } } }), /official/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
@@ -170,4 +170,97 @@ test('answer.mjs --ids opens /ids; needs ir.json; no design-system.html needed',
     assert.equal((await answerMain(['--ids', '--out', join(s.d, 'none'), '--no-open'], { log: (x) => bad.push(x) })).code, 2);
     assert.match(bad.join('\n'), /ir\.json/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+const T = (id, tag, cls, text) => ({ id, kind: 'text', tag, cls, runs: [{ t: text }], kids: [] });
+const F = (id, cls, kids) => ({ id, kind: 'frame', tag: 'div', cls, kids });
+const second = () => ({ id: 'XYZ01', name: 'XYZ01', tree: F('n', 'screen', [F('n.0', 'head', [T('n.0.0', 'h1', 'title', 'Hello')]), F('n.1', 'body', [T('n.1.0', 'p', 'line', 'World')])]) });
+
+// two screens; ABC1002 official, then one text node changes class (an open match question); XYZ01 stays proposed
+async function setup2() {
+  const d = mkdtempSync(join(tmpdir(), 'vd-idspage-'));
+  const out = join(d, 'out'), ids = join(d, 'ids');
+  mkdirSync(out);
+  const ir = JSON.parse(JSON.stringify(IR));
+  ir.screens.push(second());
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(ir));
+  const quiet = { log() {}, err() {} };
+  assert.equal(await idsMain(['--out', out, '--ids', ids], quiet), 0);
+  const { approve, writeLedger } = await import('../core/ids-ledger.mjs');
+  const L = readLedger(ids);
+  writeLedger(ids, { screens: { ABC1002: approve(L.screens.ABC1002) } });
+  const find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean));
+  find(ir.screens[0].tree, 'n.1.0').cls = 'zzz';
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(ir));
+  assert.equal(await idsMain(['--out', out, '--ids', ids], quiet), 0);
+  return { d, out, ids };
+}
+
+test('only the submitted screens become official; the others stay byte-identical', async () => {
+  const s = await setup2();
+  const srv = await serve(s);
+  try {
+    const fx = join(s.ids, 'XYZ01.json'), fa = join(s.ids, 'ABC1002.json');
+    const before = readFileSync(fx, 'utf8');
+    assert.match(before, /"status":"proposed"/);
+    const c = await (await post(srv.url, 'ids/check', { screens: { ABC1002: {} } })).json();
+    assert.equal(c.screens.XYZ01.proposed, 5);
+    assert.equal(c.screens.XYZ01.official, 0);
+    const r = await post(srv.url, 'ids/save', { screens: { ABC1002: {} } });
+    assert.equal(r.status, 200);
+    assert.equal(readFileSync(fx, 'utf8'), before);
+    assert.equal(existsSync(`${fx}.bak`), false);
+    const none = await post(srv.url, 'ids/save', {});
+    assert.equal(none.status, 200);
+    assert.equal(readFileSync(fx, 'utf8'), before);
+  } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+const skipBrowser = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
+test('browser: no page errors; Check shows counts; drop a list, answer a match, Submit one screen; the ledger follows', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup2();
+  const srv = await serve(s);
+  try {
+    const errors = [];
+    const page = await browser.newPage();
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url + 'ids');
+    assert.equal(await page.locator('#vd-file-lock').count(), 0);
+    assert.equal(await page.locator('section[data-screen]').count(), 2);
+    // Check (all screens): counts in the message, nothing written
+    const fa = join(s.ids, 'ABC1002.json'), fx = join(s.ids, 'XYZ01.json');
+    const a0 = readFileSync(fa, 'utf8'), x0 = readFileSync(fx, 'utf8');
+    await page.click('#check');
+    await page.waitForFunction(() => /After Submit/.test(document.getElementById('msg').textContent));
+    assert.match(await page.textContent('#msg'), /ABC1002: \d+ official, \d+ waiting; XYZ01: \d+ official/);
+    assert.equal(readFileSync(fa, 'utf8'), a0);
+    // answer on ABC1002: drop a list, answer the match question, mark a single node
+    const sec = page.locator('section[data-screen="ABC1002"]');
+    await sec.locator('input.drop[data-id="ABC1002-TA-L01"]').check();
+    const sel = sec.locator('select.match');
+    assert.equal(await sel.count(), 1);
+    await sel.selectOption('new');
+    await sec.locator('select.addsel').selectOption('ABC1002-PA-L02');
+    await sec.locator('button.addbtn').click();
+    assert.equal(await sec.locator('ul.added li').count(), 1);
+    const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
+    await sec.locator('button.save').click();
+    const resp = await saved;
+    const j = await resp.json();
+    assert.equal(resp.status(), 200, JSON.stringify(j));
+    assert.equal(j.rerun, true, JSON.stringify(j));
+    await page.waitForFunction(() => /Reloading/.test(document.getElementById('msg').textContent));
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(1600);
+    const A = JSON.parse(readFileSync(fa, 'utf8'));
+    assert.deepEqual(A.loops.dropped, ['ABC1002-TA-L01']);
+    assert.deepEqual(A.loops.added, ['ABC1002-PA-L02']);
+    assert.equal(A.pending.length, 0);
+    assert.equal(readFileSync(fx, 'utf8'), x0, 'the other screen is untouched');
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });

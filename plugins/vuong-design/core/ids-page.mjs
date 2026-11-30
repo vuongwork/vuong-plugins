@@ -5,8 +5,10 @@
 //   { screens: { [code]: { sections: { [old code]: new code }, matches: { [node path]: old ID | 'new' },
 //                          deleted: [ID of a gone node], loopsDropped: [template ID], loopsAdded: [node ID] } },
 //     components: { matches: { [key | template path]: C-ID | 'new' }, deleted: [C-ID] } }
-// Every key is optional. applyIdsAnswers(ledger, body) -> { ledger, counts, loopsChanged }: ledger = { screens,
-//   components } after approve / approveComponents on every screen (all proposed IDs official), counts = what each
+// Every key is optional. Only the screens named in body.screens are submitted (spec 8: every ID of that screen becomes
+// official; {} submits a screen with no answer); a screen not named, and the components when "components" is absent, are
+// left exactly as they are. applyIdsAnswers(ledger, body) -> { ledger, counts, loopsChanged }: ledger = { screens,
+//   components } after approve / approveComponents on the submitted ones, counts = what each
 //   screen holds then { proposed, official, deleted, pending } and { components, pending }; loopsChanged = a loop
 //   answer was given (the ids step must run again to apply it). The input is not changed. Throws IdError.
 // saveIdsLedger(dir, ledger) -> [files written]: the ledger files that change are copied to <file>.bak first.
@@ -41,7 +43,13 @@ export function applyIdsAnswers(ledger, body) {
   const counts = { screens: {}, components: {} };
   let loopsChanged = false;
   for (const [code, L] of Object.entries(ledger.screens)) {
-    const a = sc[code] === undefined ? {} : sc[code];
+    if (sc[code] === undefined) {
+      out.screens[code] = L;
+      const n0 = (st) => L.nodes.filter((e) => e.status === st).length;
+      counts.screens[code] = { proposed: n0('proposed'), official: n0('official'), deleted: n0('deleted'), pending: (L.pending || []).length };
+      continue;
+    }
+    const a = sc[code];
     if (!isObj(a)) throw new IdError(`${code}: the answers must be an object`);
     const ans = { sections: strMap(a.sections, `${code} sections`), matches: strMap(a.matches, `${code} matches`), deleted: strs(a.deleted, `${code} deleted`),
       loopsDropped: strs(a.loopsDropped, `${code} loopsDropped`), loopsAdded: strs(a.loopsAdded, `${code} loopsAdded`) };
@@ -51,9 +59,10 @@ export function applyIdsAnswers(ledger, body) {
     const n = (st) => R.nodes.filter((e) => e.status === st).length;
     counts.screens[code] = { proposed: n('proposed'), official: n('official'), deleted: n('deleted'), pending: R.pending.length };
   }
-  const cb = body.components === undefined ? {} : body.components;
-  if (!isObj(cb)) throw new IdError('"components" must be an object');
-  out.components = approveComponents(ledger.components || { v: 1, components: [], pending: [] }, { matches: strMap(cb.matches, 'components matches'), deleted: strs(cb.deleted, 'components deleted') });
+  const cb = body.components === undefined ? null : body.components;
+  if (cb !== null && !isObj(cb)) throw new IdError('"components" must be an object');
+  const base = ledger.components || { v: 1, components: [], pending: [] };
+  out.components = cb === null ? base : approveComponents(base, { matches: strMap(cb.matches, 'components matches'), deleted: strs(cb.deleted, 'components deleted') });
   counts.components = { components: out.components.components.filter((c) => c.status !== 'deleted').length, pending: out.components.pending.length + out.components.components.reduce((n, c) => n + (c.pending || []).length, 0) };
   return { ledger: out, counts, loopsChanged };
 }
@@ -111,7 +120,7 @@ function screenBlock(L, rep, irScreen) {
   const hand = L.nodes.filter((e) => e.origin === 'figma' && e.status !== 'deleted');
   const handRows = hand.map((e) => `<tr><td><code>${esc(e.id)}</code></td><td>${esc(e.kind)}</td><td>${esc(e.name)}</td><td>${esc(e.figma)}</td><td>${esc(e.status)}</td></tr>`).join('');
   const section = (title, body) => `<h3>${title}</h3>${body}`;
-  return `<section class="scr" data-screen="${esc(L.screen)}"><h2>${esc(L.screen)} <span class="muted small">${c('proposed')} proposed, ${c('official')} official${c('deleted') ? `, ${c('deleted')} deleted` : ''}</span></h2>
+  return `<section class="scr" data-screen="${esc(L.screen)}"><h2>${esc(L.screen)} <span class="muted small">${c('proposed')} proposed, ${c('official')} official${c('deleted') ? `, ${c('deleted')} deleted` : ''}</span> <button type="button" class="check">Check</button> <button type="button" class="save primary">Submit this screen</button></h2>
 <div class="cols"><div class="skwrap">${irScreen ? sketch(L, irScreen) : '<p class="muted small">No sketch: the screen is not in ir.json.</p>'}</div><div class="side">
 ${section('Sections', `<table><tr><th>code</th><th>name</th><th>root</th><th>IDs</th><th></th></tr>${secRows}</table><p class="small muted">A section code can change only while all its IDs are proposed.</p>`)}
 ${section('Lists (loop groups)', `${loopRows ? `<table><tr><th>template ID</th><th>name</th><th>items</th><th></th></tr>${loopRows}</table>` : '<p class="muted small">No list group found.</p>'}
@@ -128,7 +137,7 @@ function componentBlock(C) {
   const rows = [];
   for (const p of C.pending || []) rows.push(`<tr><td>component <code>${esc(p.key)}</code> (${esc(p.kind)}, screen ${esc(p.screen)})</td><td><select class="cmatch" data-key="${esc(p.key)}" aria-label="match of component ${esc(p.key)}"><option value="">(decide later)</option>${p.candidates.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}<option value="new">new component, new ID</option></select></td></tr>`);
   for (const c of C.components || []) for (const p of c.pending || []) if (p.candidates.length) rows.push(`<tr><td>node <code>${esc(p.node)}</code> ${esc(p.kind)}${p.name ? ` "${esc(p.name)}"` : ''} in <code>${esc(c.id)}</code></td><td><select class="cmatch" data-key="${esc(p.node)}" aria-label="match of ${esc(p.node)}"><option value="">(decide later)</option>${p.candidates.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}<option value="new">new node, new ID</option></select></td></tr>`);
-  return rows.length ? `<section class="scr" data-components="1"><h2>Components <span class="muted small">${rows.length} question(s)</span></h2><table>${rows.join('')}</table></section>` : '';
+  return rows.length ? `<section class="scr" data-components="1"><h2>Components <span class="muted small">${rows.length} question(s)</span> <button type="button" class="check">Check</button> <button type="button" class="save primary">Submit components</button></h2><table>${rows.join('')}</table></section>` : '';
 }
 
 const CSS = `:root{--bg:#fff;--fg:#1b1b1f;--muted:#5f6368;--line:#dadce0;--accent:#0b57d0;--err:#b3261e;--l0:#34a85366;--l1:#fbbc0466;--l2:#ea433566;--l3:#a142f466}
@@ -146,22 +155,25 @@ button:disabled{opacity:.5;cursor:default}#msg{flex-basis:100%;min-height:1.4em}
 const JS = `(function(){var msg=document.getElementById('msg');
 function say(t,e){msg.textContent=t;msg.className=e?'err':'';}
 function all(r,s){return [].slice.call(r.querySelectorAll(s));}
-function collect(){var body={screens:{},components:{}};
-all(document,'section[data-screen]').forEach(function(sc){var a={sections:{},matches:{},deleted:[],loopsDropped:[],loopsAdded:[]};
+function collect(scope){var body={screens:{}};
+(scope?(scope.dataset.screen?[scope]:[]):all(document,'section[data-screen]')).forEach(function(sc){var a={sections:{},matches:{},deleted:[],loopsDropped:[],loopsAdded:[]};
 all(sc,'input.sec').forEach(function(i){var v=i.value.trim().toUpperCase();if(v!==i.dataset.from)a.sections[i.dataset.from]=v;});
 all(sc,'select.match').forEach(function(s){if(s.value)a.matches[s.dataset.node]=s.value;});
 all(sc,'input.gone').forEach(function(c){if(c.checked)a.deleted.push(c.dataset.id);});
 all(sc,'input.drop').forEach(function(c){if(c.checked)a.loopsDropped.push(c.dataset.id);});
 all(sc,'ul.added li').forEach(function(l){a.loopsAdded.push(l.dataset.id);});
 body.screens[sc.dataset.screen]=a;});
-var c={matches:{},deleted:[]};all(document,'select.cmatch').forEach(function(s){if(s.value)c.matches[s.dataset.key]=s.value;});body.components=c;return body;}
+if(!scope||scope.dataset.components){var c={matches:{},deleted:[]};all(document,'select.cmatch').forEach(function(s){if(s.value)c.matches[s.dataset.key]=s.value;});body.components=c;}return body;}
 function post(path,body){return fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});});}
 function line(c){var o=[];Object.keys(c.screens).forEach(function(k){var x=c.screens[k];o.push(k+': '+x.official+' official, '+x.pending+' waiting');});return o.join('; ');}
 all(document,'button.addbtn').forEach(function(b){b.onclick=function(){var sc=b.closest('section'),s=sc.querySelector('select.addsel'),ul=sc.querySelector('ul.added');if(!s.value)return;
 var li=document.createElement('li');li.dataset.id=s.value;li.textContent=s.value+' ';var x=document.createElement('button');x.type='button';x.textContent='x';x.setAttribute('aria-label','remove');x.onclick=function(){li.remove();};li.appendChild(x);ul.appendChild(li);s.value='';};});
-document.getElementById('check').onclick=function(){say('Counting...');post('./ids/check',collect()).then(function(x){if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}say('After Submit: '+line(x.j)+'. Nothing saved yet.');},function(e){say('The server did not reply ('+e.message+'). Start it again: '+document.body.dataset.cmd,1);});};
-document.getElementById('save').onclick=function(){var b=this;b.disabled=true;say('Saving...');post('./ids/save',collect()).then(function(x){b.disabled=false;if(!x.ok){say('Not saved: '+(x.j.error||'error'),1);return;}
-say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){b.disabled=false;say('The server did not reply ('+e.message+'). Nothing saved. Start it again: '+document.body.dataset.cmd,1);});};})();`;
+function doCheck(scope){say('Counting...');post('./ids/check',collect(scope)).then(function(x){if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}say('After Submit: '+line(x.j)+'. Nothing saved yet.');},function(e){say('The server did not reply ('+e.message+'). Start it again: '+document.body.dataset.cmd,1);});}
+function doSave(b,scope){b.disabled=true;say('Saving...');post('./ids/save',collect(scope)).then(function(x){b.disabled=false;if(!x.ok){say('Not saved: '+(x.j.error||'error'),1);return;}
+say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){b.disabled=false;say('The server did not reply ('+e.message+'). Nothing saved. Start it again: '+document.body.dataset.cmd,1);});}
+document.getElementById('check').onclick=function(){doCheck(null);};
+document.getElementById('save').onclick=function(){doSave(this,null);};
+all(document,'section.scr').forEach(function(sc){sc.querySelector('button.check').onclick=function(){doCheck(sc);};sc.querySelector('button.save').onclick=function(){doSave(this,sc);};});})();`;
 
 export function idsPage({ ledger, report, irScreens = [], cmd, title = 'Review the IDs' }) {
   const rep = (report && report.screens) || {};
@@ -169,11 +181,11 @@ export function idsPage({ ledger, report, irScreens = [], cmd, title = 'Review t
   for (const s of irScreens || []) { try { ir.set(screenCode(s.id ?? s.name), s); } catch { /* a screen with a bad code has no ledger */ } }
   const blocks = Object.values(ledger.screens || {}).map((L) => screenBlock(L, rep[L.screen], ir.get(L.screen))).join('\n');
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>${esc(title)}</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}">
 <h1>${esc(title)}</h1>
-<p>These are the IDs proposed for every node of every screen. Rename a section code, mark what is not a list, answer the questions, then <b>Submit</b>: every proposed ID becomes official, and only official IDs go to Figma. <b>Check</b> shows the result without saving.</p>
-<div id="bar"><button type="button" id="check">Check: count the IDs</button><button type="button" id="save" class="primary">Submit: make the IDs official</button><div id="msg" role="status"></div></div>
+<p>These are the IDs proposed for every node of every screen. Rename a section code, mark what is not a list, answer the questions, then <b>Submit</b>: every proposed ID of the submitted screen becomes official, and only official IDs go to Figma. A screen you do not submit stays as it is. The top buttons act on all screens and the components. <b>Check</b> shows the result without saving.</p>
+<div id="bar"><button type="button" id="check">Check: count the IDs</button><button type="button" id="save" class="primary">Submit all screens</button><div id="msg" role="status"></div></div>
 ${blocks || '<p class="err">No screen in the ledger: run ids.mjs first.</p>'}
 ${componentBlock(ledger.components || {})}
 ${fileLock(cmd)}

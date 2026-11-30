@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vuong-plugins/schemas/design-data.v1.schema.json",
   "title": "vuong-design design-data v1",
-  "description": "Written by vuong-design (figma export). Only official IDs are exported, so node status is always official. A screen with source 'scan' was read back from Figma after hand edits: its nodes may omit tokens and cmp. Node kind vocabulary (not an enum): text, icon, image, frame, layout, instance, button, input, checkbox, radio, switch, chip, tab. Each screen lists its root as a node whose id is the screen code (kind screen). Compatibility: this schema is closed so the writer validates its own output. Additive optional fields are allowed within v1 by editing the schema and the exporter together; readers must ignore unknown fields and must not validate input with this closed schema; a change in the meaning of a field bumps schemaVersion.",
+  "description": "Written by vuong-design (figma export). Only official IDs are exported, so node status is always official. A screen with source 'scan' was read back from Figma after hand edits: its nodes may omit tokens and cmp. Node kind vocabulary (not an enum): text, icon, image, frame, layout, instance, button, input, checkbox, radio, switch, chip, tab. Node tokens: the design token names (CSS variables) a node uses, grouped color (bg, color, border), text (font, line height), spacing (padding, gap), radius, effect (shadow). Each screen lists its root as a node whose id is the screen code (kind screen). Compatibility: this schema is closed so the writer validates its own output. Additive optional fields are allowed within v1 by editing the schema and the exporter together; readers must ignore unknown fields and must not validate input with this closed schema; a change in the meaning of a field bumps schemaVersion.",
   "type": "object",
   "required": [
     "schemaVersion",
@@ -120,6 +120,12 @@
           "$ref": "#/$defs/tokenList"
         },
         "spacing": {
+          "$ref": "#/$defs/tokenList"
+        },
+        "radius": {
+          "$ref": "#/$defs/tokenList"
+        },
+        "effect": {
           "$ref": "#/$defs/tokenList"
         }
       }

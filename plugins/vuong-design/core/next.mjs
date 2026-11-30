@@ -226,9 +226,19 @@ export function nextSteps(p) {
     fig(`serve --out ${q(F)} --shots`), `${bridge}; then take the screenshots`)) return { steps, next };
   // the scan of hand edits rides in the shots call; on its own: serve --scan
   const sc = scanState(ctx);
+  // a screen whose scan alone is over one call is reported tooBig by every scan (no hand file, the job 'partial'):
+  // asking for its scan again would never end; export refuses it only when it was edited by hand
+  const tooBig = new Set();
+  for (const [k, j] of Object.entries(st2.scanJobs || {})) {
+    if (j.status === 'pending') continue;
+    const r = readJson(join(FD, `result-${k}.json`));
+    for (const x of (r && Array.isArray(r.screens) ? r.screens : [])) if (x && x.tooBig) tooBig.add(x.screen);
+  }
+  sc.unscanned = sc.unscanned.filter((c) => !tooBig.has(c));
+  const big = tooBig.size ? `; ${[...tooBig].slice(0, 3).join(', ')}${tooBig.size > 3 ? ', ...' : ''} too big to scan in one call (not scanned)` : '';
   const scanNote = sc.pending.length ? `a scan of ${plural(sc.pending.length, 'screen', 'screens')} planned but not ingested (${sc.pending.slice(0, 3).join(', ')}${sc.pending.length > 3 ? ', ...' : ''})`
     : sc.unscanned.length ? `${plural(sc.unscanned.length, 'screen', 'screens')} with IDs in Figma not scanned since the build (${sc.unscanned.slice(0, 3).join(', ')}${sc.unscanned.length > 3 ? ', ...' : ''})` : '';
-  if (!step('figma-scan', !scanNote, scanNote || (written ? 'scanned' : 'nothing to scan yet (no IDs in Figma)'), fig(`serve --out ${q(F)} --scan`),
+  if (!step('figma-scan', !scanNote, (scanNote || (written ? 'scanned' : 'nothing to scan yet (no IDs in Figma)')) + big, fig(`serve --out ${q(F)} --scan`),
     `${scanNote}: ${bridge}; then scan the screens for nodes added, copied, deleted or moved by hand (no screen is rebuilt)`)) return { steps, next };
   const shots = done.map((id) => mtime(join(FD, `shot-${id}.png`)));
   const chk = join(FD, 'report.json');

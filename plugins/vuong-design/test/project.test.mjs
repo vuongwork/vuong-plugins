@@ -465,6 +465,21 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(n.id, 'figma-check', 'the scan of this build is in: check again (the state changed), then export');
   later(put(h.F, 'report.json', { screens: [screen(true)] }));
   assert.equal(nx().next.id, 'export');
+
+  // a screen whose scan alone is over one call (tooBig: no hand file, the job partial) does not keep next.mjs at the
+  // scan; with a node added by hand it has no usable scan, so export would refuse: no export command
+  rmSync(join(h.F, 'hand-s3.json'));
+  const st = rj(h.F, 'state.json');
+  st.scanJobs = { 'scan-01': { n: 1, file: 'scan-01.js', screens: ['s3'], status: 'partial' } };
+  writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
+  put(h.F, 'result-scan-01.json', { scan: 1, screens: [{ screen: 's3', hash: 'x', tooBig: 60000 }] });
+  later(put(h.F, 'report.json', { screens: [screen(true)] }));
+  const all = nx();
+  assert.match(all.steps.find((x) => x.id === 'figma-scan').note, /s3 too big to scan/);
+  n = all.next;
+  assert.equal(n.id, 'export');
+  assert.equal(n.cmd, null);
+  assert.match(n.why, /export would refuse: .*without a scan/);
 });
 
 test('next (ids): a plan made without the project ID folder is made again; figma commands carry --ids', () => {

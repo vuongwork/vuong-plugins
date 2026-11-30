@@ -175,7 +175,6 @@ test('ids: undropping a list retires the IDs the rows got as separate items; the
     const split = get();
     const rows = ['n.3.1', 'n.3.2'].map((n) => split.nodes.find((e) => e.node === n));
     for (const r of rows) assert.ok(r && r.status === 'official', 'rows are separate official items');
-    const next = JSON.stringify(split.sections);
     save((L) => approve(L, { loops: { dropped: [], added: [] } }));
     await run(['--project', s.project]);
     const L3 = get();
@@ -186,9 +185,51 @@ test('ids: undropping a list retires the IDs the rows got as separate items; the
     const t = L3.nodes.find((e) => e.node === 'n.3.0');
     assert.deepEqual(t.copies.map((c) => c.node), ['n.3.1', 'n.3.2'], 'the rows are copies of the template again');
     for (const [c, v] of Object.entries(L3.sections)) assert.ok(v.next >= split.sections[c].next && v.nextL >= split.sections[c].nextL, c);
-    assert.ok(next.length);
+    assert.equal(L3.loops.undropped, undefined, 'the signal is cleared once the ids step has used it');
+    assert.deepEqual(L3.loops.dropped, []);
     const before = hashes(s.ids);
     await run(['--project', s.project]);
     assert.deepEqual(hashes(s.ids), before, 'a second run changes no byte');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('ids: rows are retired only on the explicit undrop signal; a hand change of loops leaves their IDs to be asked', async () => {
+  const s = setup([IR.screens[0]]);
+  try {
+    const save = (fn) => { const all = readLedger(s.ids); all.screens.ABC1002 = fn(all.screens.ABC1002); writeLedger(s.ids, all); };
+    const get = () => readLedger(s.ids).screens.ABC1002;
+    await run(['--project', s.project]);
+    const tabs = get().nodes.find((e) => e.node === 'n.3.0');
+    save((L) => approve(L, { loopsDropped: [tabs.id] }));
+    await run(['--project', s.project]);
+    save((L) => approve(L, {}));
+    const rows = ['n.3.1', 'n.3.2'].map((n) => get().nodes.find((e) => e.node === n).id);
+    // the old page / a hand edit empties the list without the undrop signal
+    save((L) => ({ ...L, loops: { dropped: [], added: [] } }));
+    await run(['--project', s.project]);
+    const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).screens.ABC1002;
+    for (const id of rows) assert.notEqual(get().nodes.find((e) => e.id === id).status, 'deleted', id);
+    assert.ok(rows.every((id) => rep.gone.includes(id) || rep.uncertain.some((u) => u.candidates.includes(id))), 'asked on the page');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('ids: an HTML edit that turns separate items into a repeat retires nothing', async () => {
+  const split = JSON.parse(JSON.stringify(IR.screens[0]));
+  const tabs = split.tree.kids.find((k) => k.id === 'n.3');
+  tabs.kids.forEach((k, i) => { k.cls = `tab t${i}`; });
+  const s = setup([split]);
+  try {
+    await run(['--project', s.project]);
+    const all = readLedger(s.ids);
+    all.screens.ABC1002 = approve(all.screens.ABC1002, {});
+    writeLedger(s.ids, all);
+    const before = readLedger(s.ids).screens.ABC1002.nodes.filter((e) => /^n\.3\./.test(e.node || '')).map((e) => e.id);
+    assert.ok(before.length >= 3);
+    writeFileSync(join(s.out, 'ir.json'), JSON.stringify({ screens: [IR.screens[0]] }));
+    await run(['--project', s.project]);
+    const L = readLedger(s.ids).screens.ABC1002;
+    const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).screens.ABC1002;
+    assert.ok(L.pending.length || rep.gone.length, 'the old IDs are asked about on the page: ' + JSON.stringify([L.pending.length, rep.gone]));
+    for (const id of before) assert.notEqual(L.nodes.find((e) => e.id === id).status, 'deleted', id);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

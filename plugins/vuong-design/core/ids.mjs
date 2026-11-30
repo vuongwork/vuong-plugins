@@ -110,18 +110,17 @@ export function runIds({ ir, components, dir, hand = null }) {
     const oldL = old.screens[code] || null;
     const p0 = proposeScreen(s, components);
     let r = assign(p0, oldL, { components: cl });
-    // a list turned on again (or a repeated part newly found): its template node and the nodes below it were separate
-    // items (old entries with no loop) that now sit in a loop and match several old entries. The entry that kept the node
-    // path stays the template's ID (as a dropped template does), the others are the former rows (retired below).
+    // lists turned on again by the last answers (loops.undropped, written by approve): the template keeps its old ID and
+    // so does everything below it (pin, as for a dropped template); the IDs of the former rows are retired below.
+    // Only this explicit signal retires IDs: a repeat that appears otherwise leaves the old IDs in `gone`.
+    const undropped = ((oldL && oldL.loops && oldL.loops.undropped) || []).filter((id) => oldL.nodes.some((e) => e.id === id && e.node));
     let undropPin = {};
-    if (oldL) {
-      const oldE = new Map(oldL.nodes.map((e) => [e.id, e]));
-      for (const q of r.ledger.pending || []) {
-        if (!q.loop) continue;
-        const keep = (q.candidates || []).filter((id) => { const e = oldE.get(id); return e && e.origin === 'html' && e.status !== 'deleted' && !e.loop && e.node === q.node; });
-        if (keep.length === 1) undropPin[q.node] = keep[0];
-      }
-      if (Object.keys(undropPin).length) r = assign(p0, oldL, { components: cl, pin: undropPin });
+    if (undropped.length) {
+      const kids = new Map();
+      for (const e of oldL.nodes) { if (!kids.has(e.parent)) kids.set(e.parent, []); kids.get(e.parent).push(e); }
+      const walk = (e) => { if (e.node) undropPin[e.node] = e.id; for (const k of kids.get(e.id) || []) if (k.origin === 'html' && k.status !== 'deleted' && k.id !== e.id) walk(k); };
+      for (const id of undropped) walk(oldL.nodes.find((e) => e.id === id));
+      r = assign(p0, oldL, { components: cl, pin: undropPin });
     }
     const lp = oldL && oldL.loops;
     let notApplied = 0;
@@ -135,17 +134,18 @@ export function runIds({ ir, components, dir, hand = null }) {
       }
     }
     let led = r.ledger, gone = r.gone, hc = null, figmaGone = [], nf = [];
-    // a list turned on again: the IDs its rows had as separate items point at nodes that are now [i] copies of the
-    // template. They are retired here (deleted, never given again), not asked about as 'gone'.
-    if (oldL && gone.length) {
+    // the rows of a list turned on again: the IDs they had as separate items point at nodes that are now [i] copies of
+    // the template (or of a node below it). They are retired here (deleted, never given again), not asked as 'gone'.
+    if (undropped.length) {
       const oldPath = new Map(oldL.nodes.filter((e) => e.node).map((e) => [e.id, e.node]));
-      const copyPaths = new Set(led.nodes.flatMap((e) => (e.copies || []).filter((c) => c.origin !== 'figma').map((c) => c.node)));
+      const below = new Set(undropped);
+      for (let grow = true; grow;) { grow = false; for (const e of led.nodes) if (!below.has(e.id) && below.has(e.parent)) { below.add(e.id); grow = true; } }
+      const copyPaths = new Set(led.nodes.filter((e) => below.has(e.id)).flatMap((e) => (e.copies || []).filter((c) => c.origin !== 'figma').map((c) => c.node)));
       const retired = new Set(gone.filter((id) => copyPaths.has(oldPath.get(id))));
-      if (retired.size) {
-        led = { ...led, nodes: led.nodes.map((e) => (retired.has(e.id) ? { ...e, status: 'deleted', node: null, copies: [] } : e)) };
-        gone = gone.filter((id) => !retired.has(id));
-      }
+      led = { ...led, nodes: led.nodes.map((e) => (retired.has(e.id) ? { ...e, status: 'deleted', node: null, copies: [] } : e)) };
+      gone = gone.filter((id) => !retired.has(id));
     }
+    if (led.loops && led.loops.undropped) { const { undropped: _u, ...lps } = led.loops; led = { ...led, loops: lps }; }
     if (hand && hand[code]) {
       const cls = classifyScan(hand[code], led);
       const a = applyHand(led, cls);

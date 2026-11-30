@@ -261,7 +261,11 @@ function normalize(L) {
     nodes: L.nodes.map((e) => ({ ...pick({ ...e, cmp: e.cmp ? pick(e.cmp, ['id', 'node']) : null, copies: (e.copies || []).map(copyOut) }, ENTRY), ...(e.inCopy ? { inCopy: String(e.inCopy) } : {}) }))
       .sort((a, b) => natCmp(a.id, b.id)),
     pending: (L.pending || []).map((p) => pick(p, PEND)),
-    loops: { dropped: [...(L.loops?.dropped || [])].sort(natCmp), added: [...(L.loops?.added || [])].sort(natCmp) },
+    loops: {
+      dropped: [...(L.loops?.dropped || [])].sort(natCmp), added: [...(L.loops?.added || [])].sort(natCmp),
+      // templates turned on again by the last answers; the ids step retires the IDs of their former rows and clears it
+      ...((L.loops?.undropped || []).length ? { undropped: [...L.loops.undropped].sort(natCmp) } : {}),
+    },
   };
 }
 
@@ -370,7 +374,7 @@ export function approve(ledger, answers = {}) {
     };
     for (const e of L.nodes) Object.assign(e, { id: re(e.id), parent: re(e.parent), loop: re(e.loop) });
     for (const p of L.pending) p.candidates = p.candidates.map(re);
-    L.loops = { dropped: L.loops.dropped.map(re), added: L.loops.added.map(re) };
+    L.loops = { dropped: L.loops.dropped.map(re), added: L.loops.added.map(re), undropped: (L.loops.undropped || []).map(re) };
     L.sections = Object.fromEntries(Object.entries(L.sections).map(([c, s]) => [ren[c] ?? c, s]));
   }
   const matches = answers.matches || {};
@@ -405,9 +409,13 @@ export function approve(ledger, answers = {}) {
     if (answers.loopsDropped || answers.loopsAdded) throw new IdError('loops and loopsDropped/loopsAdded together');
     const next = { dropped: [], added: [] };
     for (const k of ['dropped', 'added']) {
+      if (answers.loops[k] != null && !Array.isArray(answers.loops[k])) throw new IdError(`loops.${k} must be a list of IDs`);
       for (const id of answers.loops[k] || []) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
       next[k] = [...new Set(answers.loops[k] || [])];
     }
+    // templates that were dropped and no longer are: the ids step retires the IDs their rows got as separate items
+    const un = new Set([...(L.loops.undropped || []), ...L.loops.dropped.filter((id) => !next.dropped.includes(id))]);
+    next.undropped = [...un].filter((id) => !next.dropped.includes(id));
     L.loops = next;
   } else {
     for (const k of ['dropped', 'added']) {

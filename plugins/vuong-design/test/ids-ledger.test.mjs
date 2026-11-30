@@ -358,7 +358,7 @@ test('components: a component ID never equals another component\'s node ID (col 
 test('approve: loops is the state (drop, undrop, unmark); loopsDropped/loopsAdded still add; both together throw', () => {
   const a = approve(L0, { loops: { dropped: ['ABC1002-LI-L01'], added: [] } });
   assert.deepEqual(a.loops, { dropped: ['ABC1002-LI-L01'], added: [] });
-  assert.deepEqual(approve(a, { loops: { dropped: [], added: [] } }).loops, { dropped: [], added: [] });
+  assert.deepEqual(approve(a, { loops: { dropped: [], added: [] } }).loops, { dropped: [], added: [], undropped: ['ABC1002-LI-L01'] });
   const b = approve(approve(L0, { loopsDropped: ['ABC1002-LI-L01'] }), { loopsDropped: ['ABC1002-LI-L02'] });
   assert.deepEqual(b.loops.dropped, ['ABC1002-LI-L01', 'ABC1002-LI-L02']);
   assert.throws(() => approve(L0, { loops: { dropped: [], added: [] }, loopsDropped: ['ABC1002-LI-L01'] }), IdError);
@@ -375,4 +375,13 @@ test('listCandidates: html nodes that can be marked as a list template', () => {
   assert.ok(idsOf.includes('ABC1002-PA-L02'));
   assert.deepEqual(idsOf, [...idsOf].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
   assert.ok(!listCandidates(approve(L0, { loops: { dropped: [], added: ['ABC1002-PA-L02'] } })).some((x) => x.id === 'ABC1002-PA-L02'));
+});
+
+test('approve: loops.undropped records templates that left the dropped list; loops must be arrays', () => {
+  const a = approve(L0, { loops: { dropped: ['ABC1002-LI-L01', 'ABC1002-LI-L02'], added: [] } });
+  assert.equal(a.loops.undropped, undefined);
+  const b = approve(a, { loops: { dropped: ['ABC1002-LI-L02'], added: [] } });
+  assert.deepEqual(b.loops, { dropped: ['ABC1002-LI-L02'], added: [], undropped: ['ABC1002-LI-L01'] });
+  assert.deepEqual(approve(b, { loops: { dropped: ['ABC1002-LI-L01', 'ABC1002-LI-L02'], added: [] } }).loops.undropped, undefined, 'dropped again');
+  assert.throws(() => approve(L0, { loops: { dropped: 'ABC1002-LI-L01', added: [] } }), IdError);
 });

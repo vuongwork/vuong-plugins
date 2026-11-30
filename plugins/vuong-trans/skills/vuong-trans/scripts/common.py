@@ -47,6 +47,12 @@ def chunk_strings(data):
     return list(dict.fromkeys(data))
 
 
+def chunk_files(w):
+    """chunk_1.json, chunk_2.json … of work dir `w` in number order (chunk_10 after chunk_9)."""
+    import glob
+    return sorted(glob.glob(os.path.join(w, 'chunk_*.json')), key=lambda p: int(p.rsplit('_', 1)[1][:-5]))
+
+
 # ---------- persistent data (translation memory, glossaries, test runs) ----------
 def vt_data():
     """Common folder that must survive reboots: $VTRANS_DATA, else ~/.vuong-trans (NOT the system temp folder)."""

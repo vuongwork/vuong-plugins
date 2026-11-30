@@ -20,14 +20,18 @@ are what the two commands run, read them only to fix or tune a step):
    it, tell the user the layout may differ slightly from the original. Other formats stop with what to do (formats.py).
 2. In ONE turn: write `$W/context.txt` (2–3 lines, §0) and `$W/glossary.md` + `$W/keep.txt` (§0; review if restored),
    view `$W/img/maybe_*.png` (large tiles: pictures where OCR read only noise — photo labels it missed show here) and
-   `$W/img/skipped_*.png` if printed; add pictures with text to `todo.json`, then `translate.py agents …`.
+   `$W/img/skipped_*.png` if printed; add pictures with text to `todo.json`. The glossary also fixes ONE translation
+   for every term `prepare` lists as met by several text agents that could be said two ways (roles, titles, process
+   names): each agent sees only its chunk, so without it one term comes back two ways. Then `translate.py agents …`
+   (rewrites the prompt files, lists shared terms still missing from the glossary).
 3. In ONE turn: spawn every file of `$W/agents/` (subagent_type `vuong-trans:translator` — only Read/Write/Bash, so
    it starts without the tool and skill descriptions a general-purpose agent loads; `general-purpose` only when that
    type is not listed; prompt = "Read and follow <file>"; ≈ 5 pictures per agent). Skip the image pilot (B.3); agents check their own sheets.
 4. `python3 $SK/scripts/translate.py finish <file> --target <lang> --work $W` — overlay (stale pictures only), apply,
    fit_render on font metrics, report; never overwrites (new name `_2`…).
 5. It prints `translate.py confirm …` when this machine has a renderer: run it with run_in_background (real render,
-   fixes what font metrics missed, in place, ~1–2 min) and meanwhile do C (view 2–3 slides, report). When the line says
+   fixes what font metrics missed, in place, ~1–2 min; keeps its render in `$W/render/`). When it is done, view slides
+   with the `translate.py view … --slides` line it prints (no new render), then report (C). When the line says
    `OUTSIDE the sandbox`, run it with the sandbox off from the start (the permission prompt asks the user); inside it
    stops at once. `tm.py save` after the user accepts.
 
@@ -60,7 +64,9 @@ or to set `VTRANS_FONT_DIR`.
   `python3 $SK/scripts/find_entities.py $W/src.json > $W/entities.txt` and resolve every candidate into a `## Proper nouns`
   table in `$W/glossary.md`: `| 原文 | Dùng trong VI/EN | Loại | Nguồn |` — company → official romanized name, people →
   romanized, site → "Nhà máy <địa danh>" / "<Place> Plant", product/model → as is. Unsure → original + romanization +
-  `[chưa xác minh]` (never translate a name's meaning); show those rows to the user. Put them in `$W/keep.txt` (one per line).
+  `[chưa xác minh]` (never translate a name's meaning); show those rows to the user. A candidate can be a cut piece
+  of a longer name (a Latin word glued to 病院 may be the last word of a romanized name): grep `$W/src.json` for the
+  whole string and copy the name as the document writes it — never guess it. Put them in `$W/keep.txt` (one per line).
 - **Document context (2–3 lines)** for every brief: what the document is, who sends it to whom, the end-user (from the
   title/cover). It fixes `Aへのご提案` → "Đề xuất … cho A", not "Đề xuất … A".
 
@@ -169,8 +175,9 @@ or to set `VTRANS_FONT_DIR`.
   (much cheaper than re-translating); for images edit `<lang>_<name>.json` and re-render.
 
 ## C. Verify (do not skip)
-- Render to PDF (`python3 $SK/scripts/check_render.py <out.pptx>` uses the renderer this machine has; or open the deck in
-  PowerPoint) and view 4–6 slides: text-heavy, a table, a flow diagram, a long title,
+- After `confirm`: `translate.py view <file> --target <lang> --work $W --slides a,b,c` cuts a sheet from the render
+  confirm kept (seconds, no sandbox issue; a re-render costs ~40 s+). Without confirm: render to PDF
+  (`python3 $SK/scripts/check_render.py <out.pptx>`; or open the deck in PowerPoint). View 4–6 slides: text-heavy, a table, a flow diagram, a long title,
   and one showing master text. Look for overflow, overlaps, leftover source language. Images: overlay agents viewed every
   check sheet; text inside images is no longer editable — say so.
 - xlsx: spot-check a few sheets with `pdftotext` or openpyxl; formulas still compute; no sheet name > 31 chars.

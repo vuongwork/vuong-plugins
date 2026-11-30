@@ -8,7 +8,7 @@ import { readProject, projectDefaults, ProjectError } from '../core/project-file
 import { parseCli } from '../core/layout.mjs';
 import { main as approveMain } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
-import { nextSteps, main as nextMain } from '../core/next.mjs';
+import { nextSteps, idsTodo, main as nextMain } from '../core/next.mjs';
 import { rulesDsKey } from '../core/gates.mjs';
 import { main as idsMain } from '../core/ids.mjs';
 import { approve, approveComponents, readLedger, writeLedger } from '../core/ids-ledger.mjs';
@@ -442,6 +442,16 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(await exportMain(['--project', h.path], { log: () => {}, launchBrowser: noPw }), 0);
   assert.equal(nx().next, null);
   assert.match(nx().steps.find((x) => x.id === 'export').note, /design-data\.json/);
+  // ds runs again and the plan keeps every screen (no batch file written): the check is out of date all the same
+  const now = Date.now() / 1000;
+  age(join(h.F, 'shot-s3.png'), now - 300);
+  for (const f of readdirSync(h.F).filter((x) => /(\.data\.json|^result-.+\.json)$/.test(x))) age(join(h.F, f), now - 300);
+  age(join(h.F, 'report.json'), now - 100);
+  age(join(h.ds, 'report.json'), now - 50); // ds ran after the check (same screens)
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  assert.equal(nx().next.id, 'figma-check', 'checked before the last ds run');
+  age(join(h.ds, 'report.json'), now - 200);
+  assert.equal(nx().next.id, 'export');
   // the shot and the check were before what follows
   age(join(h.F, 'shot-s3.png'), Date.now() / 1000 - 300);
   for (const f of readdirSync(h.F).filter((x) => /(\.data\.json|^result-.+\.json)$/.test(x))) age(join(h.F, f), Date.now() / 1000 - 300);
@@ -484,7 +494,8 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   const st = rj(h.F, 'state.json');
   st.scanJobs = { 'scan-01': { n: 1, file: 'scan-01.js', screens: ['s3'], status: 'partial' } };
   writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
-  put(h.F, 'result-scan-01.json', { scan: 1, screens: [{ screen: 's3', hash: 'x', tooBig: 60000 }] });
+  st.scanTooBig = { s3: st.screens.s3.root };
+  writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
   later(put(h.F, 'report.json', { screens: [screen(true)] }));
   const all = nx();
   assert.match(all.steps.find((x) => x.id === 'figma-scan').note, /s3 too big to scan/);
@@ -492,6 +503,19 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(n.id, 'export');
   assert.equal(n.cmd, null);
   assert.match(n.why, /export would refuse: .*without a scan/);
+  // the screen rebuilt since (another root): scanned again
+  st.scanTooBig = { s3: '9:999' };
+  writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
+  assert.equal(nx().next.id, 'figma-scan');
+});
+
+test('idsTodo: a screen whose IDs alone are over one call is not asked again (big); a broken ledger throws', () => {
+  const entries = (code, n) => Array.from({ length: n }, (_, i) => ({ id: `${code}-AB-${i}`, kind: 'frame', status: 'official', origin: 'figma', parent: code, figma: `I9:${i};8:${i}`, copies: [] }));
+  const st = { screens: { XYZ01: { status: 'skippedEdited', root: '1:1' }, XYZ02: { status: 'skippedEdited', root: '1:2' } }, batches: {}, order: [] };
+  const ledger = { screens: { XYZ01: { screen: 'XYZ01', nodes: entries('XYZ01', 4000) }, XYZ02: { screen: 'XYZ02', nodes: entries('XYZ02', 3) } }, components: { components: [], pending: [] } };
+  const d = tmp();
+  assert.deepEqual(idsTodo(st, d, d, ledger), { todo: ['XYZ02'], big: ['XYZ01'] });
+  assert.throws(() => idsTodo(st, d, d, { ...ledger, screens: { XYZ01: { screen: 'XYZ01' } } }));
 });
 
 test('next (ids): a plan made without the project ID folder is made again; figma commands carry --ids', () => {

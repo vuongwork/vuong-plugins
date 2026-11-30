@@ -51,7 +51,8 @@
 //   serve sends them in the same run).
 //   `scan` writes scan-NN.js alone (re-scan without shots). ingest-shots / ingest-scan check the scan part (result hash h)
 //   and write <out>/figma/hand-<screen>.json per scanned screen (a screen with `same` keeps its file); the ids step reads
-//   them (ids.mjs --figma <out>). state.json scanJobs = { 'scan-NN': { n, file, screens, status } }; plan records the
+//   them (ids.mjs --figma <out>). state.json scanJobs = { 'scan-NN': { n, file, screens, status } } and scanTooBig = { [screen]:
+//   root scanned } (a screen reported tooBig, cleared by its next full or same scan); plan records the
 //   ledger folder in state.json idsDir (--ids overrides). The scan writes vscan on a root only when it returns that
 //   screen's nodes; if that result is then lost or refused, the next scan would see `same`: run `scan --all` (scans every
 //   screen whatever its vscan) and ingest its results. serve --scan (and --shots) sends the scan as code jobs scan-NN.
@@ -838,6 +839,12 @@ function writeScanJobs(st, F, chunks, firstFile, log) {
   if (more.length) log(`scan: ${more.map(([k, j]) => `${k}.js (${j.screens.length} screen${j.screens.length === 1 ? '' : 's'})`).join(', ')}: ${firstFile ? 'over the 50 000 B of one call with the shots, ' : ''}send ${more.length === 1 ? 'it' : 'each'} with use_figma and run figma.mjs ingest-scan --out <dir> --result <file>`);
 }
 
+// the root (state.json screens) of a screen code; null for '_components:*' or an unknown code
+function rootOfCode(st, code) {
+  for (const [raw, sc] of Object.entries(st.screens || {})) { try { if (screenCode(raw) === code) return sc.root || null; } catch { /* not a screen code */ } }
+  return null;
+}
+
 // The screens of an ingested scan that came back `later` (over the call's byte budget): the next call is planned from
 // exactly those, after the last scan job (scan-NN.js, status pending), with the job's --all. A screen that is no
 // longer a scan target (rebuilt, its ids batch out of date) is left for the next scan. -> [new job key]
@@ -883,10 +890,12 @@ function ingestScanPart(st, F, res, key, idsOpt, log) {
   try { if (dir && existsSync(dir)) led = readLedger(dir); } catch { led = null; }
   const done = [], same = [], later = [], fail = [];
   for (const r of res.screens) {
+    if (st.scanTooBig && (r.t || r.same)) { delete st.scanTooBig[r.screen]; if (!Object.keys(st.scanTooBig).length) delete st.scanTooBig; }
     if (r.same) { same.push(r.screen); continue; }
     if (r.later) { later.push(r.screen); continue; }
     if (r.missing || r.error) { fail.push(`${r.screen} (${r.missing ? 'root not found' : r.error})`); continue; }
-    if (r.tooBig) { fail.push(`${r.screen} (its scan alone is ${r.tooBig} B, over one call: not scanned; tell the plugin maintainers)`); continue; }
+    // recorded with the root it was scanned on (next.mjs does not ask again for its scan until it is rebuilt)
+    if (r.tooBig) { fail.push(`${r.screen} (its scan alone is ${r.tooBig} B, over one call: not scanned; tell the plugin maintainers)`); (st.scanTooBig ||= {})[r.screen] = rootOfCode(st, r.screen); continue; }
     const d = decodeScan(r);
     const L = r.screen.startsWith('_components') ? led && led.components : led && led.screens[r.screen];
     const cls = L ? classifyScan(d, L) : null;

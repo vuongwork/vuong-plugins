@@ -935,3 +935,17 @@ test('serve --scan sends the follow-up scan calls (screens back later) in the sa
   assert.ok(Object.values(st.scanJobs).every((j) => j.status !== 'pending'));
   for (let i = 1; i <= 20; i++) assert.ok(existsSync(join(h.F, `hand-XYZ${String(i).padStart(2, '0')}.json`)));
 });
+
+test('ingest records a screen reported tooBig with the root it was scanned on (state.json scanTooBig); no hand file', async () => {
+  const two = () => [scr('XYZ01', F('head', { bg: BG }, T('Title'))), scr('XYZ02', F('head', { bg: BG }, T('Other')))];
+  const h = await withIds({ screens: two, cmp: false });
+  // 1000 frames with long Vietnamese names added by hand: the scan of XYZ01 alone is over one call
+  const head = vidNodes(h.fig, 'XYZ01').find((n) => n.type === 'FRAME');
+  for (let i = 0; i < 1000; i++) { const f = h.fig.createFrame(); f.name = `Khung thêm tay số ${i} có tên tiếng Việt rất dài ở đây nhé`; head.appendChild(f); }
+  const { lines } = await scanRun(h);
+  const st = rj(h.F, 'state.json');
+  assert.deepEqual(st.scanTooBig, { XYZ01: st.screens.XYZ01.root }, lines.join('\n'));
+  assert.ok(!existsSync(join(h.F, 'hand-XYZ01.json')));
+  assert.ok(existsSync(join(h.F, 'hand-XYZ02.json')));
+  assert.match(lines.join('\n'), /XYZ01 \(its scan alone is \d+ B, over one call/);
+});

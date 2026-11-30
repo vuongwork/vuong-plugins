@@ -17,8 +17,18 @@
 // component's kind ('other' -> 'instance'), layout: false and cmp = the component name. Nodes inside an instance are
 // normal nodes.
 //
-// Loops (spec 5.2): siblings under the same parent with the same tag + class, 2 or more, are a loop group (siblings of
-// the screen root are sections, never loops). Every level is found on the union of all copies of the enclosing loop:
+// Loops (spec 5.2): siblings under the same parent with the same tag + class, 2 or more, are a candidate loop group
+// (siblings of the screen root are sections, never loops). The default proposal keeps a candidate only when
+// (the review page lets the user add or drop groups):
+//  (a) the class is not empty;
+//  (b) leaf groups (no member has kids): the tag is li / option / tr / td, or every member has the same kind and the
+//      same icon ref (they differ only by text). Icons with different refs are not a loop;
+//  (c) members of different structure: structure keys = the set of tag|cls paths from the member root (the root
+//      included); the keys shared by all members cover >= 2/3 (LOOP_OVERLAP) of the union of keys. So a row with or
+//      without a badge ({row, cell} vs {row, cell, badge}: 2/3) is a loop, a text field vs a select field (2/4) is not;
+//  (d) identical structure (overlap 1) is always a loop, apart from (a) and (b).
+// A rejected candidate aligns by occurrence: the j-th such kid of each copy is one merged node.
+// Every level is found on the union of all copies of the enclosing loop:
 // the kids of all copies are merged by key `tag|cls` (a key without a loop aligns one-to-one, a key that has 2+ kids
 // under any copy is a loop whose copies are all those kids). So rows of tables with 2, 1 and 5 rows are copies of one
 // row loop. The template of a loop (and of any merged node) is its first copy in display order.
@@ -44,6 +54,27 @@ const textOf = (n) => (n.runs || []).map((r) => (r.br ? ' ' : r.t || '')).join('
 const firstText = (n) => { const t = textOf(n); if (t) return t; for (const k of n.kids || []) { const s = firstText(k); if (s) return s; } return ''; };
 const iconRef = (n) => (n.icon ? n.icon.ref || (n.icon.glyph != null ? `glyph:${n.icon.glyph}` : n.icon.svg ? 'svg' : '') : '');
 const keyOf = (n) => `${n.tag || n.kind || ''}|${n.cls || ''}`;
+export const LOOP_OVERLAP = 2 / 3;
+const LEAF_TAGS = new Set(['li', 'option', 'tr', 'td']);
+const structKeys = (n) => {
+  const out = new Set();
+  const walk = (x, path) => { out.add(path); for (const k of x.kids || []) walk(k, path + '/' + keyOf(k)); };
+  walk(n, '');
+  return out;
+};
+// is a candidate group (same parent key, 2+ under some copy) a loop by default? (rules a-d in the header)
+function isLoopGroup(members) {
+  const m0 = members[0];
+  if (!(m0.cls || '').trim()) return false;
+  if (members.every((m) => !(m.kids || []).length)) {
+    if (LEAF_TAGS.has(m0.tag)) return true;
+    return members.every((m) => m.kind === m0.kind && iconRef(m) === iconRef(m0));
+  }
+  const sets = members.map(structKeys);
+  const union = new Set(sets.flatMap((x) => [...x]));
+  const shared = [...union].filter((k) => sets.every((x) => x.has(k))).length;
+  return shared >= LOOP_OVERLAP * union.size - 1e-9;
+}
 const pkey = (n) => `${n.tag || n.kind || ''}.${n.cls || ''}`;
 
 export function fingerprint(irNode, parentKey, idx = 0) {
@@ -102,13 +133,23 @@ export function proposeScreen(irScreen, components) {
       }
       for (const [key, list] of per) byKey.get(key).push({ c, list });
     }
-    const groups = keys.map((key) => {
+    const groups = [];
+    for (const key of keys) {
       const parts = byKey.get(key);
-      const isLoop = parts.some((p) => p.list.length >= 2);
-      const cons = [];
-      for (const { c, list } of parts) list.forEach((k, j) => cons.push({ n: k, path: isLoop ? [...c.path, j + 1] : c.path, parent: c.n }));
-      return { cons, isLoop, optional: parts.length < u.cons.length };
-    });
+      const isLoop = parts.some((p) => p.list.length >= 2) && isLoopGroup(parts.flatMap((p) => p.list));
+      if (isLoop) {
+        const cons = [];
+        for (const { c, list } of parts) list.forEach((k, j) => cons.push({ n: k, path: [...c.path, j + 1], parent: c.n }));
+        groups.push({ cons, isLoop, optional: parts.length < u.cons.length });
+        continue;
+      }
+      // not a loop: the j-th kid with this key in each copy is one merged node
+      const most = Math.max(...parts.map((p) => p.list.length));
+      for (let j = 0; j < most; j++) {
+        const has = parts.filter((p) => p.list.length > j);
+        groups.push({ cons: has.map(({ c, list }) => ({ n: list[j], path: c.path, parent: c.n })), isLoop: false, optional: has.length < u.cons.length });
+      }
+    }
     const e = entry(rep.n, { kids: groups.length, section: section ?? rep.n.id, parent, parentIr: rep.parent, loop: loopTpl, optional });
     const sec = section ?? rep.n.id;
     for (const g of groups) {

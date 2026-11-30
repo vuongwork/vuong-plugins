@@ -136,3 +136,26 @@ test('deterministic: two calls give the same proposal, the input is not changed'
   assert.deepEqual(proposeScreen(SCREEN, CMPS), proposeScreen(SCREEN, CMPS));
   assert.equal(JSON.stringify(SCREEN), before);
 });
+
+test('default loop rules: fields of different structure, icons with different refs, empty classes are not loops', () => {
+  const T = (id, tag, cls, t) => ({ id, kind: 'text', tag, cls, runs: [{ t }], kids: [] });
+  const I = (id, cls, ref) => ({ id, kind: 'icon', tag: 'svg', cls, icon: { ref }, kids: [] });
+  const F = (id, cls, kids, tag = 'div') => ({ id, kind: 'frame', tag, cls, kids });
+  const tree = F('n', 'screen', [F('n.0', 'form', [
+    F('n.0.0', 'field', [T('n.0.0.0', 'label', 'lbl', 'Name'), F('n.0.0.1', 'input', [])]),
+    F('n.0.1', 'field', [T('n.0.1.0', 'label', 'lbl', 'Kind'), F('n.0.1.1', 'select', [])]),
+    F('n.0.2', 'icons', [I('n.0.2.0', 'icon', 'ic-a'), I('n.0.2.1', 'icon', 'ic-b'), I('n.0.2.2', 'icon', 'ic-c')]),
+    F('n.0.3', 'stars', [I('n.0.3.0', 'star', 'ic-star'), I('n.0.3.1', 'star', 'ic-star')]),
+    F('n.0.4', 'pair', [T('n.0.4.0', 'span', '', 'Label'), T('n.0.4.1', 'span', '', 'Value')]),
+    F('n.0.5', 'rows', [F('n.0.5.0', 'row', [T('n.0.5.0.0', 'span', 'cell', 'A')]), F('n.0.5.1', 'row', [T('n.0.5.1.0', 'span', 'cell', 'B'), I('n.0.5.1.1', 'badge', 'ic-flag')])]),
+  ])]);
+  const p = proposeScreen({ id: 'XYZ01', tree }, null);
+  assert.deepEqual(p.loops.map((l) => l.tpl), ['n.0.3.0', 'n.0.5.0']);
+  const nd = (id) => p.nodes.find((n) => n.node === id);
+  for (const id of ['n.0.0', 'n.0.1', 'n.0.1.0', 'n.0.1.1', 'n.0.2.1', 'n.0.2.2', 'n.0.4.0', 'n.0.4.1']) {
+    assert.ok(nd(id), id);
+    assert.deepEqual([nd(id).loop, nd(id).optional], [null, false], id);
+  }
+  assert.deepEqual([nd('n.0.5.1.1').optional, nd('n.0.5.1.1').loop], [true, 'n.0.5.0']);
+  assert.equal(nd('n.0.3.1'), undefined);
+});

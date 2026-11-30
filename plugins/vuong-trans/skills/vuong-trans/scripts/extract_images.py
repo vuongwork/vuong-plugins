@@ -7,7 +7,7 @@ Usage: extract_images.py SRC.pptx --out IMGDIR [--min-width 0] [--min-px 64] [--
 Writes IMGDIR/<name>.png and IMGDIR/meta.json [{name, slide, shape_id, sha1, px, dup_of?, vector?, missing?}].
 Which images need overlay is decided by ocr.py (todo.json), not by size.
 """
-import argparse, hashlib, io, json, os, shutil, subprocess, sys, tempfile
+import argparse, hashlib, io, json, os, shutil, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
 import render
@@ -109,7 +109,7 @@ def main():
             meta.append(m)
     save_meta(a.out, meta)                      # raster pictures are usable even if the vector render below fails
     if vector:
-        tmp = tempfile.mkdtemp(prefix='vtrans_render_')
+        tmp = render.tmpdir('render')          # removed at exit, also when the render fails
         try:
             pdf = render_pdf(os.path.abspath(a.src), tmp)
         except SystemExit as e:

@@ -31,6 +31,7 @@ import layout, render
 from apply_pptx import free_area, container_of, run_size, height_needed, EMU
 
 STEP = 0.93
+STALE_ROUNDS = 2                      # real-render rounds in a row with no fewer issues before a slide is left
 
 
 def frames_of(shape):
@@ -287,10 +288,16 @@ def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None, engine='layout'
     keep_slides(full, one, {no})
     edits, widened, grown = [], set(), set()
     prs = Presentation(one)               # the layout engine reads this object; a renderer reads the saved file
+    best, stale = None, 0
     for _ in range(rounds):
         left = collisions(prs if engine == 'layout' else one, baseline, engine)
         if not left:
             return edits, []
+        if engine != 'layout':            # a round = one real render (5-8 s a slide): give up after STALE_ROUNDS without
+            stale = 0 if best is None or len(left) < best else stale + 1     # fewer issues (it ends as a manual fix)
+            best = len(left) if best is None else min(best, len(left))
+            if stale >= STALE_ROUNDS:
+                return edits, left
         sl, sw, sh = prs.slides[0], prs.slide_width, prs.slide_height
         targets, fallback, nudges, broken, off = {}, {}, [], set(), set()
         changed = False

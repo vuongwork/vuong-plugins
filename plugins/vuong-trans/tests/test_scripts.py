@@ -667,6 +667,23 @@ class TranslateTests(Tmp):
         self.assertIn(f'name: {name}\n', head)
         self.assertIn('tools: Read, Write, Bash\n', head)
 
+    @unittest.skipIf(os.name == 'nt', 'LibreOffice on Windows does not use /tmp for its pipe')
+    def test_confirm_stops_at_once_when_libreoffice_cannot_start(self):
+        import render, translate, types
+        from unittest import mock
+        with mock.patch.object(render.os, 'access', return_value=True):
+            self.assertIsNone(render.LibreOffice.blocked())
+        with mock.patch.object(render.os, 'access', return_value=False):
+            self.assertIn('/tmp', render.LibreOffice.blocked())
+        w = self.p('w'); os.makedirs(w)
+        json.dump({'out': self.p('o.pptx'), 'src': self.p('s.pptx')}, open(os.path.join(w, 'output.json'), 'w'))
+        with mock.patch.object(render, 'find', return_value=render.LibreOffice()), \
+                mock.patch.object(render.os, 'access', return_value=False), \
+                mock.patch.object(translate, 'run') as ran, self.assertRaises(SystemExit) as e:
+            translate.confirm(types.SimpleNamespace(work=w, src=self.p('s.pptx'), target='vi', project='p'))
+        self.assertIn('outside the sandbox', str(e.exception))
+        ran.assert_not_called()
+
     def test_groups_and_no_overwrite(self):
         import translate, types
         self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])

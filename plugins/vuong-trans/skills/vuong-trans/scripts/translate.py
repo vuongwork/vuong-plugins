@@ -117,7 +117,7 @@ def prepare(a):
     got = tm.restore_glossary(a.project, a.target, W)        # before extract: the saved keep.txt decides what is kept
     keep = os.path.join(W, 'keep.txt')
     k = source(a, W)
-    run('extract.py', a.src, '--out', W, '--target', a.target, '--project', a.project, '--chunk', a.chunk,
+    run('extract.py', a.src, '--out', W, '--target', a.target, '--project', a.project, *(['--chunk', a.chunk] if a.chunk else []),
         *(['--keep', keep] if os.path.exists(keep) else []))
     ents = run('find_entities.py', os.path.join(W, 'src.json'), quiet=True)
     open(os.path.join(W, 'entities.txt'), 'w', encoding='utf-8').write(ents + '\n')
@@ -209,8 +209,11 @@ def finish(a):
         json.dump({'out': out, 'src': os.path.abspath(a.src)}, open(os.path.join(W, 'output.json'), 'w', encoding='utf-8'),
                   ensure_ascii=False)
         import render
-        if render.find():
-            print(f'NEXT (run_in_background, then view slides / report meanwhile): python3 {HERE}/translate.py confirm '
+        r = render.find()
+        if r:
+            why = r.blocked()
+            print(f'NEXT (run_in_background' + (f', OUTSIDE the sandbox: {why}' if why else '') +
+                  f', then view slides / report meanwhile): python3 {HERE}/translate.py confirm '
                   f'"{a.src}" --target {a.target} --work {W}')
     run('runlog.py', 'report', W)
     print(f'=== OUTPUT {out}')
@@ -220,6 +223,10 @@ def confirm(a):
     """Real render (PowerPoint / LibreOffice) of the delivered deck; fixes what font metrics missed, in place."""
     W = work_dir(a)
     o = json.load(open(os.path.join(W, 'output.json'), encoding='utf-8'))
+    import render
+    r = render.find()
+    if r and r.blocked():                                    # fail in 0 s, not after the first render
+        raise SystemExit(f'vuong-trans confirm: {r.blocked()}. Run this same command outside the sandbox.')
     tmp = os.path.join(W, 'confirmed.pptx')
     log = run('fit_render.py', o['out'], '--source', o['src'], '--slides', 'auto', '--out', tmp, '--work', W,
               '--engine', 'render')
@@ -243,7 +250,7 @@ def main():
     ap.add_argument('src'); ap.add_argument('--target', required=True, choices=['vi', 'en', 'ja'])
     ap.add_argument('--project'); ap.add_argument('--work'); ap.add_argument('--langs', default='ja,en',
                                                                               help='languages of the SOURCE pictures')
-    ap.add_argument('--chunk', type=int, default=350); ap.add_argument('--img-group', type=int, default=5,
+    ap.add_argument('--chunk', type=int, help='strings per text agent (default: extract.py)'); ap.add_argument('--img-group', type=int, default=5,
                                                                        help='pictures per overlay agent (10 pictures: 5/agent '
                                                                             'cost 46 %% less than 2/agent, slowest agent 151 s vs 81 s)')
     ap.add_argument('--out'); ap.add_argument('--annotate-vi', action='store_true')

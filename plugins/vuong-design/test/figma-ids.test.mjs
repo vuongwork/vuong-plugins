@@ -9,7 +9,7 @@ import { findComponents } from '../core/components.mjs';
 import { main, resultHash } from '../core/figma.mjs';
 import { runIds, readHandFiles } from '../core/ids.mjs';
 import { approve, approveComponents, readLedger, writeLedger } from '../core/ids-ledger.mjs';
-import { idsEntries, idsPayload, validateIdsResult, planIdsBatches, jobHash, IDS_LIMIT, scanPayload, planScan, decodeScan, classifyScan, applyHand as applyHandFn, SCAN_LIMIT } from '../core/figma-ids.mjs';
+import { idsEntries, idsPayload, validateIdsResult, planIdsBatches, jobHash, IDS_LIMIT, scanPayload, planScan, decodeScan, classifyScan, applyHand as applyHandFn, SCAN_LIMIT, SCAN_MIN_RESULT } from '../core/figma-ids.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
 
 const AsyncFunction = (async () => {}).constructor;
@@ -350,15 +350,21 @@ async function withIds(opts) { const h = await built(opts); await plan(h); await
 async function scanRun(h, extra = []) {
   const lines = [];
   assert.equal(await main(['scan', '--out', h.out, ...extra], { log: (m) => lines.push(m) }), 0, lines.join('\n'));
-  const st = rj(h.F, 'state.json'), res = [];
-  for (const [k, j] of Object.entries(st.scanJobs || {})) {
+  return { lines, res: await drainScans(h, lines) };
+}
+// runs every pending scan job on the fake and ingests it; follow-ups (screens back `later`) are planned at ingest, so
+// it runs until no scan job is pending -> [result]
+async function drainScans(h, lines = []) {
+  const res = [];
+  for (let next; (next = Object.entries(rj(h.F, 'state.json').scanJobs || {}).find(([, j]) => j.status === 'pending'));) {
+    const [k, j] = next;
     const r = await run(readFileSync(join(h.F, j.file), 'utf8'), h.fig);
     const p = join(h.d, `${k}-${Math.random()}.json`);
     writeFileSync(p, JSON.stringify(r));
     assert.equal(await main(['ingest-scan', '--out', h.out, '--result', p], { log: (m) => lines.push(m) }), 0, lines.join('\n'));
     res.push(r);
   }
-  return { lines, res };
+  return res;
 }
 const hand = (h, s) => rj(h.F, `hand-${s}.json`);
 // the ids step again with the hand files; approve = make every proposed ID official (as Submit on the page)
@@ -579,15 +585,24 @@ test('the scan rides in shots.js: ingest-shots writes the hand files; a damaged 
   assert.ok(rj(h.F, 'state.json').shots.clones.s3);
 });
 
-test('a scan over 50 000 bytes is cut: planScan chunks within the limit, the shots call keeps what fits, the code caps its result (later)', async () => {
+test('a scan is one call whatever the node counts: the code caps its result (later); only a code too long for a result is cut', async () => {
   const screens = Array.from({ length: 20 }, (_, i) => ({ screen: `XYZ${String(i).padStart(2, '0')}`, root: `1:${i}`, nodes: 121 }));
   const c = planScan(screens);
-  assert.ok(c.length >= 2, `${c.length} calls`);
-  for (const x of c) assert.ok(x.bytes + x.est <= SCAN_LIMIT, `scan-${x.n}: ${x.bytes} + ${x.est}`);
-  assert.deepEqual(c.flatMap((x) => x.screens.map((y) => y.screen)), screens.map((x) => x.screen));
-  const s = planScan(screens, { base: 45000 });
-  assert.ok(s[0].screens.length < c[0].screens.length && s[0].bytes + s[0].est <= SCAN_LIMIT - 45000 + s[0].bytes * 0 + 5000);
-  assert.deepEqual(s.flatMap((x) => x.screens.map((y) => y.screen)), screens.map((x) => x.screen));
+  assert.equal(c.length, 1, 'not planned from the node counts');
+  assert.deepEqual(c[0].screens.map((y) => y.screen), screens.map((x) => x.screen));
+  assert.ok(c[0].bytes + c[0].max <= SCAN_LIMIT && c[0].max > 40000, `${c[0].bytes} + ${c[0].max}`);
+  const s = planScan(screens, { base: 30000 });
+  assert.equal(s.length, 1);
+  assert.ok(s[0].bytes + s[0].max <= SCAN_LIMIT - 30000, `${s[0].bytes} + ${s[0].max}`);
+  // a shots call leaving less than SCAN_MIN_RESULT: its scan part is empty, the screens go to scan-02
+  assert.deepEqual(planScan(screens, { base: 45000 }).map((x) => x.screens.length), [0, 20]);
+  assert.ok(s[0].full > 40000, 'tooBig is measured against a whole call, not the budget left by the shots');
+  // thousands of screens: the code itself is cut so every call keeps SCAN_MIN_RESULT for its result
+  const many = Array.from({ length: 3000 }, (_, i) => ({ screen: `XYZ${i}`, root: `1:${i}`, nodes: 5 }));
+  const m = planScan(many);
+  assert.ok(m.length >= 2);
+  for (const x of m) assert.ok(x.bytes + SCAN_MIN_RESULT <= SCAN_LIMIT, `${x.bytes}`);
+  assert.deepEqual(m.flatMap((x) => x.screens.map((y) => y.screen)), many.map((x) => x.screen));
   // a result that would pass `max`: the screens after the first full one come back as later, their vscan not written
   const fig = makeFakeFigma();
   const roots = [0, 1, 2].map((k) => {
@@ -853,4 +868,70 @@ test('readHandFiles ignores a whole-page hand-_components.json once per-componen
   writeFileSync(join(h.F, 'hand-_components.json'), JSON.stringify({ v: 1, screen: '_components', hash: 'x', nodes: [], bare: [] }));
   const keys = Object.keys(readHandFiles(h.out));
   assert.ok(!keys.includes('_components') && keys.includes('_components:row'), keys.join(', '));
+});
+
+test('20 screens of about 120 nodes: the first scan in the shots call plans follow-ups from the screens back later; a rescan with nothing changed needs no extra call', async () => {
+  const big = () => Array.from({ length: 20 }, (_, i) => scr(`XYZ${String(i + 1).padStart(2, '0')}`, F('list', { bg: BG, d: 'V' }, ...Array.from({ length: 60 }, (_, k) => row(`R${k}`)))));
+  const h = await withIds({ screens: big, cmp: false });
+  const shots = async () => {
+    const lines = [];
+    assert.equal(await main(['shots', '--out', h.out], { log: (m) => lines.push(m) }), 0, lines.join('\n'));
+    const st = rj(h.F, 'state.json');
+    assert.deepEqual(Object.keys(st.scanJobs), ['scan-01'], 'only the shots call is planned');
+    assert.equal(st.scanJobs['scan-01'].screens.length, 20, 'it carries every screen');
+    const r = await run(readFileSync(join(h.F, 'shots.js'), 'utf8'), h.fig);
+    const p = join(h.d, `shots-${Math.random()}.json`);
+    writeFileSync(p, JSON.stringify(r));
+    assert.equal(await main(['ingest-shots', '--out', h.out, '--result', p], { log: (m) => lines.push(m) }), 0, lines.join('\n'));
+    return { r, lines, bytes: Buffer.byteLength(readFileSync(join(h.F, 'shots.js'), 'utf8')) + Buffer.byteLength(JSON.stringify(r)) };
+  };
+  // first scan: what does not fit comes back later, scan-02... planned from exactly those
+  const a = await shots();
+  assert.ok(a.bytes <= SCAN_LIMIT, `${a.bytes}`);
+  const later = a.r.scan.screens.filter((x) => x.later).map((x) => x.screen);
+  assert.ok(later.length > 0 && later.length < 20, `${later.length} later`);
+  let st = rj(h.F, 'state.json');
+  assert.deepEqual(st.scanJobs['scan-02'].screens, later);
+  assert.equal(st.scanJobs['scan-02'].status, 'pending');
+  assert.match(a.lines.join('\n'), /did not fit in this call \(later\): scan-02\.js planned/);
+  const follow = await drainScans(h);
+  assert.ok(follow.length >= 1 && follow.every((x) => x.screens.every((y) => y.t || y.later)), 'each follow-up returns screens or hands them on');
+  st = rj(h.F, 'state.json');
+  assert.ok(Object.values(st.scanJobs).every((j) => j.status !== 'pending'), JSON.stringify(st.scanJobs));
+  for (const k of Object.keys(st.scanJobs)) assert.ok(rj(h.F, `result-${k}.json`));
+  for (let i = 1; i <= 20; i++) assert.ok(existsSync(join(h.F, `hand-XYZ${String(i).padStart(2, '0')}.json`)));
+  // nothing changed: every screen answers same in the shots call, no follow-up
+  const b = await shots();
+  assert.ok(b.r.scan.screens.every((x) => x.same), JSON.stringify(b.r.scan.screens.slice(0, 2)));
+  assert.deepEqual(Object.keys(rj(h.F, 'state.json').scanJobs), ['scan-01']);
+  assert.equal(rj(h.F, 'state.json').scanJobs['scan-01'].status, 'done');
+});
+
+test('serve --scan sends the follow-up scan calls (screens back later) in the same run', async () => {
+  process.env.VD_FIGMA_PLUGIN_DIR ||= mkdtempSync(join(tmpdir(), 'vd-plugin-'));
+  const big = () => Array.from({ length: 20 }, (_, i) => scr(`XYZ${String(i + 1).padStart(2, '0')}`, F('list', { bg: BG, d: 'V' }, ...Array.from({ length: 60 }, (_, k) => row(`R${k}`)))));
+  const h = await withIds({ screens: big, cmp: false });
+  const seen = [], lines = [];
+  let loop;
+  const code = await main(['serve', '--out', h.out, '--port', '0', '--file', 'Test', '--scan'], {
+    log: (m) => lines.push(m), bridgeOpts: { lingerMs: 30, settleMs: 0 },
+    onListen: (port) => { loop = (async () => {
+      const base = `http://127.0.0.1:${port}`;
+      for (let i = 0; i < 400; i++) {
+        let j;
+        try { j = await (await fetch(`${base}/next?file=Test&inst=w1`)).json(); } catch { return; }
+        if (j.done) return;
+        if (j.wait) { await new Promise((r) => setTimeout(r, 5)); continue; }
+        seen.push(j.key);
+        const out = await run(j.code, h.fig);
+        await fetch(`${base}/result?id=${j.id}&inst=w1`, { method: 'POST', body: JSON.stringify({ ok: true, text: JSON.stringify(out) }) });
+      }
+    })(); },
+  });
+  await loop;
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(seen.length >= 2 && seen[0] === 'scan-01' && seen[1] === 'scan-02', seen.join(', '));
+  const st = rj(h.F, 'state.json');
+  assert.ok(Object.values(st.scanJobs).every((j) => j.status !== 'pending'));
+  for (let i = 1; i <= 20; i++) assert.ok(existsSync(join(h.F, `hand-XYZ${String(i).padStart(2, '0')}.json`)));
 });

@@ -176,7 +176,8 @@ export async function main(argv, deps = {}) {
     const hs = rows.filter(([, x]) => x.hand);
     if (hs.length || r.componentsHand) {
       const hsum = (k) => sum((x) => (x.hand ? x.hand[k] : 0)) + (r.componentsHand ? r.componentsHand[k] : 0);
-      log(`edited by hand in Figma (${hs.length + (r.componentsHand ? 1 : 0)} scanned): ${hsum('added')} added, ${hsum('copies')} copies, ${hsum('deleted')} deleted, ${hsum('moved')} moved${hsum('unwritten') ? `, ${hsum('unwritten')} lost their ID (figma.mjs plan writes it again)` : ''}${hsum('unclear') ? `, ${hsum('unclear')} copies to decide` : ''}; the new IDs and list items wait as proposed (answer.mjs --ids)`);
+      // nothing found by the scan: no line (the scanned screens are in the report)
+      if (['added', 'copies', 'deleted', 'moved', 'unwritten', 'unclear'].some((k) => hsum(k))) log(`edited by hand in Figma (${hs.length + (r.componentsHand ? 1 : 0)} scanned): ${hsum('added')} added, ${hsum('copies')} copies, ${hsum('deleted')} deleted, ${hsum('moved')} moved${hsum('unwritten') ? `, ${hsum('unwritten')} lost their ID (figma.mjs plan writes it again)` : ''}${hsum('unclear') ? `, ${hsum('unclear')} copies to decide` : ''}; the new IDs and list items wait as proposed (answer.mjs --ids)`);
     }
     if (r.components.pending.length) log(`components waiting for an answer: ${r.components.pending.length}`);
     log(`report: ${reportPath}`);

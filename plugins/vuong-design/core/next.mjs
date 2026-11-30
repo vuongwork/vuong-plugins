@@ -31,7 +31,7 @@
 //               come with the build; then serve --send pending --scan), shots (shot-<id>.png of every done screen),
 //               scan (no scan file planned and not ingested, every screen with IDs in Figma has a scan of its current
 //               build: serve --scan; the scan rides in the shots call otherwise), check (<figma out>/report.json newer
-//               than the state and the shots), approve (the check passes: approve.mjs --project --figma, then check
+//               than the batch data and results (not those of ids batches or scans) and the shots), approve (the check passes: approve.mjs --project --figma, then check
 //               again), export (only offered when export.mjs would not refuse; done when design-data.json is newer
 //               than the state, the ledger, the hand files and the shots).
 //
@@ -243,7 +243,10 @@ export function nextSteps(p) {
   const shots = done.map((id) => mtime(join(FD, `shot-${id}.png`)));
   const chk = join(FD, 'report.json');
   const checkCmd = fig(`check --out ${q(F)}${p.allowlist ? ` --allowlist ${q(p.allowlist)}` : ''}`);
-  const fresh = existsSync(chk) && mtime(chk) >= Math.max(mtime(join(FD, 'state.json')), ...shots, p.allowlist ? mtime(p.allowlist) : 0);
+  // what check reads: the screen / component / vars batches (their data and ingested results) and the shots. Not
+  // state.json: an ids batch or a scan ingest rewrites it without changing anything check reads (plan 6)
+  const checkIn = filesIn(FD, /^(.+\.data\.json|result-.+\.json)$/).filter((f) => !/[\\/](ids-|result-ids-|result-scan-)[^\\/]*$/.test(f));
+  const fresh = existsSync(chk) && mtime(chk) >= Math.max(0, ...checkIn.map(mtime), ...shots, p.allowlist ? mtime(p.allowlist) : 0);
   if (!step('figma-check', fresh, fresh ? 'checked' : existsSync(chk) ? 'out of date' : 'not checked yet', checkCmd, 'check the real Figma screens node by node')) return { steps, next };
   const fr = readJson(chk);
   const fg = gateState(fr);

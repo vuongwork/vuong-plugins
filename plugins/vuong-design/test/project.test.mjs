@@ -1,7 +1,7 @@
 // R91: the project file and next.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
@@ -431,6 +431,10 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   await scanAll(h);
   n = nx().next;
   assert.equal(n.id, 'figma-check');
+  // the scan found nothing: ids prints no "edited by hand" line
+  const il = [];
+  assert.equal(await idsMain(['--project', h.path], { log: (m) => il.push(m), err: () => {} }), 0);
+  assert.ok(!il.some((l) => /edited by hand/.test(l)), il.join('\n'));
   later(put(h.F, 'report.json', { screens: [screen(true)] }));
   n = nx().next;
   assert.equal(n.id, 'export');
@@ -438,7 +442,10 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(await exportMain(['--project', h.path], { log: () => {}, launchBrowser: noPw }), 0);
   assert.equal(nx().next, null);
   assert.match(nx().steps.find((x) => x.id === 'export').note, /design-data\.json/);
-  age(join(h.F, 'report.json'), Date.now() / 1000 - 100); // the check was before what follows
+  // the shot and the check were before what follows
+  age(join(h.F, 'shot-s3.png'), Date.now() / 1000 - 300);
+  for (const f of readdirSync(h.F).filter((x) => /(\.data\.json|^result-.+\.json)$/.test(x))) age(join(h.F, f), Date.now() / 1000 - 300);
+  age(join(h.F, 'report.json'), Date.now() / 1000 - 100);
 
   // a node added by hand in Figma, found by the scan: ids, then the review page, then the ids batch again
   const head = allNodes(h.fig.root).find((x) => x.getSharedPluginData(NS, 'vid') === 's3-HE');
@@ -450,7 +457,9 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(n.id, 'ids');
   assert.match(n.cmd, /ids\.mjs"? --project/);
   assert.match(n.why, /hand/);
-  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  il.length = 0;
+  assert.equal(await idsMain(['--project', h.path], { log: (m) => il.push(m), err: () => {} }), 0);
+  assert.ok(il.some((l) => /edited by hand in Figma \(1 scanned\): 1 added/.test(l)), il.join('\n'));
   n = nx().next;
   assert.equal(n.id, 'ids');
   assert.match(n.cmd, /answer\.mjs"? --project .* --ids$/);
@@ -462,8 +471,11 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.match(nx().next.cmd, /--send pending --scan$/);
   await sendPending(h);
   n = nx().next;
-  assert.equal(n.id, 'figma-check', 'the scan of this build is in: check again (the state changed), then export');
-  later(put(h.F, 'report.json', { screens: [screen(true)] }));
+  assert.equal(n.id, 'export', 'an ids batch and a scan change nothing check reads: no check again');
+  // a screen batch result newer than the check: check again
+  later(join(h.F, 'result-batch-01.json'));
+  assert.equal(nx().next.id, 'figma-check');
+  age(join(h.F, 'result-batch-01.json'), Date.now() / 1000 - 200);
   assert.equal(nx().next.id, 'export');
 
   // a screen whose scan alone is over one call (tooBig: no hand file, the job partial) does not keep next.mjs at the

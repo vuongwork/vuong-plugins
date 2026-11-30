@@ -44,8 +44,11 @@
 //   larger side = 2 x the frame's) -> shot-<screen>.png; shots-clean writes shots-clean.js (removes the clones and the page).
 // scan (plan 6 Task 7, spec 10; payload and formats in figma-ids.mjs): the screens whose IDs were written (state.json
 //   ids, their ids batch up to date) and the built component variants ('_components') are scanned for nodes added,
-//   copied, deleted or moved by hand. No extra call: shots.js carries the scan of the screens whose structure hash differs
-//   from the root's plugin data vscan (what does not fit within 50 000 B with the shots goes to scan-02.js, ...: printed).
+//   copied, deleted or moved by hand. No extra call when nothing changed: shots.js carries the scan of every screen to check;
+//   in Figma a screen whose structure hash equals the root's plugin data vscan answers `same`, the others are returned
+//   while the result stays within the call's 50 000 B, the rest come back `later` (no vscan written). Calls are never
+//   planned from node counts: ingest-shots / ingest-scan plan scan-02.js, ... for exactly the `later` screens (printed;
+//   serve sends them in the same run).
 //   `scan` writes scan-NN.js alone (re-scan without shots). ingest-shots / ingest-scan check the scan part (result hash h)
 //   and write <out>/figma/hand-<screen>.json per scanned screen (a screen with `same` keeps its file); the ids step reads
 //   them (ids.mjs --figma <out>). state.json scanJobs = { 'scan-NN': { n, file, screens, status } }; plan records the
@@ -826,13 +829,32 @@ function writeScanJobs(st, F, chunks, firstFile, log) {
     const key = `scan-${pad(c.n)}`;
     const file = c.n === 1 && firstFile ? firstFile : `${key}.js`;
     if (file === `${key}.js`) writeFileSync(join(F, file), c.code);
-    jobs[key] = { n: c.n, ...(c.k ? { k: c.k } : {}), file, screens: c.screens.map((x) => x.screen), status: 'pending' };
+    jobs[key] = { n: c.n, ...(c.k ? { k: c.k } : {}), file, screens: c.screens.map((x) => x.screen), status: 'pending', ...(c.all ? { all: true } : {}) };
   }
   for (const k of Object.keys(st.scanJobs || {})) { const f = join(F, `${k}.js`); if (existsSync(f) && !(jobs[k] && jobs[k].file === `${k}.js`)) rmSync(f); }
   if (Object.keys(jobs).length) st.scanJobs = jobs; else delete st.scanJobs;
   writeFileSync(join(F, 'state.json'), json(st));
   const more = Object.entries(jobs).filter(([, j]) => j.file !== firstFile);
   if (more.length) log(`scan: ${more.map(([k, j]) => `${k}.js (${j.screens.length} screen${j.screens.length === 1 ? '' : 's'})`).join(', ')}: ${firstFile ? 'over the 50 000 B of one call with the shots, ' : ''}send ${more.length === 1 ? 'it' : 'each'} with use_figma and run figma.mjs ingest-scan --out <dir> --result <file>`);
+}
+
+// The screens of an ingested scan that came back `later` (over the call's byte budget): the next call is planned from
+// exactly those, after the last scan job (scan-NN.js, status pending), with the job's --all. A screen that is no
+// longer a scan target (rebuilt, its ids batch out of date) is left for the next scan. -> [new job key]
+function planFollowUp(st, F, idsOpt, job, later) {
+  const want = new Set(later);
+  const xs = scanTargets(st, F, idsOpt, !!job.all).screens.filter((x) => want.has(x.screen));
+  if (!xs.length) return [];
+  const n = Math.max(0, ...Object.values(st.scanJobs || {}).map((j) => j.n || 0)) + 1;
+  const keys = [];
+  for (const c of planScan(xs, { first: n, all: !!job.all, k: scanKey() })) {
+    if (!c.screens.length) continue;
+    const key = `scan-${pad(c.n)}`;
+    writeFileSync(join(F, `${key}.js`), c.code);
+    st.scanJobs[key] = { n: c.n, k: c.k, file: `${key}.js`, screens: c.screens.map((x) => x.screen), status: 'pending', ...(c.all ? { all: true } : {}) };
+    keys.push(key);
+  }
+  return keys;
 }
 
 async function scan(argv, log) {
@@ -876,12 +898,14 @@ function ingestScanPart(st, F, res, key, idsOpt, log) {
   }
   job.status = later.length || fail.length ? 'partial' : 'done';
   writeFileSync(join(F, `result-${key}.json`), JSON.stringify(res));
+  const follow = later.length ? planFollowUp(st, F, idsOpt, job, later) : [];
   const KS = ['added', 'copies', 'deleted', 'moved', 'unwritten', 'unclear'];
   const edits = done.filter((x) => x.counts && KS.some((k) => x.counts[k]));
   log(`${key}: ${done.length} screen${done.length === 1 ? '' : 's'} scanned, ${same.length} unchanged since the last scan${edits.length ? `; edited by hand: ${edits.slice(0, 6).map((x) => `${x.screen} (${KS.filter((k) => x.counts[k]).map((k) => `${x.counts[k]} ${k}`).join(', ')})`).join('; ')}${edits.length > 6 ? '; ...' : ''}` : ''}`);
   const noFile = same.filter((s) => !existsSync(join(F, `hand-${safe(s)}.json`)));
   if (noFile.length) log(`  unchanged but never ingested: ${noFile.join(', ')} (an earlier scan result was lost): ${again}`);
-  if (later.length) log(`  not in this result (over the size of one call): ${later.join(', ')}: run figma.mjs scan --out <dir>, send scan-NN.js, ingest-scan`);
+  if (later.length) log(follow.length ? `  ${later.length} screen${later.length === 1 ? '' : 's'} did not fit in this call (later): ${follow.map((k) => `${k}.js`).join(', ')} planned for them: send it with use_figma (or serve --scan) and run figma.mjs ingest-scan --out <dir> --result <file>`
+    : `  not in this result (over the size of one call): ${later.join(', ')}: run figma.mjs scan --out <dir>, send scan-NN.js, ingest-scan`);
   if (fail.length) log(`  not scanned: ${fail.join('; ')}`);
   if (edits.length) log(`  next: node core/ids.mjs ... --figma ${F.replace(/[\\/]figma$/, '')} proposes their IDs (hand-<screen>.json in ${F}); then answer.mjs --ids`);
 }
@@ -979,6 +1003,7 @@ async function serve(argv, log, deps = {}) {
   mkdirSync(join(F, 'inbox'), { recursive: true });
   // shots are queued after the batches, from the state those batches leave
   let ci = 0, shotList = null, scanQ = null;
+  const scanSent = new Set(); // scan jobs queued: an ingest that plans a follow-up (screens back `later`) adds it
   const next = () => {
     if (ci < codeJobs.length) { const k = codeJobs[ci++]; return { key: k, kind: 'code', code: readFileSync(join(F, st0.batches[k].file), 'utf8') }; }
     // Task 7: the scan of the screens whose IDs are written (with --shots too: the bridge shots are exports, the scan
@@ -992,6 +1017,7 @@ async function serve(argv, log, deps = {}) {
           const chunks = planScan(tg.screens, { k: scanKey() });
           writeScanJobs(st, F, chunks, null, log);
           scanQ = chunks.filter((c) => c.screens.length).map((c) => ({ key: `scan-${pad(c.n)}`, kind: 'code', code: c.code }));
+          for (const x of scanQ) scanSent.add(x.key);
         }
       }
     }
@@ -1021,6 +1047,11 @@ async function serve(argv, log, deps = {}) {
       try { await ingestScan(['--out', o.out, '--result', file], (m) => lines.push(m)); } catch (e) {
         if (e instanceof UsageError) return { ok: false, msg: e.message };
         throw e;
+      }
+      for (const [k, j] of Object.entries(loadState(o.out).scanJobs || {})) {
+        if (j.status !== 'pending' || scanSent.has(k)) continue;
+        scanSent.add(k);
+        (scanQ ||= []).push({ key: k, kind: 'code', code: readFileSync(join(F, j.file), 'utf8') });
       }
       for (const l of lines) log(`  ${l}`);
       return { ok: true, msg: lines[0] || 'ok' };

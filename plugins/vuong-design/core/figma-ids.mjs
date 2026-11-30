@@ -218,10 +218,14 @@ export function ledgerFigma(L, entries, skip = new Set()) {
 //   parentVid, box, pf, o, path]] } (other results returned as they are). parentVid = vid of the nearest ancestor with a
 //   vid (null for a root), pf = fid of the nearest reported ancestor ('' for a root), o = tree position, path = plugin
 //   data `id` ('' = none: not built by the plugin).
-// planScan(screens, { limit = SCAN_LIMIT, base = 0, first = 1, all }) -> [{ n, screens, code, bytes, est, max }]: screens
-//   [{ screen, root, vscan, nodes (expected count) }] in order, cut so that code + estimated result <= limit; the first
-//   chunk has `base` bytes less (the shots call it rides in), and may be empty. Each code's `max` = what is left of the
-//   limit, so a result never passes it (screens beyond: later).
+// planScan(screens, { limit = SCAN_LIMIT, base = 0, first = 1, all }) -> [{ n, screens, code, bytes, est, max, full, all }]:
+//   screens [{ screen, root, vscan, nodes (expected count) }] in order. Calls are not planned from node counts (the worst
+//   case: a screen unchanged since its last scan answers `same` in a few bytes): ONE call carries every screen, its code
+//   caps the result at `max` = what is left of the limit (the first chunk has `base` bytes less: the shots call it rides
+//   in), the screens beyond come back `later`, and figma.mjs plans the next call from exactly those when the result is
+//   ingested (planFollowUp). The screens are cut into more chunks only when the code itself would leave less than
+//   SCAN_MIN_RESULT bytes for the result (hundreds of screens); the first chunk may then be empty. full = what one call
+//   can carry without the base (a screen over it: tooBig).
 // classifyScan(scan, ledger) -> { added, copies, deleted, moved, unwritten, unclear, figmaFix, lostCopies } (scan
 //   decoded; ledger = the screen ledger, or the components ledger for '_components:*'); handCounts(cls) -> { added,
 //   copies, deleted (+ lostCopies), moved, unwritten, unclear } (what waits for the user: an official node is never
@@ -308,6 +312,7 @@ return await SCN(${JSON.stringify(scanData(screens, opts))});
 // the largest result of a screen of `nodes` nodes: per node vid rest, fid difference, parent index, box, type, vi
 const SCAN_NODE = 40;
 export const scanEstimate = (screens) => 40 + screens.reduce((a, x) => a + 90 + 2 * Buffer.byteLength(x.screen) + Math.ceil(((x.nodes || 0) * 1.1 + 8) * SCAN_NODE), 0);
+export const SCAN_MIN_RESULT = 10000;
 export function planScan(screens, { limit = SCAN_LIMIT, base = 0, first = 1, all = false, k = '' } = {}) {
   const out = [];
   const make = (xs, n, budget) => {
@@ -315,16 +320,14 @@ export function planScan(screens, { limit = SCAN_LIMIT, base = 0, first = 1, all
     const bytes = Buffer.byteLength(scanPayload(xs, { n, all, max: 0, full: 0, k: kn }), 'utf8') + 16;
     const max = Math.max(0, budget - bytes - 80), full = Math.max(0, limit - bytes - 80);
     const code = scanPayload(xs, { n, all, max, full, k: kn });
-    return { n, k: kn, screens: xs, code, bytes: Buffer.byteLength(code, 'utf8'), est: scanEstimate(xs), max, full };
+    return { n, k: kn, screens: xs, code, bytes: Buffer.byteLength(code, 'utf8'), est: scanEstimate(xs), max, full, ...(all ? { all: true } : {}) };
   };
   let cur = [], n = first, budget = limit - base;
   for (const x of screens) {
     const t = make([...cur, x], n, budget);
-    if (t.bytes + t.est <= budget) { cur.push(x); continue; }
-    if (cur.length || budget < limit) { out.push(make(cur, n, budget)); n++; budget = limit; cur = []; }
-    // a screen alone over the limit still goes alone: its code caps the result, the rest comes back as `later`
-    const one = make([x], n, budget);
-    if (one.bytes + one.est <= budget) cur = [x]; else { out.push(one); n++; }
+    if (t.bytes + SCAN_MIN_RESULT <= budget) { cur.push(x); continue; }
+    if (cur.length || budget < limit) { out.push(make(cur, n, budget)); n++; budget = limit; }
+    cur = [x];
   }
   if (cur.length || !out.length) out.push(make(cur, n, budget));
   return out;

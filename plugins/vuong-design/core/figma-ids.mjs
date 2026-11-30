@@ -292,7 +292,7 @@ SZ+=z;for(const x of rs)x.setSharedPluginData(NS,'vscan',hash);SC.screens.push(r
 }catch(e){SC.screens.push({screen:s,error:String(e&&e.message||e).replace(/[^ -~]/g,'?').slice(0,100)})}}
 SC.h=h(JSON.stringify(SC));return SC};`;
 
-export const scanPrefix = (screen) => (screen === '_components' ? 'C' : screen);
+export const scanPrefix = (screen) => (String(screen).startsWith('_components') ? 'C' : screen);
 export function scanData(screens, { n = 1, all = false, max = SCAN_LIMIT, full = max, k = '' } = {}) {
   return { n, k, max, full, s: screens.map((x) => [x.screen, [].concat(x.root), scanPrefix(x.screen), all || x.vscan === false ? 1 : 0]) };
 }

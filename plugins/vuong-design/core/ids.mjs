@@ -44,6 +44,8 @@ export function readHandFiles(figmaOut) {
     try { j = JSON.parse(readFileSync(join(F, f), 'utf8')); } catch (e) { throw new UsageError(`${join(F, f)}: not valid JSON (${e.message}); run figma.mjs scan --all again`); }
     if (j && typeof j.screen === 'string' && Array.isArray(j.nodes) && Array.isArray(j.bare)) out[j.screen] = j;
   }
+  // a hand file of the whole Components page (before the per-component scan) is ignored once per-component ones exist
+  if (out._components && Object.keys(out).some((k) => k.startsWith('_components:'))) delete out._components;
   return out;
 }
 

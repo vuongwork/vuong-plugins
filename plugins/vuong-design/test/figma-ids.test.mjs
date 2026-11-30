@@ -799,3 +799,58 @@ test('a node added by hand inside one list item: a new ID under the template, in
   assert.deepEqual([e.parent, e.loop, e.inCopy, e.origin, e.status], [tpl.id, null, '2', 'figma', 'proposed']);
   assert.match(readFileSync(join(h.ids, 's3.json'), 'utf8'), /"inCopy":"2"/);
 });
+
+// ---- Task 7 fix round 2 ----
+test('--force on a screen with an approved list item added by hand: warned as <ID> [i], never sent again, the screen is scanned and the item dropped', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const tpl = readLedger(h.ids).screens.s3.nodes.find((e) => e.loop === e.id);
+  const r4 = h.fig.createFrame(); r4.appendChild(h.fig.createText());
+  vidNodes(h.fig, tpl.parent)[0].appendChild(r4);
+  await scanRun(h);
+  idsAgain(h, { approveAll: true });
+  await plan(h);
+  await sendAll(h);
+  assert.equal(pd(r4, 'vi'), '4');
+  const { lines } = await plan(h, ['--force', 's3']);
+  assert.ok(lines.some((l) => /^warning: --force s3: .*will be lost/.test(l) && l.includes(`${tpl.id} [4]`)), lines.join('\n'));
+  assert.ok(rj(h.F, 'force-lost.json').screens.s3.includes(`${tpl.id} [4]`));
+  await sendAll(h);
+  let left = null;
+  for (let k = 0; k < 4; k++) {
+    const { st } = await plan(h);
+    if (!st.run.send.length) { left = st; break; }
+    await sendAll(h);
+  }
+  assert.ok(left, 'the plans settle: no ids batch sent forever');
+  const s = await scanRun(h);
+  assert.ok(!/not scanned/.test(s.lines.join('\n')), s.lines.join('\n'));
+  const r = idsAgain(h);
+  assert.ok(!r.ledger.screens.s3.nodes.find((e) => e.id === tpl.id).copies.some((c) => c.origin === 'figma'), 'the lost list item is dropped');
+});
+
+test('a node that loses its vid a second time is written again a second time', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const t = readLedger(h.ids).screens.s3.nodes.find((e) => e.kind === 'text' && e.parent === 's3-HE');
+  const n = vidNodes(h.fig, t.id)[0];
+  for (let round = 1; round <= 2; round++) {
+    n.setSharedPluginData(NS, 'vid', ''); n.setSharedPluginData(NS, 'vi', '');
+    await scanRun(h);
+    assert.deepEqual(hand(h, 's3').counts, CN({ unwritten: 1 }), `round ${round}`);
+    const { st } = await plan(h);
+    assert.ok(st.order.some((k) => k.startsWith('ids-')), `round ${round}: an ids batch`);
+    await sendAll(h);
+    assert.equal(pd(n, 'vid'), t.id, `round ${round}: written again`);
+    await scanRun(h);
+    assert.deepEqual(hand(h, 's3').counts, CN());
+  }
+});
+
+test('readHandFiles ignores a whole-page hand-_components.json once per-component files exist', async () => {
+  const h = await withIds();
+  await scanRun(h);
+  writeFileSync(join(h.F, 'hand-_components.json'), JSON.stringify({ v: 1, screen: '_components', hash: 'x', nodes: [], bare: [] }));
+  const keys = Object.keys(readHandFiles(h.out));
+  assert.ok(!keys.includes('_components') && keys.includes('_components:row'), keys.join(', '));
+});

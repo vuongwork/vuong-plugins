@@ -264,8 +264,9 @@ export function idsJobs(st, F, dir, led = readLedger(dir)) {
     const x = r && r.screens.find((y) => y.screen === s);
     // the official hand IDs of a screen rebuilt with --force (st.lostHand) are gone from Figma: not sent (a scan offers
     // them as deleted)
+    // (an ID '<vid>', a list item added by hand '<vid> [<i>]')
     const lost = new Set(((st.lostHand || {})[L.screen]) || []);
-    const entries = idsEntries(L, x && x.N ? x.N : null).filter((e) => !lost.has(e[1]));
+    const entries = idsEntries(L, x && x.N ? x.N : null).filter((e) => !lost.has(e[2] ? `${e[1]} [${e[2]}]` : e[1]));
     if (!entries.length) continue;
     // nodes that lost their vid in Figma (hand file `unwritten`, the last scan): sent again once (st.ids[s].unw)
     const hf = join(F, `hand-${safe(L.screen)}.json`);
@@ -328,7 +329,9 @@ function forceLost(force, idsDir) {
       let code;
       try { code = screenCode(f); } catch { continue; }
       const L = led.screens[code];
-      ids = L ? L.nodes.filter((e) => e.origin === 'figma' && e.status === 'official').map((e) => e.id) : [];
+      // official hand IDs, and the official list items added by hand ('<template ID> [<i>]')
+      ids = L ? [...L.nodes.filter((e) => e.origin === 'figma' && e.status === 'official').map((e) => e.id),
+        ...L.nodes.flatMap((e) => (e.copies || []).filter((c) => c.origin === 'figma' && c.status === 'official').map((c) => `${e.id} [${c.i}]`))] : [];
       if (ids.length) map[code] = ids;
     }
     if (ids.length) out.push(`--force ${f}: ${ids.length} official ID${ids.length === 1 ? '' : 's'} of nodes added by hand in Figma will be lost: ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ', ...' : ''} (after the rebuild, scan and mark them deleted on the ID page)`);
@@ -867,6 +870,8 @@ function ingestScanPart(st, F, res, key, idsOpt, log) {
     const cls = L ? classifyScan(d, L) : null;
     const counts = cls ? handCounts(cls) : null;
     writeFileSync(join(F, `hand-${safe(r.screen)}.json`), handText({ ...d, counts, unwritten: cls ? cls.unwritten : [] }));
+    // no node without its vid any more: the next loss is sent again (st.ids[s].unw is for one loss only)
+    if (cls && !cls.unwritten.length && st.ids && st.ids[r.screen] && st.ids[r.screen].unw) delete st.ids[r.screen].unw;
     done.push({ screen: r.screen, counts });
   }
   job.status = later.length || fail.length ? 'partial' : 'done';

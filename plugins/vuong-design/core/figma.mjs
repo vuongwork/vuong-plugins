@@ -54,7 +54,7 @@
 import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, copyFileSync, appendFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, readAllowlist, runVerdict } from './layout.mjs';
 import { encodeScreen, planBatches, newTables, OversizeError, batchData, compactIds, jsLiteral, fnv } from './figma-encode.mjs';
@@ -230,7 +230,7 @@ export function planAll(dsData, { page = 'Screens', force = [], keep = new Set()
 // readback of the build); a screen without readback (edited by hand) uses the ledger's `figma` ids. A screen or
 // component batch still to send has no ids job (its nodes are new after it): `waiting` lists those screens.
 export function planIds(st, F, dir) {
-  if (!existsSync(dir)) return { batches: [], waiting: [] };
+  if (!existsSync(dir)) return { batches: [], waiting: [], warnings: [] };
   const led = readLedger(dir), done = (st.ids) || {};
   const read = (f) => { try { return f && existsSync(join(F, f)) ? JSON.parse(readFileSync(join(F, f), 'utf8')) : null; } catch { return null; } };
   const jobs = [], waiting = [];
@@ -260,7 +260,9 @@ export function planIds(st, F, dir) {
   }
   const ce = componentEntries(led.components, variants);
   if (ce.length) jobs.push({ screen: '_components', hash: jobHash(ce), entries: ce });
-  return { batches: planIdsBatches(jobs.filter((j) => !done[j.screen] || done[j.screen].hash !== j.hash)), waiting };
+  const skipped = [];
+  const batches = planIdsBatches(jobs.filter((j) => !done[j.screen] || done[j.screen].hash !== j.hash), { skipped });
+  return { batches, waiting, warnings: skipped.map((x) => `ids: ${x.msg}: its IDs are not sent (tell the plugin maintainers)`) };
 }
 
 // calls of a batch: one use_figma, plus one get_screenshot per screen
@@ -375,12 +377,13 @@ async function plan(argv, log) {
   }
   // ids batches (plan 6): the official IDs of the built screens and components whose IDs changed since last written
   const idsDir = resolve(o.ids || join(dsData.ds, 'ids'));
-  let idsPlan = { batches: [], waiting: [] };
-  try { idsPlan = planIds(st, F, idsDir); } catch (e) { throw new UsageError(e.ledgerFile ? e.message : `cannot plan the ids batches: ${e.message}`); }
+  // figma plan does not wait for IDs: a ledger that cannot be read only leaves the ids batches out, with a warning
+  let idsPlan = { batches: [], waiting: [], warnings: [] };
+  try { idsPlan = planIds(st, F, idsDir); } catch (e) { idsPlan.warnings.push(`ids: no ids batches: ${e.ledgerFile ? e.message : `cannot plan them (${e.message})`}; fix the ledger (ids.mjs) and plan again`); }
   for (const b of idsPlan.batches) {
     const p = pb[b.key], files = filesOf(b.key, 'ids'), hash = sha(b.code);
     writeFileSync(join(F, files.file), b.code);
-    writeFileSync(join(F, files.data), JSON.stringify({ ...b.data, dir: idsDir }));
+    writeFileSync(join(F, files.data), JSON.stringify({ ...b.data, dir: relative(F, idsDir).replace(/\\/g, '/') || '.' }));
     const lastFailed = !p ? null : p.status === 'failed' ? (p.errors || []) : (p.lastFailed || null);
     st.batches[b.key] = { kind: 'ids', n: b.n, ...files, screens: b.screens, bytes: b.bytes, hash, status: 'pending', ...(lastFailed && p.hash === hash ? { lastFailed } : {}) };
     st.order.push(b.key);
@@ -426,6 +429,7 @@ async function plan(argv, log) {
   log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb - nIds} screen batches${nIds ? ` + ${nIds} ids` : ''}), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
   if (nIds) log(`ids: ${idsPlan.batches.flatMap((b) => b.screens).join(', ')} get their official IDs (${idsPlan.batches.reduce((a, b) => a + b.data.jobs.reduce((c, j) => c + j.entries.length, 0), 0)} nodes) in ${nIds} ids batch${nIds > 1 ? 'es' : ''} (${idsPlan.batches.map((b) => b.bytes).join(' / ')} B)`);
   if (idsPlan.waiting.length) log(`ids: ${idsPlan.waiting.join(', ')} get their IDs once built: ingest the screen batches, then plan again`);
+  for (const w of idsPlan.warnings) log(`warning: ${w}`);
   const ks = ids.filter((s) => keep.has(s));
   if (ks.length) log(`screens unchanged since they were built (not sent again): ${ks.join(', ')}`);
   log(`this run (--max-calls ${maxCalls}): send ${send.length ? send.join(', ') : 'nothing'} (${used} calls)${stopBefore ? `; stops before ${stopBefore}` : ''}`);
@@ -554,10 +558,12 @@ async function ingest(argv, log) {
   } else if (b.kind === 'ids') {
     // the screens whose every node got its ID are recorded (st.ids); a node missing in Figma or an error keeps the
     // screen pending (the next plan sends it again); the Figma ids of the written nodes go into the ledger
+    // the ledger folder is stored relative to the figma folder (an absolute one from older data resolves as it is)
+    const dir = resolve(F, D.dir);
     let led;
-    try { led = readLedger(D.dir); } catch (e) { throw new UsageError(e.message); }
+    try { led = readLedger(dir); } catch (e) { throw new UsageError(e.message); }
     st.ids ||= {};
-    const changed = {}, miss = [], errs = res.errors;
+    const changed = {}, miss = [], left = [], errs = res.errors;
     let nodes = 0;
     for (const j of D.jobs) {
       const r = res.screens[j.screen], je = errs.filter((x) => x.s === j.screen);
@@ -568,12 +574,14 @@ async function ingest(argv, log) {
       const nm = r.missing.length + (r.more || 0);
       if (!nm && !je.length && r.n === j.entries.length) st.ids[j.screen] = { hash: j.hash };
       else if (nm) miss.push(`${j.screen} ${nm} (${r.missing.slice(0, 3).join(', ')}${nm > 3 ? ', ...' : ''})`);
+      else if (!je.length) left.push(`${j.screen} (${r.n} of ${j.entries.length} written)`);
     }
-    if (Object.keys(changed).length) writeLedger(D.dir, { screens: changed });
-    b.status = errs.length ? 'failed' : 'done';
+    if (Object.keys(changed).length) writeLedger(dir, { screens: changed });
+    const ne = errs.length + (res.errMore || 0);
+    b.status = ne ? 'failed' : 'done';
     b.result = file;
-    if (errs.length) b.errors = errs; else { delete b.errors; delete b.lastFailed; }
-    log(`${key}: ${b.status}; IDs on ${nodes} nodes of ${D.jobs.map((j) => j.screen).join(', ')}${miss.length ? `; missing in Figma (not written, the screen stays pending): ${miss.join('; ')}` : ''}${errs.length ? `; errors: ${errs.slice(0, 3).map((x) => `${x.f}: ${x.msg}`).join('; ')}` : ''}`);
+    if (ne) b.errors = errs; else { delete b.errors; delete b.lastFailed; }
+    log(`${key}: ${b.status}; IDs on ${nodes} nodes of ${D.jobs.map((j) => j.screen).join(', ')}${miss.length ? `; missing in Figma (not written, the screen stays pending): ${miss.join('; ')}` : ''}${ne ? `; ${ne} errors (the screen stays pending): ${errs.slice(0, 3).map((x) => `${x.s} ${x.f}: ${x.msg}`).join('; ')}` : ''}${left.length ? `; pending (errors not listed): ${left.join(', ')}` : ''}`);
   } else if (b.kind === 'vars') {
     b.status = res.errors.length ? 'failed' : 'done';
     b.result = file;

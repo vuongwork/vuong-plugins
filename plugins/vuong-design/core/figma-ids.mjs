@@ -17,12 +17,15 @@
 //   variant's template root path, D.screens[].T.o of the cmp batch), N }]. Every variant of a component gets the
 //   component ID on its root and C-x-NN on the node at the same path below the root as the ledger's template node.
 // idsPayload(jobs, n) -> code   jobs: [{ screen (screen code or '_components'), entries }]. The code returns
-//   { ids: n, screens: { [screen]: { n (nodes written), missing: [fid], more? } }, errors: [{ s, f, msg }], h }: at most
-//   50 missing fids listed in the whole result (beyond: `more` = how many more of that screen), 10 errors
-//   with h = fnv of the result without h (as a screen batch's loader).
+//   { ids: n, screens: { [screen]: { k, n (nodes written), missing: [fid], more? } }, errors: [{ s, f, msg }],
+//   errMore?, h }: k echoes the job's hash (jobHash of its entries, sent in the code), so a result of another plan's
+//   batch with the same number is refused at ingest; at most 50 missing fids listed in the whole result (beyond:
+//   `more` = how many more of that screen), 10 errors (beyond: errMore, a count), each message printable ASCII cut
+//   to 100 characters; h = fnv of the result without h (as a screen batch's loader).
 // planIdsBatches(jobs, { limit }) -> [{ key: 'ids-NN', n, code, data: { n, jobs }, bytes, est, screens }]   jobs in
 //   order, cut at screen boundaries so that code bytes + estimated result bytes (50 missing fids, 10 errors) stay
-//   within limit (IDS_LIMIT 50 000). A single screen above the limit throws.
+//   within limit (IDS_LIMIT 50 000). A single screen above the limit is left out and pushed to `skipped` when that
+//   array is given (figma.mjs plan warns), else it throws.
 // validateIdsResult(res, jobs, n) -> [problem]
 // jobHash(entries) -> hash recorded in state.json ids[screen] once the screen's batch has no missing node and no error.
 // ledgerFigma(L, entries, skip) -> changed?   writes the fids of entries (not in `skip`) into the screen ledger:
@@ -85,7 +88,7 @@ function compact(job) {
   const nums = xs.filter((x) => x.k != null).sort((a, b) => a.k - b.k), strs = xs.filter((x) => x.k == null);
   let q = 0;
   const E = [...nums.map((x) => { const d = x.k - q; q = x.k; return [d, x.v, x.i]; }), ...strs.map((x) => [x.f, x.v, x.i])].map((t) => (t[2] ? t : t.slice(0, 2)));
-  return [job.screen, p, pf, E];
+  return [job.screen, job.hash || jobHash(job.entries), p, pf, E];
 }
 
 export function idsPayload(jobs, n) {
@@ -93,7 +96,7 @@ export function idsPayload(jobs, n) {
   return `// vuong-design: official IDs onto the built nodes (figma.mjs ids batch)
 const D=${JSON.stringify(D)},NS='${NS}',${FNV_JS};
 const out={ids:D.n,screens:{},errors:[]};let M=0;
-for(const[s,p,pf,E]of D.j){const r={n:0,missing:[]};out.screens[s]=r;let q=0;
+for(const[s,k,p,pf,E]of D.j){const r={k,n:0,missing:[]};out.screens[s]=r;let q=0;
 for(const[f0,v0,i='']of E){const f=typeof f0=='number'?pf+(q+=f0):f0,v=v0==''||v0[0]=='-'?p+v0:v0,pre=i?v+' ['+i+']':v;
 try{const n=await figma.getNodeByIdAsync(f);if(!n||n.removed){if(M<${MISS}){r.missing.push(f);M++}else r.more=(r.more||0)+1;continue}
 const ov=n.getSharedPluginData(NS,'vid'),oi=n.getSharedPluginData(NS,'vi'),old=ov?(oi?ov+' ['+oi+']':ov):'';
@@ -101,19 +104,22 @@ n.setSharedPluginData(NS,'vid',v);n.setSharedPluginData(NS,'vi',i);
 if(!(n.type=='COMPONENT'&&n.parent&&n.parent.type=='COMPONENT_SET')){let m=n.name;
 for(const x of[old,pre])if(x&&(m==x||m.startsWith(x+' '))){m=m.slice(x.length+1);break}
 n.name=m?pre+' '+m:pre}
-r.n++}catch(e){if(out.errors.length<${ERRS})out.errors.push({s,f,msg:String(e&&e.message||e).slice(0,${ERRL})})}}}
+r.n++}catch(e){if(out.errors.length<${ERRS})out.errors.push({s,f,msg:String(e&&e.message||e).replace(/[^ -~]/g,'?').slice(0,${ERRL})});else out.errMore=(out.errMore||0)+1}}}
 out.h=h(JSON.stringify(out));return out;
 `;
 }
 
-// the largest result: MISS missing fids listed (the longest of the batch), a `more` count on each screen, ERRS errors
+// the largest result: per screen its key, hash and counts (digits of the node count), MISS missing fids listed (the
+// longest of the batch), ERRS errors whose message (printable ASCII, ERRL characters) may double when escaped, errMore
 const estimate = (jobs) => {
   const fl = Math.max(0, ...jobs.flatMap((j) => j.entries.map(([f]) => Buffer.byteLength(f))));
-  return 60 + jobs.reduce((a, j) => a + Buffer.byteLength(j.screen) + 40, 0) + MISS * (fl + 3) + ERRS * (Math.max(0, ...jobs.map((j) => j.screen.length)) + fl + ERRL + 24);
+  const sl = Math.max(0, ...jobs.map((j) => Buffer.byteLength(j.screen)));
+  return 80 + jobs.reduce((a, j) => a + Buffer.byteLength(j.screen) + 70 + 2 * String(j.entries.length).length, 0) + MISS * (fl + 3)
+    + ERRS * (sl + fl + 2 * ERRL + 30) + 30;
 };
 
 const pad = (n) => String(n).padStart(2, '0');
-export function planIdsBatches(jobs, { limit = IDS_LIMIT } = {}) {
+export function planIdsBatches(jobs, { limit = IDS_LIMIT, skipped = null } = {}) {
   const out = [];
   const make = (js, n) => {
     const code = idsPayload(js, n);
@@ -122,7 +128,12 @@ export function planIdsBatches(jobs, { limit = IDS_LIMIT } = {}) {
   let cur = [];
   for (const j of jobs) {
     const one = make([j], out.length + 1);
-    if (one.bytes + one.est > limit) throw new Error(`the IDs of ${j.screen} alone need ${one.bytes + one.est} bytes, over ${limit}`);
+    if (one.bytes + one.est > limit) {
+      const msg = `the IDs of ${j.screen} alone need ${one.bytes + one.est} bytes, over ${limit}`;
+      if (!skipped) throw new Error(msg);
+      skipped.push({ screen: j.screen, msg });
+      continue;
+    }
     const t = make([...cur, j], out.length + 1);
     if (cur.length && t.bytes + t.est > limit) { out.push(make(cur, out.length + 1)); cur = [j]; } else cur.push(j);
   }
@@ -137,10 +148,13 @@ export function validateIdsResult(res, jobs, n) {
   if (res.ids !== n) bad.push(`ids is ${JSON.stringify(res.ids)}, expected ${n}`);
   if (!isObj(res.screens)) return [...bad, 'screens is not an object'];
   if (!Array.isArray(res.errors) || !res.errors.every((x) => isObj(x) && typeof x.msg === 'string')) bad.push('errors is not a list of { s, f, msg }');
+  if (res.errMore !== undefined && !(Number.isInteger(res.errMore) && res.errMore > 0)) bad.push('errMore is not a count');
   for (const s of Object.keys(res.screens)) if (!jobs.some((j) => j.screen === s)) bad.push(`screens.${s}: not in this batch`);
   for (const j of jobs) {
     const r = res.screens[j.screen];
     if (!isObj(r)) { bad.push(`screen ${j.screen} is missing`); continue; }
+    const k = j.hash || jobHash(j.entries);
+    if (r.k !== k) { bad.push(`screens.${j.screen}: result of another ids batch (job hash ${JSON.stringify(r.k)}, this plan's is ${k}): send this plan's ids batch file again`); continue; }
     if (!Number.isInteger(r.n) || r.n < 0) bad.push(`screens.${j.screen}.n is not a count`);
     if (!Array.isArray(r.missing)) { bad.push(`screens.${j.screen}.missing is not an array`); continue; }
     if (r.more !== undefined && !(Number.isInteger(r.more) && r.more > 0)) bad.push(`screens.${j.screen}.more is not a count`);

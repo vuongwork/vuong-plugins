@@ -6,10 +6,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findComponents } from '../core/components.mjs';
-import { main } from '../core/figma.mjs';
+import { main, resultHash } from '../core/figma.mjs';
 import { runIds } from '../core/ids.mjs';
 import { approve, approveComponents, readLedger, writeLedger } from '../core/ids-ledger.mjs';
-import { idsEntries, idsPayload, validateIdsResult, planIdsBatches, IDS_LIMIT } from '../core/figma-ids.mjs';
+import { idsEntries, idsPayload, validateIdsResult, planIdsBatches, jobHash, IDS_LIMIT } from '../core/figma-ids.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
 
 const AsyncFunction = (async () => {}).constructor;
@@ -197,11 +197,14 @@ test('a node gone from Figma: the result lists it missing, ingest reports it and
 
 test('validateIdsResult: shape, batch number, screens, missing only of the batch', () => {
   const jobs = [{ screen: 'S1', entries: [['1:2', 'S1', '', 'S1'], ['1:3', 'S1-IN-01', '', 'S1-IN-01']] }];
-  assert.deepEqual(validateIdsResult({ ids: 1, screens: { S1: { n: 2, missing: [] } }, errors: [] }, jobs, 1), []);
+  const k = jobHash(jobs[0].entries);
+  assert.deepEqual(validateIdsResult({ ids: 1, screens: { S1: { k, n: 2, missing: [] } }, errors: [] }, jobs, 1), []);
   assert.ok(validateIdsResult(null, jobs, 1).length);
-  assert.ok(validateIdsResult({ ids: 2, screens: { S1: { n: 2, missing: [] } }, errors: [] }, jobs, 1).some((x) => /ids is 2/.test(x)));
+  assert.ok(validateIdsResult({ ids: 2, screens: { S1: { k, n: 2, missing: [] } }, errors: [] }, jobs, 1).some((x) => /ids is 2/.test(x)));
   assert.ok(validateIdsResult({ ids: 1, screens: {}, errors: [] }, jobs, 1).some((x) => /S1 is missing/.test(x)));
-  assert.ok(validateIdsResult({ ids: 1, screens: { S1: { n: 1, missing: ['9:9'] } }, errors: [] }, jobs, 1).some((x) => /9:9/.test(x)));
+  assert.ok(validateIdsResult({ ids: 1, screens: { S1: { k, n: 1, missing: ['9:9'] } }, errors: [] }, jobs, 1).some((x) => /9:9/.test(x)));
+  assert.ok(validateIdsResult({ ids: 1, screens: { S1: { k: 'other', n: 2, missing: [] } }, errors: [] }, jobs, 1).some((x) => /another ids batch/.test(x)));
+  assert.ok(validateIdsResult({ ids: 1, screens: { S1: { k, n: 2, missing: [] } }, errors: [], errMore: 0 }, jobs, 1).some((x) => /errMore/.test(x)));
 });
 
 test('idsEntries: official only, templates and copies, origin figma by its ledger figma id; idsPayload is small', () => {
@@ -239,6 +242,98 @@ test('a batch whose nodes are all gone: 50 missing fids listed, the rest counted
   assert.equal(res.screens.XYZ01.missing[1], '12:3003', 'fids sent as differences come back whole');
   assert.equal(res.screens.XYZ01.more, 30);
   assert.deepEqual([res.screens.XYZ02.missing, res.screens.XYZ02.more], [[], 5]);
+  assert.deepEqual(validateIdsResult(res, jobs, 1), []);
+  assert.ok(Buffer.byteLength(JSON.stringify(res)) <= b.est, `${Buffer.byteLength(JSON.stringify(res))} <= ${b.est}`);
+});
+
+// ---- fix round 1 ----
+const ingest = async (h, res) => {
+  const p = join(h.d, `r-${Date.now()}-${Math.random()}.json`), lines = [];
+  writeFileSync(p, JSON.stringify(res));
+  const code = await main(['ingest', '--out', h.out, '--result', p], { log: (m) => lines.push(m), err: (m) => lines.push(m) });
+  return { code, lines };
+};
+const ledgerText = (h) => ['s1', 's2', '_components'].map((f) => readFileSync(join(h.ids, `${f}.json`), 'utf8')).join('');
+
+test('a result of an earlier plan\'s ids-01 is refused once the plan changed: nothing recorded, ledger unchanged', async () => {
+  const h = await built();
+  const L = readLedger(h.ids);
+  const e = L.screens.s2.nodes.find((x) => x.id !== 's2' && x.status === 'official');
+  e.status = 'proposed';
+  writeLedger(h.ids, { screens: { s2: L.screens.s2 } });
+  const { st } = await plan(h);
+  const old = await run(readFileSync(join(h.F, st.batches['ids-01'].file), 'utf8'), h.fig);
+  // more IDs official: the next plan's ids-01 has the same screens, other entries
+  const L2 = readLedger(h.ids);
+  L2.screens.s2.nodes.find((x) => x.id === e.id).status = 'official';
+  writeLedger(h.ids, { screens: { s2: L2.screens.s2 } });
+  const { st: st2 } = await plan(h);
+  assert.deepEqual(st2.batches['ids-01'].screens, st.batches['ids-01'].screens);
+  const before = [readFileSync(join(h.F, 'state.json'), 'utf8'), ledgerText(h)];
+  const r = await ingest(h, old);
+  assert.equal(r.code, 2, r.lines.join('\n'));
+  assert.match(r.lines.join('\n'), /result of another ids batch/);
+  assert.deepEqual([readFileSync(join(h.F, 'state.json'), 'utf8'), ledgerText(h)], before);
+});
+
+test('figma plan does not wait for IDs: an unreadable ledger or an oversize screen is a warning, the screen batches are planned', async () => {
+  const h = await built();
+  writeFileSync(join(h.ids, 's1.json'), '{ not json');
+  const { st, lines } = await plan(h, ['--redo']);
+  assert.ok(st.order.some((k) => k.startsWith('batch-')) && !st.order.some((k) => k.startsWith('ids-')), st.order.join(', '));
+  assert.ok(lines.some((l) => /^warning: ids: no ids batches: .*s1\.json/.test(l)), lines.join('\n'));
+  const skipped = [];
+  const big = { screen: 'XYZ01', entries: Array.from({ length: 4000 }, (_, i) => [`I9:${i};8:${i}`, `XYZ01-AB-${i}`, '', '']) };
+  const small = { screen: 'XYZ02', entries: [['1:2', 'XYZ02', '', 'XYZ02']] };
+  const b = planIdsBatches([big, small], { skipped });
+  assert.deepEqual(b.map((x) => x.screens), [['XYZ02']]);
+  assert.deepEqual(skipped.map((x) => x.screen), ['XYZ01']);
+  assert.throws(() => planIdsBatches([big]), /alone need/);
+});
+
+test('ingest: a screen with more missing nodes than listed (more) records neither its hash nor any of its Figma ids; the data file keeps the ledger folder relative', async () => {
+  const h = await built();
+  const { st } = await plan(h);
+  const D = rj(h.F, st.batches['ids-01'].data);
+  assert.ok(!D.dir.startsWith('/') && !/^[A-Za-z]:/.test(D.dir), D.dir);
+  const res = await run(readFileSync(join(h.F, st.batches['ids-01'].file), 'utf8'), h.fig);
+  res.screens.s1.n -= 1; res.screens.s1.more = 1; res.h = resultHash(res);
+  const r = await ingest(h, res);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.match(r.lines.join('\n'), /missing in Figma .*s1 1/);
+  const st2 = rj(h.F, 'state.json');
+  assert.deepEqual(Object.keys(st2.ids).sort(), ['_components', 's2']);
+  const L = readLedger(h.ids);
+  assert.ok(L.screens.s1.nodes.every((e) => e.figma == null && e.copies.every((c) => c.figma == null)), 's1: no Figma id recorded');
+  assert.ok(official(L.screens.s2).every((e) => e.figma), 's2 recorded');
+});
+
+test('a node that throws while its ID is written: caught, reported with its screen; the batch fails, that screen stays pending', async () => {
+  const h = await built();
+  const { st } = await plan(h);
+  const fid = rj(h.F, st.batches['ids-01'].data).jobs.find((j) => j.screen === 's2').entries[1][0];
+  const get = h.fig.getNodeByIdAsync.bind(h.fig);
+  h.fig.getNodeByIdAsync = async (id) => {
+    const n = await get(id);
+    return id === fid ? new Proxy(n, { get: (t, k) => (k === 'setSharedPluginData' ? () => { throw new Error('locked “layer”'); } : Reflect.get(t, k)) }) : n;
+  };
+  const res = await run(readFileSync(join(h.F, st.batches['ids-01'].file), 'utf8'), h.fig);
+  assert.deepEqual(res.errors.map((x) => [x.s, x.f]), [['s2', fid]]);
+  assert.match(res.errors[0].msg, /^locked \?layer\?$/);
+  const r = await ingest(h, res);
+  assert.equal(r.code, 0);
+  assert.match(r.lines.join('\n'), /ids-01: failed; .*1 errors .*s2 /);
+  const st2 = rj(h.F, 'state.json');
+  assert.equal(st2.batches['ids-01'].status, 'failed');
+  assert.deepEqual(Object.keys(st2.ids).sort(), ['_components', 's1']);
+});
+
+test('errors beyond the 10 listed are counted (errMore); the result stays within the estimate', async () => {
+  const jobs = [{ screen: 'XYZ01', entries: Array.from({ length: 14 }, (_, i) => [`3:${i + 1}`, `XYZ01-AB-0${i}`, '', '']) }];
+  const [b] = planIdsBatches(jobs);
+  const res = await run(b.code, { getNodeByIdAsync: async () => ({ getSharedPluginData: () => '', setSharedPluginData: () => { throw new Error('x"\\'.repeat(60)); } }) });
+  assert.equal(res.errors.length, 10);
+  assert.equal(res.errMore, 4);
   assert.deepEqual(validateIdsResult(res, jobs, 1), []);
   assert.ok(Buffer.byteLength(JSON.stringify(res)) <= b.est, `${Buffer.byteLength(JSON.stringify(res))} <= ${b.est}`);
 });

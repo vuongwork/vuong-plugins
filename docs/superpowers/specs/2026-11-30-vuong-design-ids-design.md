@@ -71,7 +71,7 @@ Người dùng chọn **A, làm luôn phần node thêm tay**.
 
 Một node thuộc phần của tổ tiên gần nhất là gốc phần. Gốc phần được đề xuất như sau, người dùng sửa trên trang duyệt:
 1. Con trực tiếp của gốc màn là gốc phần.
-2. Riêng con trực tiếp chỉ là khung bọc một con duy nhất thì xuống một tầng.
+2. Riêng con trực tiếp chỉ là khung bọc một con duy nhất thì xuống một tầng. (Quyết định lúc làm, sau review cuối:) chỉ coi là khung bọc khi khung trơn (không phải instance, không có nền, viền hay bóng riêng) và con duy nhất của nó cũng là khung. Instance hay khung có nền bọc một node chữ vẫn là gốc phần; nếu không, cây bị đảo (chữ thành gốc phần, instance thành con của nó). Đo lại trên bộ mẫu: 44 phần, 5 khung bọc, 1781 ID, giống trước khi sửa.
 3. Mã đề xuất lấy từ class hoặc chữ tiêu đề đầu tiên của phần (2 chữ cái đầu, tránh trùng trong màn), không được thì `P1`, `P2`…
 
 ### 5.2 Danh sách lặp, kể cả lồng nhiều tầng
@@ -131,7 +131,7 @@ Mọi node do plugin dựng đã có plugin data `id` (đường dẫn). Bước
 ## 10. Node thêm tay, copy, xoá, di chuyển trong Figma
 
 Bước chụp màn (`figma.mjs shots`) đã đi qua gốc của mọi màn trước `check`. Lượt quét **đi cùng lượt gọi chụp màn** (`shots.js`; qua bridge thì `serve --shots` / `--scan` gửi thành job `scan-NN`). (Quyết định lúc làm, đã đo:) lượt gọi không được lập trước theo số node. Lượt chụp mang phần quét của **mọi** màn cần kiểm; trong Figma, màn không đổi trả `same`, màn khác trả đủ kết quả khi còn trong ngân sách byte của lượt, phần còn lại trả `later` (không ghi `vscan`). Chỉ khi `ingest` thấy màn `later` mới lập `scan-02`… cho đúng các màn đó (lặp lại cùng luật). Vì vậy số lượt gọi chỉ tăng theo màn đổi, không theo số màn. Đo trên bộ 20 màn mẫu với Figma giả: lần quét đầu cần 1 lượt thêm (`shots.js` mang 10 màn, kết quả 44 KB; `scan-02` 10 màn, 45 KB); quét lại khi không đổi: 0 lượt thêm, kết quả 1,7 KB; một màn sửa tay: 0 lượt thêm, 6,1 KB. Một màn mà riêng nó đã quá một lượt thì báo `tooBig`, không quét.
-- Chỉ quét màn có cấu trúc khác lần quét trước. Plugin data `vscan` của gốc màn giữ mã băm cấu trúc lúc quét gần nhất, tách khỏi `sig` chống đè. Màn không đổi thì không quét.
+- Chỉ quét màn có cấu trúc khác lần quét trước. Plugin data `vscan` của gốc màn giữ mã băm cấu trúc lúc quét gần nhất, tách khỏi `sig` chống đè. Màn không đổi thì không quét. (Quyết định lúc làm, sau review cuối:) mã băm gồm cả hộp của từng node (vị trí, kích thước, làm tròn 1 px, tính từ gốc màn), để kéo hay đổi kích thước node mà không đổi cấu trúc vẫn được quét lại và `design-data.json` không giữ hộp cũ. Đo: mã gửi tăng 6 B; quét lại khi không đổi vẫn ra 20/20 màn `same`.
 - Kết quả quét mỗi màn: danh sách `[vid, vi, mã node Figma, vid của cha, hộp]` của mọi node có `vid`, và các node **không có `vid`** (loại, tên layer, hộp, vid của cha). Builder đo kích thước; quá 50 KB thì chia màn ra nhiều lượt. Kết quả quét là nguồn dữ liệu cho `export` của màn sửa tay (§11).
 - `ingest` so với sổ và ghi `hand-<screen>.json`:
   - **Thêm tay** (không có `vid`): đề xuất ID theo luật thường: phần theo cha gần nhất có ID, số tiếp theo. Node nằm trong nhóm lặp và giống mẫu thì lấy ID mẫu và chỉ số mới, không cấp ID mới.

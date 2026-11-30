@@ -93,7 +93,16 @@ export const CMP_PATCHES = [
   ['root=S.root=await mk(sc.T,null,sc)', 'root=S.root=await CV(await mk(sc.T,null,sc),sc)'],
   ['for(const sc of D.screens){S=', 1],
   ["if(PR){pt('total',T0)", "await PO();if(PR){pt('total',T0)"],
-  ['root.x=x;root.y=y;', 'root.x=x;root.y=y;if(XLP[0]){const q=XLP[0];XLP[0]=0;await XD(q)}'],
+  // R121: the set forms (and its TEXT defaults land) once the last variant is placed AND read back: formed between the
+  // build and the readback, it changed the variant under the width check (real Figma 2026-11-30: fc/state=on read back
+  // 120 wide, kept 41.28 FIXED by the check's resize)
+  ["if(t)t.remove();pt('remove',tq)}", "if(t)t.remove();pt('remove',tq);if(XLP[0]){const q=XLP[0];XLP[0]=0;await XD(q)}}"],
+  // R120: the width check (resize to W[1], back to W[0]) leaves a HUG width HUG, as it leaves a HUG height: resize()
+  // makes an axis FIXED, and a hugging component root kept the browser's width (fc/state=on 41.28 for 120 of text)
+  ["size=w=>{const v=root.layoutSizingVertical;root.resize(w,root.height);if(v=='HUG')root.layoutSizingVertical=v}",
+    "size=w=>{const v=root.layoutSizingVertical,z=root.layoutSizingHorizontal;root.resize(w,root.height);if(v=='HUG')root.layoutSizingVertical=v;if(z=='HUG')root.layoutSizingHorizontal=z}"],
+  // R122: a layer stretched to its parent (LR / TB: a state overlay) takes the parent's size as Figma laid it out (XV)
+  ['place=([n,e,p])=>{', 'place=([n,e,p])=>{XV(n,e,p);'],
   // a component root is auto layout too: its late children (state overlays, badges) go ABSOLUTE in it
   ["isAL=n=>!!n&&n.type=='FRAME'&&", "isAL=n=>!!n&&(n.type=='FRAME'||n.type=='COMPONENT')&&"],
   ['const d=read(n,e,ov)', 'const d=await XK(n,e,read(n,e,ov))'],
@@ -406,6 +415,8 @@ export function validateScreenBatch(res, entry, D) {
     if (typeof s.sig !== 'string') bad.push(`${at}: sig is missing`);
     if (s.unbound !== undefined && !isArr(s.unbound)) bad.push(`${at}: unbound is not an array`);
     if (s.unsupported !== undefined && !isObj(s.unsupported)) bad.push(`${at}: unsupported is not an object`);
+    // R123: a component variant's root as the batch left it: [sizing H, sizing V, width, height]
+    if (s.fin !== undefined && !(isArr(s.fin) && s.fin.length === 4 && s.fin.slice(0, 2).every((x) => typeof x === 'string') && s.fin.slice(2).every((x) => typeof x === 'number' && Number.isFinite(x)))) bad.push(`${at}: fin is not [sizing, sizing, width, height]`);
     const T = D.screens.find((x) => x.screen === s.screen).T, n = ordOf(T).length;
     if (!isArr(s.nodes)) { bad.push(`${at}: nodes is not an array`); continue; }
     if (s.nodes.length !== n) bad.push(`${at}: nodes has ${s.nodes.length} entries, the encoding has ${n}`);

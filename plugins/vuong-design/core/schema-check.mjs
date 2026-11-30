@@ -31,9 +31,15 @@ function resolve(root, ref) {
   return cur;
 }
 
+const KNOWN = new Set(['$schema', '$id', '$comment', '$defs', 'title', 'description', 'type', 'properties', 'required', 'items', 'enum', 'const',
+  'pattern', 'minimum', 'minLength', 'minItems', 'additionalProperties', '$ref', 'oneOf', 'if', 'then', 'else']);
+const has = (o, k) => Object.hasOwn(o, k);
+
 function walk(root, s, v, path, out) {
   if (s === true || s === undefined) return;
   if (s === false) { out.push(`${path}: not allowed`); return; }
+  for (const k of Object.keys(s)) if (!KNOWN.has(k)) throw new Error(`unsupported schema keyword "${k}" at ${path}`);
+  if ('additionalProperties' in s && s.additionalProperties !== false) throw new Error(`unsupported additionalProperties (only false) at ${path}`);
   if (s.$ref) walk(root, resolve(root, s.$ref), v, path, out);
   if (s.type !== undefined) {
     const ts = Array.isArray(s.type) ? s.type : [s.type];
@@ -51,10 +57,10 @@ function walk(root, s, v, path, out) {
     if (s.items) v.forEach((x, i) => walk(root, s.items, x, `${path}[${i}]`, out));
   }
   if (typeOk('object', v)) {
-    for (const k of s.required || []) if (!(k in v)) out.push(`${path}: missing required "${k}"`);
+    for (const k of s.required || []) if (!has(v, k)) out.push(`${path}: missing required "${k}"`);
     const props = s.properties || {};
-    for (const k of Object.keys(props)) if (k in v) walk(root, props[k], v[k], `${path}.${k}`, out);
-    if (s.additionalProperties === false) for (const k of Object.keys(v)) if (!(k in props)) out.push(`${path}.${k}: unknown property`);
+    for (const k of Object.keys(props)) if (has(v, k)) walk(root, props[k], v[k], `${path}.${k}`, out);
+    if (s.additionalProperties === false) for (const k of Object.keys(v)) if (!has(props, k)) out.push(`${path}.${k}: unknown property`);
   }
   if (s.oneOf) {
     const n = s.oneOf.filter((sub) => { const o = []; walk(root, sub, v, path, o); return o.length === 0; }).length;

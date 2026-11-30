@@ -91,6 +91,21 @@ test('minimum, minLength, minItems', () => {
   bad({ minItems: 1 }, []);
 });
 
+test('inherited Object.prototype keys do not count', () => {
+  bad({ type: 'object', additionalProperties: false, properties: { a: {} } }, JSON.parse('{"constructor":1,"toString":2}'), /constructor/);
+  bad({ type: 'object', required: ['toString'] }, {}, /toString/);
+  ok({ type: 'object', required: ['toString'] }, { toString: 1 });
+  ok({ properties: { constructor: { type: 'string' } } }, {});
+});
+
+test('unsupported keywords throw', () => {
+  assert.throws(() => checkSchema({ minProperties: 1 }, {}), /unsupported schema keyword/);
+  assert.throws(() => checkSchema({ properties: { a: { format: 'date' } } }, { a: 'x' }), /format/);
+  assert.throws(() => checkSchema({ additionalProperties: { type: 'string' } }, {}), /additionalProperties/);
+  assert.throws(() => checkSchema({ additionalProperties: true }, {}), /additionalProperties/);
+  for (const n of ['design-data', 'spec-data']) assert.deepEqual(checkSchema(loadSchema(n), {}).length > 0, true); // both schemas use only supported keywords
+});
+
 test('loadSchema', () => {
   assert.equal(loadSchema('design-data').$id.includes('design-data'), true);
   assert.equal(loadSchema('spec-data', 1).properties.schemaVersion.const, 1);
@@ -131,6 +146,15 @@ const design = () => ({
 
 test('design-data: valid sample (build + scan without tokens)', () => {
   ok(loadSchema('design-data'), design());
+  const d = design();
+  d.ds = { file: 'ds/ABC.json', hash: 'abc' };
+  d.components[0].figma = '5:6';
+  d.screens[0].size = { w: 900, h: 1200 };
+  Object.assign(d.screens[0].nodes[0], { text: 'Hello', copies: [{ i: '1', figma: '1:1' }, { i: '2', figma: null }] });
+  d.screens[0].nodes.push(node('ABC1002', { kind: 'screen', parent: null }));
+  ok(loadSchema('design-data'), d);
+  d.screens[0].size = { w: 900 };
+  bad(loadSchema('design-data'), d, /size/);
 });
 test('design-data: missing schemaVersion / wrong version', () => {
   const d = design(); delete d.schemaVersion;
@@ -173,6 +197,10 @@ test('spec-data: valid sample and rejections', () => {
     ] }] }],
   };
   ok(s, d);
+  const dm = JSON.parse(JSON.stringify(d)); dm.screens[0].sections[0].items[1].messageId = 'E.001';
+  ok(s, dm);
+  dm.screens[0].sections[0].items[1].messageId = '';
+  bad(s, dm, /messageId/);
   const d1 = JSON.parse(JSON.stringify(d)); delete d1.schemaVersion;
   bad(s, d1, /schemaVersion/);
   const d2 = JSON.parse(JSON.stringify(d)); d2.screens[0].sections[0].items[0].id = '01 x';

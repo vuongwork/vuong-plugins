@@ -235,10 +235,10 @@ function componentQuestions(C) {
       answers: [...p.candidates.map((x) => ans(x, `Yes, <code>${esc(x)}</code>`)), ans('new', 'No, it is new')] }));
     // gone: no template node any more; not while it is a candidate of an open question or waits for one
     const waits = (c.pending || []).some((p) => p.candidates.length);
-    if (live(c) && c.node == null && c.origin !== 'figma' && !open.has(c.id) && !waits) out.push(card({ kind: 'cgone', key: esc(c.id), title: 'Component gone',
+    if (live(c) && c.node == null && c.origin !== 'figma' && !open.has(c.id) && !waits) out.push(card({ kind: 'cgone', key: esc(c.id), extra: c.status === 'official' ? ' data-official="1"' : '', title: 'Component gone',
       body: `Component <code>${esc(c.id)}</code> (${esc(c.kind)}) is gone from the HTML.`, note: 'Not answered: the ID waits. A retired ID is never given again.', answers: [ans('retire', 'Retire its ID')] }));
     if (c.node != null) for (const k of c.nodes || []) {
-      if (live(k) && k.node == null && k.origin !== 'figma' && !open.has(k.id)) out.push(card({ kind: 'cgone', key: esc(k.id), title: 'Component node gone',
+      if (live(k) && k.node == null && k.origin !== 'figma' && !open.has(k.id)) out.push(card({ kind: 'cgone', key: esc(k.id), extra: k.status === 'official' ? ' data-official="1"' : '', title: 'Component node gone',
         body: `<code>${esc(k.id)}</code> ${what(k)} of <code>${esc(c.id)}</code> is gone from the HTML.`, answers: [ans('retire', 'Retire its ID')] }));
       if (k.origin === 'figma' && live(k)) info.push(`<tr><td><code>${esc(k.id)}</code> ${what(k)}</td><td>${esc(k.figma)}</td><td>${esc(k.status)}</td></tr>`);
     }
@@ -461,13 +461,19 @@ all(sc,'input.sec').forEach(function(i){var v=(x.sec||{})[i.dataset.from];if(typ
 if(done)names.push(code||'components');});
 var u=document.getElementById('unsaved');if(names.length){u.textContent='Unsaved answers on '+names.join(', ')+'.';u.hidden=false;}}
 // ---- save ----
-function doSave(b,scope){var body=collect(scope),codes=Object.keys(body.screens);b.disabled=true;
-function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){b.disabled=false;if(!x.ok){saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
-say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){b.disabled=false;saving=false;serverDown(e,false);});}
-if(!codes.length){go();return;}
-say('Checking...');post('./ids/check',body).then(function(x){if(!x.ok){b.disabled=false;say('Not saved: '+(x.j.error||'error'),1);return;}var n=0,m=0;
+// every Submit button is off while a save (and its check) runs
+function lockSave(on){all(document,'#save,button.save,button.save-cmp').forEach(function(x){x.disabled=on;});}
+function retireText(n,m,nc){var t=[];if(n>0)t.push((n===1?'1 ID will be':n+' IDs will be')+' retired ('+m+' already in Figma).');if(nc>0)t.push((nc===1?'1 component ID will be':nc+' component IDs will be')+' retired.');return t.join(' ')+' Submit?';}
+function doSave(b,scope){var body=collect(scope),codes=Object.keys(body.screens);lockSave(true);
+// official component IDs answered "Retire its ID" (the preview has no component part)
+var nc=body.components?qsOf(null).filter(function(q){return q.dataset.kind==='cgone'&&q.dataset.official==='1'&&q.querySelector('button.ans.on');}).length:0;
+function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){lockSave(false);if(!x.ok){saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
+say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){lockSave(false);saving=false;serverDown(e,false);});}
+function ask(n,m){if(n>0||nc>0){if(!confirm(retireText(n,m,nc))){lockSave(false);say('Not submitted. Nothing saved.');return;}}go();}
+if(!codes.length){ask(0,0);return;}
+say('Checking...');post('./ids/check',body).then(function(x){if(!x.ok){lockSave(false);say('Not saved: '+(x.j.error||'error'),1);return;}var n=0,m=0;
 codes.forEach(function(c){var p=x.j.preview&&x.j.preview[c];if(p){n+=p.retired;m+=(p.retiredInFigma||[]).length;}});
-if(n>0&&!confirm((n===1?'1 ID will be':n+' IDs will be')+' retired ('+m+' already in Figma). Submit?')){b.disabled=false;say('Not submitted. Nothing saved.');return;}go();},function(e){b.disabled=false;serverDown(e,false);});}
+ask(n,m);},function(e){lockSave(false);serverDown(e,false);});}
 // ---- marks: pick on the image, the picker, Unmark ----
 function mark(sc,id){if(all(sc,'ul.marks li').some(function(l){return l.dataset.id===id;}))return;var ul=sc.querySelector('ul.marks'),li=document.createElement('li');li.dataset.id=id;li.textContent=id+' ';
 var x=document.createElement('button');x.type='button';x.className='unmark';x.textContent='Unmark';x.onclick=function(){li.remove();marked(sc,id,false);changed(sc.dataset.screen);};li.appendChild(x);ul.appendChild(li);marked(sc,id,true);changed(sc.dataset.screen);}
@@ -480,7 +486,7 @@ all(document,'div.q button.ans').forEach(function(b){b.onclick=function(){var q=
 all(document,'section.scr').forEach(function(sc){var code=sc.dataset.screen,sh=sc.querySelector('div.shot');
 all(sc,'input.is-list').forEach(function(i){i.onchange=function(){var c=i.closest('div.list');c.classList.toggle('off',!isOn(c));tint(sc);changed(code);};});
 all(sc,'div.list button.unmark').forEach(function(b){b.onclick=function(){unmarkList(b.closest('div.list'));};});
-all(sc,'input.sec').forEach(function(i){i.oninput=function(){changed(code);};});
+all(sc,'input.sec').forEach(function(i){i.oninput=function(){var v=i.value.trim().toUpperCase();if(v===i.dataset.from||/^[A-Z]{2}$/.test(v)){changed(code);return;}clearTimeout(timers[code]);say('A section code is 2 capital letters (A-Z).');};});
 var s=sc.querySelector('select.addsel');if(s)s.onchange=function(){if(s.value)mark(sc,s.value);s.value='';};
 var pk=sc.querySelector('button.pick-on-image');if(pk)pk.onclick=function(){setPick(sc,!(sh&&sh.classList.contains('picking')));};
 if(sh)sh.addEventListener('click',function(e){if(!sh.classList.contains('picking'))return;var h=e.target.closest&&e.target.closest('div.hl');if(!h||!h.classList.contains('cand')||!h.dataset.id)return;mark(sc,h.dataset.id);setPick(sc,false);say('Marked '+h.dataset.id+' as a list.');});

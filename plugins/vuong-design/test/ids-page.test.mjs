@@ -811,3 +811,100 @@ test('browser: a list turned on again retires official IDs that are in Figma: th
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });
+
+test('browser: Submit components confirms the official component IDs it retires; Cancel writes nothing; a half-typed section code asks no preview', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const { writeLedger } = await import('../core/ids-ledger.mjs');
+  const browser = await launchBrowser();
+  const s = await setup();
+  const led = readLedger(s.ids);
+  led.components = { v: 1, components: [
+    { id: 'C-gone', key: 'gone', kind: 'card', screen: 'ABC1002', node: null, fp: 'g', next: 1, status: 'official', pending: [], nodes: [] },
+    { id: 'C-new', key: 'new', kind: 'card', screen: 'ABC1002', node: null, fp: 'h', next: 1, status: 'proposed', pending: [], nodes: [] }], pending: [] };
+  writeLedger(s.ids, led);
+  const srv = await serve(s);
+  try {
+    const { page, errors, dialogs } = await openPage(browser, srv.url);
+    const checks = [];
+    page.on('request', (r) => { if (r.url().endsWith('/ids/check')) checks.push(r.postData()); });
+    const qg = page.locator('#todo div.q[data-kind="cgone"][data-key="C-gone"]');
+    assert.equal(await qg.getAttribute('data-official'), '1');
+    assert.equal(await page.locator('#todo div.q[data-kind="cgone"][data-key="C-new"]').getAttribute('data-official'), null);
+    await qg.locator('button.ans[data-value="retire"]').click();
+    await page.locator('#todo div.q[data-kind="cgone"][data-key="C-new"] button.ans').click();
+    const f = join(s.ids, '_components.json');
+    const before = readFileSync(f, 'utf8'), bak0 = existsSync(`${f}.bak`) ? readFileSync(`${f}.bak`, 'utf8') : null;
+    page.once('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+    await page.locator('button.save-cmp').click();
+    await page.waitForFunction(() => /Not submitted/.test(document.getElementById('msg').textContent));
+    assert.deepEqual(dialogs, ['1 component ID will be retired. Submit?']);
+    assert.equal(readFileSync(f, 'utf8'), before, 'Cancel writes nothing');
+    assert.equal(existsSync(`${f}.bak`) ? readFileSync(`${f}.bak`, 'utf8') : null, bak0);
+    assert.equal(await page.locator('button.save-cmp').isDisabled(), false, 'the Submit buttons are back after Cancel');
+    // a half-typed section code: a hint, no preview; a whole one is previewed
+    const sec = page.locator('section.scr[data-screen="ABC1002"]');
+    await sec.locator('details.more summary').click();
+    const inp = sec.locator('input.sec[data-from="TO"]');
+    checks.length = 0;
+    await inp.fill('T');
+    await page.waitForTimeout(500);
+    assert.equal(checks.length, 0);
+    assert.equal(await page.textContent('#msg'), 'A section code is 2 capital letters (A-Z).');
+    assert.equal(await page.locator('#msg.err').count(), 0);
+    await inp.fill('TB');
+    await page.waitForFunction(() => document.querySelector('section.scr[data-screen="ABC1002"]').dataset.after != null);
+    assert.equal(checks.length, 1);
+    await inp.fill('TO');
+    // OK: the component is retired; Submit all also counts it; every Submit button is off while it saves
+    page.once('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+    // the save request is held until the buttons are checked (no race with a fast reply)
+    let release;
+    const held = new Promise((r) => { release = r; });
+    await page.route('**/ids/save', async (route) => { await held; await route.continue(); });
+    const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
+    await page.locator('button.save-cmp').click();
+    await page.waitForFunction(() => /Saving/.test(document.getElementById('msg').textContent));
+    assert.equal(await page.locator('#save').isDisabled(), true);
+    assert.equal(await sec.locator('button.save').isDisabled(), true);
+    release();
+    await saved;
+    await page.waitForEvent('load');
+    assert.equal(dialogs[1], '1 component ID will be retired. Submit?');
+    const C = JSON.parse(readFileSync(f, 'utf8'));
+    assert.equal(C.components.find((c) => c.id === 'C-gone').status, 'deleted');
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: Submit of one screen brings back the list switches and marks of another after the reload', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup2b();
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url);
+    page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+    const sa = page.locator('section.scr[data-screen="ABC1002"]');
+    await sa.locator('input.is-list[data-tpl="ABC1002-TA-L01"]').uncheck();
+    await sa.locator('select.addsel').selectOption('ABC1002-PA-L02');
+    const fa = join(s.ids, 'ABC1002.json');
+    const a0 = readFileSync(fa, 'utf8');
+    await page.locator('#todo div.q[data-screen="XYZ01"] button.ans[data-value="new"]').click();
+    await saveAndReload(page, page.locator('section.scr[data-screen="XYZ01"] button.save'));
+    await page.waitForFunction(() => !document.getElementById('unsaved').hidden);
+    assert.equal(readFileSync(fa, 'utf8'), a0, 'the other screen is not saved');
+    assert.equal(await page.locator('#unsaved').textContent(), 'Unsaved answers on ABC1002.');
+    assert.equal(await sa.locator('input.is-list[data-tpl="ABC1002-TA-L01"]').isChecked(), false);
+    assert.match(await sa.locator('div.list[data-tpl="ABC1002-TA-L01"]').getAttribute('class'), /\boff\b/);
+    assert.equal(await sa.locator('ul.marks li[data-id="ABC1002-PA-L02"] button.unmark').count(), 1);
+    await page.waitForFunction(() => /stays on the first/.test(document.querySelector('div.list[data-tpl="ABC1002-TA-L01"] p.effect').textContent));
+    // they are real: Submit ABC1002 saves them
+    await saveAndReload(page, sa.locator('button.save'));
+    const A = JSON.parse(readFileSync(fa, 'utf8'));
+    assert.deepEqual(A.loops.dropped, ['ABC1002-TA-L01']);
+    assert.deepEqual(A.loops.added, ['ABC1002-PA-L02']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});

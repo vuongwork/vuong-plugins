@@ -4,7 +4,9 @@
 // Answers body (POST /ids/check, /ids/save):
 //   { screens: { [code]: { sections: { [old code]: new code }, matches: { [node path]: old ID | 'new' },
 //                          deleted: [ID of a gone node, or of a node added by hand to skip], figmaDeleted: [ID deleted in
-//                          Figma while still in the HTML], loopsDropped: [template ID], loopsAdded: [node ID] } },
+//                          Figma while still in the HTML], copiesSkipped: ['<ID> [<i>]' list item added by hand to
+//                          leave without ID], figmaPick: { 'ID' | 'ID [i]': Figma node id that keeps the ID },
+//                          loopsDropped: [template ID], loopsAdded: [node ID] } },
 //     components: { matches: { [key | template path]: C-ID | 'new' }, deleted: [C-ID] } }
 // Every key is optional. Only the screens named in body.screens are submitted (spec 8: every ID of that screen becomes
 // official; {} submits a screen with no answer); a screen not named, and the components when "components" is absent, are
@@ -52,7 +54,7 @@ export function applyIdsAnswers(ledger, body) {
     }
     const a = sc[code];
     if (!isObj(a)) throw new IdError(`${code}: the answers must be an object`);
-    const ans = { sections: strMap(a.sections, `${code} sections`), matches: strMap(a.matches, `${code} matches`), deleted: strs(a.deleted, `${code} deleted`), figmaDeleted: strs(a.figmaDeleted, `${code} figmaDeleted`),
+    const ans = { sections: strMap(a.sections, `${code} sections`), matches: strMap(a.matches, `${code} matches`), deleted: strs(a.deleted, `${code} deleted`), figmaDeleted: strs(a.figmaDeleted, `${code} figmaDeleted`), copiesSkipped: strs(a.copiesSkipped, `${code} copiesSkipped`), figmaPick: strMap(a.figmaPick, `${code} figmaPick`),
       loopsDropped: strs(a.loopsDropped, `${code} loopsDropped`), loopsAdded: strs(a.loopsAdded, `${code} loopsAdded`) };
     if (ans.loopsDropped.length || ans.loopsAdded.length) loopsChanged = true;
     const R = approve(L, ans);
@@ -121,8 +123,11 @@ function screenBlock(L, rep, irScreen) {
   const fg = new Set((rep && rep.figmaGone) || []);
   const goneRows = goneIds.map((id) => `<tr><td><code>${esc(id)}</code> ${esc(byId.get(id).kind)}${byId.get(id).name ? ` "${esc(byId.get(id).name)}"` : ''}${fg.has(id) ? ' <span class="muted small">deleted in Figma</span>' : ''}</td><td><label><input type="checkbox" class="${fg.has(id) && byId.get(id).origin === 'html' && byId.get(id).node != null ? 'fgone' : 'gone'}" data-id="${esc(id)}"> mark deleted</label></td></tr>`).join('');
   const hand = L.nodes.filter((e) => e.origin === 'figma' && e.status !== 'deleted' && !fg.has(e.id));
-  const handRows = hand.map((e) => `<tr><td><code>${esc(e.id)}</code></td><td>${esc(e.kind)}</td><td>${esc(e.name)}</td><td>${esc(e.figma)}</td><td>${esc(e.status)}</td><td>${e.status === 'proposed' ? `<label><input type="checkbox" class="gone" data-id="${esc(e.id)}"> skip: no ID</label>` : ''}</td></tr>`).join('');
+  const handRows = [...hand.map((e) => `<tr><td><code>${esc(e.id)}</code>${e.inCopy ? ` <span class="muted small">added in list item ${esc(e.inCopy)} only</span>` : ''}</td><td>${esc(e.kind)}</td><td>${esc(e.name)}</td><td>${esc(e.figma)}</td><td>${esc(e.status)}</td><td>${e.status === 'proposed' ? `<label><input type="checkbox" class="gone" data-id="${esc(e.id)}"> skip: no ID</label>` : ''}</td></tr>`),
+    // list items added by hand (the template's ID with a new index): written only after Submit
+    ...L.nodes.filter((e) => e.loop === e.id).flatMap((e) => (e.copies || []).filter((c) => c.origin === 'figma' && c.status !== 'deleted').map((c) => `<tr><td><code>${esc(e.id)} [${esc(c.i)}]</code> <span class="muted small">list item</span></td><td>${esc(e.kind)}</td><td>${esc(e.name)}</td><td>${esc(c.figma)}</td><td>${esc(c.status)}</td><td>${c.status === 'proposed' ? `<label><input type="checkbox" class="cskip" data-id="${esc(e.id)} [${esc(c.i)}]"> skip: not a list item</label>` : ''}</td></tr>`))].join('');
   const hc = rep && rep.hand;
+  const pickRows = ((hc && hc.questions) || []).map((q) => { const k = q.vi ? `${q.id} [${q.vi}]` : q.id; return `<tr><td><code>${esc(k)}</code> is on ${q.fids.length} copies in Figma: which one keeps it?</td><td><select class="fpick" data-key="${esc(k)}" aria-label="Figma node of ${esc(k)}"><option value="">(decide later)</option>${q.fids.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></td></tr>`; }).join('');
   const section = (title, body) => `<h3>${title}</h3>${body}`;
   return `<section class="scr" data-screen="${esc(L.screen)}"><h2>${esc(L.screen)} <span class="muted small">${c('proposed')} proposed, ${c('official')} official${c('deleted') ? `, ${c('deleted')} deleted` : ''}</span> <button type="button" class="check">Check</button> <button type="button" class="save primary">Submit this screen</button></h2>
 <div class="cols"><div class="skwrap">${irScreen ? sketch(L, irScreen) : '<p class="muted small">No sketch: the screen is not in ir.json.</p>'}</div><div class="side">
@@ -133,7 +138,8 @@ ${dropped.length ? `<p class="small">Already dropped: ${dropped.map((x) => `<cod
 <p class="small">A list with 1 item or none is never guessed. Mark a single node as a list template: <select class="addsel" aria-label="node to mark as list template"><option value="">(pick a node)</option>${cand.map((e) => `<option value="${esc(e.id)}">${esc(label(e.id))}</option>`).join('')}</select> <button type="button" class="addbtn">Mark as list template</button></p><ul class="chips added"></ul>`)}
 ${matchRows ? section('Questions: which old ID is it?', `<table>${matchRows}</table><p class="small muted">${below} node(s) below wait with these.</p>`) : ''}
 ${goneRows ? section('Gone from the HTML', `<table>${goneRows}</table><p class="small muted">Kept in the ledger until you mark them deleted; a deleted ID is never given again.</p>`) : ''}
-${handRows || hc ? section('Nodes added by hand in Figma', `${hc ? `<p class="small">Last scan: ${hc.added} added, ${hc.copies} copies, ${hc.deleted} deleted, ${hc.moved} moved.</p>` : ''}${handRows ? `<table><tr><th>ID</th><th>kind</th><th>name</th><th>Figma</th><th></th><th></th></tr>${handRows}</table><p class="small muted">On Submit a proposed ID becomes official and the ids batch writes it onto that Figma node; a skipped node keeps no ID and is not proposed again.</p>` : ''}`) : ''}
+${pickRows ? section('Questions: copies made in Figma', `<table>${pickRows}</table><p class="small muted">The other copies get IDs of their own on the next ids run.</p>`) : ''}
+${handRows || hc ? section('Nodes added by hand in Figma', `${hc ? `<p class="small">Last scan: ${hc.added} added, ${hc.copies} copies, ${hc.deleted} deleted, ${hc.moved} moved${hc.unwritten ? `, ${hc.unwritten} lost their ID in Figma (written again by the next ids batch)` : ''}.</p>` : ''}${handRows ? `<table><tr><th>ID</th><th>kind</th><th>name</th><th>Figma</th><th></th><th></th></tr>${handRows}</table><p class="small muted">On Submit a proposed ID becomes official and the ids batch writes it onto that Figma node; a skipped node keeps no ID and is not proposed again.</p>` : ''}`) : ''}
 </div></div></section>`;
 }
 
@@ -163,11 +169,13 @@ const JS = `(function(){var msg=document.getElementById('msg');
 function say(t,e){msg.textContent=t;msg.className=e?'err':'';}
 function all(r,s){return [].slice.call(r.querySelectorAll(s));}
 function collect(scope){var body={screens:{}};
-(scope?(scope.dataset.screen?[scope]:[]):all(document,'section[data-screen]')).forEach(function(sc){var a={sections:{},matches:{},deleted:[],figmaDeleted:[],loopsDropped:[],loopsAdded:[]};
+(scope?(scope.dataset.screen?[scope]:[]):all(document,'section[data-screen]')).forEach(function(sc){var a={sections:{},matches:{},deleted:[],figmaDeleted:[],copiesSkipped:[],figmaPick:{},loopsDropped:[],loopsAdded:[]};
 all(sc,'input.sec').forEach(function(i){var v=i.value.trim().toUpperCase();if(v!==i.dataset.from)a.sections[i.dataset.from]=v;});
 all(sc,'select.match').forEach(function(s){if(s.value)a.matches[s.dataset.node]=s.value;});
 all(sc,'input.gone').forEach(function(c){if(c.checked)a.deleted.push(c.dataset.id);});
 all(sc,'input.fgone').forEach(function(c){if(c.checked)a.figmaDeleted.push(c.dataset.id);});
+all(sc,'input.cskip').forEach(function(c){if(c.checked)a.copiesSkipped.push(c.dataset.id);});
+all(sc,'select.fpick').forEach(function(s){if(s.value)a.figmaPick[s.dataset.key]=s.value;});
 all(sc,'input.drop').forEach(function(c){if(c.checked)a.loopsDropped.push(c.dataset.id);});
 all(sc,'ul.added li').forEach(function(l){a.loopsAdded.push(l.dataset.id);});
 body.screens[sc.dataset.screen]=a;});

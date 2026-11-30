@@ -52,8 +52,13 @@
 //   ledger folder in state.json idsDir (--ids overrides). The scan writes vscan on a root only when it returns that
 //   screen's nodes; if that result is then lost or refused, the next scan would see `same`: run `scan --all` (scans every
 //   screen whatever its vscan) and ingest its results. serve --scan (and --shots) sends the scan as code jobs scan-NN.
-// plan --force <screen> with official IDs of nodes added by hand in Figma (origin 'figma') warns with those IDs: the
-//   rebuild from the HTML removes the nodes.
+//   The scan file's key k (state.json scanJobs) is echoed by its result: a result of an older scan file is refused.
+//   A scan file planned but not ingested when the next one is planned: its screens are scanned whatever their vscan.
+//   A node whose vid was cleared in Figma (hand file `unwritten`) is sent again by the next ids batch, once
+//   (state.json ids[screen].unw). A screen whose scan alone is over one call is reported (tooBig), not scanned.
+// plan --force <screen> with official IDs of nodes added by hand in Figma (origin 'figma') warns with those IDs (all in
+//   <out>/figma/force-lost.json): the rebuild from the HTML removes the nodes. They go to state.json lostHand and are
+//   never sent again; the scan after the rebuild offers them as deleted on the ID page.
 // serve (Figma bridge): sends the named batches (--send: comma-separated keys such as runtime,batch-01; `run` = the
 //   plan's this-run list; `pending` = every batch not done) through the local Figma Desktop plugin (figma-plugin/,
 //   figma-bridge.mjs) instead of use_figma, in plan order, and ingests each result as it arrives (the same checks as
@@ -79,7 +84,7 @@ import { cmpEncode } from './figma-cmp.mjs';
 import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
 import { cmpState, openQuestions, failingScreens } from './gates.mjs';
-import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText } from './figma-ids.mjs';
+import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
 import { readLedger, writeLedger } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
 
@@ -257,8 +262,16 @@ export function idsJobs(st, F, dir, led = readLedger(dir)) {
     if (sc.status !== 'done' && sc.status !== 'skippedEdited') { waiting.push(screenCode(s)); continue; }
     const b = st.batches[sc.batch], r = b && decodedOf(sc.result, b.data);
     const x = r && r.screens.find((y) => y.screen === s);
-    const entries = idsEntries(L, x && x.N ? x.N : null);
+    // the official hand IDs of a screen rebuilt with --force (st.lostHand) are gone from Figma: not sent (a scan offers
+    // them as deleted)
+    const lost = new Set(((st.lostHand || {})[L.screen]) || []);
+    const entries = idsEntries(L, x && x.N ? x.N : null).filter((e) => !lost.has(e[1]));
     if (!entries.length) continue;
+    // nodes that lost their vid in Figma (hand file `unwritten`, the last scan): sent again once (st.ids[s].unw)
+    const hf = join(F, `hand-${safe(L.screen)}.json`);
+    let uw = [];
+    try { if (existsSync(hf)) uw = JSON.parse(readFileSync(hf, 'utf8')).unwritten || []; } catch { uw = []; }
+    const uws = new Set(uw.map(([v, i]) => `${v}|${i}`));
     // Task 7: only the nodes not written yet go (the ledger has their Figma id once written: ledgerFigma); a list item
     // added by hand (copy without node) and an origin 'figma' entry always go. hash = all entries (what changed)
     const wf = new Map();
@@ -267,7 +280,8 @@ export function idsJobs(st, F, dir, led = readLedger(dir)) {
       wf.set(`${e.id}|`, e.figma);
       for (const c of e.copies || []) if (c.node != null) wf.set(`${e.id}|${c.i}`, c.figma);
     }
-    jobs.push({ screen: L.screen, hash: jobHash(entries), entries: entries.filter(([f, v, i]) => wf.get(`${v}|${i}`) !== f), all: entries.length });
+    jobs.push({ screen: L.screen, hash: jobHash(entries), entries: entries.filter(([f, v, i]) => wf.get(`${v}|${i}`) !== f || uws.has(`${v}|${i}`)), all: entries.length,
+      ...(uw.length ? { unw: jobHash(uw.map(([v, i, f]) => [f, v, i])) } : {}) });
   }
   const variants = [];
   for (const k of st.order) {
@@ -279,7 +293,8 @@ export function idsJobs(st, F, dir, led = readLedger(dir)) {
       if (sd && sd.cm && !String(sd.cm.n).startsWith('icon/')) variants.push({ name: sd.cm.n, root: sd.T.o, N: x.N });
     }
   }
-  const ce = componentEntries(led.components, variants);
+  const lostC = new Set(((st.lostHand || {})._components) || []);
+  const ce = componentEntries(led.components, variants).filter((e) => !lostC.has(e[1]));
   if (ce.length) jobs.push({ screen: '_components', hash: jobHash(ce), entries: ce });
   return { jobs, waiting };
 }
@@ -288,9 +303,9 @@ export function planIds(st, F, dir) {
   const done = (st.ids) || {};
   const { jobs, waiting } = idsJobs(st, F, dir);
   const skipped = [];
-  const todo = jobs.filter((j) => !done[j.screen] || done[j.screen].hash !== j.hash);
+  const todo = jobs.filter((j) => !done[j.screen] || done[j.screen].hash !== j.hash || (j.unw && done[j.screen].unw !== j.unw));
   // every node of the screen already written (an ID deleted, nothing new): recorded without a batch
-  for (const j of todo) if (!j.entries.length) { st.ids ||= {}; st.ids[j.screen] = { hash: j.hash }; }
+  for (const j of todo) if (!j.entries.length) { st.ids ||= {}; st.ids[j.screen] = { hash: j.hash, ...(j.unw ? { unw: j.unw } : {}) }; }
   const batches = planIdsBatches(todo.filter((j) => j.entries.length), { skipped });
   return { batches, waiting, warnings: skipped.map((x) => `ids: ${x.msg}: its IDs are not sent (tell the plugin maintainers)`) };
 }
@@ -298,20 +313,23 @@ export function planIds(st, F, dir) {
 // spec 10: --force rebuilds a screen from the HTML, so the nodes added by hand in Figma go; their official IDs (origin
 // 'figma') are named before anything is sent (the ids step then offers them as deleted, after a scan)
 function forceLost(force, idsDir) {
-  if (!force.length || !existsSync(idsDir)) return [];
+  const out = [], map = {};
+  out.lines = out; out.ids = map;
+  if (!force.length || !existsSync(idsDir)) return out;
   let led;
-  try { led = readLedger(idsDir); } catch { return []; }
-  const out = [];
+  try { led = readLedger(idsDir); } catch { return out; }
   for (const f of force) {
     let ids = [];
     if (f.startsWith('cmp:')) {
       const c = (led.components.components || []).find((x) => x.key === f.slice(4));
       ids = c ? (c.nodes || []).filter((k) => k.origin === 'figma' && k.status === 'official').map((k) => k.id) : [];
+      if (ids.length) map._components = [...(map._components || []), ...ids];
     } else {
       let code;
       try { code = screenCode(f); } catch { continue; }
       const L = led.screens[code];
       ids = L ? L.nodes.filter((e) => e.origin === 'figma' && e.status === 'official').map((e) => e.id) : [];
+      if (ids.length) map[code] = ids;
     }
     if (ids.length) out.push(`--force ${f}: ${ids.length} official ID${ids.length === 1 ? '' : 's'} of nodes added by hand in Figma will be lost: ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ', ...' : ''} (after the rebuild, scan and mark them deleted on the ID page)`);
   }
@@ -402,6 +420,8 @@ async function plan(argv, log) {
     ...(prev && prev.figmaFile ? { figmaFile: prev.figmaFile } : {}),
     // the IDs written per screen (ids batches): { [screen code | '_components']: { hash } }
     ...(prev && prev.ids ? { ids: prev.ids } : {}),
+    // official hand IDs of screens rebuilt with --force: never sent again (Task 7)
+    ...(prev && prev.lostHand ? { lostHand: prev.lostHand } : {}),
   };
   const changed = [];
   // batches whose screens are all or partly kept stay in the state (check reads their data), before the new ones
@@ -433,6 +453,11 @@ async function plan(argv, log) {
   // the ledger folder, relative to the figma folder: shots / scan read it (Task 7)
   st.idsDir = relative(F, idsDir).replace(/\\/g, '/') || '.';
   const lost = forceLost(force, idsDir);
+  if (lost.ids && Object.keys(lost.ids).length) {
+    st.lostHand = { ...(st.lostHand || {}) };
+    for (const [k, v] of Object.entries(lost.ids)) st.lostHand[k] = [...new Set([...(st.lostHand[k] || []), ...v])].sort();
+    writeFileSync(join(F, 'force-lost.json'), json({ screens: lost.ids }));
+  }
   // figma plan does not wait for IDs: a ledger that cannot be read only leaves the ids batches out, with a warning
   let idsPlan = { batches: [], waiting: [], warnings: [] };
   try { idsPlan = planIds(st, F, idsDir); } catch (e) { idsPlan.warnings.push(`ids: no ids batches: ${e.ledgerFile ? e.message : `cannot plan them (${e.message})`}; fix the ledger (ids.mjs) and plan again`); }
@@ -486,7 +511,8 @@ async function plan(argv, log) {
   if (nIds) log(`ids: ${idsPlan.batches.flatMap((b) => b.screens).join(', ')} get their official IDs (${idsPlan.batches.reduce((a, b) => a + b.data.jobs.reduce((c, j) => c + j.entries.length, 0), 0)} nodes) in ${nIds} ids batch${nIds > 1 ? 'es' : ''} (${idsPlan.batches.map((b) => b.bytes).join(' / ')} B)`);
   if (idsPlan.waiting.length) log(`ids: ${idsPlan.waiting.join(', ')} get their IDs once built: ingest the screen batches, then plan again`);
   for (const w of idsPlan.warnings) log(`warning: ${w}`);
-  for (const l of lost) log(`warning: ${l}`);
+  for (const l of lost.lines) log(`warning: ${l}`);
+  if (lost.lines.length) log(`  the full list: ${join(F, 'force-lost.json')}`);
   const ks = ids.filter((s) => keep.has(s));
   if (ks.length) log(`screens unchanged since they were built (not sent again): ${ks.join(', ')}`);
   log(`this run (--max-calls ${maxCalls}): send ${send.length ? send.join(', ') : 'nothing'} (${used} calls)${stopBefore ? `; stops before ${stopBefore}` : ''}`);
@@ -629,7 +655,7 @@ async function ingest(argv, log) {
       // more missing than listed: which ones is not known, so none of that screen's Figma ids is recorded
       if (L && !r.more && ledgerFigma(L, j.entries, new Set([...r.missing, ...je.map((x) => x.f)]))) changed[j.screen] = L;
       const nm = r.missing.length + (r.more || 0);
-      if (!nm && !je.length && r.n === j.entries.length) st.ids[j.screen] = { hash: j.hash };
+      if (!nm && !je.length && r.n === j.entries.length) st.ids[j.screen] = { hash: j.hash, ...(j.unw ? { unw: j.unw } : {}) };
       else if (nm) miss.push(`${j.screen} ${nm} (${r.missing.slice(0, 3).join(', ')}${nm > 3 ? ', ...' : ''})`);
       else if (!je.length) left.push(`${j.screen} (${r.n} of ${j.entries.length} written)`);
     }
@@ -726,8 +752,8 @@ async function shots(argv, log) {
   let code = shotsPayload(list), chunks = [];
   if (tg.screens.length) {
     const base = Buffer.byteLength(code, 'utf8') + 120 + list.length * 90;
-    chunks = planScan(tg.screens, { base, all: !!o.all });
-    if (chunks[0].screens.length) code = shotsPayload(list, { scan: scanData(chunks[0].screens, { n: 1, all: !!o.all, max: chunks[0].max }) });
+    chunks = planScan(tg.screens, { base, all: !!o.all, k: scanKey() });
+    if (chunks[0].screens.length) code = shotsPayload(list, { scan: scanData(chunks[0].screens, { n: 1, all: !!o.all, max: chunks[0].max, full: chunks[0].full, k: chunks[0].k }) });
   }
   writeFileSync(join(F, 'shots.js'), code);
   log(`shots: ${join(F, 'shots.js')} clones ${list.length} screen frames (${list.map((s) => s.screen).join(', ')}) at 2x onto page ${SHOTS_PAGE}${chunks.length && chunks[0].screens.length ? ` and scans ${chunks[0].screens.length} for nodes edited by hand (${Buffer.byteLength(code, 'utf8')} B)` : ''}`);
@@ -760,17 +786,36 @@ export function scanTargets(st, F, idsOpt, all = false) {
     if (!ok(code)) { late.push(code); continue; }
     out.screens.push({ screen: code, root: sc.root, nodes: count((led.screens[code] && led.screens[code].nodes) || []), ...(all ? { vscan: false } : {}) });
   }
-  const roots = Object.entries(st.components || {}).filter(([n, r]) => !n.startsWith('icon/') && r.root && (r.status === 'done' || r.status === 'skippedEdited')).map(([, r]) => r.root);
-  if (st.ids._components && roots.length) {
-    if (ok('_components')) out.screens.push({ screen: '_components', root: roots, nodes: roots.length * (1 + (led.components.components || []).reduce((a, c) => Math.max(a, (c.nodes || []).length), 0)), ...(all ? { vscan: false } : {}) });
-    else late.push('_components');
+  // the components: one scan unit per component ('_components:<name>', its variants), so no unit is the whole page
+  const byKey = new Map();
+  for (const [n, r] of Object.entries(st.components || {})) {
+    if (n.startsWith('icon/') || !r.root || (r.status !== 'done' && r.status !== 'skippedEdited')) continue;
+    const key = n.split('/')[0];
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(r.root);
   }
+  if (st.ids._components && byKey.size) {
+    if (ok('_components')) {
+      for (const [key, roots] of byKey) {
+        const c = (led.components.components || []).find((x) => x.key === key);
+        out.screens.push({ screen: `_components:${key}`, root: roots, nodes: roots.length * (1 + ((c && c.nodes) || []).length), ...(all ? { vscan: false } : {}) });
+      }
+    } else late.push('_components');
+  }
+  // the screens of a scan file planned but never ingested: their vscan may be written already, so they are scanned
+  // whatever their vscan (M1)
+  const pend = new Set(Object.values(st.scanJobs || {}).filter((j) => j.status === 'pending').flatMap((j) => j.screens));
+  const again = out.screens.filter((x) => pend.has(x.screen) && x.vscan !== false);
+  for (const x of again) x.vscan = false;
+  if (again.length) out.skipped.push(`${again.map((x) => x.screen).join(', ')}: in a scan file never ingested, scanned again whatever their vscan`);
   if (late.length) out.skipped.push(`${late.join(', ')} not scanned: their ids batch is not sent yet (figma.mjs plan, send it, then scan)`);
   out.dir = dir;
   return out;
 }
 
-// st.scanJobs = { 'scan-NN': { n, file, screens } } (the first may be shots.js); old scan-NN.js files go
+// a key per planned scan, echoed by its result (an older scan file's result is refused)
+const scanKey = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+// st.scanJobs = { 'scan-NN': { n, k, file, screens } } (the first may be shots.js); old scan-NN.js files go
 function writeScanJobs(st, F, chunks, firstFile, log) {
   const jobs = {};
   for (const c of chunks) {
@@ -778,7 +823,7 @@ function writeScanJobs(st, F, chunks, firstFile, log) {
     const key = `scan-${pad(c.n)}`;
     const file = c.n === 1 && firstFile ? firstFile : `${key}.js`;
     if (file === `${key}.js`) writeFileSync(join(F, file), c.code);
-    jobs[key] = { n: c.n, file, screens: c.screens.map((x) => x.screen), status: 'pending' };
+    jobs[key] = { n: c.n, ...(c.k ? { k: c.k } : {}), file, screens: c.screens.map((x) => x.screen), status: 'pending' };
   }
   for (const k of Object.keys(st.scanJobs || {})) { const f = join(F, `${k}.js`); if (existsSync(f) && !(jobs[k] && jobs[k].file === `${k}.js`)) rmSync(f); }
   if (Object.keys(jobs).length) st.scanJobs = jobs; else delete st.scanJobs;
@@ -794,7 +839,7 @@ async function scan(argv, log) {
   const tg = scanTargets(st, F, o.ids, !!o.all);
   for (const w of tg.skipped) log(`scan: ${w}`);
   if (!tg.screens.length) { if (st.scanJobs) writeScanJobs(st, F, [], null, log); log('scan: no screen to scan (a screen is scanned once its IDs were written: figma.mjs plan, send the ids batch)'); return 0; }
-  const chunks = planScan(tg.screens, { all: !!o.all });
+  const chunks = planScan(tg.screens, { all: !!o.all, k: scanKey() });
   writeScanJobs(st, F, chunks, null, log);
   log(`scan: ${chunks.length} call${chunks.length === 1 ? '' : 's'} (${chunks.map((c) => `scan-${pad(c.n)}.js ${c.bytes} B, ${c.screens.length} screens`).join('; ')})${o.all ? ', every screen scanned again (--all)' : ''}`);
   return 0;
@@ -816,17 +861,19 @@ function ingestScanPart(st, F, res, key, idsOpt, log) {
     if (r.same) { same.push(r.screen); continue; }
     if (r.later) { later.push(r.screen); continue; }
     if (r.missing || r.error) { fail.push(`${r.screen} (${r.missing ? 'root not found' : r.error})`); continue; }
+    if (r.tooBig) { fail.push(`${r.screen} (its scan alone is ${r.tooBig} B, over one call: not scanned; tell the plugin maintainers)`); continue; }
     const d = decodeScan(r);
-    const L = r.screen === '_components' ? led && led.components : led && led.screens[r.screen];
+    const L = r.screen.startsWith('_components') ? led && led.components : led && led.screens[r.screen];
     const cls = L ? classifyScan(d, L) : null;
-    const counts = cls ? { added: cls.added.length, copies: cls.copies.length, deleted: cls.deleted.length, moved: cls.moved.length } : null;
-    writeFileSync(join(F, `hand-${safe(r.screen)}.json`), handText({ ...d, counts }));
+    const counts = cls ? handCounts(cls) : null;
+    writeFileSync(join(F, `hand-${safe(r.screen)}.json`), handText({ ...d, counts, unwritten: cls ? cls.unwritten : [] }));
     done.push({ screen: r.screen, counts });
   }
   job.status = later.length || fail.length ? 'partial' : 'done';
   writeFileSync(join(F, `result-${key}.json`), JSON.stringify(res));
-  const edits = done.filter((x) => x.counts && (x.counts.added || x.counts.copies || x.counts.deleted || x.counts.moved));
-  log(`${key}: ${done.length} screen${done.length === 1 ? '' : 's'} scanned, ${same.length} unchanged since the last scan${edits.length ? `; edited by hand: ${edits.slice(0, 6).map((x) => `${x.screen} (${['added', 'copies', 'deleted', 'moved'].filter((k) => x.counts[k]).map((k) => `${x.counts[k]} ${k}`).join(', ')})`).join('; ')}${edits.length > 6 ? '; ...' : ''}` : ''}`);
+  const KS = ['added', 'copies', 'deleted', 'moved', 'unwritten', 'unclear'];
+  const edits = done.filter((x) => x.counts && KS.some((k) => x.counts[k]));
+  log(`${key}: ${done.length} screen${done.length === 1 ? '' : 's'} scanned, ${same.length} unchanged since the last scan${edits.length ? `; edited by hand: ${edits.slice(0, 6).map((x) => `${x.screen} (${KS.filter((k) => x.counts[k]).map((k) => `${x.counts[k]} ${k}`).join(', ')})`).join('; ')}${edits.length > 6 ? '; ...' : ''}` : ''}`);
   const noFile = same.filter((s) => !existsSync(join(F, `hand-${safe(s)}.json`)));
   if (noFile.length) log(`  unchanged but never ingested: ${noFile.join(', ')} (an earlier scan result was lost): ${again}`);
   if (later.length) log(`  not in this result (over the size of one call): ${later.join(', ')}: run figma.mjs scan --out <dir>, send scan-NN.js, ingest-scan`);
@@ -937,7 +984,7 @@ async function serve(argv, log, deps = {}) {
         const st = loadState(o.out), tg = scanTargets(st, F);
         for (const w of tg.skipped) log(`  scan: ${w}`);
         if (tg.screens.length) {
-          const chunks = planScan(tg.screens);
+          const chunks = planScan(tg.screens, { k: scanKey() });
           writeScanJobs(st, F, chunks, null, log);
           scanQ = chunks.filter((c) => c.screens.length).map((c) => ({ key: `scan-${pad(c.n)}`, kind: 'code', code: c.code }));
         }

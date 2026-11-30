@@ -12,7 +12,13 @@
 //    loop copy that holds it ('3.2'), sorted by i. `loop` = ID of the nearest loop template (a template root: itself).
 //  - `node` = IR node path while the node is on the screen; null when it is gone (html entries) or deleted.
 //    Gone entries keep their status until approve({ deleted }); then status 'deleted' (kept forever).
-//  - origin 'figma' entries (Task 7) are carried over unchanged and never matched with the HTML tree.
+//  - origin 'figma' entries (Task 7) are carried over unchanged and never matched with the HTML tree. An entry may also
+//    carry inCopy: '<i>' (added in Figma inside list item i only; written only when set). A copy added by hand in Figma
+//    is { i, node: null, figma, origin: 'figma', status: 'proposed' | 'official' | 'deleted' }: kept across runs unless
+//    the HTML gets an item with that index. approve: they become official with the screen; answers.copiesSkipped
+//    ['<ID> [<i>]'] marks them (and the copies with that index of the nodes below that template) 'deleted';
+//    answers.figmaPick { '<ID>' | '<ID> [<i>]': fid } sets the Figma node that keeps an ID; answers.figmaDeleted [ID]
+//    deletes an ID removed in Figma while still in the HTML (its node path kept, so the HTML node gets no new ID).
 //  - pending = nodes waiting for an answer: an uncertain match (candidates = old IDs) and every node below it
 //    (candidates []). They have no ID. Stored as Proposal nodes (paths) plus cmp ref, section hint and copies, so
 //    approve can place them without the Proposal. Kept in Proposal order.
@@ -64,6 +70,8 @@ const CNODE = ['id', 'kind', 'status', 'parent', 'fp', 'node', 'name'];
 const SEC_RE = /^([A-Z]{2}|P[0-9]+)$/;
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k] === undefined ? null : o[k]]));
 const clone = (x) => JSON.parse(JSON.stringify(x));
+// a copy: { i, node, figma }; a list item added by hand in Figma (Task 7) also { origin: 'figma', status }
+const copyOut = (c) => ({ ...pick(c, ['i', 'node', 'figma']), ...(c.origin === 'figma' ? { origin: 'figma', status: c.status || 'proposed' } : {}) });
 
 const chunks = (s) => String(s).match(/\d+|\D+/g) || [];
 export function natCmp(a, b) {
@@ -229,9 +237,13 @@ function place(L, items, forced = {}, held = {}) {
       d = add(it, id);
     }
     const figma = new Map((d.copies || []).map((c) => [c.i, c.figma]));
+    const htmlI = new Set((it.copies || []).map((c) => String(c.i)));
+    // list items added by hand in Figma stay (Task 7) unless the HTML now has an item with that index
+    const handCopies = (d.copies || []).filter((c) => c.origin === 'figma' && !htmlI.has(String(c.i)));
     Object.assign(d, { kind: it.layout ? 'layout' : it.kind, parent: idOf(it.parent), loop: it.loop ? idOf(it.loop) : null,
       optional: !!it.optional, fp: it.fp, name: it.name, cmp: it.cmp ?? null,
-      copies: (it.copies || []).map((c) => ({ i: c.i, node: c.node, figma: figma.get(c.i) ?? null })) });
+      copies: [...(it.copies || []).map((c) => ({ i: c.i, node: c.node, figma: c.origin === 'figma' ? null : figma.get(c.i) ?? null })), ...handCopies]
+        .sort((a, b) => natCmp(String(a.i), String(b.i))) });
   }
   L.pending.push(...items.filter((it) => decided.get(it.node) === 'wait').map((it) => pick({ ...it, candidates: cand.get(it.node) || [] }, PEND)));
 }
@@ -240,7 +252,7 @@ function normalize(L) {
   return {
     v: 1, screen: L.screen,
     sections: Object.fromEntries(Object.keys(L.sections).sort().map((k) => [k, pick(L.sections[k], SECT)])),
-    nodes: L.nodes.map((e) => pick({ ...e, cmp: e.cmp ? pick(e.cmp, ['id', 'node']) : null, copies: (e.copies || []).map((c) => pick(c, ['i', 'node', 'figma'])) }, ENTRY))
+    nodes: L.nodes.map((e) => ({ ...pick({ ...e, cmp: e.cmp ? pick(e.cmp, ['id', 'node']) : null, copies: (e.copies || []).map(copyOut) }, ENTRY), ...(e.inCopy ? { inCopy: String(e.inCopy) } : {}) }))
       .sort((a, b) => natCmp(a.id, b.id)),
     pending: (L.pending || []).map((p) => pick(p, PEND)),
     loops: { dropped: [...(L.loops?.dropped || [])].sort(natCmp), added: [...(L.loops?.added || [])].sort(natCmp) },
@@ -370,6 +382,23 @@ export function approve(ledger, answers = {}) {
     for (const id of list) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
     L.loops[k] = [...new Set([...L.loops[k], ...list])];
   }
+  // Task 7: the Figma node that keeps an ID when copies left none known (figmaPick { 'ID' | 'ID [i]': fid }); list items
+  // added by hand (copies with origin 'figma'): skipped ones (copiesSkipped ['ID [i]']) stay as 'deleted', never
+  // written nor proposed again; the others become official with the screen
+  for (const [k, fid] of Object.entries(answers.figmaPick || {})) {
+    const m = /^(.+?)(?: \[([0-9.]+)\])?$/.exec(k), e = m && byId.get(m[1]);
+    if (!e) throw new IdError(`no ID ${k}`);
+    if (!m[2]) e.figma = fid;
+    else { const c = (e.copies || []).find((x) => String(x.i) === m[2]); if (!c) throw new IdError(`no list item ${k}`); c.figma = fid; }
+  }
+  const skip = new Set(answers.copiesSkipped || []);
+  for (const k of skip) { const m = /^(.+?) \[([0-9.]+)\]$/.exec(k); const e = m && byId.get(m[1]); if (!e || !(e.copies || []).some((c) => c.origin === 'figma' && String(c.i) === m[2])) throw new IdError(`no list item added by hand ${k}`); }
+  // skipping a list item skips the nodes inside it too: the copies with that index (or a nested '<i>.<n>') of the
+  // template and of every entry below it
+  const skips = [...skip].map((k) => /^(.+?) \[([0-9.]+)\]$/.exec(k)).map((m) => [m[1], m[2]]);
+  const under = (e, t) => { for (let x = e; x; x = byId.get(x.parent)) if (x.id === t) return true; return false; };
+  const skipped = (e, i) => skips.some(([t, k]) => (String(i) === k || String(i).startsWith(`${k}.`)) && under(e, t));
+  for (const e of L.nodes) for (const c of e.copies || []) if (c.origin === 'figma' && c.status === 'proposed') c.status = skipped(e, c.i) ? 'deleted' : 'official';
   for (const e of L.nodes) if (e.status === 'proposed' && (e.origin === 'figma' || e.node != null)) e.status = 'official';
   return normalize(L);
 }

@@ -369,20 +369,22 @@ function idsAgain(h, { approveAll = false, answers = {} } = {}) {
   writeLedger(h.ids, L);
   return r;
 }
+const CN = (o = {}) => ({ added: 0, copies: 0, deleted: 0, moved: 0, unwritten: 0, unclear: 0, ...o });
 const ledgerBytes = (h) => ['s3'].map((f) => readFileSync(join(h.ids, `${f}.json`), 'utf8')).join('');
 
 test('scan: the first scan of unchanged screens finds no hand edit; a second scan returns same:true without nodes; sig unchanged and a rebuild sees no edit', async () => {
   const h = await withIds();
   const sig0 = new Map(nodesOf(h.fig).map((n) => [n.id, pd(n, 'sig')]));
   const a = await scanRun(h);
-  assert.deepEqual(a.res[0].screens.map((x) => x.screen).sort(), ['_components', 's1', 's2']);
+  assert.deepEqual(a.res[0].screens.map((x) => x.screen).sort(), ['_components:card', '_components:head', '_components:row', '_components:tab', 's1', 's2']);
   assert.ok(a.res[0].screens.every((x) => Array.isArray(x.t)), 'first scan: every screen scanned');
-  for (const s of ['s1', 's2', '_components']) assert.deepEqual(hand(h, s).counts, { added: 0, copies: 0, deleted: 0, moved: 0 }, s);
-  const before = ['s1', 's2', '_components'].map((s) => readFileSync(join(h.F, `hand-${s}.json`), 'utf8'));
+  const HS = ['s1', 's2', '_components_card', '_components_head', '_components_row', '_components_tab'];
+  for (const s of HS) assert.deepEqual(hand(h, s).counts, CN(), s);
+  const before = HS.map((s) => readFileSync(join(h.F, `hand-${s}.json`), 'utf8'));
   const b = await scanRun(h);
   for (const x of b.res[0].screens) { assert.equal(x.same, true, x.screen); assert.equal(x.t, undefined); }
-  assert.deepEqual(['s1', 's2', '_components'].map((s) => readFileSync(join(h.F, `hand-${s}.json`), 'utf8')), before, 'hand files kept');
-  assert.match(b.lines.join('\n'), /0 screens scanned, 3 unchanged/);
+  assert.deepEqual(HS.map((s) => readFileSync(join(h.F, `hand-${s}.json`), 'utf8')), before, 'hand files kept');
+  assert.match(b.lines.join('\n'), /0 screens scanned, 6 unchanged/);
   for (const n of nodesOf(h.fig)) assert.equal(pd(n, 'sig'), sig0.get(n.id) || '', `sig of ${n.id}`);
   const { st } = await plan(h, ['--redo']);
   for (const k of st.run.send.filter((x) => st.batches[x].kind === 'screens' || st.batches[x].kind === 'cmp')) {
@@ -414,11 +416,11 @@ test('a frame added by hand: proposed with the next number of the section of its
   head.appendChild(f);
   await scanRun(h);
   const c = hand(h, 's3');
-  assert.deepEqual(c.counts, { added: 1, copies: 0, deleted: 0, moved: 0 });
+  assert.deepEqual(c.counts, CN({ added: 1 }));
   assert.ok(c.bare.some((b) => b[2] === f.id && b[1] === 'note' && b[3] === 's3-HE'), JSON.stringify(c.bare));
   const next = readLedger(h.ids).screens.s3.sections.HE.next;
   const r = idsAgain(h);
-  assert.deepEqual(r.report.s3.hand, { added: 1, copies: 0, deleted: 0, moved: 0 });
+  assert.deepEqual(r.report.s3.hand, CN({ added: 1 }));
   const e = r.ledger.screens.s3.nodes.find((x) => x.figma === f.id);
   assert.deepEqual([e.id, e.origin, e.status, e.parent, e.kind, e.name], [`s3-HE-${String(next).padStart(2, '0')}`, 'figma', 'proposed', 's3-HE', 'frame', 'note']);
   const again = ledgerBytes(h);
@@ -450,21 +452,52 @@ test('a row added by hand to a list (same structure as its items): the template 
   list.appendChild(r4);
   await scanRun(h);
   const r = idsAgain(h);
-  assert.deepEqual(r.report.s3.hand, { added: 1, copies: 0, deleted: 0, moved: 0 });
+  assert.deepEqual(r.report.s3.hand, CN({ added: 1 }));
   const L = r.ledger.screens.s3;
   assert.equal(L.nodes.length, L0.nodes.length, 'no new ID');
-  assert.deepEqual(L.nodes.find((e) => e.id === tpl.id).copies.map((c) => [c.i, c.figma]), [...tpl.copies.map((c) => [c.i, c.figma]), ['4', r4.id]]);
-  assert.deepEqual(L.nodes.find((e) => e.id === tplText.id).copies.at(-1), { i: '4', node: null, figma: t4.id });
+  assert.deepEqual(L.nodes.find((e) => e.id === tpl.id).copies.map((c) => [c.i, c.figma, c.status || 'html']), [...tpl.copies.map((c) => [c.i, c.figma, 'html']), ['4', r4.id, 'proposed']]);
+  assert.deepEqual(L.nodes.find((e) => e.id === tplText.id).copies.at(-1), { i: '4', node: null, figma: t4.id, origin: 'figma', status: 'proposed' });
+  // not approved: nothing goes to Figma, and the ids step keeps the same proposal
+  const b0 = ledgerBytes(h);
+  idsAgain(h);
+  assert.equal(ledgerBytes(h), b0, 'a second ids run: the same list item 4, no item 5');
+  assert.ok(!(await plan(h)).st.order.some((k) => k.startsWith('ids-')), 'no ids batch before approval');
+  assert.equal(pd(r4, 'vid'), '');
+  // the page lists it with a skip box; Submit makes it official, then the ids batch writes it
+  const { idsPage } = await import('../core/ids-page.mjs');
+  const html = idsPage({ ledger: readLedger(h.ids), report: { screens: r.report }, cmd: 'x' });
+  assert.ok(html.includes(`data-id="${tpl.id} [4]"`) && html.includes('class="cskip"'), 'listed on the page');
+  idsAgain(h, { approveAll: true });
   const { st } = await plan(h);
   assert.deepEqual(rj(h.F, st.batches['ids-01'].data).jobs[0].entries.map((x) => [x[0], x[1], x[2]]).sort(), [[r4.id, tpl.id, '4'], [t4.id, tplText.id, '4']].sort());
   await sendAll(h);
   assert.deepEqual([pd(r4, 'vid'), pd(r4, 'vi'), pd(t4, 'vid'), pd(t4, 'vi')], [tpl.id, '4', tplText.id, '4']);
-  // after the vid write: scanned again, the items are still list item 4, nothing new
+  // after the vid write: scanned again, the items are still list item 4, nothing new, nothing counted
   const bytes = ledgerBytes(h);
   await scanRun(h);
-  idsAgain(h);
+  const r2 = idsAgain(h);
   assert.equal(ledgerBytes(h), bytes);
+  assert.deepEqual(r2.report.s3.hand, CN());
   assert.ok(!(await plan(h)).st.order.some((k) => k.startsWith('ids-')), 'no ids batch again');
+});
+
+test('a list item added by hand can be skipped on the page: never written, not proposed again', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const tpl = readLedger(h.ids).screens.s3.nodes.find((e) => e.loop === e.id);
+  const r4 = h.fig.createFrame(); r4.appendChild(h.fig.createText());
+  vidNodes(h.fig, tpl.parent)[0].appendChild(r4);
+  await scanRun(h);
+  idsAgain(h);
+  idsAgain(h, { approveAll: true, answers: { s3: { copiesSkipped: [`${tpl.id} [4]`] } } });
+  assert.equal(readLedger(h.ids).screens.s3.nodes.find((e) => e.id === tpl.id).copies.find((c) => c.i === '4').status, 'deleted');
+  const bytes = ledgerBytes(h);
+  const r = idsAgain(h);
+  assert.equal(ledgerBytes(h), bytes);
+  assert.equal(r.report.s3.hand.added, 0);
+  const p2 = await plan(h);
+  assert.ok(!p2.st.order.some((k) => k.startsWith('ids-')), JSON.stringify(p2.st.order.filter((k) => k.startsWith('ids-')).map((k) => rj(h.F, p2.st.batches[k].data).jobs)));
+  assert.equal(pd(r4, 'vid'), '');
 });
 
 test('a node copied in Figma (plugin data copied too): exactly one copy, the one whose Figma id is not in the ledger; it gets a new ID', async () => {
@@ -494,7 +527,7 @@ test('a node deleted in Figma: deleted, offered as gone; marked deleted (figmaDe
   const kids = L0.nodes.filter((e) => e.parent === btn.id).map((e) => e.id);
   vidNodes(h.fig, btn.id)[0].remove();
   await scanRun(h);
-  assert.deepEqual(hand(h, 's3').counts, { added: 0, copies: 0, deleted: 1 + kids.length, moved: 0 });
+  assert.deepEqual(hand(h, 's3').counts, CN({ deleted: 1 + kids.length }));
   const r = idsAgain(h);
   assert.deepEqual(r.report.s3.figmaGone, [btn.id, ...kids].sort());
   assert.ok([btn.id, ...kids].every((id) => r.report.s3.gone.includes(id)));
@@ -515,7 +548,7 @@ test('a node moved to another parent in Figma: moved, ID kept, parent updated', 
   const btn = L0.nodes.find((e) => e.parent === 's3-HE' && e.kind !== 'text');
   vidNodes(h.fig, 's3-LI')[0].appendChild(vidNodes(h.fig, btn.id)[0]);
   await scanRun(h);
-  assert.deepEqual(hand(h, 's3').counts, { added: 0, copies: 0, deleted: 0, moved: 1 });
+  assert.deepEqual(hand(h, 's3').counts, CN({ moved: 1 }));
   const r = idsAgain(h);
   const e = r.ledger.screens.s3.nodes.find((x) => x.id === btn.id);
   assert.deepEqual([e.parent, e.status, e.origin], ['s3-LI', 'official', 'html']);
@@ -528,7 +561,8 @@ test('the scan rides in shots.js: ingest-shots writes the hand files; a damaged 
   assert.equal(await main(['shots', '--out', h.out], { log: (m) => lines.push(m) }), 0);
   assert.match(lines.join('\n'), /scans 1 for nodes edited by hand/);
   const st = rj(h.F, 'state.json');
-  assert.deepEqual(st.scanJobs, { 'scan-01': { n: 1, file: 'shots.js', screens: ['s3'], status: 'pending' } });
+  assert.match(st.scanJobs['scan-01'].k, /^[a-z0-9]+-1$/);
+  assert.deepEqual({ ...st.scanJobs['scan-01'], k: 'k' }, { n: 1, k: 'k', file: 'shots.js', screens: ['s3'], status: 'pending' });
   const r = await run(readFileSync(join(h.F, 'shots.js'), 'utf8'), h.fig);
   assert.ok(r.clones.s3 && r.scan && r.scan.screens[0].t);
   const bad = { ...r, scan: { ...r.scan, screens: [{ ...r.scan.screens[0], hash: 'x' }] } };
@@ -541,7 +575,7 @@ test('the scan rides in shots.js: ingest-shots writes the hand files; a damaged 
   const p = join(h.d, 'shots.json');
   writeFileSync(p, JSON.stringify(r));
   assert.equal(await main(['ingest-shots', '--out', h.out, '--result', p], { log: () => {} }), 0);
-  assert.deepEqual(hand(h, 's3').counts, { added: 0, copies: 0, deleted: 0, moved: 0 });
+  assert.deepEqual(hand(h, 's3').counts, CN());
   assert.ok(rj(h.F, 'state.json').shots.clones.s3);
 });
 
@@ -579,7 +613,7 @@ test('the Components page is scanned as a screen (_components): a node added by 
   const f = h.fig.createFrame(); f.name = 'badge';
   root.appendChild(f);
   await scanRun(h);
-  assert.deepEqual(hand(h, '_components').counts, { added: 1, copies: 0, deleted: 0, moved: 0 });
+  assert.deepEqual(hand(h, '_components_row').counts, CN({ added: 1 }));
   const r = idsAgain(h);
   const k = r.ledger.components.components.find((c) => c.id === C0.id).nodes.find((x) => x.figma === f.id);
   assert.deepEqual([k.id, k.origin, k.status, k.parent, k.name], [`${C0.id}-${String(C0.next).padStart(2, '0')}`, 'figma', 'proposed', C0.id, 'badge']);
@@ -629,7 +663,7 @@ test('serve --scan sends the scan through the Figma bridge as code jobs and inge
   await loop;
   assert.equal(code, 0, lines.join('\n'));
   assert.deepEqual(seen, ['scan-01']);
-  assert.deepEqual(hand(h, 's3').counts, { added: 1, copies: 0, deleted: 0, moved: 0 });
+  assert.deepEqual(hand(h, 's3').counts, CN({ added: 1 }));
   assert.match(lines.join('\n'), /scan-01: 1 screen scanned/);
 });
 
@@ -644,4 +678,124 @@ test('classifyScan: a node carrying the vid of another screen (pasted) is added 
   assert.deepEqual([cls.added.map((a) => a.fid), cls.copies, cls.deleted, cls.moved], [['1:9'], [], [], []]);
   const e = applyHandFn(L, cls).ledger.nodes.find((x) => x.figma === '1:9');
   assert.deepEqual([e.id, e.origin, e.status, e.parent, e.kind], ['XYZ01-AB-02', 'figma', 'proposed', 'XYZ01-AB', 'text']);
+});
+
+// ---- Task 7 fix round 1 ----
+test('--force on a screen with an official hand ID: listed in force-lost.json, never sent again; after the rebuild a scan offers it as deleted', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const f = h.fig.createFrame(); f.name = 'note';
+  vidNodes(h.fig, 's3-HE')[0].appendChild(f);
+  await scanRun(h);
+  idsAgain(h, { approveAll: true });
+  await plan(h);
+  await sendAll(h);
+  const id = readLedger(h.ids).screens.s3.nodes.find((e) => e.origin === 'figma').id;
+  const { lines } = await plan(h, ['--force', 's3']);
+  assert.ok(lines.some((l) => l.includes(join(h.F, 'force-lost.json'))), lines.join('\n'));
+  assert.deepEqual(rj(h.F, 'force-lost.json'), { screens: { s3: [id] } });
+  await sendAll(h); // the rebuild
+  // plan / send until nothing is left (the next plan builds the screen without force, then its ids batch)
+  const jobs = [];
+  for (let k = 0; k < 4; k++) {
+    const { st } = await plan(h);
+    jobs.push(...st.order.filter((x) => x.startsWith('ids-') && st.batches[x].status !== 'done').flatMap((x) => rj(h.F, st.batches[x].data).jobs));
+    if (!st.run.send.length) break;
+    await sendAll(h);
+  }
+  assert.ok(jobs.length && jobs.every((j) => j.entries.every((e) => e[1] !== id)), 'the lost ID is not sent');
+  assert.ok(!vidNodes(h.fig, id).length, 'the hand node went with the rebuild');
+  const s = await scanRun(h);
+  assert.ok(!/not scanned/.test(s.lines.join('\n')), s.lines.join('\n'));
+  const r = idsAgain(h);
+  assert.ok(r.report.s3.gone.includes(id) && r.report.s3.figmaGone.includes(id), JSON.stringify(r.report.s3));
+  idsAgain(h, { approveAll: true, answers: { s3: { deleted: [id] } } });
+  assert.equal(readLedger(h.ids).screens.s3.nodes.find((e) => e.id === id).status, 'deleted');
+  assert.deepEqual(idsAgain(h).report.s3.gone, []);
+});
+
+test('a node that lost its vid in Figma is reported (unwritten), written again by the next ids batch, once', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const t = readLedger(h.ids).screens.s3.nodes.find((e) => e.kind === 'text' && e.parent === 's3-HE');
+  const n = vidNodes(h.fig, t.id)[0];
+  n.setSharedPluginData(NS, 'vid', ''); n.setSharedPluginData(NS, 'vi', '');
+  await scanRun(h);
+  assert.deepEqual(hand(h, 's3').counts, CN({ unwritten: 1 }));
+  assert.equal(idsAgain(h).report.s3.hand.unwritten, 1);
+  const { st } = await plan(h);
+  assert.deepEqual(rj(h.F, st.batches['ids-01'].data).jobs[0].entries.map((x) => [x[0], x[1]]), [[n.id, t.id]]);
+  await sendAll(h);
+  assert.equal(pd(n, 'vid'), t.id);
+  assert.ok(!(await plan(h)).st.order.some((k) => k.startsWith('ids-')), 'not sent again');
+  await scanRun(h);
+  assert.deepEqual(hand(h, 's3').counts, CN());
+});
+
+test('scan results are tied to their scan file: an earlier scan-01 is refused; a scan file never ingested is scanned again whatever vscan', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const l1 = [];
+  assert.equal(await main(['scan', '--out', h.out, '--all'], { log: (m) => l1.push(m) }), 0);
+  const old = await run(readFileSync(join(h.F, 'scan-01.js'), 'utf8'), h.fig); // sent, never ingested
+  const l2 = [];
+  assert.equal(await main(['scan', '--out', h.out], { log: (m) => l2.push(m) }), 0);
+  assert.match(l2.join('\n'), /s3: in a scan file never ingested, scanned again whatever their vscan/);
+  const fresh = await run(readFileSync(join(h.F, 'scan-01.js'), 'utf8'), h.fig);
+  assert.ok(Array.isArray(fresh.screens[0].t), 'scanned although its vscan is the hash');
+  const p = join(h.d, 'old.json'), l3 = [];
+  writeFileSync(p, JSON.stringify(old));
+  assert.equal(await main(['ingest-scan', '--out', h.out, '--result', p], { log: (m) => l3.push(m) }), 2);
+  assert.match(l3.join('\n'), /result of another scan file/);
+  writeFileSync(p, JSON.stringify(fresh));
+  assert.equal(await main(['ingest-scan', '--out', h.out, '--result', p], { log: () => {} }), 0);
+});
+
+test('a screen whose scan alone is over one call returns tooBig (no vscan, counted in UTF-8 bytes), never an oversize result', async () => {
+  const fig = makeFakeFigma();
+  const r = fig.createFrame(); r.setSharedPluginData(NS, 'vid', 'XYZ01');
+  for (let i = 0; i < 30; i++) { const f = fig.createFrame(); f.name = 'Tiếng Việt có dấu ở đây'; r.appendChild(f); }
+  const chars = JSON.stringify((await run(scanPayload([{ screen: 'XYZ01', root: r.id, vscan: false }], { max: 1e6 }), fig)).screens[0]).length;
+  const res = await run(scanPayload([{ screen: 'XYZ01', root: r.id, vscan: false }], { max: chars + 10, full: chars + 10 }), fig);
+  assert.ok(Number.isInteger(res.screens[0].tooBig) && res.screens[0].tooBig > chars + 10, JSON.stringify(res.screens[0]));
+  assert.equal(res.screens[0].t, undefined);
+  r.setSharedPluginData(NS, 'vscan', '');
+  await run(scanPayload([{ screen: 'XYZ01', root: r.id }], { max: 100, full: 1e6 }), fig);
+  assert.equal(pd(r, 'vscan'), '', 'later: no vscan');
+});
+
+test('two copies of a node and the ledger knows neither: asked on the page (figmaPick); a node met once updates the ledger Figma id', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const L = readLedger(h.ids);
+  const t = L.screens.s3.nodes.find((e) => e.kind === 'text' && e.parent === 's3-HE');
+  const btn = L.screens.s3.nodes.find((e) => e.parent === 's3-HE' && e.kind !== 'text');
+  const a = vidNodes(h.fig, t.id)[0], b = a.clone();
+  L.screens.s3.nodes.find((e) => e.id === t.id).figma = '9:999';
+  L.screens.s3.nodes.find((e) => e.id === btn.id).figma = '9:998';
+  writeLedger(h.ids, { screens: { s3: L.screens.s3 } });
+  await scanRun(h);
+  const r = idsAgain(h);
+  assert.deepEqual(r.report.s3.hand.questions, [{ id: t.id, vi: '', fids: [a.id, b.id] }]);
+  assert.equal(r.ledger.screens.s3.nodes.filter((e) => e.origin === 'figma').length, 0, 'no ID moves silently');
+  assert.equal(r.ledger.screens.s3.nodes.find((e) => e.id === btn.id).figma, vidNodes(h.fig, btn.id)[0].id, 'figma id fixed from the scan');
+  const { idsPage } = await import('../core/ids-page.mjs');
+  assert.ok(idsPage({ ledger: readLedger(h.ids), report: { screens: r.report }, cmd: 'x' }).includes(`class="fpick" data-key="${t.id}"`));
+  idsAgain(h, { approveAll: true, answers: { s3: { figmaPick: { [t.id]: a.id } } } });
+  const r2 = idsAgain(h);
+  assert.deepEqual(r2.ledger.screens.s3.nodes.filter((e) => e.origin === 'figma').map((e) => e.figma), [b.id]);
+  assert.equal(r2.ledger.screens.s3.nodes.find((e) => e.id === t.id).figma, a.id);
+});
+
+test('a node added by hand inside one list item: a new ID under the template, inCopy = that item', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  await scanRun(h);
+  const tpl = readLedger(h.ids).screens.s3.nodes.find((e) => e.loop === e.id);
+  const row2 = vidNodes(h.fig, tpl.id, '2')[0];
+  const f = h.fig.createFrame(); f.name = 'badge';
+  row2.appendChild(f);
+  await scanRun(h);
+  const e = idsAgain(h).ledger.screens.s3.nodes.find((x) => x.figma === f.id);
+  assert.deepEqual([e.parent, e.loop, e.inCopy, e.origin, e.status], [tpl.id, null, '2', 'figma', 'proposed']);
+  assert.match(readFileSync(join(h.ids, 's3.json'), 'utf8'), /"inCopy":"2"/);
 });

@@ -29,7 +29,7 @@ import { readProject, projectDefaults } from './project-file.mjs';
 import { proposeScreen } from './ids-infer.mjs';
 import { assign, assignComponents, readLedger, writeLedger } from './ids-ledger.mjs';
 import { screenCode, IdError } from './ids-format.mjs';
-import { classifyScan, applyHand, applyHandComponents } from './figma-ids.mjs';
+import { classifyScan, applyHand, applyHandComponents, handCounts } from './figma-ids.mjs';
 import { timed } from './runs.mjs';
 
 class UsageError extends Error {}
@@ -86,10 +86,12 @@ export function runIds({ ir, components, dir, hand = null }) {
   const old = readLedger(dir);
   let cl = assignComponents(components || { components: [] }, old.components, screens);
   let cHand = null;
-  if (hand && hand._components) {
-    const cls = classifyScan(hand._components, cl);
+  // the components are scanned per component ('_components:<name>'); counts summed
+  for (const k of Object.keys(hand || {}).filter((x) => x.startsWith('_components')).sort()) {
+    const cls = classifyScan(hand[k], cl);
     cl = applyHandComponents(cl, cls);
-    cHand = { added: cls.added.length, copies: cls.copies.length, deleted: cls.deleted.length, moved: cls.moved.length };
+    const c = handCounts(cls);
+    cHand = cHand ? Object.fromEntries(Object.entries(cHand).map(([x, v]) => [x, v + c[x]])) : c;
   }
   const out = { screens: {}, components: cl };
   const report = {};
@@ -115,7 +117,9 @@ export function runIds({ ir, components, dir, hand = null }) {
       led = a.ledger;
       figmaGone = a.gone.filter((id) => !gone.includes(id));
       gone = [...gone, ...figmaGone];
-      hc = { added: cls.added.length, copies: cls.copies.length, deleted: cls.deleted.length, moved: cls.moved.length };
+      hc = handCounts(cls);
+      // copies of one node where the ledger knows none of them: which one keeps the ID is asked on the page
+      if (cls.unclear.length) hc.questions = cls.unclear;
     }
     out.screens[code] = led;
     const count = (st) => led.nodes.filter((e) => e.status === st).length;
@@ -170,7 +174,7 @@ export async function main(argv, deps = {}) {
     const hs = rows.filter(([, x]) => x.hand);
     if (hs.length || r.componentsHand) {
       const hsum = (k) => sum((x) => (x.hand ? x.hand[k] : 0)) + (r.componentsHand ? r.componentsHand[k] : 0);
-      log(`edited by hand in Figma (${hs.length + (r.componentsHand ? 1 : 0)} scanned): ${hsum('added')} added, ${hsum('copies')} copies, ${hsum('deleted')} deleted, ${hsum('moved')} moved; the new IDs wait as proposed (answer.mjs --ids)`);
+      log(`edited by hand in Figma (${hs.length + (r.componentsHand ? 1 : 0)} scanned): ${hsum('added')} added, ${hsum('copies')} copies, ${hsum('deleted')} deleted, ${hsum('moved')} moved${hsum('unwritten') ? `, ${hsum('unwritten')} lost their ID (figma.mjs plan writes it again)` : ''}${hsum('unclear') ? `, ${hsum('unclear')} copies to decide` : ''}; the new IDs and list items wait as proposed (answer.mjs --ids)`);
     }
     if (r.components.pending.length) log(`components waiting for an answer: ${r.components.pending.length}`);
     log(`report: ${reportPath}`);

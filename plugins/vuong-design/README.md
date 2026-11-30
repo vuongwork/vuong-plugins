@@ -478,6 +478,8 @@ Each cell is an `<iframe srcdoc>` that holds the proxy page (`proxy.mjs`) of one
   - every node is read back;
   - no node differs from its encoding, except a text bound to a TEXT property: Figma shows the set's one default in every variant (`propertyTexts`), and the HUG sizes around such a text are not compared;
   - every FIXED size is within 0.5 px, a frame's HUG size within 1 px (Figma rounds the texts it holds; texts 1 px);
+  - a layer stretched to its parent (a state overlay) keeps the browser's insets in the parent as read back, within 0.5 px (R122);
+  - the root as the batch left it (`fin`) still hugs on its HUG axes and keeps its FIXED sizes within 0.5 px (R123);
   - the build had no errors.
 - A HUG text gets its size from Figma's font metrics, so it is checked on the screens, against the source.
 - `skippedEdited`: kept and not checked here. It passes, and the log lists the screens that use it.
@@ -528,6 +530,20 @@ Planora with its states (fixture `test/fixtures/figma-cmp-planora-states.json.gz
   alignment and the insets the author wrote, not HUG with a padding derived from the centring (R113: a pager of 10 such
   boxes read 5.7 px wider). An icon of a variant whose size variables Figma dropped (the variant whose icon is the
   INSTANCE_SWAP default) is bound again at the end of the component batch (R115).
+
+**Found on a 17-screen project (2026-11-30).** Two build faults that the check passed:
+- The width check of a screen (`resize` to W[1], then back to W[0]) made a hugging component root FIXED at the
+  browser's width: `resize()` sets both axes FIXED and only the height was given back its HUG. A variant whose text
+  grows with its set's TEXT default was left cut (`fc/state=on`: 41.28 px FIXED holding 94 px of text). The width check
+  now gives a HUG width back too (R120), and the set forms once its last variant is placed *and* read back (R121), so
+  the readback shows the variant as encoded, with its own texts.
+- A state overlay sized at its encoded width kept, as a STRETCH inset, the width Figma added to its hugging root
+  (`btn/state=pressed`: 128.22 px in a 129 px button, the right 0.78 px of the border not covered). A layer stretched
+  to its parent (constraint LR / TB) is now sized to the parent as Figma laid it out, less the browser's insets (R122).
+- `check` did not see either: the readback is taken before the set forms. Each variant result now carries `fin`
+  (`[sizing H, sizing V, width, height]` of the root as the batch left it), and a variant fails when a HUG axis no
+  longer hugs or a FIXED one is off its size (R123). A stretched layer is checked against its parent as read back
+  (R122), not against its encoded size.
 - The recolour's scratch SVG is removed even when the recolour throws (otherwise it stays on the page at 0,0).
 
 The mutation `baseline` in `report.json` is the raw report before the allowlist; a mutation counts only failures not in it, so the allowlist does not hide one. The numbers of a project's run belong in that project's own docs, not here.

@@ -7,6 +7,12 @@
 // R110: a frame (screen root or variant) a component rebuild changed while it was unedited (swp: when) is not edited
 // for 30 minutes: real Figma lays swapped instances out after the rebuild signed the frame again (2026-11-29)
 const rok=t=>{const m=+gd(t,'swp');return m>0&&Date.now()-m<18e5},
+// R122 (place(), CMP_PATCHES): a late layer stretched on an axis (constraint LR / TB: a state overlay) is sized to its
+// parent as Figma laid it out, less the insets the browser gave it, before STRETCH fixes them. Sized at its encoded
+// width it kept Figma's extra width as an inset (real Figma 2026-11-30: btn pressed 128.22 in a 129 hug root, the
+// right 0.78 px of the border left uncovered)
+XV=(n,e,p)=>{const a=e&&e.a,q=a&&n.type!='TEXT'&&(S.reg.find(r=>r[1]==p)||[])[2];
+if(q&&(a[2]=='LR'||a[3]=='TB'))n.resize(Math.max(a[2]=='LR'?p.width-q.w+e.w:n.width,.01),Math.max(a[3]=='TB'?p.height-q.h+e.h:n.height,.01))},
 XM=new Map,XC=[],XO=[],XA=['Horizontal','Vertical'],
 XN=async()=>{const p=F.root.children.find(p=>p.name==(D.cp||'Components'));if(p){await p.loadAsync();for(const n of p.findAll(n=>n.type=='COMPONENT'&&gd(n,'cmp')))XM.set(gd(n,'cmp'),n)}},
 XG=async i=>{const c=XM.get(D.K[i]);if(!c)throw Error('component missing in the file: '+D.K[i]);return c},
@@ -72,7 +78,7 @@ if(!top&&p)XZ(n,e,!!p.layoutMode&&p.layoutMode!='NONE',T)},
 // documentAccess dynamic-page
 XK=async(n,e,d)=>{const x=e.i!=U?e.i:e.mi;if(x!=U&&n.type=='INSTANCE'){const m=await n.getMainComponentAsync(),k=m?gd(m,'cmp'):'';if(k!=D.K[x])(d=d||{}).mc=k}return d},
 // component batch (D.cm): a built template root becomes a component (CV); once the last variant of a name is built
-// (a component's variants are consecutive and never split between batches) and placed (XLP: screen() names the root
+// (a component's variants are consecutive and never split between batches), placed and read back (R121) (XLP: screen() names the root
 // after its screen key first, a name that breaks a set) they form a set and the set (or the component) gets its
 // properties (XD), before a later component uses it; after the loop (PO) the components of an
 // earlier build of the same names hand their instances to the new ones and go
@@ -122,7 +128,8 @@ for(const r of R.values()){let x=0,h=0;for(const o of r){o.x=x;o.y=y;x+=o.width+
 for(const[m,sc]of XC){const W=e=>{if(e.t=='V'&&e.i!=U&&e.v){const n=m.findAll(y=>gd(y,'id')==e.o)[0],s=e.s||'XX',b=n&&n.type=='INSTANCE'?n.boundVariables||{}:null;
 if(b){if(s[0]=='X'&&e.v.w!=U&&!b.width)bn(e.o,'w',e.v.w,n,'width');if(s[1]=='X'&&e.v.h!=U&&!b.height)bn(e.o,'h',e.v.h,n,'height')}}(e.k||[]).forEach(W)};if(!m.removed)W(sc.T)}
 // signatures once the sets, properties and swaps are done (they move and size the variants)
-for(const[m,sc]of XC){pd(m,'sig',sig(m));const r=out.screens.find(x=>x.screen==sc.screen);if(r)r.sig=gd(m,'sig')}
+// R123: fin = the variant root as it is left (sizing and size per axis): the readback is taken before the set forms
+for(const[m,sc]of XC){pd(m,'sig',sig(m));const r=out.screens.find(x=>x.screen==sc.screen);if(r){r.sig=gd(m,'sig');if(!m.removed)r.fin=[m.layoutSizingHorizontal,m.layoutSizingVertical,r2(m.width),r2(m.height)]}}
 for(const o of XO)if(o.type=='COMPONENT_SET'&&!o.removed&&!(o.children||[]).length)o.remove();
 out.cm={sets:XR,swapped:sw,oldKept:kept,errors:XE}};
 if(D.K||D.cm)await XN();

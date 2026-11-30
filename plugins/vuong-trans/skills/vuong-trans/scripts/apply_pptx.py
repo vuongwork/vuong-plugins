@@ -227,7 +227,7 @@ def main():
     a = ap.parse_args()
     track(os.path.dirname(os.path.abspath(a.maps)), 'apply_pptx')
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from langcheck import foreign_words, load_keep, JP as JPc, VI as VIc
+    from langcheck import foreign_words, load_keep, verdict
     keep = load_keep(a.keep) if a.keep else []
 
     tmap = {}
@@ -251,16 +251,10 @@ def main():
             ja.append((text, size))
             new = tmap.get(text)
             out = text if new is None else new
-            # leftover check against the TARGET language (any source language)
-            if a.target:
-                src_script = (JPc.search(out) and a.target != 'ja') or (VIc.search(out) and a.target != 'vi')
-                fw = foreign_words(out, a.target, keep)
-                if src_script and fw:
-                    left.append({'slide': slide_no, 'text': out, 'words': fw})
-                elif fw and out == text:
-                    review.append({'slide': slide_no, 'text': out, 'words': fw})
-            elif new is None and JP.search(text):
-                left.append({'slide': slide_no, 'text': text, 'words': []})
+            v = verdict(text, new, a.target, keep)           # leftover check against the TARGET language
+            if v:
+                (left if v == 'left' else review).append(
+                    {'slide': slide_no, 'text': out, 'words': foreign_words(out, a.target, keep) if a.target else []})
             if new is None:
                 tr.append((text, size))
                 continue

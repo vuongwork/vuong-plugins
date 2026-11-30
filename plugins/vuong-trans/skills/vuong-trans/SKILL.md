@@ -1,21 +1,23 @@
 ---
 name: vuong-trans
-description: Translate PowerPoint (.pptx), Excel (.xlsx) and PDF documents between Japanese, Vietnamese and English in ANY direction (JA→VI/EN, VI→JA/EN, EN→JA/VI) while keeping the original layout — slide text, table cells, shapes, comments, formula results, sheet names, AND text baked inside images (OCR + overlay / chart redraw). Uses deduplicated phrase-level translation by parallel subagents and deterministic scripts for extraction/write-back, so it is cheap on tokens. Use this skill whenever the user wants to translate/dịch/convert a pptx/xlsx/slide deck/RFP/要件定義書/見積書/báo giá/spec into another of these languages ("dịch file ppt sang tiếng Việt", "dịch excel sang en", "convert file này sang tiếng Nhật", "dịch báo giá sang JP", "bản tiếng Nhật/tiếng Việt/tiếng Anh của file này", "dịch file pdf", "translate this deck", "OCR ảnh rồi dịch đè lên"), even if they don't name the skill.
+description: Translate PowerPoint (.pptx), Excel (.xlsx), Word (.docx), PDF and plain text (.txt, .md, .csv) documents — old .ppt/.doc/.xls too, converted first — between Japanese, Vietnamese and English in ANY direction (JA→VI/EN, VI→JA/EN, EN→JA/VI) while keeping the original layout — slide text, table cells, shapes, comments, formula results, sheet names, Word paragraphs/headers/text boxes, AND text baked inside images (OCR + overlay). Uses deduplicated phrase-level translation by parallel subagents and deterministic scripts for extraction/write-back, so it is cheap on tokens. Use this skill whenever the user wants to translate/dịch/convert a pptx/xlsx/slide deck/RFP/要件定義書/見積書/báo giá/spec into another of these languages ("dịch file ppt sang tiếng Việt", "dịch excel sang en", "dịch file word / docx / txt / markdown / csv", "convert file này sang tiếng Nhật", "dịch báo giá sang JP", "bản tiếng Nhật/tiếng Việt/tiếng Anh của file này", "dịch file pdf", "translate this deck", "OCR ảnh rồi dịch đè lên"), even if they don't name the skill.
 ---
 
-# vuong-trans — PPTX/XLSX/PDF translation between Japanese / Vietnamese / English
+# vuong-trans — PPTX/XLSX/DOCX/PDF/TXT translation between Japanese / Vietnamese / English
 
 ```
 source file
- ├─ A. text:  extract.py --project (dedupe + translation memory + chunks) → N translator subagents → apply_pptx.py / apply_xlsx.py → tm.py save
- └─ B. images (pptx): extract_images.py (dedupe) → ocr.py (→ todo.json) → overlay subagents (todo only) → overlay.py → apply_pptx.py --images
- PDF → references/pdf.md          then: C. verify → report (runlog.py)
+ ├─ A. text:  extract.py --project (dedupe + translation memory + chunks) → N translator subagents → apply_pptx.py / apply_xlsx.py / apply_doc.py → tm.py save
+ └─ B. images (pptx, xlsx, docx): extract_images.py (dedupe) → ocr.py (→ todo.json) → overlay subagents (todo only) → overlay.py → apply_pptx.py --images
+ .ppt/.doc/.xls → convert.py first (Office, else LibreOffice)     PDF → references/pdf.md     then: C. verify → report (runlog.py)
 ```
 
-**Default flow — one pptx/xlsx, few main-session turns** (each turn of the main session costs time; the sections below
+**Default flow — one pptx/xlsx/docx/txt/md/csv (or .ppt/.doc/.xls), few main-session turns** (each turn of the main session costs time; the sections below
 are what the two commands run, read them only to fix or tune a step):
 1. `python3 $SK/scripts/translate.py prepare <file> --target <lang> [--project P] [--langs ja,en]` — §0 project/work dir,
-   A.1 extract, proper-noun candidates, B.1–B.2 pictures + OCR, one prompt file per agent in `$W/agents/`.
+   A.1 extract, proper-noun candidates, B.1–B.2 pictures + OCR (pptx/xlsx/docx), one prompt file per agent in
+   `$W/agents/`. An old .ppt/.doc/.xls is converted first into `$W/source/` (convert.py); if it says LibreOffice did
+   it, tell the user the layout may differ slightly from the original. Other formats stop with what to do (formats.py).
 2. In ONE turn: write `$W/context.txt` (2–3 lines, §0) and `$W/glossary.md` + `$W/keep.txt` (§0; review if restored),
    view `$W/img/maybe_*.png` (large tiles: pictures where OCR read only noise — photo labels it missed show here) and
    `$W/img/skipped_*.png` if printed; add pictures with text to `todo.json`, then `translate.py agents …`.
@@ -45,8 +47,9 @@ or to set `VTRANS_FONT_DIR`.
   `~/.vuong-trans/projects/<project>/`: `tm/<target>.json`, `glossary_<target>.md`, `keep.txt`, `runs/`) — writing there may
   need the user's approval outside a sandbox.
 - **Target** `vi` | `en` | `ja`; the source may be any of them or mixed. Always pass `--target` (without it the scripts fall back
-  to Japanese-only mode and silently skip vi/en source text). pptx → A+B; xlsx → A, then view every image listed from
-  `xl/media/`; pdf → `references/pdf.md` (ask first whether the original pptx/xlsx exists — it keeps the layout editable).
+  to Japanese-only mode and silently skip vi/en source text). pptx / xlsx / docx → A+B; txt / md / csv → A;
+  .ppt / .doc / .xls → converted, then as their new format; pdf → `references/pdf.md` (ask first whether the original
+  pptx/xlsx/docx exists — it keeps the layout editable).
 - Several files → one pass: extract all, translate all unique strings together (one map keeps terminology consistent).
 - **Glossary** before spawning translators: copy `references/glossary-logistics.md` for warehouse/HT/estimation, else write
   20–40 key terms after skimming the strings. Consistent terms across agents are the main quality lever.
@@ -102,18 +105,25 @@ or to set `VTRANS_FONT_DIR`.
    - xlsx: zip XML is edited in place (sharedStrings, drawings, comments, cached formula results, sheet names); renamed sheets
      are fixed in formulas / defined names / charts / validations; names cut to 31 chars; `fullCalcOnLoad` set. Tell the user:
      formula/validation literals auto-kept (extract.py prints them), rich-text cells merged to the first run's format (list
-     them for manual re-bold). Defined names and `externalLinks` caches are left as is. Images: view each `xl/media/*`; redraw
-     a chart at the same size and write it back under the same name. Never re-pack an xlsx with `zip -r` (Excel Online refuses
-     directory entries) — use Python zipfile in the source order.
+     them for manual re-bold). Defined names, `externalLinks` caches and the text of native charts (`xl/charts`) are left
+     as is — list charts for the user. Pictures (`xl/media`) go through track B like slides (`--images $W/img`). Never
+     re-pack an xlsx with `zip -r` (Excel Online refuses directory entries) — use Python zipfile in the source order.
+   - docx / txt / md / csv: `python3 $SK/scripts/apply_doc.py <src> --maps "$W/<lang>_chunk_*.json" --out <dir>/<SUF>/<name>_<SUF>.<ext> --target <lang> --keep $W/keep.txt --report $W/check_doc.json [--images $W/img]`.
+     docx: one string per paragraph (body, tables, text boxes, headers/footers, foot/endnotes, comments), first run's
+     format kept; Word re-flows the text, nothing is fitted; charts / SmartArt are listed, not translated. md: headings,
+     list items and table cells are strings, code blocks are kept. csv: per cell; a Shift_JIS file that cannot hold the
+     translation is written as UTF-8 with BOM (apply_doc.py prints the encoding — tell the user).
    - `LEFT` (source-language script still in the output) must be 0 or approved; `REVIEW` (unchanged paragraphs with non-target
      words) → translate, or add to keep.txt only if the user approves. Not "done" while either is open.
 4. After the user accepts: `python3 $SK/scripts/tm.py save --project <P> --target <lang> --maps "$W/<lang>_chunk_*.json" --file <name> --ctx "<document context>" --work $W`
    (also saves glossary/keep.txt, and the translated pictures of `$W/img` for re-use by `ocr.py --project`). Same `--file` again = correction; another file with a different translation = new meaning
    (never auto-re-used). Term changed in the glossary → `tm.py forget --project <P> --target <lang> --match '<term>'` first.
 
-## B. Image track (pptx)
-1. `python3 $SK/scripts/extract_images.py <src.pptx> --out $W/img` — every picture whatever its size on the slide, icons
-   < 64 px skipped, identical pictures once (`dup_of` re-uses the overlay). WMF/EMF are cropped from a high-DPI LibreOffice
+## B. Image track (pptx, xlsx, docx)
+1. `python3 $SK/scripts/extract_images.py <src> --out $W/img` — every picture whatever its size on the slide, icons
+   < 64 px skipped, identical pictures once (`dup_of` re-uses the overlay). xlsx / docx: the pictures of `xl/media` /
+   `word/media` (media.py); the overlay goes back under the same part name and format; EMF/WMF there are listed for the
+   user (no raster to paint on). WMF/EMF are cropped from a high-DPI LibreOffice
    render; if soffice fails (sandbox: "no valid pipe path") `meta.json` is still written with those marked `missing` — ask the
    user to approve running that one conversion outside the sandbox; never bypass silently.
 2. OCR, in the background right away — the engine is found on the machine (all local, none downloads while running):
@@ -140,7 +150,7 @@ or to set `VTRANS_FONT_DIR`.
    `todo.json`; `maybe_k.png` (512 px tiles) holds the pictures where OCR read only noise (sample deck: 12, of which 3
    office photos with English labels OCR could not read) — `todo.json` gets only pictures with a confident real word. Tiny text is not the sheet's job: ocr.py already re-reads at full detail every left-out image > 1600 px.
    Record each agent: `runlog.py agent $W --step image --name <group> --tokens … --ms …`.
-5. Re-render all once with the final script, then apply_pptx.py `--images $W/img`: `python3 $SK/scripts/overlay.py $W/img --lang <lang>`.
+5. Re-render all once with the final script, then apply_pptx.py / apply_xlsx.py / apply_doc.py `--images $W/img`: `python3 $SK/scripts/overlay.py $W/img --lang <lang>`.
 
 ## Content rules (all directions)
 - Never change, shorten or drop source meaning — not even to fit a box.

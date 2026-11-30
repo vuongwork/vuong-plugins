@@ -7,8 +7,10 @@
 //   nodes: [{ node, kind, layout, section, parent, loop, optional, fp, name, cmp? }],
 //   loops: [{ tpl, parentLoop, copies: [{ node, i, map }] }] }
 //
-// Sections (spec 5.1): every kid of the screen root is a section root; a kid that only wraps one kid is skipped one
-// level down (its kid is the section root). hint = the section root's class, else its first text (40 chars); Task 3
+// Sections (spec 5.1): every kid of the screen root is a section root; a kid that only wraps is skipped one level down
+// (its kid is the section root): a frame that is not an instance root, has no paint of its own (background that is not
+// transparent, visible border, shadow) and whose only kid is a frame. So a row with one text, an instance with one kid
+// or a card with one inner frame stays the section root (the tree is never turned upside down). hint = the section root's class, else its first text (40 chars); Task 3
 // makes codes with sectionCode. The screen root is not in `nodes` (its ID is the screen code). Section roots are in
 // `nodes` with section = themselves; a skipped wrapper is in `nodes` with the section of its only kid (parent = root).
 //
@@ -91,6 +93,15 @@ function isLoopGroup(members) {
   return shared >= LOOP_OVERLAP * counted.length - 1e-9;
 }
 const pkey = (n) => `${n.tag || n.kind || ''}.${n.cls || ''}`;
+// paint of its own (IR paint): a background that is not transparent, a visible border side, a shadow
+const clear = (c) => typeof c === 'string' && (/^transparent$/i.test(c.trim()) || /^rgba\(.*,\s*0(\.0*)?\s*\)$/.test(c.trim()));
+const ownPaint = (n) => {
+  const p = n.paint || {};
+  const sides = Array.isArray(p.border) ? p.border : p.border ? [p.border] : [];
+  return !!(p.bg && !clear(p.bg)) || sides.some((b) => b && Number(b.w) > 0 && b.style !== 'none' && b.style !== 'hidden' && !clear(b.color)) || !!p.shadow;
+};
+// a root kid that only wraps: a plain frame (not an instance, no paint of its own) whose only kid is a frame
+const isWrapper = (k, inst) => k.kind === 'frame' && (k.kids || []).length === 1 && k.kids[0].kind === 'frame' && !inst.has(k.id) && !ownPaint(k);
 
 export function fingerprint(irNode, parentKey, idx = 0) {
   const text = textOf(irNode).slice(0, 40);
@@ -186,7 +197,7 @@ export function proposeScreen(irScreen, components, opts = { dropped: [], added:
     let secRoot = k;
     let parent = root.id;
     let wrapper = null;
-    if (k.kind === 'frame' && (k.kids || []).length === 1) { wrapper = k; secRoot = k.kids[0]; parent = k.id; }
+    if (isWrapper(k, inst)) { wrapper = k; secRoot = k.kids[0]; parent = k.id; }
     sections.push({ root: secRoot.id, hint: (secRoot.cls || '').trim() || firstText(secRoot).slice(0, 40) });
     if (wrapper) {
       entry(wrapper, { kids: 1, section: secRoot.id, parent: root.id, parentIr: root, loop: null, optional: false });

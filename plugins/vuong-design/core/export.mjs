@@ -32,7 +32,8 @@
 // decode), the ledger's Figma id and the HTML box when the readback lacks a node. scan: from the last scan
 // (hand-<screen>.json): boxes, parents, Figma ids. Tokens (from ir.json `tok`, grouped by tokensOf) and cmp for the HTML
 // nodes; a node added by hand has neither. Only official IDs are exported (the refusals above make every live ID
-// official). Before writing, checkRefs checks what the schema cannot: an ID once per screen, and that every parent, loop,
+// official). Before writing, checkRefs checks what the schema cannot: an ID once per screen, a component or component
+// node ID once across all components and never a screen node's ID, and that every parent, loop,
 // loop template / parent loop, section root, component and component node named resolves.
 //
 // designData({ ledger, decoded, scans, components, ir, edited, project, generatedAt, cmpFigma, ds }) -> design data
@@ -216,16 +217,20 @@ export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new 
 export function checkRefs(d) {
   const out = [];
   const cmpIds = new Map();
+  // a component or component node ID once across all components (C-col-12: a node of C-col, or the component col-12)
+  const owner = new Map();
   for (const c of d.components || []) {
     if (cmpIds.has(c.id)) out.push(`component ${c.id} twice`);
     const ks = new Set([c.id]);
     for (const k of c.nodes || []) { if (ks.has(k.id)) out.push(`component node ${k.id} twice`); ks.add(k.id); }
+    for (const id of ks) { if (owner.has(id) && owner.get(id) !== c.id) out.push(`ID ${id} in both ${owner.get(id)} and ${c.id}`); else owner.set(id, c.id); }
     cmpIds.set(c.id, ks);
   }
   for (const s of d.screens || []) {
     const ids = new Set(), dup = new Set();
     for (const n of s.nodes) { if (ids.has(n.id)) dup.add(n.id); ids.add(n.id); }
     for (const id of dup) out.push(`${s.code}: ID ${id} twice`);
+    for (const id of ids) if (owner.has(id)) out.push(`${s.code}: ID ${id} is also a component ID (${owner.get(id)})`);
     const tpls = new Set(s.loops.map((l) => l.tpl));
     for (const n of s.nodes) {
       if (n.parent === null ? n.id !== s.code : !ids.has(n.parent)) out.push(`${s.code}: ${n.id}: parent ${n.parent} not on the screen`);

@@ -316,3 +316,27 @@ test('ctx.pin forces nodes onto old IDs before matching; a deleted, unknown or t
   assert.throws(() => assign(P, L0, { pin: { 'n.3.0': 'ABC1002-ZZ-99' } }), IdError);
   assert.throws(() => assign(P, L0, { pin: { 'n.3.0': tpl.id, 'n.3.1': tpl.id } }), IdError);
 });
+
+test('components: a component ID never equals another component\'s node ID (col / col-12), in either order', () => {
+  const kids = Array.from({ length: 13 }, (_, i) => T('span', 'v', `K${i}`));
+  const scr = { id: 'XYZ01', tree: renumber(F('screen', [F('col', kids), F('box', [T('span', 'w', 'W')])])) };
+  const cm = (names) => ({ components: names.map(([name, node]) => ({ name, kind: 'other', variants: [{ template: { screen: 'XYZ01', node }, nodes: [] }] })) });
+  const every = (C) => C.components.flatMap((c) => [c.id, ...c.nodes.map((k) => k.id)]);
+  // col first: its 12th node is C-col-12, so the component col-12 cannot take that ID
+  const A = assignComponents(cm([['col', 'n.0'], ['col-12', 'n.1']]), null, [scr]);
+  assert.ok(A.components[0].nodes.some((k) => k.id === 'C-col-12'));
+  assert.equal(A.components.find((c) => c.key === 'col-12').id, 'C-col-12-2');
+  assert.equal(new Set(every(A)).size, every(A).length, 'every ID once');
+  // col-12 first: the 12th node of col skips the number the component holds
+  const B = assignComponents(cm([['col-12', 'n.1'], ['col', 'n.0']]), null, [scr]);
+  assert.equal(B.components.find((c) => c.key === 'col-12').id, 'C-col-12');
+  assert.deepEqual(B.components.find((c) => c.key === 'col').nodes.map((k) => k.id).slice(10), ['C-col-11', 'C-col-13', 'C-col-14']);
+  assert.equal(new Set(every(B)).size, every(B).length, 'every ID once');
+  assert.deepEqual(assignComponents(cm([['col-12', 'n.1'], ['col', 'n.0']]), B, [scr]), B, 'stable on re-run');
+  // a deleted node ID is taken too: a new component never gets it
+  const D = approveComponents(assignComponents(cm([['col', 'n.0']]), null, [scr]), {});
+  const gone = assignComponents(cm([['col', 'n.0']]), D, [{ id: 'XYZ01', tree: renumber(F('screen', [F('col', kids.slice(0, 11)), F('box', [T('span', 'w', 'W')])])) }]);
+  const del = approveComponents(gone, { deleted: ['C-col-12', 'C-col-13'] });
+  const back = assignComponents(cm([['col', 'n.0'], ['col-12', 'n.1']]), del, [{ id: 'XYZ01', tree: renumber(F('screen', [F('col', kids.slice(0, 11)), F('box', [T('span', 'w', 'W')])])) }]);
+  assert.equal(back.components.find((c) => c.key === 'col-12').id, 'C-col-12-2');
+});

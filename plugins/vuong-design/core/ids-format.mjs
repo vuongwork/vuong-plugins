@@ -7,7 +7,8 @@
 //    letter), else 'P<n>' with the smallest free n. Does not change `taken`; the caller adds the result.
 //  - formatId({ screen, section, n, layout }) -> '<screen>-<section>-<nn>' (3 digits above 99), '-L<nn>' for layout nodes.
 //  - componentId(name, taken) -> 'C-<name>' (part before the first '/', sanitised like screenCode, case kept);
-//    if taken, 'C-<name>-2', '-3', ...
+//    if taken, 'C-<name>-2', '-3', ... The caller passes every ID already issued (component nodes included: 'col-12'
+//    must not become C-col-12, the 12th node of C-col).
 export const ID_RE = /^[A-Za-z][A-Za-z0-9-]*$/;
 
 export class IdError extends Error {}

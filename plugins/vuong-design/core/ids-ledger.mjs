@@ -55,7 +55,9 @@
 //   pending: [{ key, kind, screen, node, fp, nodes: [{ node, parent, kind, fp, name }], candidates }] }
 // assignComponents matches components by key, then by structure hash (one old and one new with the same hash: a
 // rename keeps the ID, key updated; several -> top `pending`, no ID); template nodes (variants[0].template) match
-// in-parent as above, one number series, unclear ones in the component's `pending`. approveComponents resolves both
+// in-parent as above, one number series, unclear ones in the component's `pending`. Every ID is issued once across the
+// components ledger: a new component ID skips every component and node ID ever issued (deleted ones too), a node number
+// skips an ID another component holds (issuedIds / nextNodeId). approveComponents resolves both
 // with { matches: { [key | template path]: id | 'new' } } and makes present IDs official.
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -422,8 +424,20 @@ const recordsOf = (root) => {
   return out;
 };
 
-// place template records into component c (same matcher as screens, in-parent only); unclear -> c.pending
-function placeComponentNodes(c, recs, forced = {}) {
+// every ID the components ledger has issued (components and their nodes, deleted ones too): a new component or node
+// ID is never one of them ('col-12' -> C-col-12 would be the 12th node of C-col)
+export const issuedIds = (C) => new Set((C.components || []).flatMap((c) => [c.id, ...(c.nodes || []).map((k) => k.id)]));
+// the next free node number of component c: skips an ID another component (or node) already holds
+export function nextNodeId(c, taken) {
+  let id;
+  do id = `${c.id}-${String(c.next++).padStart(2, '0')}`; while (taken.has(id));
+  taken.add(id);
+  return id;
+}
+
+// place template records into component c (same matcher as screens, in-parent only); unclear -> c.pending.
+// taken = issuedIds of the whole components ledger (new node IDs skip them)
+function placeComponentNodes(c, recs, forced = {}, taken = new Set()) {
   const byNode = new Map(c.nodes.filter((k) => k.node != null).map((k) => [k.node, k.id]));
   if (c.node != null) byNode.set(c.node, c.id);
   const kidsOf = new Map();
@@ -444,7 +458,7 @@ function placeComponentNodes(c, recs, forced = {}) {
       const want = x === 'new' ? null : x.global || x;
       let e = want && c.nodes.find((k) => k.id === want);
       if (want && (!e || e.node != null || e.status === 'deleted')) throw new IdError(`answer ${g.node} -> ${want}: ${notFree(e, want)}`);
-      if (!e) { e = { id: `${c.id}-${String(c.next++).padStart(2, '0')}`, kind: null, status: 'proposed', parent: pid, fp: '', node: null, name: '' }; c.nodes.push(e); }
+      if (!e) { e = { id: nextNodeId(c, taken), kind: null, status: 'proposed', parent: pid, fp: '', node: null, name: '' }; c.nodes.push(e); }
       Object.assign(e, { kind: g.kind, parent: pid, fp: g.fp, node: g.node, name: g.name });
       state.set(g.node, e.id);
     }
@@ -454,7 +468,7 @@ function placeComponentNodes(c, recs, forced = {}) {
 
 const setComponent = (e, p) => Object.assign(e, { key: p.key, kind: p.kind, screen: p.screen, node: p.node, fp: p.fp });
 const newComponent = (C, p) => {
-  const id = componentId(p.key, new Set(C.components.map((c) => c.id)));
+  const id = componentId(p.key, issuedIds(C));
   const e = { id, key: p.key, kind: null, screen: null, node: null, fp: '', next: 1, status: 'proposed', pending: [], nodes: [] };
   C.components.push(e);
   return e;
@@ -487,7 +501,7 @@ export function assignComponents(components, old, irScreens = []) {
     if (p.ask) { C.pending.push({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes']), candidates: p.ask }); continue; }
     p.e ??= newComponent(C, p);
     setComponent(p.e, p);
-    if (p.node != null) placeComponentNodes(p.e, p.nodes);
+    if (p.node != null) placeComponentNodes(p.e, p.nodes, {}, issuedIds(C));
   }
   return normalizeComponents(C);
 }
@@ -506,7 +520,7 @@ export function approveComponents(ledger, answers = {}) {
       if (v !== 'new' && e.node != null) throw new IdError(`${v} is already used by ${e.key}`);
       resetComponent(e);
       setComponent(e, p);
-      placeComponentNodes(e, p.nodes);
+      placeComponentNodes(e, p.nodes, {}, issuedIds(C));
       continue;
     }
     const owners = C.components.filter((c) => c.pending.some((x) => x.node === k && x.candidates.length));
@@ -516,7 +530,7 @@ export function approveComponents(ledger, answers = {}) {
     if (v !== 'new' && !q.candidates.includes(v)) throw new IdError(`${k}: ${v} is not one of ${q.candidates.join(', ')}`);
     const recs = c.pending;
     c.pending = [];
-    placeComponentNodes(c, recs, { [k]: v });
+    placeComponentNodes(c, recs, { [k]: v }, issuedIds(C));
   }
   const all = new Map(C.components.flatMap((c) => [[c.id, c], ...c.nodes.map((k) => [k.id, k])]));
   for (const id of answers.deleted || []) {

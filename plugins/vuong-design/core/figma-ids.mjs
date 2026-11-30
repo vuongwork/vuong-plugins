@@ -32,6 +32,7 @@
 //   entry `figma` (template) / copies[].figma.
 import { createHash } from 'node:crypto';
 import { sectionCode, formatId } from './ids-format.mjs';
+import { issuedIds, nextNodeId } from './ids-ledger.mjs';
 
 export const IDS_LIMIT = 50000;
 const NS = 'vuongdesign';
@@ -263,7 +264,8 @@ export function ledgerFigma(L, entries, skip = new Set()) {
 //   official, copiesSkipped makes them 'deleted'; ids-ledger keeps them across runs); list items whose node is gone
 //   are dropped (lostCopies); figmaFix sets the ledger Figma ids; moved entries get the Figma parent. gone = deleted
 //   IDs (the ids step adds them to the report's gone).
-// applyHandComponents(C, cls) -> components ledger with the added nodes as origin 'figma' proposed C-<name>-NN.
+// applyHandComponents(C, cls) -> components ledger with the added nodes as origin 'figma' proposed C-<name>-NN (the
+//   number skips an ID already issued in the components ledger: ids-ledger nextNodeId).
 //
 // Hand file <figma>/hand-<screen>.json (figma.mjs ingest-shots / ingest-scan; read by ids.mjs --figma):
 //   { v: 1, screen, hash, counts: handCounts, unwritten: [[id, vi, fid]], nodes: [decoded nodes], bare: [decoded bare] }
@@ -569,13 +571,13 @@ export function applyHandComponents(components, cls) {
   const C = clone(components);
   const comps = new Map(C.components.map((c) => [c.id, c]));
   const ownerOf = new Map(C.components.flatMap((c) => [[c.id, c], ...c.nodes.map((k) => [k.id, c])]));
-  const idOf = new Map();
+  const idOf = new Map(), taken = issuedIds(C);
   for (const r of handItems(cls)) {
     const parent = r.parentFid != null && idOf.has(r.parentFid) ? idOf.get(r.parentFid) : r.parentId;
     if (r.id) { idOf.set(r.fid, r.id); continue; }
     const c = ownerOf.get(parent) || comps.get(parent);
     if (!c) continue;
-    const id = `${c.id}-${String(c.next++).padStart(2, '0')}`;
+    const id = nextNodeId(c, taken);
     const src = r.vid && ownerOf.get(r.vid) ? ownerOf.get(r.vid).nodes.find((k) => k.id === r.vid) : null;
     c.nodes.push({ id, kind: kindOf(r.type, r.kids), status: 'proposed', parent, fp: fpOf(r, parent), node: null, name: r.name || (src && src.name) || r.type.toLowerCase(), origin: 'figma', figma: r.fid });
     ownerOf.set(id, c); idOf.set(r.fid, id);

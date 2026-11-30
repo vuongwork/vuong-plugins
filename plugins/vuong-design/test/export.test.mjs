@@ -149,6 +149,15 @@ test('checkRefs: an ID twice on a screen, a parent, loop template, section root 
   }
 });
 
+test('checkRefs: a component ID that is another component\'s node ID, or a screen node ID, is refused', () => {
+  const { ir, ledger, decoded } = fixture();
+  const d = designData({ ledger, decoded, scans: {}, ir, project: 'XYZ01', generatedAt: NOW, cmpFigma: {} });
+  d.components = [{ id: 'C-col', key: 'col', nodes: [{ id: 'C-col-12', name: 'x' }], figma: null }, { id: 'C-col-12', key: 'col-12', nodes: [], figma: null }];
+  assert.ok(checkRefs(d).some((e) => /C-col-12 in both C-col and C-col-12/.test(e)), checkRefs(d).join(' | '));
+  d.components = [{ id: 'ABC1002-HE', key: 'odd', nodes: [], figma: null }];
+  assert.ok(checkRefs(d).some((e) => /ABC1002: ID ABC1002-HE is also a component ID/.test(e)), checkRefs(d).join(' | '));
+});
+
 test('labelsFor: content nodes only (no layout node, no screen or section root), each ID once at its template box', () => {
   const { ir, ledger, decoded } = fixture();
   const d = designData({ ledger, decoded, scans: {}, ir, project: 'XYZ01', generatedAt: NOW });

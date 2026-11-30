@@ -216,3 +216,23 @@ test('loop answers: dropped = candidate templates treated as plain nodes; added 
   assert.deepEqual(proposeScreen(SCREEN, CMPS, { dropped: [], added: [] }), base, 'empty answers change nothing');
   assert.deepEqual(proposeScreen(SCREEN, CMPS, undefined), base);
 });
+
+test('wrapper rule: one level down only for a plain frame (no instance, no paint of its own) whose only kid is a frame', () => {
+  const scr = (kids) => ({ id: 'XYZ01', tree: F('n', 'screen', kids) });
+  const sec = (kids, cm = null) => proposeScreen(scr(kids), cm).sections.map((s) => s.root);
+  // an only kid that is a text: the frame is the section root (the text is not lifted above its parent)
+  assert.deepEqual(sec([F('n.0', 'row', [T('n.0.0', 'span', 't', 'Beta')])]), ['n.0']);
+  // an instance with one kid: the instance is the section root
+  const cm = { components: [{ name: 'row', kind: 'other', variants: [{ props: {}, template: { screen: 'XYZ01', node: 'n.0' }, nodes: [{ screen: 'XYZ01', node: 'n.0' }] }] }] };
+  const P1 = proposeScreen(scr([F('n.0', 'row', [F('n.0.0', 'in', [T('n.0.0.0', 'span', 't', 'Beta')])])]), cm);
+  assert.deepEqual(P1.sections.map((s) => s.root), ['n.0']);
+  assert.deepEqual([P1.nodes.find((n) => n.node === 'n.0.0').parent, P1.nodes.find((n) => n.node === 'n.0').parent], ['n.0', 'n']);
+  // a frame with a background, a border or a shadow of its own is drawn: it stays the section root
+  const painted = (paint) => sec([{ ...F('n.0', 'card', [F('n.0.0', 'in', [T('n.0.0.0', 'span', 't', 'A')])]), paint }]);
+  assert.deepEqual(painted({ bg: 'rgb(255, 255, 255)' }), ['n.0']);
+  assert.deepEqual(painted({ border: [{ w: 0, style: 'none' }, { w: 0, style: 'none' }, { w: 1, style: 'solid', color: 'rgb(0, 0, 0)' }, { w: 0, style: 'none' }] }), ['n.0']);
+  assert.deepEqual(painted({ shadow: '0 1px 2px rgb(0, 0, 0)' }), ['n.0']);
+  // a transparent background and borders of width 0 are no paint: the plain wrapper goes one level down
+  assert.deepEqual(painted({ bg: 'rgba(0, 0, 0, 0)', border: [{ w: 0, style: 'solid' }] }), ['n.0.0']);
+  assert.deepEqual(sec([F('n.0', 'wrap', [F('n.0.0', 'in', [T('n.0.0.0', 'span', 't', 'A')])])]), ['n.0.0']);
+});

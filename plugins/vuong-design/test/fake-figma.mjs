@@ -59,7 +59,7 @@ function checkPaints(ps) {
   return Object.freeze(ps.map((p) => Object.freeze({ ...p })));
 }
 
-export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyles = [], effectStyles = [], throwIf = () => false, ignore = [], idPrefix = '1', idStart = 0, dynamicPage = false } = {}) {
+export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyles = [], effectStyles = [], throwIf = () => false, ignore = [], idPrefix = '1', idStart = 0, dynamicPage = false, dropSizeOnDefaultRef = false } = {}) {
   let seq = idStart;
   const nid = () => idPrefix + ':' + ++seq;
   const MIXED = Symbol('mixed');
@@ -547,6 +547,11 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       for (const [f, k] of Object.entries(v || {})) {
         if (!defs[k]) throw new Error(`componentPropertyReferences: no property ${k}`);
         if (f === 'mainComponent' && this.type !== 'INSTANCE') throw new Error('mainComponent reference needs an instance');
+      }
+      // dropSizeOnDefaultRef (R115, inferred from a real Figma readback 2026-11-29, as R102): a layer referenced as an
+      // INSTANCE_SWAP that already shows the property's default loses its width / height variables
+      if (dropSizeOnDefaultRef && v && v.mainComponent && this._main && defs[v.mainComponent] && defs[v.mainComponent].defaultValue === this._main.id) {
+        const b = { ...this.boundVariables }; delete b.width; delete b.height; this.boundVariables = b;
       }
       this._cpr = { ...v };
       // real Figma (2026-11-26): a text bound to a TEXT property shows the property's default (one per set) in every variant

@@ -4,7 +4,7 @@
 // passes a built root through CV, and PO runs after the loop. So it shares the runtime's scope (mk, txt, read,
 // screen, S ...). Marks it reads: figma-cmp.mjs header. README "Figma components".
 // XM: K name -> component (plugin data cmp), from the components page, then the ones this batch builds.
-// R106: a frame (screen root or variant) a component rebuild changed while it was unedited (swp: when) is not edited
+// R110: a frame (screen root or variant) a component rebuild changed while it was unedited (swp: when) is not edited
 // for 30 minutes: real Figma lays swapped instances out after the rebuild signed the frame again (2026-11-29)
 const rok=t=>{const m=+gd(t,'swp');return m>0&&Date.now()-m<18e5},
 XM=new Map,XC=[],XO=[],XA=['Horizontal','Vertical'],
@@ -106,7 +106,7 @@ const XW=[],XS=new Map,XT=n=>{let r=null;for(let p=n.parent;p&&p.type!='PAGE';p=
 for(const o of XO)if(o.type=='COMPONENT'){const w=XM.get(gd(o,'cmp'));if(!w||w==o)continue;XW.push([o,w]);for(const i of await o.getInstancesAsync()){const r=XT(i);if(r&&!XS.has(r)){const g=gd(r,'sig');XS.set(r,g==sig(r)||g==sig(r,1)||rok(r))}}}
 let sw=0,kept=0;for(const[o,w]of XW)for(const i of await o.getInstancesAsync())if(!i.removed){i.swapComponent(w);sw++}
 for(const o of XO)if(o.type=='COMPONENT'&&!o.removed){const w=XM.get(gd(o,'cmp'));if(!w||w==o)continue;if((await o.getInstancesAsync()).length)kept++;else o.remove()}
-// R106: real Figma lays the swapped instances out later: the frame is also marked (swp), so the next batches do not
+// R110: real Figma lays the swapped instances out later: the frame is also marked (swp), so the next batches do not
 // read the late layout as a hand edit (figma-runtime.js rok)
 if(sw)await new Promise(r=>setTimeout(r,0));
 for(const[r,ok]of XS)if(ok&&!r.removed){pd(r,'sig',sig(r));pd(r,'swp',''+Date.now())}
@@ -116,6 +116,11 @@ for(const[r,ok]of XS)if(ok&&!r.removed){pd(r,'sig',sig(r));pd(r,'swp',''+Date.no
 const own=new Set([...R.values()].flat());for(const o of own)if(o.type=='COMPONENT_SET'){let x=24,h=0;for(const v of o.children){v.x=x;v.y=24;x+=v.width+24;h=Math.max(h,v.height)}o.resize(x,h+48)}
 let y=pg.children.filter(c=>!own.has(c)).reduce((m,c)=>Math.max(m,c.y+c.height+64),0);
 for(const r of R.values()){let x=0,h=0;for(const o of r){o.x=x;o.y=y;x+=o.width+40;h=Math.max(h,o.height)}y+=h+64}}
+// R115: an instance layer of a main component can lose its bound size on the way (real Figma 2026-11-29: the icon of the
+// one variant whose icon is the INSTANCE_SWAP default read unbound, as an instance swapped to its own icon does, R102):
+// each icon instance of a variant whose encoding binds a size is bound again when it is not
+for(const[m,sc]of XC){const W=e=>{if(e.t=='V'&&e.i!=U&&e.v){const n=m.findAll(y=>gd(y,'id')==e.o)[0],s=e.s||'XX',b=n&&n.type=='INSTANCE'?n.boundVariables||{}:null;
+if(b){if(s[0]=='X'&&e.v.w!=U&&!b.width)bn(e.o,'w',e.v.w,n,'width');if(s[1]=='X'&&e.v.h!=U&&!b.height)bn(e.o,'h',e.v.h,n,'height')}}(e.k||[]).forEach(W)};if(!m.removed)W(sc.T)}
 // signatures once the sets, properties and swaps are done (they move and size the variants)
 for(const[m,sc]of XC){pd(m,'sig',sig(m));const r=out.screens.find(x=>x.screen==sc.screen);if(r)r.sig=gd(m,'sig')}
 for(const o of XO)if(o.type=='COMPONENT_SET'&&!o.removed&&!(o.children||[]).length)o.remove();

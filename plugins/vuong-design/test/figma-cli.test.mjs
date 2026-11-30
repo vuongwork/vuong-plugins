@@ -70,6 +70,8 @@ test('plan on a two-screen ds folder: batches under 50 000 bytes, both screens p
   assert.deepEqual(st.run.calls, { useFigma: 3, screenshot: 2, total: 5 });
   assert.deepEqual(st.run.send, ['vars-01', 'runtime', 'batch-01']);
   assert.ok(q.lines.some((l) => /^estimate: 3 use_figma calls \(1 vars \+ 1 runtime \+ 1 screen batches\), 2 get_screenshot calls, [\d.]+ KB to send$/.test(l)), q.lines.join('\n'));
+  // the summary's parts add up to its total (the runtime batch was left out of them)
+  assert.ok(q.lines.some((l) => /^plan: 3 batches \(1 vars, 1 runtime, 1 screen\), 2 screens/.test(l)), q.lines.join('\n'));
   // the data file is the D inside the code (compact: ids derivable from the parent left out, a JS literal)
   const D = readJson(h.F, 'batch-01.data.json');
   const code = readFileSync(join(h.F, 'batch-01.js'), 'utf8');

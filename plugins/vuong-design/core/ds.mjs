@@ -168,16 +168,21 @@ export const DS_EXT = {
       title: `Design system proposal: ${job.file}`, generated: new Date().toISOString(),
       answer: { rulesPath: state.rulesPath, rules: state.rules },
     }));
-    const open = norm.questions.filter(isOpen).length;
+    // R106: one count everywhere: the questions of questions.json the answer page shows (normalize questions and the
+    // PROJECT confirmations), as next.mjs counts them; changes are counted apart (an answer may change many elements,
+    // or none when it keeps the value)
+    const openQs = questions.filter(isOpen);
+    const open = openQs.length;
     state.open += open;
     const n = (k) => norm.entries.filter((e) => e.status === k).length;
     const normScreens = res.screens.filter((e) => e.report.norm);
     const unexplained = normScreens.reduce((x, e) => x + e.report.norm.unexplained.length, 0);
-    state.summary = [...(state.summary || []), { file: job.file, auto: n('auto'), answered: n('answered'), ask: n('ask'), open, unexplained, layoutImpact }];
+    state.summary = [...(state.summary || []), { file: job.file, auto: n('auto'), applied: n('answered'), waiting: n('ask'), open,
+      confirm: openQs.filter((q) => q.code === 'PROJECT').length, answered: questions.filter((q) => q.answered !== undefined).length, unexplained, layoutImpact }];
   },
   finish({ state, log, pass }) {
     for (const s of state.summary || []) {
-      log(`${s.file}: ${s.auto} auto, ${s.answered} answered, ${s.ask} asked; ${s.unexplained} unexplained norm root(s)`);
+      log(`${s.file}: questions ${s.open} open (${s.confirm} of them confirmations), ${s.answered} answered; changes ${s.auto} automatic, ${s.applied} from answers, ${s.waiting} waiting for an answer; ${s.unexplained} unexplained norm root(s)`);
       for (const x of s.layoutImpact || []) log(`  answer ${x.answer} (${x.changes.slice(0, 3).join(', ')}${x.changes.length > 3 ? ', ...' : ''}) is named by ${x.findings} failing finding(s) on ${x.screens.join(', ')}: change that answer rather than approve the pictures`);
     }
     const tool = (f) => `node ${join(dirname(fileURLToPath(import.meta.url)), f)}`;

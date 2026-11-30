@@ -42,13 +42,19 @@ const readJson = (p, what) => {
   try { return JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, '')); } catch (e) { throw new UsageError(`${p}: not valid JSON (${e.message})`); }
 };
 
-export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), generated = '', facts = loadFacts() } = {}) {
+// the screens of a ds run: [{ screen: IR screen, spec: its normalised spec }] and the IR (R108: the chooser reads them too)
+export function loadScreens(dsDir) {
   const ir = readJson(join(dsDir, 'ir.json'), 'ir.json (pass the --out folder of ds.mjs)');
   const screens = (ir.screens || []).map((s) => {
     const id = String(s.id ?? s.name);
     return { screen: s, spec: readJson(join(dsDir, `spec-norm-${safe(id)}.json`), `spec-norm of screen ${id}`) };
   });
   if (!screens.length) throw new UsageError(`${dsDir}/ir.json has no screens`);
+  return { ir, screens };
+}
+
+export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), generated = '', facts = loadFacts() } = {}) {
+  const { ir, screens } = loadScreens(dsDir);
   const tokens = existsSync(join(dsDir, 'tokens.json')) ? readJson(join(dsDir, 'tokens.json')) : null;
   const specs = Object.fromEntries(screens.map((s) => [String(s.screen.id ?? s.screen.name), s.spec]));
   const cmps = findComponents(screens, { decl, overridable: overridableFrom(facts && facts.cmp) });
@@ -115,7 +121,8 @@ export async function main(argv, deps = {}) {
     const layers = cmps.components.reduce((n, c) => n + ((c.detached && c.detached.length) || 0), 0);
     const low = states.components.flatMap((c) => c.proposed).filter((x) => x.contrast && x.contrast.ok === false).length;
     log(`instances: ${uses.length} (${uses.filter((x) => x.ov).length} with overrides), ${layers} built as layers (they do not rebuild from their component); contrast: ${low} proposed state${low === 1 ? '' : 's'} below WCAG`);
-    log(`declarations: ${declPath || 'none'}; rules: ${rulesPath || 'none'}; preview: ${join(ds, 'components.html')}`);
+    // R109: the pages are opened through the answer server (a page opened as a file cannot save)
+    log(`declarations: ${declPath || 'none'}; rules: ${rulesPath || 'none'}; preview: ${join(ds, 'components.html')} (open it through the server: answer.mjs --components or --states; never as a file)`);
     return 0;
   } catch (e) {
     if (e instanceof UsageError) { err(`error: ${e.message}\n${CMP_USAGE}`); return 2; }

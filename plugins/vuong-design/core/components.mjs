@@ -69,6 +69,8 @@ const TAG_KIND = { button: 'button', input: 'input', select: 'input', textarea: 
 const KIND_HINT = {
   btn: 'button', button: 'button', fab: 'button', ck: 'checkbox', check: 'checkbox', checkbox: 'checkbox',
   tog: 'switch', toggle: 'switch', switch: 'switch', radio: 'radio', chip: 'chip', tab: 'tab', input: 'input', field: 'input',
+  // R118: the short names authors use (a 20-screen project wrote rd and cb, read as 'other')
+  cb: 'checkbox', chk: 'checkbox', ckb: 'checkbox', rd: 'radio', rb: 'radio', sw: 'switch', tgl: 'switch', textarea: 'input', select: 'input',
 };
 const STATE_WORDS = new Set(['done', 'off', 'checked', 'open', 'error', 'current', 'empty', 'invalid', 'pressed', 'loading', 'expanded', 'collapsed']);
 
@@ -94,7 +96,7 @@ export function readComponentsFile(path) {
 function checkDecl(j, where) {
   const strs = (a) => Array.isArray(a) && a.every((x) => typeof x === 'string' && x);
   if (!isObj(j)) throw new Error(`${where}: the top level must be an object`);
-  for (const k of Object.keys(j)) if (!['version', 'classes', 'keep', 'drop', 'notes'].includes(k)) throw new Error(`${where}: unknown top-level key "${k}"`);
+  for (const k of Object.keys(j)) if (!['version', 'classes', 'keep', 'drop', 'notes', 'advice'].includes(k)) throw new Error(`${where}: unknown top-level key "${k}"`);
   if (j.version !== COMPONENTS_VERSION) throw new Error(`${where}: "version" is ${JSON.stringify(j.version)}, expected ${COMPONENTS_VERSION}`);
   const out = EMPTY();
   if (j.classes !== undefined && !isObj(j.classes)) throw new Error(`${where}: "classes" must be an object`);
@@ -662,12 +664,49 @@ export function componentsDraft(screens, opts = {}) {
   const found = findComponents(screens, { bareMin: opts.bareMin });
   for (const sk of found.skipped.filter((x) => x.reason === 'shapes')) {
     const c = sk.key.startsWith('c:') ? sk.key.slice(2).split('.').slice(1) : [];
+    // R108: a few structures make a component set with a shape axis; many (a card holding different content each
+    // time) stay layers. The draft holds what the advice says, so a copied draft builds what the page recommends.
+    const ctl = c.length === 1 && out.classes[c[0]] && out.classes[c[0]].kind !== 'other';
+    const few = ctl || (sk.sizes.length <= ADVICE_SHAPES_MAX && c.length === 1 && info.get(c[0]) && info.get(c[0]).screens.size >= 2);
     const note = `${sk.sizes.length} shapes (occurrences per shape: ${sk.sizes.join(', ')}); set "shapes" to "variants" (one component set), "split" (one component each) or "container" (layers)`;
-    if (c.length === 1 && out.classes[c[0]]) { out.classes[c[0]].shapes = 'container'; out.notes[`cls:${c[0]}`] += `; ${note}`; }
+    if (c.length === 1 && out.classes[c[0]]) { out.classes[c[0]].shapes = few ? 'variants' : 'container'; out.notes[`cls:${c[0]}`] += `; ${note}`; }
     else out.notes[sk.key] = note;
   }
+  out.advice = componentsAdvice(out, info, found);
   for (const p of found.proposed) {
     out.notes[p.key] = `${p.count} bare blocks on ${p.screens.join(', ')} (${p.nodes.slice(0, 3).map((x) => `${x.screen} ${x.node}`).join('; ')}${p.count > 3 ? '; ...' : ''}); add "${p.key}": "<name>" (or { "name": "<name>", "kind": "<kind>" }) to keep to make it a component`;
   }
   return out;
+}
+
+// R108: which draft classes the page ticks (keep) and why, from what the undeclared run found. Criteria (the ones a
+// reviewer applied by hand on a 20-screen project, 2026-11-29): a control (kind suggested from the class name) or a
+// painted block used on 2 screens or more is kept; a class with no paint of its own, one always inside another
+// component, one used on a single screen, or one with more than ADVICE_SHAPES_MAX structures (a control is kept with
+// all its structures as a shape axis) is not. Only advice:
+// the user ticks what they want on the page (answer.mjs --components).
+export const ADVICE_SHAPES_MAX = 3;
+function componentsAdvice(draft, info, found) {
+  const own = (key, c) => key.startsWith('c:') && key.slice(2).split('.').slice(1).join('.') === c;
+  const advice = {};
+  for (const c of Object.keys(draft.classes)) {
+    const e = info.get(c), sc = e ? e.screens.size : 0;
+    const ctl = draft.classes[c].kind !== 'other';
+    const comp = found.components.find((x) => own(x.key, c));
+    const sk = found.skipped.find((x) => own(x.key, c));
+    let keep = false, why;
+    if (comp) {
+      if (ctl || comp.reason === 'control') { keep = true; why = `a control (${draft.classes[c].kind})`; }
+      else if (sc >= 2) { keep = true; why = `used on ${sc} screens`; }
+      else why = 'used on 1 screen only';
+    } else if (sk && sk.reason === 'shapes') {
+      const n = sk.sizes.length;
+      if (ctl || (n <= ADVICE_SHAPES_MAX && sc >= 2)) { keep = true; why = `${ctl ? `a control (${draft.classes[c].kind}), ` : ''}${n} structures: one component set with a shape axis`; }
+      else why = n > ADVICE_SHAPES_MAX ? `${n} different structures (its content differs each time): built as layers` : 'used on 1 screen only';
+    } else if (sk && sk.reason === 'nested') why = 'always inside another component';
+    else if (sk && sk.reason === 'detached') why = 'its uses differ from each other: built as layers';
+    else why = 'no paint of its own (a wrapper or a part of another block)';
+    advice[c] = { keep, why };
+  }
+  return advice;
 }

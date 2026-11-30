@@ -34,6 +34,7 @@ import { extname } from 'node:path';
 import { parseColor, oklchOf } from './color.mjs';
 import { rulesTemplate } from './rules-file.mjs';
 import { useKey } from './tokens.mjs';
+import { fileLock } from './page-lock.mjs';
 
 const VD = 'vuong-design';
 const FALLBACK_SAMPLE = 'Aa Bb 123 Tiếng Việt';
@@ -564,7 +565,8 @@ function answerBar(questions, answer) {
   const ctx = { rulesPath: (answer && answer.rulesPath) || null, rules: (answer && answer.rules) || { version: 1, answers: {} } };
   return `<div id="answerbar"><span class="count"></span><button type="button" class="useall">Keep the value for the rest</button><button type="button" class="clear">Clear</button>` +
     `<button type="button" class="dl">Download vd-rules.json</button><button type="button" class="submit primary"></button><div class="msg"></div></div>\n` +
-    `<script type="application/json" id="vd-answer-ctx">${JSON.stringify(ctx).replace(/</g, '\\u003c')}</script>\n<script>${ANSWER_JS}</script>`;
+    `<script type="application/json" id="vd-answer-ctx">${JSON.stringify(ctx).replace(/</g, '\\u003c')}</script>\n<script>${ANSWER_JS}</script>` +
+    fileLock('node core/answer.mjs --project <vd-project.json>', '#answerbar button,#questions input');
 }
 
 export function renderDsReport({ tokens = {}, entries = [], questions = [], coverage = null, counts = null, samples = {}, crops = [], title = 'Design system proposal', generated = '', answer = null } = {}) {

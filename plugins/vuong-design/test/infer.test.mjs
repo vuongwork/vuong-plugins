@@ -40,7 +40,7 @@ function ctx(screen) {
   return { ...res, inodes, snodes, byId, node, box };
 }
 
-const FIXTURES = ['row-gap', 'push', 'proximity', 'overlap', 'overflow', 'sizing', 'text', 'flags', 'baseline', 'raster', 'noflags', 'zorder', 'percent', 'spacer', 'fixedfill'];
+const FIXTURES = ['row-gap', 'push', 'proximity', 'overlap', 'overflow', 'sizing', 'text', 'flags', 'baseline', 'raster', 'noflags', 'zorder', 'percent', 'spacer', 'fixedfill', 'figmafit'];
 const C = {};
 before(async () => {
   if (skip) return;
@@ -136,7 +136,7 @@ test('flags: shrink, weightedFill and spaceAround on the right nodes', { skip },
 });
 
 test('no flags on fixtures without unsupported behaviour (scroll row, fixed nowrap text, fitting items)', { skip }, () => {
-  for (const f of FIXTURES.filter((x) => x !== 'flags' && x !== 'raster' && x !== 'fixedfill')) {
+  for (const f of FIXTURES.filter((x) => x !== 'flags' && x !== 'raster' && x !== 'fixedfill' && x !== 'figmafit')) {
     assert.deepEqual(C[f].flags, [], `${f}: ${JSON.stringify(C[f].flags)}`);
   }
 });
@@ -678,4 +678,21 @@ test('R101 fixedfill: flex: 1 items in a container of fixed size are FILL (flex 
   assert.ok(!c.flags.some((f) => f.kind === 'fillFromFlex' && f.id === c.node('f1').id));
   // the row of FILL items is no longer HUG (a FILL child needs a sized parent)
   assert.notEqual(c.node('fillrow').sz[0], 'HUG');
+});
+
+test('R113 a box of a set size with its text centred is FIXED and CENTER, not HUG with a padding nobody wrote', { skip }, () => {
+  const c = C.figmafit;
+  for (const id of ['p1', 'p10']) {
+    const n = c.node(id);
+    assert.deepEqual([n.sz, n.lay.pa, n.lay.ca], [['FIXED', 'FIXED'], 'C', 'C'], JSON.stringify(n));
+    assert.equal(n.w, 36);
+  }
+});
+
+test('R114 a one-line text that fills a hugging row exactly stays HUG (Figma measures text wider and would wrap it)', { skip }, () => {
+  const c = C.figmafit;
+  const lbl = c.node('lbl');
+  assert.equal(lbl.sz[0], 'HUG', JSON.stringify(lbl));
+  assert.ok(c.flags.some((f) => f.kind === 'fillFromFlex' && f.id === lbl.id && /kept HUG/.test(f.detail || f.msg || JSON.stringify(f))), JSON.stringify(c.flags));
+  assert.equal(c.node('ck').sz[0], 'HUG');
 });

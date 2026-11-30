@@ -14,6 +14,8 @@
 //   A view with `figma` (figma.mjs) gets a Figma section: build state, proxy vs Figma, unread checks, fonts, unbound,
 //   errors; skipped 'figma-*' entries are listed there, not as skipped layers.
 // renderReportHtml({ title, generated, args, screens: [view] }) -> HTML string (pure, sync).
+import { fileLock } from './page-lock.mjs';
+
 // Crop jobs: imgs = PNG buffers (device scale 2, clipped to the screen root); window in CSS px relative to the root.
 const DSF = 2;
 const PAD = 8;
@@ -256,11 +258,13 @@ export function approveSize(it) {
   return m <= APPROVE_SMALL_PX ? 'small' : m > APPROVE_LARGE_PX ? 'large' : '';
 }
 const approveData = (v, it) => `data-file="${esc(v.file)}" data-screen="${esc(v.summary.screen)}" data-akind="${esc(it.kind)}" data-node="${esc(it.id)}" data-width="${esc(it.width)}"`;
-function approveBox(v, it) {
+function approveBox(v, it, pic = true) {
   if (it.approvable) {
     const size = approveSize(it);
+    // R119: "look at the pictures" only where there are pictures
+    const look = pic ? 'Look at the pictures before you tick it' : 'There is no picture of it: judge it by the numbers above';
     return `<div class="approve${size === 'large' ? ' large' : ''}" ${approveData(v, it)} data-anchor="${itemAnchor(v, it)}"${size ? ` data-size="${size}"` : ''}>` +
-      (size === 'large' ? `<div class="large-note">Large: ${esc(String(it.x.magnitude))} px, over ${APPROVE_LARGE_PX} px. Look at the pictures before you tick it; the bulk tick leaves it out.</div>` : '') +
+      (size === 'large' ? `<div class="large-note">Large: ${esc(String(it.x.magnitude))} px, over ${APPROVE_LARGE_PX} px. ${look}; the bulk tick leaves it out.</div>` : '') +
       '<label><input type="checkbox" class="ap"> approve</label> <input type="text" class="reason" maxlength="500" placeholder="reason (optional): why this difference is fine"></div>';
   }
   if (!it.allowedBy && it.kind === 'root') return '<div class="approve none">Cannot be approved: a layout error the plugin must explain (plugin bug).</div>';
@@ -298,15 +302,20 @@ function renderItem(v, it, g) {
       `same finding as on <a href="#${itemAnchor(ref.v, ref.it)}">${esc(screenName(ref.v))}</a> (repeated across screens).</div>`;
   }
   const others = g.also.get(it) || [];
-  const imgs = it.srcImg
-    ? `<div class="pair"><figure><img src="${it.srcImg}" alt="source page ${esc(it.id)} at ${esc(it.width)}"><figcaption>source page (${esc(it.width)}), node ${esc(boxText(it.src))}</figcaption></figure>` +
-      `<figure><img src="${it.simImg}" alt="${esc(it.proxy)} ${esc(it.id)} at ${esc(it.width)}"><figcaption>rebuilt ${esc(it.proxy)} (${esc(it.width)}), node ${esc(boxText(it.box))}</figcaption></figure></div>`
-    : '<p class="muted">no box to crop</p>';
+  // R119: Figma is shot at width A only: an item at width B shows the pictures of the same node at the other width
+  // (said so in the captions), else says there is none and why
+  const twin = it.srcImg ? null : (v.items || []).find((x) => x !== it && x.id === it.id && x.srcImg);
+  const P = it.srcImg ? it : twin;
+  const at = twin ? ` - picture at width ${esc(twin.width)}: this width has no picture` : '';
+  const imgs = P
+    ? `<div class="pair"><figure><img src="${P.srcImg}" alt="source page ${esc(P.id)} at ${esc(P.width)}"><figcaption>source page (${esc(P.width)}), node ${esc(boxText(P.src))}${at}</figcaption></figure>` +
+      `<figure><img src="${P.simImg}" alt="${esc(P.proxy)} ${esc(P.id)} at ${esc(P.width)}"><figcaption>rebuilt ${esc(P.proxy)} (${esc(P.width)}), node ${esc(boxText(P.box))}${at}</figcaption></figure></div>`
+    : `<p class="muted">no picture of this node${it.width === 'B' && v.figma ? ' at width B (Figma is shot at width A only)' : ' (no box to crop)'}</p>`;
   return `<div class="item${it.allowedBy ? ' allowed' : ''}" data-kind="${esc(it.kind)}" id="${itemAnchor(v, it)}"><div class="head"><code>${esc(it.id)}</code> <span class="node">${esc(it.node)}</span> · ${widthLabel(v, it.width)}</div>` +
     `<div class="nums">${itemNumbers(v, it)}</div>` +
     (others.length ? `<div class="repeat-note">Repeated across screens: the same finding is also on ${others.map((o) => `<a href="#${anchor(o)}">${esc(screenName(o))}</a>`).join(', ')}.</div>` : '') +
     (it.flags.length ? `<div class="flags">flags: ${esc(it.flags.join('; '))}</div>` : '') +
-    (it.allowedBy ? `<div class="ok">allowlisted: ${esc(it.allowedBy)}</div>` : '') + normCauseBox(it) + approveBox(v, it) + imgs + '</div>';
+    (it.allowedBy ? `<div class="ok">allowlisted: ${esc(it.allowedBy)}</div>` : '') + normCauseBox(it) + approveBox(v, it, !!P) + imgs + '</div>';
 }
 
 // one plain sentence on what a screen needs (counts from the summary: the gate's open findings)
@@ -476,6 +485,7 @@ const APPROVE_JS = "(function(){\nvar bar=document.getElementById('approvebar');
 const APPROVE_BAR = `<div id="approvebar"><strong>Approve</strong> <span id="ap-count"></span>
 <label class="only"><input type="checkbox" id="ap-only"> show only items left to approve</label> <button type="button" id="ap-small">Tick small Figma-model mismatches (up to ${APPROVE_SMALL_PX} px)</button> <button type="button" id="ap-clear">Clear ticks</button> <button type="button" id="ap-submit"><b>Submit</b></button><span id="ap-msg"></span></div>
 <script>${APPROVE_JS.replace(/<\//g, '<\\/')}</script>
+${fileLock('node core/approve.mjs --project <vd-project.json>', '#approvebar button,#approvebar input,.approve input,.approve textarea')}
 `;
 
 // components (figma.mjs check with components, plan 3b Task 7): a table of the component variants after the screens'

@@ -97,7 +97,7 @@ export const CMP_PATCHES = [
   // a component root is auto layout too: its late children (state overlays, badges) go ABSOLUTE in it
   ["isAL=n=>!!n&&n.type=='FRAME'&&", "isAL=n=>!!n&&(n.type=='FRAME'||n.type=='COMPONENT')&&"],
   ['const d=read(n,e,ov)', 'const d=await XK(n,e,read(n,e,ov))'],
-  // R106: a screen frame a component rebuild changed while unedited (rok, figma-runtime-cmp.js) is not edited by hand
+  // R110: a screen frame a component rebuild changed while unedited (rok, figma-runtime-cmp.js) is not edited by hand
   ["gd(t,'sig')!=sig(t,1)&&", "gd(t,'sig')!=sig(t,1)&&!rok(t)&&"],
 ];
 export const runtimeCmpInstallCode = () => `const B=${JSON.stringify(RTC_BODY)};
@@ -277,7 +277,7 @@ async function plan(argv, log) {
     }));
     const first = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;
     all = planAll(dsData, { page, force, keep, first, encoded, prof: !!o.prof, cmpPage });
-    // R106: a component batch to send again (its data, the component runtime or a force changed): every component batch
+    // R111: a component batch to send again (its data, the component runtime or a force changed): every component batch
     // goes again and so does every screen with instances. Real Figma (2026-11-29) lost the overrides of instances moved
     // to a second rebuild; a screen built from its encoding has them (a screen edited by hand is still kept by the runtime)
     cmpAgain = encoded.cmp && all.some((b) => b.kind === 'cmp' && !(pb[b.key] && pb[b.key].status === 'done' && pb[b.key].hash === b.hash && !o.redo && has(b.key, b.kind)))
@@ -355,7 +355,7 @@ async function plan(argv, log) {
   writeFileSync(statePath(o.out), json(st));
   const skippedDone = st.order.length - todo.length;
   const nc = st.order.filter((k) => st.batches[k].kind === 'cmp').length;
-  log(`plan: ${st.order.length} batches (${st.order.filter((k) => st.batches[k].kind === 'vars').length} vars, ${nc ? `${nc} component, ` : ''}${st.order.filter((k) => st.batches[k].kind === 'screens').length} screen), ${ids.length} screens${skippedDone ? `; ${skippedDone} already done (kept)` : ''}`);
+  log(`plan: ${st.order.length} batches (${st.order.filter((k) => st.batches[k].kind === 'vars').length} vars, ${st.order.filter((k) => st.batches[k].kind === 'runtime').length} runtime, ${nc ? `${nc} component, ` : ''}${st.order.filter((k) => st.batches[k].kind === 'screens').length} screen), ${ids.length} screens${skippedDone ? `; ${skippedDone} already done (kept)` : ''}`);
   if (encoded.cmp) {
     let inst = 0;
     const w = (e) => { if (e.i !== undefined) inst++; (e.k || []).forEach(w); };
@@ -364,7 +364,7 @@ async function plan(argv, log) {
     log(`components: ${it.filter((x) => !x.cm.n.startsWith('icon/')).length} variants of ${new Set(it.map((x) => x.cm.n).filter((n) => !n.startsWith('icon/'))).size} components, ${it.filter((x) => x.cm.n.startsWith('icon/')).length} icon components, ${inst} instances on the screens (page ${cmpPage})`);
   }
   if (changed.length) log(`changed since they were sent: ${changed.join(', ')} (pending again)`);
-  if (cmpScreens.length) log(`components sent again: ${cmpScreens.join(', ')} sent again too (their instances are built from the HTML, not moved: R106)`);
+  if (cmpScreens.length) log(`components sent again: ${cmpScreens.join(', ')} sent again too (their instances are built from the HTML, not moved: R111)`);
   const nr = todo.filter((k) => st.batches[k].kind === 'runtime').length, ncb = todo.filter((k) => st.batches[k].kind === 'cmp').length;
   log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb} screen batches), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
   const ks = ids.filter((s) => keep.has(s));

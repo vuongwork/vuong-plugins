@@ -16,7 +16,8 @@
 //               the preview's form (approve or do not draw); then cmp again (components.json older than the rules)
 //   components  <out>/components.json newer than the ds report, the components and the rules file (else: cmp.mjs). Always a
 //               step, so the screens never reach Figma without components unnoticed: a project without "components"
-//               stops here until cmp ran (its draft vd-components.draft.json is the file to review and declare);
+//               stops here until cmp ran; with "components" in the project and no such file yet, the classes are
+//               chosen on the page answer.mjs --components (R108), which saves the file and runs cmp;
 //               "components": false skips the step and plans with --no-components.
 //   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report), send
 //               (every batch done; serve --send pending --shots through the Figma bridge), shots (shot-<id>.png of
@@ -102,9 +103,14 @@ export function nextSteps(p) {
     const declared = !!p.components && existsSync(p.components);
     const c = cmpState(p.out, declared ? p.components : null, p.rules);
     const cmd = tool('cmp.mjs', proj);
-    const draft = join(p.out, 'vd-components.draft.json');
-    const declare = `review ${draft} and save the classes you want as ${p.components || `vd-components.json, then add "components": "vd-components.json" to ${p.path}`}`;
-    if (p.components && !declared) { step('components', false, `${p.components} does not exist`, cmd, `build the components (writes the draft), then ${declare}`); return { steps, next }; }
+    // R108: the classes are chosen on a page (answer.mjs --components), never by writing the file by hand
+    const declare = p.components ? `choose them on the page: ${tool('answer.mjs', `${proj} --components`)}` : `add "components": "vd-components.json" to ${p.path}, then choose them on the page: ${tool('answer.mjs', `${proj} --components`)}`;
+    if (p.components && !declared) {
+      if (cmpState(p.out, null, p.rules).state !== 'fresh') { step('components', false, `${p.components} does not exist`, cmd, 'build the components draft (cmp), then choose the components on the page'); return { steps, next }; }
+      step('components', false, `${p.components} does not exist: not chosen yet`, tool('answer.mjs', `${proj} --components`),
+        `choose on the page which classes become components (the recommended ones are ticked), Check, then Submit: it saves ${p.components} and builds the components`);
+      return { steps, next };
+    }
     if (c.state !== 'fresh') {
       step('components', false, c.state === 'stale' ? 'out of date' : 'not built yet', cmd,
         c.state === 'stale' ? `build the components again: ${c.why}` : 'build the components before Figma, else the screens go there as plain layers');

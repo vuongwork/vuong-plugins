@@ -1,0 +1,225 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { proposeScreen } from '../core/ids-infer.mjs';
+import { assign, approve, readLedger, writeLedger, assignComponents } from '../core/ids-ledger.mjs';
+import { IdError } from '../core/ids-format.mjs';
+
+const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
+const SCREEN = IR.screens[0];
+const clone = (x) => JSON.parse(JSON.stringify(x));
+// node ids are tree paths ('n.1.2'): after an edit the IR renumbers them, as ds.mjs does
+const renumber = (n, id = 'n') => { n.id = id; (n.kids || []).forEach((k, i) => renumber(k, `${id}.${i}`)); return n; };
+const at = (tree, path) => path.split('.').slice(1).reduce((n, i) => n.kids[+i], tree);
+const edit = (fn) => { const s = clone(SCREEN); fn(s.tree); renumber(s.tree); return s; };
+const T = (tag, cls, t) => ({ id: '', kind: 'text', tag, cls, runs: [{ t }], kids: [] });
+const F = (cls, kids) => ({ id: '', kind: 'frame', tag: 'div', cls, kids });
+
+const P0 = proposeScreen(SCREEN, null);
+const L0 = assign(P0, null).ledger;
+const byNode = (L, node) => L.nodes.find((e) => e.node === node);
+const byId = (L, id) => L.nodes.find((e) => e.id === id);
+const ids = (L) => L.nodes.filter((e) => e.node).map((e) => `${e.node}=${e.id}`);
+
+test('first run: every node proposed, numbered in display order, layout nodes L, copies on the template entry', () => {
+  assert.equal(L0.v, 1);
+  assert.equal(L0.screen, 'ABC1002');
+  assert.deepEqual(Object.keys(L0.sections), ['HE', 'LI', 'PA', 'TA', 'TO']);
+  assert.deepEqual(L0.sections.LI, { name: 'list', root: 'n.2', next: 4, nextL: 3 });
+  for (const e of L0.nodes) assert.equal(e.status, 'proposed', e.id);
+  assert.deepEqual(Object.keys(L0.nodes[0]), ['id', 'kind', 'status', 'parent', 'loop', 'optional', 'fp', 'origin', 'node', 'figma', 'cmp', 'name', 'copies']);
+  const root = byId(L0, 'ABC1002');
+  assert.deepEqual([root.node, root.kind, root.parent], ['n', 'screen', null]);
+  assert.deepEqual(['n.0', 'n.0.0', 'n.0.0.0', 'n.0.0.1'].map((n) => byNode(L0, n).id), ['ABC1002-TO-L01', 'ABC1002-TO', 'ABC1002-TO-01', 'ABC1002-TO-02']);
+  assert.equal(byNode(L0, 'n.0.0').parent, 'ABC1002-TO-L01', 'the section root sits in its wrapper');
+  assert.deepEqual(['n.1', 'n.1.0', 'n.1.1', 'n.1.1.0'].map((n) => byNode(L0, n).id), ['ABC1002-HE', 'ABC1002-HE-01', 'ABC1002-HE-L01', 'ABC1002-HE-02']);
+  assert.deepEqual(['n.2.0', 'n.2.0.0', 'n.2.0.1', 'n.2.0.1.0', 'n.2.0.2.1'].map((n) => byNode(L0, n).id),
+    ['ABC1002-LI-L01', 'ABC1002-LI-01', 'ABC1002-LI-L02', 'ABC1002-LI-02', 'ABC1002-LI-03']);
+  assert.equal(byNode(L0, 'n.1.1').kind, 'layout');
+  assert.equal(byNode(L0, 'n.1.0').kind, 'text');
+  // loops: copies are not entries; they hang on the template entry with their deepest index
+  for (const n of ['n.2.1', 'n.2.2', 'n.2.2.3', 'n.3.1', 'n.2.0.2']) assert.equal(byNode(L0, n), undefined, n);
+  assert.deepEqual(byId(L0, 'ABC1002-LI-L01').copies, [{ i: '2', node: 'n.2.1', figma: null }, { i: '3', node: 'n.2.2', figma: null }]);
+  assert.deepEqual(byId(L0, 'ABC1002-LI-01').copies.map((c) => [c.i, c.node]), [['2', 'n.2.1.0'], ['3', 'n.2.2.0']]);
+  assert.deepEqual(byId(L0, 'ABC1002-LI-L02').copies.map((c) => c.i), ['1.2', '2.1', '3.1', '3.2', '3.3', '3.4', '3.5']);
+  assert.deepEqual(byId(L0, 'ABC1002-LI-03').copies, [{ i: '3.2', node: 'n.2.2.2.1', figma: null }]);
+  assert.deepEqual([byId(L0, 'ABC1002-LI-03').optional, byId(L0, 'ABC1002-LI-03').loop], [true, 'ABC1002-LI-L02']);
+  assert.equal(byId(L0, 'ABC1002-LI-L01').loop, 'ABC1002-LI-L01', 'a template root carries its own loop');
+  assert.equal(byId(L0, 'ABC1002-LI-01').loop, 'ABC1002-LI-L01');
+  assert.equal(byNode(L0, 'n.2').loop, null);
+  assert.deepEqual(byNode(L0, 'n.3.0').copies.map((c) => c.i), ['2', '3']);
+  // sorted by id
+  const sorted = [...L0.nodes].map((e) => e.id);
+  assert.deepEqual(L0.nodes.map((e) => e.id), sorted.sort((a, b) => (a < b ? -1 : 1)));
+});
+
+test('re-run on the same tree: same ledger, nothing uncertain or gone', () => {
+  const r = assign(P0, L0);
+  assert.deepEqual(r.ledger, L0);
+  assert.deepEqual([r.uncertain, r.gone], [[], []]);
+  assert.deepEqual(assign(P0, clone(L0)).ledger, L0, 'old ledger read back from JSON');
+});
+
+test('writeLedger/readLedger round trip, byte-identical rewrite, one node per line sorted by id', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vd-ids-'));
+  try {
+    const CL = assignComponents({ components: [] }, null, []);
+    const files = writeLedger(dir, { screens: { ABC1002: L0 }, components: CL });
+    assert.deepEqual(files.map((f) => f.slice(dir.length + 1)).sort(), ['ABC1002.json', '_components.json']);
+    const text = readFileSync(join(dir, 'ABC1002.json'), 'utf8');
+    assert.ok(text.endsWith('}\n'));
+    const lines = text.split('\n').filter((l) => l.startsWith('    {"id":'));
+    assert.equal(lines.length, L0.nodes.length);
+    assert.deepEqual(lines.map((l) => JSON.parse(l.replace(/,$/, '')).id), L0.nodes.map((e) => e.id));
+    const back = readLedger(dir);
+    assert.deepEqual(back.screens.ABC1002, L0);
+    assert.deepEqual(back.components, CL);
+    assert.deepEqual(writeLedger(dir, back), [], 'nothing to rewrite');
+    assert.equal(readFileSync(join(dir, 'ABC1002.json'), 'utf8'), text);
+    assert.deepEqual(readLedger(join(dir, 'missing')), { screens: {}, components: { v: 1, components: [] } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('inserting a node in the middle of a section keeps every old ID; the new node takes next', () => {
+  const s = edit((t) => at(t, 'n.1').kids.splice(1, 0, T('p', 'sub', 'Subtitle')));
+  const r = assign(proposeScreen(s, null), L0);
+  assert.deepEqual([r.uncertain, r.gone], [[], []]);
+  assert.equal(byNode(r.ledger, 'n.1.1').id, 'ABC1002-HE-03');
+  assert.equal(byNode(r.ledger, 'n.1.1').status, 'proposed');
+  assert.equal(byNode(r.ledger, 'n.1.2').id, 'ABC1002-HE-L01', 'the button moved from n.1.1 to n.1.2 and kept its ID');
+  assert.equal(r.ledger.sections.HE.next, 4);
+  const before = new Map(L0.nodes.map((e) => [e.id, e]));
+  for (const e of r.ledger.nodes) if (before.has(e.id)) assert.equal(e.kind, before.get(e.id).kind, e.id);
+  assert.equal(r.ledger.nodes.length, L0.nodes.length + 1);
+});
+
+test('changing the text of a title keeps its ID (parent + position + tag/class)', () => {
+  const s = edit((t) => { at(t, 'n.1.0').runs = [{ t: 'Orders' }]; at(t, 'n.2.0.0').runs = [{ t: 'First group' }]; });
+  const r = assign(proposeScreen(s, null), L0);
+  assert.deepEqual([r.uncertain, r.gone], [[], []]);
+  assert.deepEqual([byNode(r.ledger, 'n.1.0').id, byNode(r.ledger, 'n.1.0').name], ['ABC1002-HE-01', 'Orders']);
+  assert.equal(byNode(r.ledger, 'n.2.0.0').id, 'ABC1002-LI-01');
+  assert.deepEqual(ids(r.ledger), ids(L0));
+});
+
+// two class-less boxes are not a loop (ids-infer rule a); renaming the class of the first leaves 2 old candidates
+const CARDS = (cls0) => ({ id: 'XYZ01', tree: renumber(F('screen', [F('box', [T('h2', 'ttl', 'Cards'), F(cls0, [T('span', 'v', 'A')]), F('', [T('span', 'v', 'B')])])])) });
+
+test('a class change with 2 candidates is uncertain: no new ID until approve answers matches', () => {
+  const L1 = assign(proposeScreen(CARDS(''), null), null).ledger;
+  assert.deepEqual(ids(L1), ['n=XYZ01', 'n.0=XYZ01-BO', 'n.0.0=XYZ01-BO-01', 'n.0.1.0=XYZ01-BO-02', 'n.0.2.0=XYZ01-BO-03', 'n.0.1=XYZ01-BO-L01', 'n.0.2=XYZ01-BO-L02']);
+  const r = assign(proposeScreen(CARDS('panel'), null), L1);
+  const u = r.uncertain.find((x) => x.node === 'n.0.1');
+  assert.deepEqual(u.candidates, ['XYZ01-BO-L01', 'XYZ01-BO-L02']);
+  assert.equal(r.ledger.nodes.length, L1.nodes.length, 'no ID was made');
+  assert.deepEqual([r.ledger.sections.BO.next, r.ledger.sections.BO.nextL], [4, 3]);
+  assert.equal(byNode(r.ledger, 'n.0.1'), undefined);
+  assert.equal(byNode(r.ledger, 'n.0.1.0'), undefined, 'kids of an uncertain node wait too');
+  assert.deepEqual(r.gone, [], 'candidates are not gone');
+  assert.ok(r.ledger.pending.some((p) => p.node === 'n.0.1.0'));
+  // answering resolves the node and its kids; the other card matches the other ID
+  const matches = Object.fromEntries(r.uncertain.map((x) => [x.node, x.node === 'n.0.1' ? 'XYZ01-BO-L01' : 'XYZ01-BO-L02']));
+  const a = approve(r.ledger, { matches });
+  assert.deepEqual(ids(a), ids(L1));
+  assert.deepEqual(a.pending, []);
+  assert.equal(byNode(a, 'n.0.1').fp, r.ledger.pending.find((p) => p.node === 'n.0.1').fp);
+  // 'new' takes the next number; an answer that is not a candidate throws
+  const b = approve(r.ledger, { matches: { ...matches, 'n.0.1': 'new' } });
+  assert.equal(byNode(b, 'n.0.1').id, 'XYZ01-BO-L03');
+  assert.equal(byNode(b, 'n.0.1.0').id, 'XYZ01-BO-04');
+  assert.throws(() => approve(r.ledger, { matches: { 'n.0.1': 'XYZ01-BO-01' } }), IdError);
+});
+
+test('a deleted node is gone, stays until approve({ deleted }); its number is never given again', () => {
+  const s1 = edit((t) => at(t, 'n.1').kids.splice(1, 0, T('p', 'sub', 'Subtitle')));
+  const L1 = assign(proposeScreen(s1, null), L0).ledger;
+  assert.equal(byNode(L1, 'n.1.1').id, 'ABC1002-HE-03');
+  const r2 = assign(P0, L1); // the subtitle is removed again
+  assert.deepEqual([r2.gone, r2.uncertain], [['ABC1002-HE-03'], []]);
+  const g = byId(r2.ledger, 'ABC1002-HE-03');
+  assert.deepEqual([g.status, g.node, g.copies], ['proposed', null, []]);
+  assert.deepEqual(assign(P0, r2.ledger).gone, ['ABC1002-HE-03'], 'still gone on the next run');
+  const L2 = approve(r2.ledger, { deleted: ['ABC1002-HE-03'] });
+  assert.equal(byId(L2, 'ABC1002-HE-03').status, 'deleted');
+  assert.deepEqual(assign(P0, L2).gone, []);
+  const s3 = edit((t) => at(t, 'n.1').kids.push(T('span', 'note', 'Note')));
+  const r3 = assign(proposeScreen(s3, null), L2);
+  assert.deepEqual(r3.uncertain, []);
+  assert.equal(byNode(r3.ledger, 'n.1.2').id, 'ABC1002-HE-04');
+  assert.equal(byId(r3.ledger, 'ABC1002-HE-03').status, 'deleted');
+  assert.throws(() => approve(r2.ledger, { deleted: ['ABC1002-HE-01'] }), IdError, 'a node still on the screen cannot be deleted');
+});
+
+test('approve renames a section with only proposed IDs; a section with official IDs throws', () => {
+  const a = approve(L0, { sections: { LI: 'OR' } });
+  assert.deepEqual(Object.keys(a.sections), ['HE', 'OR', 'PA', 'TA', 'TO']);
+  assert.equal(byNode(a, 'n.2').id, 'ABC1002-OR');
+  assert.equal(byNode(a, 'n.2.0.1').id, 'ABC1002-OR-L02');
+  assert.deepEqual([byNode(a, 'n.2.0.1.0').parent, byNode(a, 'n.2.0.1.0').loop], ['ABC1002-OR-L02', 'ABC1002-OR-L02']);
+  assert.ok(a.nodes.every((e) => !e.id.startsWith('ABC1002-LI')));
+  assert.equal(byNode(a, 'n.1.0').id, 'ABC1002-HE-01');
+  assert.throws(() => approve(a, { sections: { OR: 'XX' } }), IdError, 'already official');
+  assert.throws(() => approve(L0, { sections: { LI: 'HE' } }), IdError, 'code taken');
+  assert.throws(() => approve(L0, { sections: { LI: 'x1' } }), IdError, 'bad code');
+  const swap = approve(L0, { sections: { LI: 'HE', HE: 'LI' } });
+  assert.equal(byNode(swap, 'n.2').id, 'ABC1002-HE');
+  assert.equal(byNode(swap, 'n.1.0').id, 'ABC1002-LI-01');
+});
+
+test('approve with no open answers makes every proposed ID official; re-run keeps official', () => {
+  const a = approve(L0, {});
+  assert.ok(a.nodes.every((e) => e.status === 'official'));
+  assert.deepEqual(L0.nodes.map((e) => e.status)[0], 'proposed', 'input not changed');
+  const r = assign(P0, a);
+  assert.deepEqual(r.ledger, a);
+  const s = edit((t) => at(t, 'n.1').kids.push(T('span', 'note', 'Note')));
+  const r2 = assign(proposeScreen(s, null), a);
+  assert.deepEqual([byNode(r2.ledger, 'n.1.2').status, byNode(r2.ledger, 'n.1.0').status], ['proposed', 'official']);
+  const loops = approve(L0, { loopsDropped: ['ABC1002-TA-L01'], loopsAdded: ['ABC1002-PA-L02'] }).loops;
+  assert.deepEqual(loops, { dropped: ['ABC1002-TA-L01'], added: ['ABC1002-PA-L02'] });
+  assert.throws(() => approve(L0, { loopsDropped: ['ABC1002-ZZ-01'] }), IdError);
+});
+
+test("origin:'figma' entries are carried over unchanged and never matched with the HTML tree", () => {
+  const hand = { id: 'ABC1002-HE-09', kind: 'text', status: 'official', parent: 'ABC1002-HE', loop: null, optional: false,
+    fp: '["text","Hand",0]', origin: 'figma', node: null, figma: '12:34', cmp: null, name: 'Hand', copies: [] };
+  const old = { ...clone(L0), nodes: [...clone(L0).nodes, hand], sections: { ...clone(L0).sections, HE: { ...L0.sections.HE, next: 10 } } };
+  const s = edit((t) => at(t, 'n.1').kids.push(T('span', 'note', 'Hand')));
+  const r = assign(proposeScreen(s, null), old);
+  assert.deepEqual(byId(r.ledger, 'ABC1002-HE-09'), hand);
+  assert.equal(byNode(r.ledger, 'n.1.2').id, 'ABC1002-HE-10');
+  assert.deepEqual([r.uncertain, r.gone], [[], []]);
+});
+
+const CMPS = (btnName = 'Button/primary') => ({ components: [
+  { name: btnName, kind: 'button', variants: [{ props: {}, template: { screen: 'ABC1002', node: 'n.1.1' }, nodes: [{ screen: 'ABC1002', node: 'n.1.1' }] },
+    { props: { size: 's' }, template: { screen: 'ABC1002', node: 'n.1.1' }, nodes: [] }] },
+  { name: 'Tab', kind: 'other', variants: [{ props: {}, template: { screen: 'ABC1002', node: 'n.3.0' }, nodes: ['n.3.0', 'n.3.1', 'n.3.2'].map((node) => ({ screen: 'ABC1002', node })) }] },
+] });
+
+test('assignComponents: C-<name>, children C-<name>-NN from the template tree; a renamed component keeps its ID', () => {
+  const C = assignComponents(CMPS(), null, IR.screens);
+  assert.deepEqual(C.components.map((c) => [c.id, c.key, c.node]), [['C-Button', 'Button/primary', 'n.1.1'], ['C-Tab', 'Tab', 'n.3.0']]);
+  assert.deepEqual(C.components[0].nodes.map((n) => [n.id, n.node, n.status]), [['C-Button-01', 'n.1.1.0', 'proposed']]);
+  assert.deepEqual(C.components[1].nodes.map((n) => n.id), ['C-Tab-01']);
+  assert.deepEqual(assignComponents(CMPS(), C, IR.screens), C, 'stable on re-run');
+  const R = assignComponents(CMPS('Btn/primary'), C, IR.screens);
+  assert.deepEqual(R.components.map((c) => [c.id, c.key]), [['C-Button', 'Btn/primary'], ['C-Tab', 'Tab']]);
+  assert.deepEqual(R.components[0].nodes, C.components[0].nodes);
+  // a new component never reuses an old ID
+  const N = assignComponents({ components: [{ name: 'Button', kind: 'button', variants: [{ template: { screen: 'ABC1002', node: 'n.4.0' }, nodes: [] }] }] }, C, IR.screens);
+  assert.ok(N.components.some((c) => c.id === 'C-Button-2' && c.key === 'Button'));
+});
+
+test('instances on a screen: root and children carry cmp from the components ledger', () => {
+  const C = assignComponents(CMPS(), null, IR.screens);
+  const L = assign(proposeScreen(SCREEN, CMPS()), null, { components: C }).ledger;
+  assert.deepEqual(byNode(L, 'n.1.1').cmp, { id: 'C-Button', node: 'C-Button' });
+  assert.equal(byNode(L, 'n.1.1').kind, 'button');
+  assert.deepEqual(byNode(L, 'n.1.1.0').cmp, { id: 'C-Button', node: 'C-Button-01' });
+  assert.deepEqual(byNode(L, 'n.3.0.0').cmp, { id: 'C-Tab', node: 'C-Tab-01' });
+  assert.equal(byNode(L, 'n.1.0').cmp, null);
+  assert.deepEqual(assign(proposeScreen(SCREEN, CMPS()), L, { components: C }).ledger, L);
+});

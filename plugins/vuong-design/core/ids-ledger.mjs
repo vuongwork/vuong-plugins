@@ -1,0 +1,422 @@
+// ID ledger (plan 6, Task 3): gives every node of a screen a stable ID and keeps it when the HTML changes.
+// Pure apart from readLedger / writeLedger. An official ID never changes; a deleted ID is never given again.
+//
+// ScreenLedger (ids/<screen>.json): { v: 1, screen, sections: { [code]: { name, root, next, nextL } },
+//   nodes: [{ id, kind, status, parent, loop, optional, fp, origin, node, figma, cmp, name, copies: [{ i, node, figma }] }],
+//   pending: [{ node, kind, layout, section, parent, loop, optional, fp, name, cmp, hint, copies, candidates }],
+//   loops: { dropped: [id], added: [id] } }
+//  - IDs: screen root = screen code (kind 'screen'); section root = '<screen>-<code>'; other nodes formatId() with the
+//    section's `next` (content) or `nextL` (layout: proposal layout true, ledger kind 'layout'). Numbers follow the
+//    Proposal's node order (depth first, display order). Counters only grow.
+//  - Loop copies are not entries: each copy node sits in `copies` of its template entry with the `i` of the deepest
+//    loop copy that holds it ('3.2'), sorted by i. `loop` = ID of the nearest loop template (a template root: itself).
+//  - `node` = IR node path while the node is on the screen; null when it is gone (html entries) or deleted.
+//    Gone entries keep their status until approve({ deleted }); then status 'deleted' (kept forever).
+//  - origin 'figma' entries (Task 7) are carried over unchanged and never matched with the HTML tree.
+//  - pending = nodes waiting for an answer: an uncertain match (candidates = old IDs) and every node below it
+//    (candidates []). They have no ID. Stored as Proposal nodes (paths) plus cmp ref, section hint and copies, so
+//    approve can place them without the Proposal. Kept in Proposal order.
+//  - loops = the user's loop answers (template IDs to drop, single node IDs to mark as a template). Stored for the
+//    `ids` step to feed back into the proposal; approve does not change IDs for them.
+//  - cmp: { id: 'C-x', node: 'C-x' | 'C-x-NN' | null } on an instance root and its descendants, from the
+//    ComponentsLedger: the node of the component template at the same path relative to the root (null if none).
+// File: JSON, keys in the order above, one section / node / pending entry per line, nodes sorted by id (numbers
+// compared as numbers), trailing newline. writeLedger skips a file whose bytes would not change.
+//
+// Matching (spec 7). Top down: the kids of a matched parent are matched only with the unclaimed old kids of the old
+// entry (same parent ID, origin html, not deleted). Fingerprint parts (ids-infer): tag, class, text|@icon, kid count,
+// index among same tag+class siblings; parentKey is not used (the parent is already matched). Rounds, each on what is
+// left, a section root only with an old section root:
+//   1. same tag + class + text + kid count;  2. same tag + class + text (kids added or removed);
+//   3. same tag + class (text changed).
+//   In a round, a group of equal key pairs only when it has as many new as old nodes; they pair in order (new by
+//   display order, old by ID), so identical siblings and several retexted titles keep their order. A group with
+//   unequal counts is not certain and pairs nothing.
+//   4. what is left: old kids left of the same kind (layout counts as a kind) or same tag + class are candidates ->
+//      uncertain (pending, no ID). No candidate -> new ID. So a class change is always asked, even with 1 candidate.
+// Nodes below an uncertain node wait with it. Old entries left unclaimed are `gone` (except candidates of a pending
+// node and their descendants, which wait for the answer).
+//
+// ComponentsLedger (ids/_components.json): { v: 1, components: [{ id: 'C-x', key: <components.json name>, kind,
+//   screen, node: <template root path> | null, fp: <structure hash>, next, status, pending: [{ node, candidates }],
+//   nodes: [{ id: 'C-x-NN', kind, status, parent, fp, node: <template path> | null, name }] }] }
+// assignComponents matches components by key, then by structure hash (one old and one new with the same hash: a
+// rename keeps the ID, key updated); template nodes (variants[0].template) match as above, one number series.
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { formatId, sectionCode, componentId, IdError } from './ids-format.mjs';
+import { fingerprint } from './ids-infer.mjs';
+
+const ENTRY = ['id', 'kind', 'status', 'parent', 'loop', 'optional', 'fp', 'origin', 'node', 'figma', 'cmp', 'name', 'copies'];
+const PEND = ['node', 'kind', 'layout', 'section', 'parent', 'loop', 'optional', 'fp', 'name', 'cmp', 'hint', 'copies', 'candidates'];
+const SECT = ['name', 'root', 'next', 'nextL'];
+const COMP = ['id', 'key', 'kind', 'screen', 'node', 'fp', 'next', 'status', 'pending', 'nodes'];
+const CNODE = ['id', 'kind', 'status', 'parent', 'fp', 'node', 'name'];
+const SEC_RE = /^([A-Z]{2}|P[0-9]+)$/;
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k] === undefined ? null : o[k]]));
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+const chunks = (s) => String(s).match(/\d+|\D+/g) || [];
+export function natCmp(a, b) {
+  const x = chunks(a), y = chunks(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i] === y[i]) continue;
+    if (/^\d/.test(x[i]) && /^\d/.test(y[i]) && +x[i] !== +y[i]) return +x[i] - +y[i];
+    return x[i] < y[i] ? -1 : 1;
+  }
+  return x.length - y.length;
+}
+
+const fpParts = (fp) => { try { const a = JSON.parse(fp); return Array.isArray(a) && a.length >= 6 ? a : null; } catch { return null; } };
+const ROUNDS = [(a) => [a[1], a[2], a[3], a[4]], (a) => [a[1], a[2], a[3]], (a) => [a[1], a[2]]];
+
+// news: [{ key, fp, kindL, sec }] in display order; olds: [{ id, fp, kind, sec }] sorted by id.
+// -> Map key -> old id | 'new' | { candidates }
+function pairKids(news, olds, forced = {}) {
+  const out = new Map();
+  let N = [], O = olds.slice();
+  for (const n of news) {
+    const f = forced[n.key];
+    if (f === 'new') out.set(n.key, 'new');
+    else if (f) {
+      const i = O.findIndex((o) => o.id === f);
+      if (i < 0) throw new IdError(`${n.key}: ${f} is not a free old ID under the same parent`);
+      out.set(n.key, f);
+      O.splice(i, 1);
+    } else N.push(n);
+  }
+  for (const round of ROUNDS) {
+    const groups = new Map();
+    const add = (x, side) => {
+      const p = fpParts(x.fp);
+      if (!p) return;
+      const k = JSON.stringify([x.sec, ...round(p)]);
+      if (!groups.has(k)) groups.set(k, [[], []]);
+      groups.get(k)[side].push(x);
+    };
+    N.forEach((x) => add(x, 0));
+    O.forEach((x) => add(x, 1));
+    const used = new Set();
+    for (const [a, b] of groups.values()) {
+      if (a.length !== b.length) continue;
+      a.forEach((x, i) => { out.set(x.key, b[i].id); used.add(x); used.add(b[i]); });
+    }
+    N = N.filter((x) => !used.has(x));
+    O = O.filter((x) => !used.has(x));
+  }
+  for (const n of N) {
+    const p = fpParts(n.fp);
+    const cand = O.filter((o) => {
+      if (o.sec !== n.sec) return false;
+      const q = fpParts(o.fp);
+      return o.kind === n.kindL || (p && q && p[1] === q[1] && p[2] === q[2]);
+    });
+    out.set(n.key, cand.length ? { candidates: cand.map((o) => o.id) } : 'new');
+  }
+  return out;
+}
+
+// Place items (Proposal nodes + { cmp, hint, copies }) into the working ledger L. Parents come before kids.
+// A parent is an item of this batch or a present entry of L (by node path).
+function place(L, items, forced = {}) {
+  const byId = new Map(L.nodes.map((e) => [e.id, e]));
+  const byNode = new Map(L.nodes.filter((e) => e.node != null && e.origin === 'html').map((e) => [e.node, e]));
+  const itemOf = new Map(items.map((it) => [it.node, it]));
+  const SR = new Set(Object.keys(L.sections).map((c) => `${L.screen}-${c}`));
+  const kidsOf = new Map();
+  for (const it of items) { if (!kidsOf.has(it.parent)) kidsOf.set(it.parent, []); kidsOf.get(it.parent).push(it); }
+  const decided = new Map(); // path -> entry | 'new' | 'wait'
+  const cand = new Map();
+  const stateOf = (path) => (itemOf.has(path) ? decided.get(path) : byNode.get(path) || 'new');
+  const claim = (it, e) => { e.node = it.node; byNode.set(it.node, e); decided.set(it.node, e); };
+
+  for (const it of items) {
+    if (decided.has(it.node)) continue;
+    const group = kidsOf.get(it.parent);
+    const par = stateOf(it.parent);
+    if (typeof par === 'string') { for (const g of group) decided.set(g.node, par); continue; }
+    const olds = L.nodes.filter((e) => e.parent === par.id && e.origin === 'html' && e.status !== 'deleted' && e.node == null)
+      .sort((a, b) => natCmp(a.id, b.id)).map((e) => ({ id: e.id, fp: e.fp, kind: e.kind, sec: SR.has(e.id) }));
+    const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.layout ? 'layout' : g.kind, sec: g.section === g.node })), olds, forced);
+    for (const g of group) {
+      const r = res.get(g.node);
+      if (r === 'new') decided.set(g.node, 'new');
+      else if (typeof r === 'string') claim(g, byId.get(r));
+      else { decided.set(g.node, 'wait'); cand.set(g.node, r.candidates); }
+    }
+  }
+
+  const idOf = (path) => { const d = stateOf(path); return typeof d === 'object' ? d.id : null; };
+  const add = (it, id) => {
+    const e = { id, kind: null, status: 'proposed', parent: null, loop: null, optional: false, fp: '', origin: 'html', node: null, figma: null, cmp: null, name: '', copies: [] };
+    L.nodes.push(e);
+    byId.set(id, e);
+    claim(it, e);
+    return e;
+  };
+  // section roots first: a wrapper comes before the section root it holds
+  for (const it of items) {
+    if (it.section !== it.node) continue;
+    const d = decided.get(it.node);
+    if (d === 'wait') continue;
+    let code;
+    if (d === 'new') {
+      code = sectionCode(it.hint, new Set(Object.keys(L.sections)));
+      L.sections[code] = { name: it.hint, root: null, next: 1, nextL: 1 };
+      add(it, `${L.screen}-${code}`);
+    } else code = d.id.slice(L.screen.length + 1);
+    L.sections[code] ??= { name: it.hint, root: null, next: 1, nextL: 1 };
+    Object.assign(L.sections[code], { name: it.hint, root: it.node });
+  }
+  for (const it of items) {
+    let d = decided.get(it.node);
+    if (d === 'wait') continue;
+    if (d === 'new') {
+      const code = idOf(it.section)?.slice(L.screen.length + 1);
+      if (!code || idOf(it.parent) == null) { decided.set(it.node, 'wait'); continue; }
+      const sec = L.sections[code];
+      let id;
+      do id = formatId({ screen: L.screen, section: code, n: it.layout ? sec.nextL++ : sec.next++, layout: it.layout }); while (byId.has(id));
+      d = add(it, id);
+    }
+    const figma = new Map((d.copies || []).map((c) => [c.i, c.figma]));
+    Object.assign(d, { kind: it.layout ? 'layout' : it.kind, parent: idOf(it.parent), loop: it.loop ? idOf(it.loop) : null,
+      optional: !!it.optional, fp: it.fp, name: it.name, cmp: it.cmp ?? null,
+      copies: (it.copies || []).map((c) => ({ i: c.i, node: c.node, figma: figma.get(c.i) ?? null })) });
+  }
+  L.pending.push(...items.filter((it) => decided.get(it.node) === 'wait').map((it) => pick({ ...it, candidates: cand.get(it.node) || [] }, PEND)));
+}
+
+function normalize(L) {
+  return {
+    v: 1, screen: L.screen,
+    sections: Object.fromEntries(Object.keys(L.sections).sort().map((k) => [k, pick(L.sections[k], SECT)])),
+    nodes: L.nodes.map((e) => pick({ ...e, cmp: e.cmp ? pick(e.cmp, ['id', 'node']) : null, copies: (e.copies || []).map((c) => pick(c, ['i', 'node', 'figma'])) }, ENTRY))
+      .sort((a, b) => natCmp(a.id, b.id)),
+    pending: (L.pending || []).map((p) => pick(p, PEND)),
+    loops: { dropped: [...(L.loops?.dropped || [])].sort(natCmp), added: [...(L.loops?.added || [])].sort(natCmp) },
+  };
+}
+
+// Proposal nodes -> place items: copies on templates, cmp refs, section hints
+function itemsOf(proposal, components) {
+  const deepest = new Map(); // copy node -> { i, tpl }
+  const depth = (i) => i.split('.').length;
+  for (const l of proposal.loops) for (const c of l.copies) for (const [k, t] of Object.entries(c.map)) {
+    const prev = deepest.get(k);
+    if (!prev || depth(c.i) > depth(prev.i)) deepest.set(k, { i: c.i, tpl: t });
+  }
+  const copies = new Map();
+  for (const [node, { i, tpl }] of deepest) { if (!copies.has(tpl)) copies.set(tpl, []); copies.get(tpl).push({ i, node }); }
+  for (const list of copies.values()) list.sort((a, b) => natCmp(a.i, b.i));
+  const hints = new Map(proposal.sections.map((s) => [s.root, s.hint]));
+  const byPath = new Map(proposal.nodes.map((n) => [n.node, n]));
+  const comps = new Map(((components && components.components) || []).map((c) => [c.key, c]));
+  const cmpRef = (n) => {
+    for (let x = n; x; x = byPath.get(x.parent)) {
+      if (!x.cmp) continue;
+      const c = comps.get(x.cmp);
+      if (!c) return null;
+      if (x === n) return { id: c.id, node: c.id };
+      const target = c.node && n.node.startsWith(x.node + '.') ? c.node + n.node.slice(x.node.length) : null;
+      return { id: c.id, node: (target && c.nodes.find((k) => k.node === target)?.id) || null };
+    }
+    return null;
+  };
+  return proposal.nodes.map((n) => ({ ...n, cmp: cmpRef(n), hint: hints.get(n.node) ?? null, copies: copies.get(n.node) || [] }));
+}
+
+export function assign(proposal, old, ctx = {}) {
+  const L = old ? clone(old) : { v: 1, screen: proposal.screen, sections: {}, nodes: [], pending: [], loops: { dropped: [], added: [] } };
+  L.screen = proposal.screen;
+  L.sections ??= {};
+  L.pending = [];
+  for (const s of Object.values(L.sections)) s.root = null;
+  for (const e of L.nodes) if (e.origin === 'html' && e.status !== 'deleted') e.node = null;
+  const inNodes = new Set(proposal.nodes.map((n) => n.node));
+  const rootPath = proposal.nodes.find((n) => !inNodes.has(n.parent))?.parent ?? null;
+  let root = L.nodes.find((e) => e.id === L.screen);
+  if (!root) {
+    root = { id: L.screen, kind: 'screen', status: 'proposed', parent: null, loop: null, optional: false, fp: '', origin: 'html', node: null, figma: null, cmp: null, name: L.screen, copies: [] };
+    L.nodes.push(root);
+  }
+  root.node = rootPath;
+  place(L, itemsOf(proposal, ctx.components), {});
+  for (const e of L.nodes) if (e.origin === 'html' && e.node == null) e.copies = [];
+  const ledger = normalize(L);
+  // gone: unclaimed html entries, except candidates of a pending node and what is below them
+  const byId = new Map(ledger.nodes.map((e) => [e.id, e]));
+  const asked = new Set(ledger.pending.flatMap((p) => p.candidates));
+  const underAsked = (e) => { for (let x = e; x; x = byId.get(x.parent)) if (asked.has(x.id)) return true; return false; };
+  const gone = ledger.nodes.filter((e) => e.origin === 'html' && e.status !== 'deleted' && e.node == null && e.id !== ledger.screen && !underAsked(e)).map((e) => e.id);
+  const uncertain = ledger.pending.filter((p) => p.candidates.length).map((p) => ({ node: p.node, candidates: p.candidates }));
+  return { ledger, uncertain, gone };
+}
+
+const inSection = (L, id, code) => id === `${L.screen}-${code}` || String(id).startsWith(`${L.screen}-${code}-`);
+
+export function approve(ledger, answers = {}) {
+  const L = clone(ledger);
+  L.pending ??= [];
+  L.loops ??= { dropped: [], added: [] };
+  const ren = answers.sections || {};
+  if (Object.keys(ren).length) {
+    for (const [from, to] of Object.entries(ren)) {
+      if (!L.sections[from]) throw new IdError(`no section ${from} on ${L.screen}`);
+      if (!SEC_RE.test(to)) throw new IdError(`section code '${to}' must be 2 capital letters`);
+      if (from !== to && L.nodes.some((e) => inSection(L, e.id, from) && e.status !== 'proposed')) throw new IdError(`section ${from} has official IDs and cannot change code`);
+    }
+    const codes = Object.keys(L.sections).map((c) => ren[c] ?? c);
+    if (new Set(codes).size !== codes.length) throw new IdError(`section code taken: ${codes.join(', ')}`);
+    const re = (id) => {
+      if (id == null || !String(id).startsWith(L.screen + '-')) return id;
+      const rest = id.slice(L.screen.length + 1);
+      const code = rest.split('-')[0];
+      return ren[code] ? `${L.screen}-${ren[code]}${rest.slice(code.length)}` : id;
+    };
+    for (const e of L.nodes) Object.assign(e, { id: re(e.id), parent: re(e.parent), loop: re(e.loop) });
+    for (const p of L.pending) p.candidates = p.candidates.map(re);
+    L.loops = { dropped: L.loops.dropped.map(re), added: L.loops.added.map(re) };
+    L.sections = Object.fromEntries(Object.entries(L.sections).map(([c, s]) => [ren[c] ?? c, s]));
+  }
+  const matches = answers.matches || {};
+  if (Object.keys(matches).length) {
+    for (const [node, v] of Object.entries(matches)) {
+      const p = L.pending.find((x) => x.node === node);
+      if (!p || !p.candidates.length) throw new IdError(`${node} is not an open match question`);
+      if (v !== 'new' && !p.candidates.includes(v)) throw new IdError(`${node}: ${v} is not one of ${p.candidates.join(', ')}`);
+    }
+    const items = L.pending;
+    L.pending = [];
+    place(L, items, matches);
+  }
+  const byId = new Map(L.nodes.map((e) => [e.id, e]));
+  for (const id of answers.deleted || []) {
+    const e = byId.get(id);
+    if (!e) throw new IdError(`no ID ${id}`);
+    if (e.origin === 'html' && e.node != null) throw new IdError(`${id} is still on the screen (${e.node})`);
+    Object.assign(e, { status: 'deleted', node: null, copies: [] });
+  }
+  for (const k of ['dropped', 'added']) {
+    const list = answers[k === 'dropped' ? 'loopsDropped' : 'loopsAdded'] || [];
+    for (const id of list) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
+    L.loops[k] = [...new Set([...L.loops[k], ...list])];
+  }
+  for (const e of L.nodes) if (e.status === 'proposed' && (e.origin === 'figma' || e.node != null)) e.status = 'official';
+  return normalize(L);
+}
+
+// ---- components ----
+const textOf = (n) => (n.runs || []).map((r) => (r.br ? ' ' : r.t || '')).join('').replace(/\s+/g, ' ').trim();
+const pkey = (n) => `${n.tag || n.kind || ''}.${n.cls || ''}`;
+const keyOf = (n) => `${n.tag || n.kind || ''}|${n.cls || ''}`;
+const sameIdx = (n, parent) => { let i = 0; for (const k of parent.kids || []) { if (k === n) return i; if (keyOf(k) === keyOf(n)) i++; } return 0; };
+const findIr = (n, id) => { if (n.id === id) return n; for (const k of n.kids || []) { const f = findIr(k, id); if (f) return f; } return null; };
+const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h.toString(16).padStart(8, '0'); };
+const structFp = (root) => { const out = []; const walk = (n, d) => { out.push([d, n.tag || '', n.cls || '', n.kind || '']); (n.kids || []).forEach((k) => walk(k, d + 1)); }; walk(root, 0); return fnv(JSON.stringify(out)); };
+const kindL = (n) => (n.kind === 'frame' && (n.kids || []).length ? 'layout' : n.kind);
+const nameOf = (n) => (n.kind === 'text' ? textOf(n).slice(0, 40) : n.kind === 'icon' ? (n.icon?.ref || '') : (n.cls || '').trim().split(/\s+/)[0] || n.tag || '');
+
+function placeComponentNodes(c, root) {
+  for (const k of c.nodes) if (k.status !== 'deleted') k.node = null;
+  c.pending = [];
+  const state = new Map([[root.id, c.id]]); // path -> id | 'wait'
+  const visit = (n) => {
+    const kids = n.kids || [];
+    const pid = state.get(n.id);
+    const items = kids.map((k) => ({ key: k.id, fp: fingerprint(k, pkey(n), sameIdx(k, n)), kindL: kindL(k), sec: false, ir: k }));
+    const olds = pid === 'wait' ? [] : c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted')
+      .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false }));
+    const res = pid === 'wait' ? new Map() : pairKids(items, olds);
+    for (const it of items) {
+      const r = res.get(it.key);
+      if (pid === 'wait' || (r && typeof r === 'object')) { state.set(it.key, 'wait'); c.pending.push({ node: it.key, candidates: r?.candidates || [] }); continue; }
+      let e = r === 'new' ? null : c.nodes.find((k) => k.id === r);
+      if (!e) {
+        e = { id: `${c.id}-${String(c.next++).padStart(2, '0')}`, kind: null, status: 'proposed', parent: pid, fp: '', node: null, name: '' };
+        c.nodes.push(e);
+      }
+      Object.assign(e, { kind: it.kindL, parent: pid, fp: it.fp, node: it.key, name: nameOf(it.ir) });
+      state.set(it.key, e.id);
+    }
+    kids.forEach(visit);
+  };
+  visit(root);
+}
+
+export function assignComponents(components, old, irScreens = []) {
+  const C = old ? clone(old) : { v: 1, components: [] };
+  const screens = new Map((irScreens || []).map((s) => [String(s.id ?? s.name), s]));
+  const taken = new Set(C.components.map((c) => c.id));
+  const free = new Set(C.components);
+  const plan = ((components && components.components) || []).map((c) => {
+    const t = c.variants?.[0]?.template;
+    const s = t && screens.get(String(t.screen));
+    const root = s ? findIr(s.tree, t.node) : null;
+    return { c, t, root, fp: root ? structFp(root) : '', e: null };
+  });
+  for (const p of plan) { const o = [...free].find((x) => x.key === p.c.name); if (o) { p.e = o; free.delete(o); } }
+  for (const p of plan) {
+    if (p.e || !p.fp) continue;
+    const os = [...free].filter((o) => o.fp === p.fp);
+    if (os.length === 1 && plan.filter((q) => !q.e && q.fp === p.fp).length === 1) { p.e = os[0]; free.delete(os[0]); }
+  }
+  for (const p of plan) {
+    if (!p.e) {
+      const id = componentId(p.c.name, taken);
+      taken.add(id);
+      p.e = { id, key: p.c.name, kind: null, screen: null, node: null, fp: '', next: 1, status: 'proposed', pending: [], nodes: [] };
+      C.components.push(p.e);
+    }
+    Object.assign(p.e, { key: p.c.name, kind: p.c.kind && p.c.kind !== 'other' ? p.c.kind : 'instance', screen: p.t ? String(p.t.screen) : null, node: p.root ? p.root.id : null, fp: p.fp });
+    if (p.root) placeComponentNodes(p.e, p.root);
+  }
+  for (const o of free) { o.node = null; for (const k of o.nodes) k.node = null; }
+  return normalizeComponents(C);
+}
+
+function normalizeComponents(C) {
+  return { v: 1, components: C.components.map((c) => pick({ ...c, pending: (c.pending || []).map((p) => pick(p, ['node', 'candidates'])),
+    nodes: c.nodes.map((k) => pick(k, CNODE)).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)) };
+}
+
+// ---- files ----
+const J = (x) => JSON.stringify(x);
+const lines = (xs, ind) => (xs.length ? `[\n${xs.map((x) => ind + '  ' + J(x)).join(',\n')}\n${ind}]` : '[]');
+
+export function screenText(ledger) {
+  const n = normalize(ledger);
+  const secs = Object.entries(n.sections);
+  return `{\n  "v": 1,\n  "screen": ${J(n.screen)},\n  "sections": ${secs.length ? `{\n${secs.map(([k, v]) => `    ${J(k)}: ${J(v)}`).join(',\n')}\n  }` : '{}'},\n`
+    + `  "nodes": ${lines(n.nodes, '  ')},\n  "pending": ${lines(n.pending, '  ')},\n  "loops": ${J(n.loops)}\n}\n`;
+}
+
+export function componentsText(components) {
+  const n = normalizeComponents(components);
+  const rows = n.components.map((c) => { const { nodes, ...head } = c; return `    ${J(head).slice(0, -1)},"nodes":${lines(nodes, '    ')}}`; });
+  return `{\n  "v": 1,\n  "components": ${rows.length ? `[\n${rows.join(',\n')}\n  ]` : '[]'}\n}\n`;
+}
+
+export function readLedger(dir) {
+  const out = { screens: {}, components: { v: 1, components: [] } };
+  if (!existsSync(dir)) return out;
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
+    const j = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+    if (f === '_components.json') out.components = j;
+    else out.screens[j.screen] = j;
+  }
+  return out;
+}
+
+export function writeLedger(dir, ledger) {
+  mkdirSync(dir, { recursive: true });
+  const files = Object.values(ledger.screens || {}).map((L) => [join(dir, `${L.screen}.json`), screenText(L)]);
+  if (ledger.components) files.push([join(dir, '_components.json'), componentsText(ledger.components)]);
+  const written = [];
+  for (const [f, text] of files) {
+    if (existsSync(f) && readFileSync(f, 'utf8') === text) continue;
+    writeFileSync(f, text);
+    written.push(f);
+  }
+  return written;
+}

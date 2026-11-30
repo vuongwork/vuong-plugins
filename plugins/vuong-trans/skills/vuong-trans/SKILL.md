@@ -27,8 +27,9 @@ are what the two commands run, read them only to fix or tune a step):
 4. `python3 $SK/scripts/translate.py finish <file> --target <lang> --work $W` — overlay (stale pictures only), apply,
    fit_render on font metrics, report; never overwrites (new name `_2`…).
 5. It prints `translate.py confirm …` when this machine has a renderer: run it with run_in_background (real render,
-   fixes what font metrics missed, in place, ~1–2 min) and meanwhile do C (view 2–3 slides, report). `tm.py save`
-   after the user accepts.
+   fixes what font metrics missed, in place, ~1–2 min) and meanwhile do C (view 2–3 slides, report). When the line says
+   `OUTSIDE the sandbox`, run it with the sandbox off from the start (the permission prompt asks the user); inside it
+   stops at once. `tm.py save` after the user accepts.
 
 Scripts do everything mechanical at no token cost; the model only translates and places overlay regions, split across
 subagents so the main session never holds slide contents or full images (only one thumbnail sheet of the images OCR left out). Strings are deduplicated (100 slides ≈ 1,400 unique
@@ -66,7 +67,7 @@ or to set `VTRANS_FONT_DIR`.
 ## A. Text track
 1. Extract:
    ```bash
-   python3 $SK/scripts/extract.py <file1> [file2 ...] --out $W --target <lang> --keep $W/keep.txt --chunk 350 --project <P> [--loc]
+   python3 $SK/scripts/extract.py <file1> [file2 ...] --out $W --target <lang> --keep $W/keep.txt --chunk 175 --project <P> [--loc]
    ```
    - Writes `$W/src.json` (all unique strings) and `$W/chunk_k.json` (only what the model must translate). Keys are exact
      paragraph / shared-string texts — don't edit them.

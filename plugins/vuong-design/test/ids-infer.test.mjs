@@ -90,7 +90,7 @@ test('copy maps send every node of a copy to its template node', () => {
     'n.2.2.5': 'n.2.0.1', 'n.2.2.5.0': 'n.2.0.1.0',
   });
   const r = loop('n.2.0.1').copies.find((c) => c.node === 'n.2.0.2');
-  assert.deepEqual(r.map, { 'n.2.0.2': 'n.2.0.1', 'n.2.0.2.0': 'n.2.0.1.0', 'n.2.0.2.1': 'n.2.0.2.1' });
+  assert.deepEqual(r.map, { 'n.2.0.2': 'n.2.0.1', 'n.2.0.2.0': 'n.2.0.1.0' }, 'the badge taken from this copy is a node, not a self-mapping');
   // every concrete node of the screen is either a proposal node or mapped in some copy
   const listed = new Set(P.nodes.map((n) => n.node));
   for (const l of P.loops) for (const c of l.copies) for (const k of Object.keys(c.map)) listed.add(k);
@@ -158,4 +158,44 @@ test('default loop rules: fields of different structure, icons with different re
   }
   assert.deepEqual([nd('n.0.5.1.1').optional, nd('n.0.5.1.1').loop], [true, 'n.0.5.0']);
   assert.equal(nd('n.0.3.1'), undefined);
+});
+
+const T = (id, tag, cls, t) => ({ id, kind: 'text', tag, cls, runs: [{ t }], kids: [] });
+const I = (id, cls, ref) => ({ id, kind: 'icon', tag: 'svg', cls, icon: { ref }, kids: [] });
+const F = (id, cls, kids, tag = 'div') => ({ id, kind: 'frame', tag, cls, kids });
+
+test('an optional subtree with kids counts once: rows with or without a badge menu stay a loop', () => {
+  const row = (id, menu) => F(id, 'row', [T(id + '.0', 'span', 'c1', 'A'), T(id + '.1', 'span', 'c2', 'B'),
+    ...(menu ? [F(id + '.2', 'badge', [I(id + '.2.0', 'icon', 'ic-flag'), T(id + '.2.1', 'span', 'bt', 'New')])] : [])]);
+  const tree = F('n', 'screen', [F('n.0', 'list', [row('n.0.0', false), row('n.0.1', true), row('n.0.2', false)])]);
+  const p = proposeScreen({ id: 'XYZ01', tree }, null);
+  assert.deepEqual(p.loops.map((l) => l.tpl), ['n.0.0']);
+  const b = p.nodes.find((n) => n.node === 'n.0.1.2');
+  assert.deepEqual([b.optional, b.loop, b.parent], [true, 'n.0.0', 'n.0.0']);
+  assert.equal(p.nodes.find((n) => n.node === 'n.0.1.2.1').optional, false, 'relative to its optional parent');
+});
+
+test('a list of tables where one table is empty keeps the outer loop', () => {
+  const grp = (id, rows, title = true) => F(id, 'grp', [...(title ? [T(id + '.0', 'span', 'ttl', 'G')] : []),
+    ...Array.from({ length: rows }, (_, k) => F(id + '.' + (k + 1), 'row', [T(id + '.' + (k + 1) + '.0', 'span', 'cell', 'r' + k)]))]);
+  for (const [label, empty] of [['title only', grp('n.0.0', 0)], ['no kids', F('n.0.0', 'grp', [])]]) {
+    const tree = F('n', 'screen', [F('n.0', 'list', [empty, grp('n.0.1', 1), grp('n.0.2', 2)])]);
+    const p = proposeScreen({ id: 'XYZ01', tree }, null);
+    const outer = p.loops.find((l) => l.tpl === 'n.0.0');
+    assert.ok(outer, label);
+    assert.deepEqual(outer.copies.map((c) => c.i), ['2', '3'], label);
+    const inner = p.loops.find((l) => l.parentLoop === 'n.0.0');
+    assert.ok(inner, label);
+    assert.deepEqual([inner.tpl, inner.copies.map((c) => c.i)], ['n.0.1.1', ['3.1', '3.2']], label);
+  }
+});
+
+test('nodes follow tree order when a rejected group is re-merged by occurrence', () => {
+  const tree = F('n', 'screen', [F('n.0', 'box', [T('n.0.0', 'span', '', 'x'), T('n.0.1', 'p', 'b', 'y'), T('n.0.2', 'span', '', 'z')])]);
+  const p = proposeScreen({ id: 'XYZ01', tree }, null);
+  assert.deepEqual(p.loops, []);
+  assert.deepEqual(p.nodes.map((n) => n.node), ['n.0', 'n.0.0', 'n.0.1', 'n.0.2']);
+  // the fixture: every list of kids under a template is in tree order
+  const ids = P.nodes.map((n) => n.node);
+  assert.ok(ids.indexOf('n.2.0.0') < ids.indexOf('n.2.0.1') && ids.indexOf('n.2.0.1') < ids.indexOf('n.2.0.2.1'));
 });

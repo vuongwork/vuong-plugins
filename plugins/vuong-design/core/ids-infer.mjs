@@ -24,10 +24,16 @@
 //  (b) leaf groups (no member has kids): the tag is li / option / tr / td, or every member has the same kind and the
 //      same icon ref (they differ only by text). Icons with different refs are not a loop;
 //  (c) members of different structure: structure keys = the set of tag|cls paths from the member root (the root
-//      included); the keys shared by all members cover >= 2/3 (LOOP_OVERLAP) of the union of keys. So a row with or
-//      without a badge ({row, cell} vs {row, cell, badge}: 2/3) is a loop, a text field vs a select field (2/4) is not;
+//      included). A path under a key that not every member has is dropped, so an optional subtree counts once, by
+//      its root key. Members without kids (an empty list, an empty state) are left out of the comparison. The keys
+//      shared by the compared members cover >= 2/3 (LOOP_OVERLAP) of the counted union. So a row with or without a
+//      badge ({row, cell} vs {row, cell, badge>[icon, text]}: 2/3) is a loop, a text field vs a select field (2/4)
+//      is not, and a list of tables where one table is empty stays a loop;
 //  (d) identical structure (overlap 1) is always a loop, apart from (a) and (b).
 // A rejected candidate aligns by occurrence: the j-th such kid of each copy is one merged node.
+// Order: the merged kids of a node follow its template's tree order; a kid the template lacks goes by its index in
+// the first copy that has it (ties: the template's kid first). nodes are listed depth first in that order, which is
+// the order Task 3 numbers IDs in.
 // Every level is found on the union of all copies of the enclosing loop:
 // the kids of all copies are merged by key `tag|cls` (a key without a loop aligns one-to-one, a key that has 2+ kids
 // under any copy is a loop whose copies are all those kids). So rows of tables with 2, 1 and 5 rows are copies of one
@@ -40,7 +46,8 @@
 //    one 1-based display index per loop level joined by '.' (table 3 -> '3', its row 2 -> '3.2'; the template row of
 //    table 1 is '1.1'). Added (not in the shared type): map = { copy node id: template node id } for every node of
 //    the copy, the copy root included; inner loop copies inside it map to the inner templates, so Task 3+ can write
-//    IDs on copies.
+//    IDs on copies. A node taken from that copy because the template lacks it is in `nodes` and not in `map` (no
+//    self-mapping).
 // Optional is relative to the copies of the parent: a node present in every copy where its parent exists is not
 // optional (the optional parent already says so).
 //
@@ -70,10 +77,13 @@ function isLoopGroup(members) {
     if (LEAF_TAGS.has(m0.tag)) return true;
     return members.every((m) => m.kind === m0.kind && iconRef(m) === iconRef(m0));
   }
-  const sets = members.map(structKeys);
-  const union = new Set(sets.flatMap((x) => [...x]));
-  const shared = [...union].filter((k) => sets.every((x) => x.has(k))).length;
-  return shared >= LOOP_OVERLAP * union.size - 1e-9;
+  const sets = members.filter((m) => (m.kids || []).length).map(structKeys);
+  const all = new Set(sets.flatMap((x) => [...x]));
+  const isShared = (k) => sets.every((x) => x.has(k));
+  // count a path only when its parent path is shared: an optional subtree counts once, by its root key
+  const counted = [...all].filter((k) => k === '' || isShared(k.slice(0, k.lastIndexOf('/'))));
+  const shared = counted.filter(isShared).length;
+  return shared >= LOOP_OVERLAP * counted.length - 1e-9;
 }
 const pkey = (n) => `${n.tag || n.kind || ''}.${n.cls || ''}`;
 
@@ -150,6 +160,10 @@ export function proposeScreen(irScreen, components) {
         groups.push({ cons: has.map(({ c, list }) => ({ n: list[j], path: c.path, parent: c.n })), isLoop: false, optional: has.length < u.cons.length });
       }
     }
+    // display order: index among the kids of the first copy that has it, then that copy's rank (the template first)
+    const rank = new Map(u.cons.map((c, i) => [c.n, i]));
+    const at = (g) => [(g.cons[0].parent.kids || []).indexOf(g.cons[0].n), rank.get(g.cons[0].parent)];
+    groups.sort((x, y) => { const a = at(x), b = at(y); return a[0] - b[0] || a[1] - b[1]; });
     const e = entry(rep.n, { kids: groups.length, section: section ?? rep.n.id, parent, parentIr: rep.parent, loop: loopTpl, optional });
     const sec = section ?? rep.n.id;
     for (const g of groups) {
@@ -177,7 +191,7 @@ export function proposeScreen(irScreen, components) {
   for (const l of loops) {
     l.copies = l.copies.map((c) => {
       const map = {};
-      const walk = (n) => { map[n.id] = repOf.get(n.id); (n.kids || []).forEach(walk); };
+      const walk = (n) => { if (repOf.get(n.id) !== n.id) map[n.id] = repOf.get(n.id); (n.kids || []).forEach(walk); };
       walk(c.n);
       return { node: c.n.id, i: c.path.join('.'), map };
     });

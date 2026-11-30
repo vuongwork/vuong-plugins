@@ -17,6 +17,8 @@
 //    is { i, node: null, figma, origin: 'figma', status: 'proposed' | 'official' | 'deleted' }: kept across runs unless
 //    the HTML gets an item with that index. approve: they become official with the screen; answers.copiesSkipped
 //    ['<ID> [<i>]'] marks them (and the copies with that index of the nodes below that template) 'deleted';
+//    answers.copyRows [ID] retires a node copied by hand (and the hand nodes below it) and clears its Figma id, so the
+//    ids step, with its original marked as a list, takes that Figma node as a list row;
 //    answers.figmaPick { '<ID>' | '<ID> [<i>]': fid } sets the Figma node that keeps an ID; answers.figmaDeleted [ID]
 //    deletes an ID removed in Figma while still in the HTML (its node path kept, so the HTML node gets no new ID while
 //    the screen in Figma is the one it was deleted from). releaseBuilt(L) forgets those paths once the screen is built
@@ -394,6 +396,15 @@ export function approve(ledger, answers = {}) {
     if (!e) throw new IdError(`no ID ${id}`);
     if (e.origin === 'html' && e.node != null) throw new IdError(`${id} is still on the screen (${e.node})`);
     Object.assign(e, { status: 'deleted', node: null, copies: [] });
+  }
+  // a node copied by hand in Figma that is a row of a list (copyRows [ID], with its original marked in loops.added): its
+  // own ID and the IDs of the hand nodes below it are retired and forget their Figma node, so the next ids run takes
+  // that node as a row [i] of the original (figma-ids classifyScan) instead of a node the user skipped
+  for (const id of answers.copyRows || []) {
+    const e = byId.get(id);
+    if (!e || e.origin !== 'figma' || e.status !== 'proposed') throw new IdError(`${id} is not a proposed node added by hand`);
+    const under = (x) => { for (let y = x, n = 0; y && n < 1000; y = byId.get(y.parent), n++) if (y === e) return true; return false; };
+    for (const x of L.nodes) if (x.origin === 'figma' && x.status === 'proposed' && under(x)) Object.assign(x, { status: 'deleted', figma: null, copies: [] });
   }
   // deleted by hand in Figma while still in the HTML (Task 7): the entry keeps its node path, so the ids step does not
   // give that HTML node a new ID (assign claims it for the deleted entry while its fingerprint is the same)

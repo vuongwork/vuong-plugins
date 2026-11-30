@@ -30,7 +30,16 @@ const qs = (html) => {
   for (let m; (m = re.exec(html));) out.push({ attrs: m[1], html: m[2] });
   return out;
 };
-const outsideMore = (html) => html.replace(/<details class="more">[\s\S]*?<\/details>/g, '');
+const outsideMore = (html) => html.replace(/<details class="more[^"]*">[\s\S]*?<\/details>/g, '');
+// what the reader sees outside Details: the text and the tooltips (title), entities decoded; no script, style, attribute
+const visible = (html) => {
+  const h = outsideMore(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '');
+  const titles = [...h.matchAll(/\stitle="([^"]*)"/g)].map((m) => m[1]);
+  const dec = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&');
+  return dec([h.replace(/<[^>]*>/g, ' '), ...titles].join('\n'));
+};
+// node paths (n.1.2) and Figma ids (1:23) are shown only under Details
+const noTechIds = (html) => { const v = visible(html); assert.doesNotMatch(v, /\bn\.\d/); assert.doesNotMatch(v, /\b\d+:\d+\b/); };
 const KINDS = ['match', 'gone', 'figmaGone', 'hand', 'handCopy', 'rowAdded', 'pick', 'cmatch', 'cgone'];
 
 test('page: nothing to decide; one block per screen with list cards, candidates only in the picker, Details, the file lock', async () => {
@@ -69,7 +78,7 @@ test('page: nothing to decide; one block per screen with list cards, candidates 
     assert.equal(more.length, 1);
     for (const c of ['HE', 'LI', 'PA', 'TA', 'TO']) assert.match(more[0], new RegExp(`<input[^>]*class="sec"[^>]*data-from="${c}"(?![^>]*readonly)`));
     assert.match(more[0], /\bn\.\d/);
-    assert.doesNotMatch(outsideMore(html), /\bn\.\d/);
+    noTechIds(html);
     assert.match(html, /Opened as a file/);
     assert.doesNotMatch(html, /<script src|https?:\/\/(?!127)/);
     assert.match(html, /@media \(max-width: ?720px\)/);
@@ -116,8 +125,10 @@ test('page: every kind of question appears when the data has it, with its answer
     pending: [{ key: 'card', kind: 'card', screen: 'ABC1002', node: 'n.7', fp: 'g', nodes: [], candidates: ['C-old'] }] };
     const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01'], figmaGone: ['ABC1002-HE-01'], notInFigma: ['ABC1002-PA-01'],
       hand: { added: 1, copies: 1, deleted: 1, moved: 0, unwritten: 0, unclear: 1, questions: [{ id: 'ABC1002-HE-02', vi: '', fids: ['1:7', '1:8'] }] } } } };
-    // the scan: TO-10 is a copy of TA-01 (same vid), TO-09 was added (no vid)
-    const handFiles = { ABC1002: { screen: 'ABC1002', bare: [], nodes: [['', '', '1:2', 0, [0, 0, 1, 1]], ['ABC1002-TA-01', '', '1:3', 0, [0, 0, 1, 1]]] } };
+    // the scan: TO-10 is a copy of HE-L01 (same vid; a list candidate), TO-09 was added (no vid); the two copies of
+    // HE-02 that the pick question is about, one above the other
+    const handFiles = { ABC1002: { screen: 'ABC1002', bare: [], nodes: [['', '', '1:2', null, [0, 0, 1, 1]], ['ABC1002-HE-L01', '', '1:3', null, [0, 0, 1, 1]],
+      ['ABC1002-HE-02', '', '1:7', null, [10, 300, 50, 20]], ['ABC1002-HE-02', '', '1:8', null, [10, 100, 50, 20]]] } };
     const html = idsPage({ ledger: { screens: { ABC1002: A }, components: comps }, report: rep, irScreens: IR.screens, hand: handFiles, cmd: 'c' });
     const all = qs(html);
     const kinds = all.map((q) => q.attrs.match(/data-kind="([^"]+)"/)[1]);
@@ -137,7 +148,8 @@ test('page: every kind of question appears when the data has it, with its answer
     assert.match(m.html, /data-value="ABC1002-HE-02"/);
     assert.match(m.html, /data-value="new">No, it is new</);
     assert.match(m.html, /Q&quot;1/);
-    assert.doesNotMatch(outsideMore(html), /\bn\.\d/);
+    assert.match(m.attrs, /data-key="n\.9"/, 'attributes keep the plain node path');
+    noTechIds(html);
     // gone from the HTML vs deleted in Figma
     assert.match(get('gone', 'ABC1002-TO-02').html, /is gone from the HTML/);
     assert.match(get('figmaGone', 'ABC1002-HE-01').html, /was deleted in Figma but is still in the HTML/);
@@ -148,14 +160,20 @@ test('page: every kind of question appears when the data has it, with its answer
     assert.match(h.html, /hand made &lt;b&gt;/);
     assert.doesNotMatch(html, /hand made <b>/);
     const hc = get('handCopy', 'ABC1002-TO-10');
-    assert.match(hc.attrs, /data-of="ABC1002-TA-01"/);
+    assert.match(hc.attrs, /data-of="ABC1002-HE-L01"/);
     assert.match(hc.html, /appears twice/);
     assert.match(hc.html, /data-value="tpl">It is a row of a list</);
     const ra = get('rowAdded', 'ABC1002-TA-L01 [4]');
     assert.match(ra.html, /data-value="keep">Keep as row \[4\]</);
     const pk = get('pick', 'ABC1002-HE-02');
-    assert.match(pk.html, /data-value="1:7"/);
-    assert.match(pk.html, /data-value="1:8"/);
+    // the copies are told apart by place, each with its own box and Show button; no Figma id for the reader
+    assert.match(pk.html, /data-value="1:7" data-fid="1:7">Copy 1, 2nd from the top</);
+    assert.match(pk.html, /data-value="1:8" data-fid="1:8">Copy 2, the top one</);
+    for (const f of ['1:7', '1:8']) {
+      assert.match(pk.html, new RegExp(`<button type="button" class="show" data-screen="ABC1002" data-fid="${f}">`));
+      assert.match(html, new RegExp(`<div class="hl fid" data-fid="${f}"`));
+    }
+    assert.match(html, /<div class="hl fid" data-fid="1:8" [^>]*style="left:10px;top:100px;width:50px;height:20px"/);
     // components: their own group with Submit components
     assert.ok(get('cmatch', 'card'));
     assert.ok(get('cmatch', 'C-btn-t.1'));
@@ -180,6 +198,36 @@ test('page: every kind of question appears when the data has it, with its answer
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+test('page: when a component is asked as gone (cgone); retiring it answers the question; hand nodes of a component are listed under Details', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const C = (id, over) => ({ id, key: id.toLowerCase(), kind: 'card', screen: 'ABC1002', node: null, fp: id, next: 2, status: 'official', pending: [], nodes: [], ...over });
+    const comps = { v: 1, pending: [{ key: 'card', kind: 'card', screen: 'ABC1002', node: 'n.7', fp: 'g', nodes: [], candidates: ['C-cand'] }], components: [
+      C('C-gone'), // no template node, not a candidate: asked
+      C('C-live', { node: 'n.2.0', nodes: [
+        { id: 'C-live-01', kind: 'text', status: 'official', parent: 'C-live', fp: 'a', node: null, name: 'old' }, // gone node of a live component: asked
+        { id: 'C-live-02', kind: 'text', status: 'official', parent: 'C-live', fp: 'b', node: 'n.2.0.0', name: 'here' }, // present: not asked
+        { id: 'C-live-03', kind: 'frame', status: 'proposed', parent: 'C-live', fp: 'c', node: null, name: 'hand', origin: 'figma', figma: '3:4' }] }), // by hand: not asked
+      C('C-cand'), // a candidate of an open question: waits for it, not asked
+      C('C-del', { status: 'deleted' }), // retired already
+      C('C-wait', { pending: [{ node: 'C-wait-t.1', parent: 'x', kind: 'text', fp: 'f', name: 'lbl', candidates: ['C-wait-01'] }] }), // waits for its node answers
+      C('C-deadnodes', { nodes: [{ id: 'C-deadnodes-01', kind: 'text', status: 'official', parent: 'C-deadnodes', fp: 'a', node: null, name: 'x' }] })] }; // its nodes go with it
+    const ledger = { screens: L.screens, components: comps };
+    const html = idsPage({ ledger, report: s.report, irScreens: IR.screens, cmd: 'c' });
+    const asked = qs(html).filter((q) => q.attrs.includes('data-kind="cgone"')).map((q) => q.attrs.match(/data-key="([^"]+)"/)[1]).sort();
+    assert.deepEqual(asked, ['C-deadnodes', 'C-gone', 'C-live-01']);
+    // the Figma id of the hand node is under Details only
+    noTechIds(html);
+    assert.match(html, /<details class="more cmp">[\s\S]*C-live-03[\s\S]*3:4[\s\S]*<\/details>/);
+    // the answer is what the ledger accepts: retiring them, the questions are gone; a present node cannot be retired
+    const r = applyIdsAnswers(ledger, { components: { deleted: asked } });
+    const again = idsPage({ ledger: r.ledger, report: s.report, irScreens: IR.screens, cmd: 'c' });
+    assert.ok(!qs(again).some((q) => q.attrs.includes('data-kind="cgone"')));
+    assert.throws(() => applyIdsAnswers(ledger, { components: { deleted: ['C-live'] } }), IdError);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 test('applyIdsAnswers: everything proposed becomes official; counts after; bad answers throw IdError', async () => {
   const s = await setup();
   try {
@@ -192,7 +240,7 @@ test('applyIdsAnswers: everything proposed becomes official; counts after; bad a
     assert.ok(r2.ledger.screens.ABC1002.sections.HD);
     assert.deepEqual(r2.ledger.screens.ABC1002.loops.dropped, ['ABC1002-TA-L01']);
     assert.equal(r2.loopsChanged, true);
-    for (const b of [{ screens: { NOPE: {} } }, { screens: { ABC1002: { sections: { HE: 'x' } } } }, { screens: { ABC1002: { loopsDropped: ['ABC1002-ZZ'] } } }, { screens: { ABC1002: { matches: { 'n.1': 'new' } } } }, { screens: [] }, { screens: { ABC1002: { deleted: 'x' } } }]) {
+    for (const b of [{ screens: { NOPE: {} } }, { screens: { ABC1002: { sections: { HE: 'x' } } } }, { screens: { ABC1002: { loopsDropped: ['ABC1002-ZZ'] } } }, { screens: { ABC1002: { matches: { 'n.1': 'new' } } } }, { screens: [] }, { screens: { ABC1002: { deleted: 'x' } } }, { screens: { ABC1002: { copyRows: ['ABC1002-HE-01'] } } }]) {
       assert.throws(() => applyIdsAnswers(L, b), IdError, JSON.stringify(b));
     }
     const off = applyIdsAnswers(L, { screens: { ABC1002: {} } }).ledger;
@@ -464,5 +512,58 @@ test('sketch: W / H as arrays use the first entry (no NaN viewBox)', async () =>
     const html = idsPage({ ledger: L, report: s.report, irScreens: [scr], cmd: 'c' });
     assert.match(html, /<svg class="sketch" viewBox="0 0 360 800"/);
     assert.doesNotMatch(html, /NaN/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: a copy made by hand answered "It is a row of a list" becomes row [2] of its original; its own ID is retired', async () => {
+  const s = await setup();
+  const fo = join(s.d, 'fig');
+  mkdirSync(join(fo, 'figma'), { recursive: true });
+  try {
+    const { writeLedger } = await import('../core/ids-ledger.mjs');
+    // the screen is built: the original list item and its text carry Figma ids
+    const L0 = readLedger(s.ids);
+    const A0 = L0.screens.ABC1002;
+    A0.nodes.find((e) => e.id === 'ABC1002-PA-L02').figma = '1:10';
+    A0.nodes.find((e) => e.id === 'ABC1002-PA-01').figma = '1:11';
+    writeLedger(s.ids, { screens: { ABC1002: A0 } });
+    // the scan: the item (with its text) was copied by hand next to it (Ctrl+D copies the vids)
+    const b = [0, 0, 10, 10];
+    writeFileSync(join(fo, 'figma', 'hand-ABC1002.json'), JSON.stringify({ screen: 'ABC1002', nodes: [
+      ['ABC1002-PA-L01', '', '1:5', 'ABC1002-PA', b, '', 'FRAME', 0],
+      ['ABC1002-PA-L02', '', '1:10', 'ABC1002-PA-L01', [0, 0, 100, 20], '1:5', 'FRAME', 1], ['ABC1002-PA-01', '', '1:11', 'ABC1002-PA-L02', b, '1:10', 'TEXT', 2],
+      ['ABC1002-PA-L02', '', '1:20', 'ABC1002-PA-L01', [0, 20, 100, 20], '1:5', 'FRAME', 3], ['ABC1002-PA-01', '', '1:21', 'ABC1002-PA-L02', b, '1:20', 'TEXT', 4]], bare: [] }));
+    assert.equal(await idsMain(['--out', s.out, '--ids', s.ids, '--figma', fo], { log() {}, err() {} }), 0);
+    const A1 = readLedger(s.ids).screens.ABC1002;
+    const copy = A1.nodes.find((e) => e.origin === 'figma' && e.figma === '1:20'), sub = A1.nodes.find((e) => e.origin === 'figma' && e.figma === '1:21');
+    assert.ok(copy && sub, 'the copy and its text got proposed IDs of their own');
+    // the page asks; the answer "It is a row of a list" marks the original and sends copyRows
+    const { readHandFiles } = await import('../core/ids.mjs');
+    const html = idsPage({ ledger: readLedger(s.ids), report: JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')), irScreens: IR.screens, hand: readHandFiles(fo), cmd: 'c' });
+    assert.match(html, new RegExp(`data-kind="handCopy" data-key="${copy.id}" data-of="ABC1002-PA-L02"`));
+    assert.doesNotMatch(html, new RegExp(`data-kind="handCopy" data-key="${sub.id}"`), 'a text cannot be a list: no row answer for it');
+    const srv = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids, '--figma', fo], figmaOut: fo });
+    try {
+      const r = await post(srv.url, 'ids/save', { screens: { ABC1002: { loops: { dropped: [], added: ['ABC1002-PA-L02'] }, copyRows: [copy.id] } } });
+      const j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j));
+      assert.equal(j.rerun, true);
+      assert.equal(j.rerunError, undefined);
+    } finally { await srv.close(); }
+    const A2 = readLedger(s.ids).screens.ABC1002;
+    const tpl = A2.nodes.find((e) => e.id === 'ABC1002-PA-L02'), txt = A2.nodes.find((e) => e.id === 'ABC1002-PA-01');
+    assert.equal(tpl.loop, tpl.id, 'the original is a list');
+    assert.deepEqual(tpl.copies, [{ i: '2', node: null, figma: '1:20', origin: 'figma', status: 'proposed' }]);
+    assert.deepEqual(txt.copies, [{ i: '2', node: null, figma: '1:21', origin: 'figma', status: 'proposed' }]);
+    for (const e of [copy, sub]) assert.equal(A2.nodes.find((x) => x.id === e.id).status, 'deleted', `${e.id} retired`);
+    assert.ok(!A2.nodes.some((e) => e.origin === 'figma' && e.status !== 'deleted'), 'no separate ID left for the copy');
+    // the next ids run keeps it so; Submit makes the row official and the retired IDs stay retired
+    const srv2 = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids, '--figma', fo], figmaOut: fo });
+    try { assert.equal((await post(srv2.url, 'ids/save', { screens: { ABC1002: {} } })).status, 200); } finally { await srv2.close(); }
+    assert.equal(await idsMain(['--out', s.out, '--ids', s.ids, '--figma', fo], { log() {}, err() {} }), 0);
+    const A3 = readLedger(s.ids).screens.ABC1002;
+    assert.deepEqual(A3.nodes.find((e) => e.id === 'ABC1002-PA-L02').copies, [{ i: '2', node: null, figma: '1:20', origin: 'figma', status: 'official' }]);
+    for (const e of [copy, sub]) assert.equal(A3.nodes.filter((x) => x.id === e.id).map((x) => x.status).join(), 'deleted');
+    assert.ok(!A3.nodes.some((e) => e.origin === 'figma' && e.status !== 'deleted'));
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

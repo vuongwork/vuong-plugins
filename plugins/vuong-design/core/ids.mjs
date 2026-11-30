@@ -108,7 +108,21 @@ export function runIds({ ir, components, dir, hand = null }) {
   for (const s of screens) {
     const code = screenCode(s.id ?? s.name);
     const oldL = old.screens[code] || null;
-    let r = assign(proposeScreen(s, components), oldL, { components: cl });
+    const p0 = proposeScreen(s, components);
+    let r = assign(p0, oldL, { components: cl });
+    // a list turned on again (or a repeated part newly found): its template node and the nodes below it were separate
+    // items (old entries with no loop) that now sit in a loop and match several old entries. The entry that kept the node
+    // path stays the template's ID (as a dropped template does), the others are the former rows (retired below).
+    let undropPin = {};
+    if (oldL) {
+      const oldE = new Map(oldL.nodes.map((e) => [e.id, e]));
+      for (const q of r.ledger.pending || []) {
+        if (!q.loop) continue;
+        const keep = (q.candidates || []).filter((id) => { const e = oldE.get(id); return e && e.origin === 'html' && e.status !== 'deleted' && !e.loop && e.node === q.node; });
+        if (keep.length === 1) undropPin[q.node] = keep[0];
+      }
+      if (Object.keys(undropPin).length) r = assign(p0, oldL, { components: cl, pin: undropPin });
+    }
     const lp = oldL && oldL.loops;
     let notApplied = 0;
     if (lp && ((lp.dropped || []).length || (lp.added || []).length)) {
@@ -117,10 +131,21 @@ export function runIds({ ir, components, dir, hand = null }) {
       if (w.opts.dropped.length || w.opts.added.length) {
         const prop = proposeScreen(s, components, w.opts);
         notApplied += w.opts.added.filter((p) => !prop.loops.some((l) => l.tpl === p)).length;
-        r = assign(prop, oldL, { components: cl, pin: w.pin });
+        r = assign(prop, oldL, { components: cl, pin: { ...undropPin, ...w.pin } });
       }
     }
     let led = r.ledger, gone = r.gone, hc = null, figmaGone = [], nf = [];
+    // a list turned on again: the IDs its rows had as separate items point at nodes that are now [i] copies of the
+    // template. They are retired here (deleted, never given again), not asked about as 'gone'.
+    if (oldL && gone.length) {
+      const oldPath = new Map(oldL.nodes.filter((e) => e.node).map((e) => [e.id, e.node]));
+      const copyPaths = new Set(led.nodes.flatMap((e) => (e.copies || []).filter((c) => c.origin !== 'figma').map((c) => c.node)));
+      const retired = new Set(gone.filter((id) => copyPaths.has(oldPath.get(id))));
+      if (retired.size) {
+        led = { ...led, nodes: led.nodes.map((e) => (retired.has(e.id) ? { ...e, status: 'deleted', node: null, copies: [] } : e)) };
+        gone = gone.filter((id) => !retired.has(id));
+      }
+    }
     if (hand && hand[code]) {
       const cls = classifyScan(hand[code], led);
       const a = applyHand(led, cls);

@@ -159,3 +159,36 @@ test('a loop answer for a node that is gone is reported as not applied; a broken
     assert.ok(b.errs.join('\n').includes('XYZ01.json'));
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
+
+test('ids: undropping a list retires the IDs the rows got as separate items; they are never given again', async () => {
+  const s = setup([IR.screens[0]]);
+  try {
+    const save = (fn) => { const all = readLedger(s.ids); all.screens.ABC1002 = fn(all.screens.ABC1002); writeLedger(s.ids, all); };
+    const get = () => readLedger(s.ids).screens.ABC1002;
+    await run(['--project', s.project]);
+    const tabs = get().nodes.find((e) => e.node === 'n.3.0');
+    assert.ok(tabs.copies.length);
+    save((L) => approve(L, {}));
+    save((L) => approve(L, { loops: { dropped: [tabs.id], added: [] } }));
+    await run(['--project', s.project]);
+    save((L) => approve(L, {}));
+    const split = get();
+    const rows = ['n.3.1', 'n.3.2'].map((n) => split.nodes.find((e) => e.node === n));
+    for (const r of rows) assert.ok(r && r.status === 'official', 'rows are separate official items');
+    const next = JSON.stringify(split.sections);
+    save((L) => approve(L, { loops: { dropped: [], added: [] } }));
+    await run(['--project', s.project]);
+    const L3 = get();
+    for (const r of rows) assert.equal(L3.nodes.find((e) => e.id === r.id).status, 'deleted', r.id);
+    const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).screens.ABC1002;
+    for (const r of rows) assert.ok(!rep.gone.includes(r.id), r.id);
+    assert.deepEqual(rep.gone, []);
+    const t = L3.nodes.find((e) => e.node === 'n.3.0');
+    assert.deepEqual(t.copies.map((c) => c.node), ['n.3.1', 'n.3.2'], 'the rows are copies of the template again');
+    for (const [c, v] of Object.entries(L3.sections)) assert.ok(v.next >= split.sections[c].next && v.nextL >= split.sections[c].nextL, c);
+    assert.ok(next.length);
+    const before = hashes(s.ids);
+    await run(['--project', s.project]);
+    assert.deepEqual(hashes(s.ids), before, 'a second run changes no byte');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});

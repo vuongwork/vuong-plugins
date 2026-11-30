@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { proposeScreen } from '../core/ids-infer.mjs';
-import { assign, approve, readLedger, writeLedger, assignComponents, approveComponents } from '../core/ids-ledger.mjs';
+import { assign, approve, listCandidates, readLedger, writeLedger, assignComponents, approveComponents } from '../core/ids-ledger.mjs';
 import { IdError } from '../core/ids-format.mjs';
 
 const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
@@ -353,4 +353,26 @@ test('components: a component ID never equals another component\'s node ID (col 
   const del = approveComponents(gone, { deleted: ['C-col-12', 'C-col-13'] });
   const back = assignComponents(cm([['col', 'n.0'], ['col-12', 'n.1']]), del, [{ id: 'XYZ01', tree: renumber(F('screen', [F('col', kids.slice(0, 11)), F('box', [T('span', 'w', 'W')])])) }]);
   assert.equal(back.components.find((c) => c.key === 'col-12').id, 'C-col-12-2');
+});
+
+test('approve: loops is the state (drop, undrop, unmark); loopsDropped/loopsAdded still add; both together throw', () => {
+  const a = approve(L0, { loops: { dropped: ['ABC1002-LI-L01'], added: [] } });
+  assert.deepEqual(a.loops, { dropped: ['ABC1002-LI-L01'], added: [] });
+  assert.deepEqual(approve(a, { loops: { dropped: [], added: [] } }).loops, { dropped: [], added: [] });
+  const b = approve(approve(L0, { loopsDropped: ['ABC1002-LI-L01'] }), { loopsDropped: ['ABC1002-LI-L02'] });
+  assert.deepEqual(b.loops.dropped, ['ABC1002-LI-L01', 'ABC1002-LI-L02']);
+  assert.throws(() => approve(L0, { loops: { dropped: [], added: [] }, loopsDropped: ['ABC1002-LI-L01'] }), IdError);
+  assert.throws(() => approve(L0, { loops: { dropped: ['ABC1002-ZZ-99'], added: [] } }), /no ID/);
+  assert.throws(() => approve(L0, { loops: { dropped: [], added: ['ABC1002-ZZ-99'] } }), /no ID/);
+});
+
+test('listCandidates: html nodes that can be marked as a list template', () => {
+  const c = listCandidates(L0);
+  const idsOf = c.map((x) => x.id);
+  assert.ok(c.every((x) => x.id && x.kind && 'name' in x));
+  for (const bad of ['ABC1002', 'ABC1002-HE', 'ABC1002-LI', 'ABC1002-LI-L01', 'ABC1002-LI-01', 'ABC1002-LI-L02', 'ABC1002-LI-03']) assert.ok(!idsOf.includes(bad), bad);
+  for (const e of L0.nodes) if (e.kind === 'text' || e.kind === 'icon') assert.ok(!idsOf.includes(e.id), e.id);
+  assert.ok(idsOf.includes('ABC1002-PA-L02'));
+  assert.deepEqual(idsOf, [...idsOf].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
+  assert.ok(!listCandidates(approve(L0, { loops: { dropped: [], added: ['ABC1002-PA-L02'] } })).some((x) => x.id === 'ABC1002-PA-L02'));
 });

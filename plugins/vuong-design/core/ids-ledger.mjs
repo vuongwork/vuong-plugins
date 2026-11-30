@@ -399,10 +399,22 @@ export function approve(ledger, answers = {}) {
     if (id === L.screen) throw new IdError(`${id} is the screen root`);
     Object.assign(e, { status: 'deleted', copies: [] });
   }
-  for (const k of ['dropped', 'added']) {
-    const list = answers[k === 'dropped' ? 'loopsDropped' : 'loopsAdded'] || [];
-    for (const id of list) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
-    L.loops[k] = [...new Set([...L.loops[k], ...list])];
+  // loops: the state the review page sends ({ dropped: [template ID], added: [node ID] }) replaces the stored one; the old
+  // keys loopsDropped / loopsAdded still add to it
+  if (answers.loops) {
+    if (answers.loopsDropped || answers.loopsAdded) throw new IdError('loops and loopsDropped/loopsAdded together');
+    const next = { dropped: [], added: [] };
+    for (const k of ['dropped', 'added']) {
+      for (const id of answers.loops[k] || []) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
+      next[k] = [...new Set(answers.loops[k] || [])];
+    }
+    L.loops = next;
+  } else {
+    for (const k of ['dropped', 'added']) {
+      const list = answers[k === 'dropped' ? 'loopsDropped' : 'loopsAdded'] || [];
+      for (const id of list) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
+      L.loops[k] = [...new Set([...L.loops[k], ...list])];
+    }
   }
   // Task 7: the Figma node that keeps an ID when copies left none known (figmaPick { 'ID' | 'ID [i]': fid }); list items
   // added by hand (copies with origin 'figma'): skipped ones (copiesSkipped ['ID [i]']) stay as 'deleted', never
@@ -423,6 +435,19 @@ export function approve(ledger, answers = {}) {
   for (const e of L.nodes) for (const c of e.copies || []) if (c.origin === 'figma' && c.status === 'proposed') c.status = skipped(e, c.i) ? 'deleted' : 'official';
   for (const e of L.nodes) if (e.status === 'proposed' && (e.origin === 'figma' || e.node != null)) e.status = 'official';
   return normalize(L);
+}
+
+// nodes that can be marked as a list template (the review page): html nodes of the screen that are not the screen or a
+// section root, not text or icon, not inside a list already (a template or below one), not marked yet. -> [{ id, kind, name }]
+export function listCandidates(L) {
+  const byId = new Map(L.nodes.map((e) => [e.id, e]));
+  const roots = new Set([L.screen, ...Object.keys(L.sections || {}).map((c) => `${L.screen}-${c}`)]);
+  const marked = new Set((L.loops && L.loops.added) || []);
+  const inList = (e) => { for (let x = e, n = 0; x && n < 1000; x = byId.get(x.parent), n++) if (x.loop === x.id) return true; return false; };
+  return L.nodes
+    .filter((e) => e.origin === 'html' && e.node != null && e.status !== 'deleted' && !roots.has(e.id) && e.kind !== 'text' && e.kind !== 'icon' && !marked.has(e.id) && !inList(e))
+    .sort((a, b) => natCmp(a.id, b.id))
+    .map((e) => ({ id: e.id, kind: e.kind, name: e.name ?? null }));
 }
 
 // ---- components ----

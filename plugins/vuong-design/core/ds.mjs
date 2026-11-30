@@ -28,7 +28,7 @@
 // change of the target spec no report entry explains, fails its screen and is never allowlistable) and no mutation
 // was missed; 1 otherwise; 2 usage / setup error (bad rules or names file, an answer that is not an option). Open
 // questions never make the run fail ("run everything, review later"); the last line gives their number.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as layoutMain, UsageError } from './layout.mjs';
@@ -154,6 +154,15 @@ export const DS_EXT = {
       .sort((a, b) => b.screens.length - a.screens.length || nat(a.answer, b.answer));
     for (const q of questions) { const x = impact.get(q.key); if (x) q.breaks = { screens: [...x.screens].sort(nat), findings: x.findings }; }
     for (const e of res.screens) writeFileSync(join(dir, `spec-norm-${safe(e.report.id)}.json`), specJson(e.target ? e.target.spec : e.modelled.spec));
+    // the picture of each screen at width A (the ID review page draws it); files of screens that are gone are removed
+    const shots = new Set();
+    for (const e of res.screens) {
+      const png = e.screen.png && e.screen.png[0];
+      if (!png) continue;
+      const f = `screen-${safe(e.report.id)}.png`;
+      writeFileSync(join(dir, f), png); shots.add(f);
+    }
+    for (const f of readdirSync(dir)) if (/^screen-.+\.png$/.test(f) && !shots.has(f)) rmSync(join(dir, f), { force: true });
     writeFileSync(join(dir, 'tokens.json'), json(built.tokens));
     writeFileSync(join(dir, 'tokens.css'), built.css);
     writeFileSync(join(dir, 'token-map.json'), json(tokenMap(ds.inv, built.tokens, norm.entries, state.names)));

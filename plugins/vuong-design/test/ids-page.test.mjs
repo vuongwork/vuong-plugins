@@ -336,3 +336,35 @@ test('server: the /ids/check preview takes components like the ids step does (pr
     } finally { await srv.close(); rmSync(d, { recursive: true, force: true }); }
   }
 });
+
+test('server: GET /ids/shot/<code>.png serves the picture of a ledger screen only', async () => {
+  const s = await setup();
+  const fo = join(s.d, 'fig');
+  mkdirSync(join(fo, 'figma'), { recursive: true });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+  writeFileSync(join(fo, 'figma', 'state.json'), JSON.stringify({ screens: { ABC1002: { root: '1:0', status: 'built' } } }));
+  writeFileSync(join(fo, 'figma', 'shot-ABC1002.png'), png);
+  writeFileSync(join(s.d, 'x.png'), 'secret');
+  const srv = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids], figmaOut: fo });
+  try {
+    const ok = await fetch(new URL('ids/shot/ABC1002.png', srv.url));
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()), png);
+    for (const p of ['ids/shot/..%2Fx.png', 'ids/shot/NOPE.png', 'ids/shot/ABC1002.PNG', 'ids/shot/%2e%2e%2f%2e%2e%2fx.png']) assert.equal((await fetch(new URL(p, srv.url))).status, 404, p);
+    // a ledger screen without any picture: 404
+    rmSync(join(fo, 'figma', 'shot-ABC1002.png'));
+    assert.equal((await fetch(new URL('ids/shot/ABC1002.png', srv.url))).status, 404);
+  } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('sketch: W / H as arrays use the first entry (no NaN viewBox)', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const scr = { ...IR.screens[0], tree: { ...IR.screens[0].tree, kids: [] }, W: [360, 480], H: [800, 800] };
+    const html = idsPage({ ledger: L, report: s.report, irScreens: [scr], cmd: 'c' });
+    assert.match(html, /<svg class="sketch" viewBox="0 0 360 800"/);
+    assert.doesNotMatch(html, /NaN/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});

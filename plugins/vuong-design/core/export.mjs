@@ -93,7 +93,7 @@ export function tokensOf(tok) {
 // ---- source of a screen ----
 const CHANGES = ['added', 'copies', 'deleted', 'moved', 'unwritten'];
 const live = (e) => e.status !== 'deleted';
-const handNodes = (L) => L.nodes.some((e) => live(e) && (e.origin === 'figma' || (e.copies || []).some((c) => c.origin === 'figma' && c.status !== 'deleted')));
+export const handNodes = (L) => L.nodes.some((e) => live(e) && (e.origin === 'figma' || (e.copies || []).some((c) => c.origin === 'figma' && c.status !== 'deleted')));
 // a node whose ledger parent is not the ID of its HTML parent: moved in Figma (applyHand set the Figma parent)
 function movedInFigma(L) {
   const idOf = new Map();

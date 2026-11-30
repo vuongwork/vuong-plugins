@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { approve, approveComponents, writeLedger, screenText, componentsText } from './ids-ledger.mjs';
 import { IdError, screenCode } from './ids-format.mjs';
 import { fileLock } from './page-lock.mjs';
+import { screenSize } from './ids-shots.mjs';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -92,7 +93,7 @@ const inSection = (L, id, code) => id === `${L.screen}-${code}` || String(id).st
 const findIr = (n, id) => { if (!n) return null; if (n.id === id) return n; for (const k of n.kids || []) { const f = findIr(k, id); if (f) return f; } return null; };
 
 function sketch(L, irScreen) {
-  const W = Number(irScreen.W) || 1280, H = Number(irScreen.H) || 800;
+  const { w: W, h: H } = screenSize(irScreen);
   const rect = (path) => { const n = findIr(irScreen.tree, path); return n && Array.isArray(n.rA) && n.rA.length === 4 && n.rA.every(Number.isFinite) ? n.rA : null; };
   const parts = [];
   let w = W, h = H;

@@ -106,6 +106,8 @@ Chạy lại trên cây không đổi phải ra sổ giống từng byte.
 
 ## 8. Trang duyệt ID
 
+Giao diện trang này được thiết kế lại ở `2026-11-30-vuong-design-ids-review-page-design.md` (hộp cần quyết định, ảnh màn, công tắc danh sách đổi lại được, xem trước); phần dưới đây là các loại câu hỏi.
+
 `answer.mjs --ids` mở trang qua server cục bộ (giống `--components`). Theo từng màn:
 - Danh sách phần: mã, tên, số node; đổi mã hoặc gộp, tách phần (chỉ khi phần chưa có ID `official`).
 - Nhóm lặp đề xuất: xác nhận hoặc bỏ; đánh dấu thêm mẫu lặp.

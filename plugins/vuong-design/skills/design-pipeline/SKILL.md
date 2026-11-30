@@ -62,8 +62,12 @@ What each step needs from you:
   ledger folder (`ids` key, default `<project folder>/ids`). It runs again whenever the HTML, the components or a Figma
   scan changed something; IDs already given are kept. Then next.mjs prints `answer.mjs --project --ids`: start it in
   the background and give the user the URL. Tell them in one message how many IDs wait (proposed, unclear matches, gone
-  from the HTML, nodes added by hand in Figma) and what Submit does (every ID of that screen becomes official; only
-  official IDs go to Figma). Never write or edit a ledger file yourself. After Submit: stop the server.
+  from the HTML, nodes added by hand in Figma): the page opens on a "Needs your decision" box with that number, then
+  per screen the image with the lists tinted. Tell them what Submit does (every ID of that screen becomes official; only
+  official IDs go to Figma; Submit per screen, Submit components or Submit all), that a list switch (rows share one ID,
+  or each row has its own) can be changed back later, also after Submit, and that turning a split list back on retires
+  the rows' own IDs (the page says how many and asks to confirm). Never write or edit a ledger file yourself. After
+  Submit: stop the server.
 - Never run a `figma.mjs` step that next.mjs has not printed yet: its gates are the order.
 - **figma-plan**: run it, and give the user the estimate it prints (calls, KB).
 - **figma-send / figma-shots**: these write to the user's Figma file.

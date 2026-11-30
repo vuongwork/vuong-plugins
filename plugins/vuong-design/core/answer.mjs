@@ -37,6 +37,12 @@
 // (checked with readComponentsFile before it replaces the old one, the old one copied to <file>.bak), then cmp runs, so
 // components.json follows at once. Reply { path, backup, counts, cmp: { code, lines } }. Needs "components" in the
 // project file (or --components <path>).
+//
+// --ids (plan 6): opens the ID review page (ids-page.mjs) at /ids; the ledger folder is --ids-dir, else the project's
+// "ids", else <out>/ids. Needs <out>/ir.json only (no design-system.html, no rules file). POST /ids/check -> the answers
+// of idsPage: the IDs per status after applying them, nothing written. POST /ids/save -> same body: the ledger files that
+// change are copied to <file>.bak and rewritten (every proposed ID official); when the body changed lists the ids step
+// runs again (new proposed IDs). Reply { saved: [files], rerun }. A bad answer -> 400 with the message, nothing written.
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
@@ -125,7 +131,9 @@ export function pageContext(html) {
 
 // componentsPath: the declarations cmp reads (the project's "components"), for the states preview and the cmp run after
 // a states decision (R101)
-export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, port = 0, host = '127.0.0.1', log = () => {} }) {
+// idsDir (--ids): the ID ledger folder, served as the ID review page at /ids; idsArgs: the argv of the ids step that runs
+// again after the user changed the lists (ids.mjs)
+export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, port = 0, host = '127.0.0.1', log = () => {} }) {
   const cmpArgs = () => ['--ds', dir, ...(componentsPath && existsSync(componentsPath) ? ['--components', componentsPath] : []), ...(existsSync(rulesPath) ? ['--rules', rulesPath] : [])];
   // R108: the chooser reads the ds run as cmp does; the draft (with its advice) is made fresh from the screens
   const chooser = async () => {
@@ -143,10 +151,14 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
       counts: countsOf,
     };
   };
-  const jsonBody = (req, done) => {
+  const jsonBody = (req, res, done) => {
     let size = 0; const chunks = [];
     req.on('data', (c) => { size += c.length; if (size > BODY_MAX) { req.destroy(); return; } chunks.push(c); });
-    req.on('end', () => done(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')));
+    req.on('end', () => {
+      let b;
+      try { b = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch (e) { return reply(res, 400, { error: `body is not JSON (${e.message})` }); }
+      return done(b);
+    });
   };
   const htmlPath = join(dir, 'design-system.html');
   const qPath = join(dir, 'questions.json');
@@ -160,6 +172,42 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     if (!allowed.has(String(req.headers.host))) return reply(res, 403, { error: 'wrong host' });
     if (req.headers.origin && !allowed.has(String(req.headers.origin).replace(/^https?:\/\//, ''))) return reply(res, 403, { error: 'wrong origin' });
     const path = new URL(req.url, 'http://x').pathname;
+    // the ID review page
+    if (idsDir && req.method === 'GET' && (path === '/ids' || path === '/ids.html')) {
+      (async () => {
+        const { idsPage } = await import('./ids-page.mjs');
+        const { readLedger } = await import('./ids-ledger.mjs');
+        const rp = join(dir, 'ids-report.json'), ip = join(dir, 'ir.json');
+        return idsPage({ ledger: readLedger(idsDir), report: existsSync(rp) ? JSON.parse(readFileSync(rp, 'utf8')) : null, irScreens: existsSync(ip) ? JSON.parse(readFileSync(ip, 'utf8')).screens || [] : [], cmd: idsCmd || `node core/answer.mjs --ids --out ${dir}` });
+      })().then((html) => reply(res, 200, html, 'text/html; charset=utf-8'), (e) => reply(res, 500, { error: e.message }));
+      return undefined;
+    }
+    if (idsDir && req.method === 'POST' && (path === '/ids/check' || path === '/ids/save')) {
+      if (!/^application\/json\b/.test(String(req.headers['content-type']))) return reply(res, 415, { error: 'content-type must be application/json' });
+      jsonBody(req, res, async (body) => {
+        try {
+          const { readLedger } = await import('./ids-ledger.mjs');
+          const { applyIdsAnswers, saveIdsLedger } = await import('./ids-page.mjs');
+          const r = applyIdsAnswers(readLedger(idsDir), body);
+          if (path === '/ids/check') return reply(res, 200, r.counts);
+          const saved = saveIdsLedger(idsDir, r.ledger);
+          log(`saved ${saved.length} ledger file(s) into ${idsDir}`);
+          const out = { saved, rerun: false };
+          if (r.loopsChanged && idsArgs) {
+            // the loop answers change which nodes are copies: the ids step runs again, so the new proposed IDs exist
+            const { main: idsMain } = await import('./ids.mjs');
+            const lines = [];
+            const code = await timed('ids', idsArgs, () => idsMain(idsArgs, { log: (x) => lines.push(x), err: (x) => lines.push(x) }));
+            for (const l of lines) log(`  ids: ${l}`);
+            out.rerun = code === 0;
+            if (code) out.rerunError = lines.join(' ');
+          }
+          return reply(res, 200, out);
+        } catch (e) { return reply(res, 400, { error: e.message }); }
+      });
+      return undefined;
+    }
+    if (req.method === 'GET' && (path === '/' || path === '/design-system.html') && !existsSync(htmlPath)) return reply(res, 404, { error: 'not found' });
     if (req.method === 'GET' && (path === '/' || path === '/design-system.html')) {
       return reply(res, 200, readFileSync(htmlPath, 'utf8'), 'text/html; charset=utf-8');
     }
@@ -173,7 +221,7 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     }
     if (componentsPath && req.method === 'POST' && (path === '/components/check' || path === '/components/save')) {
       if (!/^application\/json\b/.test(String(req.headers['content-type']))) return reply(res, 415, { error: 'content-type must be application/json' });
-      jsonBody(req, async (body) => {
+      jsonBody(req, res, async (body) => {
         try {
           const c = await chooser();
           const { decl, found, dropped } = c.choose(body.classes);
@@ -194,7 +242,7 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     // R101 preview: the components page drawn with these states rules (the code cmp runs), nothing written
     if (req.method === 'POST' && path === '/preview') {
       if (!/^application\/json\b/.test(String(req.headers['content-type']))) return reply(res, 415, { error: 'content-type must be application/json' });
-      jsonBody(req, async (body) => {
+      jsonBody(req, res, async (body) => {
         try {
           const { rules, errors } = mergeStates({ rules: readRaw(rulesPath), states: body.states, approved: false });
           if (errors.length) return reply(res, 400, { error: errors.join('; '), errors });
@@ -209,7 +257,7 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     }
     if (req.method === 'POST' && path === '/states') {
       if (!/^application\/json\b/.test(String(req.headers['content-type']))) return reply(res, 415, { error: 'content-type must be application/json' });
-      jsonBody(req, async (body) => {
+      jsonBody(req, res, async (body) => {
         try {
           const { rules, errors } = mergeStates({ rules: readRaw(rulesPath), states: body.states, approved: body.approved, decided: statesKey(dir) });
           if (errors.length) return reply(res, 400, { error: errors.join('; '), errors });
@@ -261,17 +309,36 @@ export function openBrowser(url) {
   try { spawn(cmd, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' }).unref(); } catch { /* the URL is printed anyway */ }
 }
 
-const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>]] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
+const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>] | --ids [--ids-dir <folder>]] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
 
 export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), cwd = process.cwd(), open = openBrowser } = {}) {
   let o;
   try {
-    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' } } }).values;
+    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' }, ids: { type: 'boolean' }, 'ids-dir': { type: 'string' } } }).values;
     o.choose = o.components; o.components = o['components-file'];
-    if (o.project) Object.assign(o, projectDefaults(readProject(resolve(cwd, o.project)), o, ['out', 'rules', 'components'], { create: ['rules', 'components'] }));
+    if (o.project) {
+      const project = readProject(resolve(cwd, o.project));
+      Object.assign(o, projectDefaults(project, o, ['out', 'rules', 'components'], { create: ['rules', 'components'] }));
+      if (o.ids && o['ids-dir'] === undefined) Object.assign(o, { 'ids-dir': projectDefaults(project, {}, ['ids']).ids });
+    }
   } catch (e) { log(`${e.message}\n${USAGE}`); return { code: 2 }; }
   if (!o.out) { log(USAGE); return { code: 2 }; }
   const dir = resolve(cwd, o.out);
+  if (o.ids) {
+    // the ID review page needs only the ids step's input and ledger
+    if (!existsSync(join(dir, 'ir.json'))) { log(`ir.json not found in ${dir} (run ds.mjs first)`); return { code: 2 }; }
+    const port0 = o.port === undefined ? 0 : Number(o.port);
+    if (!Number.isInteger(port0) || port0 < 0 || port0 > 65535) { log(`bad --port ${o.port}`); return { code: 2 }; }
+    const idsDir = resolve(cwd, o['ids-dir'] || join(dir, 'ids'));
+    const idsArgs = o.project ? ['--project', resolve(cwd, o.project)] : ['--out', dir, '--ids', idsDir];
+    const idsCmd = `node ${fileURLToPath(import.meta.url)} --ids ${o.project ? `--project ${resolve(cwd, o.project)}` : `--out ${dir} --ids-dir ${idsDir}`}`;
+    const srv = await startAnswerServer({ dir, rulesPath: join(dir, 'vd-rules.json'), idsDir, idsArgs, idsCmd, port: port0, log });
+    const url = `${srv.url}ids`;
+    log(`the IDs of the ledger in ${idsDir} are made official on Submit`);
+    log(`open ${url} : check the sections and the lists, answer the questions, Check, then Submit; Ctrl+C to stop`);
+    if (!o['no-open']) open(url);
+    return { code: 0, ...srv, url };
+  }
   for (const f of ['design-system.html', 'questions.json']) {
     if (!existsSync(join(dir, f))) { log(`${f} not found in ${dir} (run ds.mjs with --out ${o.out} first)`); return { code: 2 }; }
   }

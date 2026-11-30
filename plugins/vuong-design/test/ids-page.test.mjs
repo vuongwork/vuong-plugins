@@ -1,0 +1,173 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main as idsMain } from '../core/ids.mjs';
+import { readLedger } from '../core/ids-ledger.mjs';
+import { startAnswerServer, main as answerMain } from '../core/answer.mjs';
+import { idsPage, applyIdsAnswers } from '../core/ids-page.mjs';
+import { IdError } from '../core/ids-format.mjs';
+
+const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
+
+async function setup() {
+  const d = mkdtempSync(join(tmpdir(), 'vd-idspage-'));
+  const out = join(d, 'out'), ids = join(d, 'ids');
+  mkdirSync(out);
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(IR));
+  assert.equal(await idsMain(['--out', out, '--ids', ids], { log() {}, err() {} }), 0);
+  return { d, out, ids, report: JSON.parse(readFileSync(join(out, 'ids-report.json'), 'utf8')) };
+}
+const post = (url, path, body) => fetch(new URL(path, url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const serve = (s) => startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids] });
+
+test('page: one block per screen with sections, loop groups, an SVG sketch, the file lock', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const html = idsPage({ ledger: L, report: s.report, irScreens: IR.screens, cmd: 'node core/answer.mjs --ids --out X' });
+    assert.equal((html.match(/<section class="scr"/g) || []).length, 1);
+    assert.match(html, /data-screen="ABC1002"/);
+    for (const c of ['HE', 'LI', 'PA', 'TA', 'TO']) assert.match(html, new RegExp(`<input[^>]*class="sec"[^>]*data-from="${c}"(?![^>]*readonly)`));
+    for (const t of ['ABC1002-LI-L01', 'ABC1002-LI-L02', 'ABC1002-TA-L01']) assert.match(html, new RegExp(`class="drop"[^>]*data-id="${t}"`));
+    assert.doesNotMatch(html, /class="drop"[^>]*data-id="ABC1002-PA-L02"/);
+    assert.match(html, /<option value="ABC1002-PA-L02">/);
+    assert.match(html, /<svg[^>]*viewBox="0 0 /);
+    assert.match(html, /<rect[^>]*class="sec-rect"/);
+    assert.match(html, /<rect[^>]*class="loop-rect l\d"/);
+    assert.match(html, /keeps the ID of the template/);
+    assert.match(html, /Opened as a file/);
+    assert.doesNotMatch(html, /^<script src|https?:\/\/(?!127)/m);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('page: a section with an official ID is read only; open match questions, gone IDs, hand-made nodes, component questions are listed', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const A = L.screens.ABC1002;
+    const off = JSON.parse(JSON.stringify(A));
+    off.nodes.find((e) => e.id === 'ABC1002-HE-01').status = 'official';
+    off.nodes.push({ id: 'ABC1002-TO-09', kind: 'frame', status: 'proposed', parent: 'ABC1002-TO', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma: '1:2', cmp: null, name: 'hand made <b>', copies: [] });
+    off.pending = [{ node: 'n.9', kind: 'text', layout: false, section: 'n.1', parent: 'n.1', loop: null, optional: false, fp: '', name: 'Q"1', cmp: null, hint: 'header', copies: [], candidates: ['ABC1002-HE-01', 'ABC1002-TO-01'] }];
+    const comps = { v: 1, components: [{ id: 'C-btn', key: 'btn', kind: 'button', screen: 'ABC1002', node: null, fp: 'f', next: 2, status: 'proposed', pending: [{ node: 'C-btn-t.1', parent: 'x', kind: 'text', fp: 'f', name: 'lbl', candidates: ['C-btn-01'] }], nodes: [] }], pending: [{ key: 'card', kind: 'card', screen: 'ABC1002', node: 'n.7', fp: 'g', nodes: [], candidates: ['C-old'] }] };
+    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02'] } } };
+    const html = idsPage({ ledger: { screens: { ABC1002: off }, components: comps }, report: rep, irScreens: IR.screens, cmd: 'c' });
+    assert.match(html, /<input[^>]*class="sec"[^>]*data-from="HE"[^>]*readonly/);
+    assert.match(html, /<input[^>]*class="sec"[^>]*data-from="TO"(?![^>]*readonly)/);
+    assert.match(html, /class="match"[^>]*data-node="n\.9"/);
+    assert.match(html, /<option value="ABC1002-TO-01">/);
+    assert.match(html, /<option value="new">/);
+    assert.match(html, /class="gone"[^>]*data-id="ABC1002-TO-02"/);
+    assert.match(html, /ABC1002-TO-09/);
+    assert.doesNotMatch(html, /hand made <b>/);
+    assert.match(html, /class="cmatch"[^>]*data-key="card"/);
+    assert.match(html, /class="cmatch"[^>]*data-key="C-btn-t\.1"/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('applyIdsAnswers: everything proposed becomes official; counts after; bad answers throw IdError', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const r = applyIdsAnswers(L, {});
+    assert.equal(r.counts.screens.ABC1002.proposed, 0);
+    assert.equal(r.counts.screens.ABC1002.official, 23);
+    assert.equal(L.screens.ABC1002.nodes.every((e) => e.status === 'proposed'), true, 'input not mutated');
+    const r2 = applyIdsAnswers(L, { screens: { ABC1002: { sections: { HE: 'HD' }, loopsDropped: ['ABC1002-TA-L01'] } } });
+    assert.ok(r2.ledger.screens.ABC1002.sections.HD);
+    assert.deepEqual(r2.ledger.screens.ABC1002.loops.dropped, ['ABC1002-TA-L01']);
+    assert.equal(r2.loopsChanged, true);
+    for (const b of [{ screens: { NOPE: {} } }, { screens: { ABC1002: { sections: { HE: 'x' } } } }, { screens: { ABC1002: { loopsDropped: ['ABC1002-ZZ'] } } }, { screens: { ABC1002: { matches: { 'n.1': 'new' } } } }, { screens: [] }, { screens: { ABC1002: { deleted: 'x' } } }]) {
+      assert.throws(() => applyIdsAnswers(L, b), IdError, JSON.stringify(b));
+    }
+    const off = applyIdsAnswers(L, {}).ledger;
+    assert.throws(() => applyIdsAnswers(off, { screens: { ABC1002: { sections: { HE: 'HD' } } } }), /official/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: GET /ids serves the page; check writes nothing; save writes, keeps .bak, 400 writes nothing', async () => {
+  const s = await setup();
+  const srv = await serve(s);
+  try {
+    const f = join(s.ids, 'ABC1002.json');
+    const old = readFileSync(f, 'utf8');
+    const page = await fetch(new URL('ids', srv.url));
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /data-screen="ABC1002"/);
+    const c = await post(srv.url, 'ids/check', { screens: { ABC1002: { sections: { HE: 'HD' } } } });
+    assert.equal(c.status, 200);
+    const cj = await c.json();
+    assert.equal(cj.screens.ABC1002.official, 23);
+    assert.equal(readFileSync(f, 'utf8'), old);
+    for (const path of ['ids/check', 'ids/save']) {
+      const bad = await post(srv.url, path, { screens: { ABC1002: { sections: { HE: 'x1' } } } });
+      assert.equal(bad.status, 400);
+      assert.match((await bad.json()).error, /section code/);
+    }
+    assert.equal(readFileSync(f, 'utf8'), old);
+    assert.equal(existsSync(`${f}.bak`), false);
+    const ok = await post(srv.url, 'ids/save', { screens: { ABC1002: { sections: { HE: 'HD' } } } });
+    assert.equal(ok.status, 200);
+    const j = await ok.json();
+    assert.equal(j.rerun, false);
+    assert.deepEqual(j.saved, [f]);
+    assert.equal(readFileSync(`${f}.bak`, 'utf8'), old);
+    const L = JSON.parse(readFileSync(f, 'utf8'));
+    assert.ok(L.sections.HD && !L.sections.HE);
+    assert.ok(L.nodes.every((e) => e.status === 'official'));
+    const again = await post(srv.url, 'ids/save', { screens: { ABC1002: { sections: { HD: 'HE' } } } });
+    assert.equal(again.status, 400, 'official section cannot be renamed');
+    assert.match((await again.json()).error, /official/);
+  } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: a loop answer re-runs the ids step, the template keeps its ID and the report follows', async () => {
+  const s = await setup();
+  const srv = await serve(s);
+  try {
+    const r = await post(srv.url, 'ids/save', { screens: { ABC1002: { loopsDropped: ['ABC1002-TA-L01'] } } });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.rerun, true);
+    const L = JSON.parse(readFileSync(join(s.ids, 'ABC1002.json'), 'utf8'));
+    assert.deepEqual(L.loops.dropped, ['ABC1002-TA-L01']);
+    const tpl = L.nodes.find((e) => e.id === 'ABC1002-TA-L01');
+    assert.equal(tpl.status, 'official');
+    assert.equal(tpl.copies.length, 0);
+    const copy = L.nodes.filter((e) => e.node && e.node.startsWith('n.3.') && e.id !== 'ABC1002-TA-L01' && e.origin === 'html' && e.status === 'proposed');
+    assert.ok(copy.length > 0, 'the former copies have new proposed IDs');
+    const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8'));
+    assert.ok(rep.screens.ABC1002.proposed > 0);
+  } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: a body that is not JSON object or has a wrong content type is refused; no idsDir means 404', async () => {
+  const s = await setup();
+  const srv = await serve(s);
+  try {
+    const t = await fetch(new URL('ids/save', srv.url), { method: 'POST', headers: { 'content-type': 'text/plain', connection: 'close' }, body: '{}' });
+    assert.equal(t.status, 415);
+    const b = await fetch(new URL('ids/save', srv.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' });
+    assert.equal(b.status, 400);
+  } finally { await srv.close(); }
+  const srv2 = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json') });
+  try { assert.equal((await fetch(new URL('ids', srv2.url))).status, 404); } finally { await srv2.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('answer.mjs --ids opens /ids; needs ir.json; no design-system.html needed', async () => {
+  const s = await setup();
+  try {
+    const lines = []; let opened = '';
+    const r = await answerMain(['--ids', '--out', s.out, '--ids-dir', s.ids, '--no-open'], { log: (x) => lines.push(x), open: (u) => { opened = u; } });
+    try {
+      assert.equal(r.code, 0, lines.join('\n'));
+      assert.match(r.url, /\/ids$/);
+      assert.equal((await fetch(r.url)).status, 200);
+    } finally { await r.close(); }
+    const bad = [];
+    assert.equal((await answerMain(['--ids', '--out', join(s.d, 'none'), '--no-open'], { log: (x) => bad.push(x) })).code, 2);
+    assert.match(bad.join('\n'), /ir\.json/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});

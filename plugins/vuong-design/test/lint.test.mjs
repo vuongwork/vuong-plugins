@@ -99,6 +99,14 @@ test('lint-hug: W19 centred wrapped text that hugs, W20 space-evenly spacers; no
   for (const f of r.findings) assert.equal(f.screen, 'A2', `${f.code} ${f.sel}`);
 });
 
+test('lint-spill: E9 on an unbreakable text wider than its box (Chrome lets it spill, Figma breaks it), nothing on text that fits or wraps', { skip }, async () => {
+  const r = await lint('lint-spill.html');
+  assert.deepEqual(codes(r), ['E9']);
+  const e9 = r.findings.filter((f) => f.code === 'E9');
+  assert.deepEqual(e9.map((f) => f.screen), ['A2']);
+  assert.match(e9[0].msg, /1\.000\.000\.000đ.* px wider than its box/);
+});
+
 test('lint-shrink: W3 on the row that relies on flex-shrink, not on the min-width:0 / flex:1 rows', { skip }, async () => {
   const r = await lint('lint-shrink.html');
   assert.deepEqual(codes(r), ['W3']);

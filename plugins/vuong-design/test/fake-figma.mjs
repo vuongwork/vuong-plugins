@@ -616,8 +616,13 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       const own = (tag, k) => { const m = new RegExp('\\s' + k + '="(#[0-9a-fA-F]{6})"', 'i').exec(tag); return m ? paint(m[1]) : null; };
       const g = /<g\b[^>]*>/.exec(svg), into = g ? new Group() : f;
       if (g) f.appendChild(into);
+      // stroke weight as Figma draws the svg at its size: stroke-width (the path's, else the <g>'s, else 1) x width / viewBox
+      // width (real Figma 2026-11-29: a 24-unit icon with stroke-width 2 drawn at 20 px has 1.67, at 32 px 2.67)
+      const vbw = +((/viewBox="[\d.-]+ [\d.-]+ ([\d.]+)/.exec(svg) || [])[1] || f.width);
+      const sw = (tag) => { const m = /\sstroke-width="([\d.]+)"/.exec(tag || ''); return m ? +m[1] : null; };
       for (const pt of svg.match(/<path\b[^>]*>/g) || ['<path>']) {
         const v = new Vector(); into.appendChild(v);
+        v.strokeWeight = (sw(pt) ?? sw(g && g[0]) ?? 1) * f.width / vbw;
         v.fills = own(pt, 'fill') || (g && own(g[0], 'fill')) || []; v.strokes = own(pt, 'stroke') || (g && own(g[0], 'stroke')) || [];
       }
       return f;

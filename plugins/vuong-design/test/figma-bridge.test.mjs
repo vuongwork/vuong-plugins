@@ -325,3 +325,35 @@ test('R100: serve prints the manifest path; a window of another plugin version r
   const cur = await serveWith((await planned()).out, ['--send', 'pending'], { v: pluginVersion() });
   assert.equal(cur.code, 0, cur.lines.join('\n'));
 });
+
+// R103: the bridge panel (ui.html) run in a vm with a fake fetch. The server stops right after the last job without the
+// panel seeing { done } (killed, or the 3 s linger missed while Figma was in the background): the status line must
+// not stay at "Running …" next to "no server".
+test('R103: ui.html says the server stopped when it goes away during a run, never a stale "Running"', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const src = readFileSync(join(PLUGIN_SRC, 'ui.html'), 'utf8');
+  const script = src.slice(src.indexOf('<script>') + 8, src.lastIndexOf('</script>'));
+  const el = {};
+  const doc = { getElementById: (id) => (el[id] ||= { textContent: '', className: '', onclick: null }) };
+  let calls = 0, ctx, stop = false;
+  const job = { session: 'S1', id: 1, key: 'cmp-02', kind: 'code', code: 'return 1', n: 2, of: 2 };
+  const fetch = async (url) => {
+    if (stop) return new Promise(() => {}); // park the panel's loop so the test process can end
+    if (url.includes('/result')) return { json: async () => ({ ok: true, msg: 'cmp-02: done' }) };
+    if (calls++ === 0) return { json: async () => job };
+    throw new Error('Failed to fetch');
+  };
+  const parent = { postMessage: (m) => { if (m.pluginMessage.type === 'code') setTimeout(() => ctx.onmessage({ data: { pluginMessage: { type: 'result', id: m.pluginMessage.id, ok: true, text: '1' } } }), 0); } };
+  ctx = { document: doc, fetch, parent, setTimeout, Math, JSON, Date, Promise, encodeURIComponent, Error };
+  runInNewContext(script, ctx);
+  ctx.onmessage({ data: { pluginMessage: { type: 'file', name: 'F' } } });
+  for (let i = 0; i < 40 && !/no server/.test(el.srv?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 50));
+  stop = true;
+  assert.match(el.srv.textContent, /no server/);
+  assert.doesNotMatch(el.st.textContent, /Running/);
+  assert.match(el.st.textContent, /Server stopped after 1 job/);
+  assert.match(el.last.textContent, /last job cmp-02: ok/);
+  // the panel window is tall enough for the status, the last-job line and Close without a scrollbar
+  assert.match(readFileSync(join(PLUGIN_SRC, 'code.js'), 'utf8'), /height: 220/);
+});

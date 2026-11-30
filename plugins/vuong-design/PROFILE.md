@@ -96,6 +96,7 @@ The list of properties for W5 mirrors `unsupported()` in `core/capture.mjs` (R46
 | E6 | error | font that is neither in Figma nor a system or browser-default font (Figma substitutes Inter) |
 | E7 | error | `<use>` pointing at an id that does not exist |
 | E8 | error | `iframe`, `canvas`, `video`, `object`, `embed` inside a screen |
+| E9 | error | text wider than its own box (a word without a break opportunity spills into the padding in Chrome; Figma breaks it onto another line) |
 | W1 | warn | grid / float / table layout inside a screen |
 | W2 | warn | screen does not stretch when widened, or stretches while no child does |
 | W3 | warn | flex item shrinks (flex-shrink) at width A or B |

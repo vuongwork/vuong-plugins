@@ -171,6 +171,19 @@ function lintPage({ rootSel, widenSel, widenBy, defaultRoot }) {
       const cs = getComputedStyle(el);
       total++;
       if (cs.position === 'absolute' || cs.position === 'fixed') abs++;
+      // E9: its own text wider than its content box. Chrome lets a word without a break opportunity ("1.000.000đ")
+      // spill into the padding on one line; Figma breaks the word onto a second line (real Figma 2026-11-29: 76 px of
+      // text in a 71 px box drew two lines). A clipping box is W15's.
+      if (cs.display !== 'inline' && cs.overflowX === 'visible') {
+        const ts = [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+        if (ts.length) {
+          let L = Infinity, R = -Infinity;
+          for (const t of ts) { const rg = document.createRange(); rg.selectNodeContents(t); for (const q of rg.getClientRects()) { L = Math.min(L, q.left); R = Math.max(R, q.right); } }
+          const b = el.getBoundingClientRect(), px = (k) => parseFloat(cs[k]) || 0;
+          const over = Math.max(R - (b.right - px('borderRightWidth') - px('paddingRight')), b.left + px('borderLeftWidth') + px('paddingLeft') - L);
+          if (over > 0.5) add('E9', si, `"${ts.map((t) => t.data.trim()).join(' ').slice(0, 40)}" is ${Math.round(over * 10) / 10} px wider than its box (Figma breaks it onto another line): shorten it ("…") or widen the box`, el, root);
+        }
+      }
       for (const m of cs.backgroundImage.matchAll(/url\(\s*["']?([^"')]+)/g)) {
         if (!m[1].startsWith('data:')) add('E4', si, 'background-image url is not a data: URI', el, root);
       }

@@ -68,6 +68,7 @@ export function diagnose({ report, ir, lint }, { max = 4 } = {}) {
   return { total: screens.length, failed: res.length, screens: res };
 }
 
+const BIG = 5;
 const HINT = {
   root: 'placed/sized differently',
   approval: 'Figma-model rounding (pipeline)',
@@ -85,7 +86,10 @@ export function formatDiagnosis(d) {
       const at = it.width ? ` @${it.width}` : '';
       const d4 = it.delta ? ` d[${it.delta.join(',')}]` : '';
       const extra = it.ratio != null ? ` ratio ${it.ratio}` : it.n != null ? ` ${it.n} nodes, ${it.why}` : it.what ? ` ${it.what}` : '';
-      lines.push(`  ${it.kind}${at}${d4}${extra}: ${it.node || ''} (${HINT[it.kind]})`.replace(/: \(/, ' ('));
+      // R107: 5 px or more is no rounding (real Figma 2026-11-29: a component bug read 21 px)
+      const big = it.kind === 'approval' && it.delta ? Math.max(...it.delta.map(Math.abs)) : 0;
+      const hint = big >= BIG ? `${big} px off: not rounding, check the component or the HTML before approving` : HINT[it.kind];
+      lines.push(`  ${it.kind}${at}${d4}${extra}: ${it.node || ''} (${hint})`.replace(/: \(/, ' ('));
     }
     if (s.more) lines.push(`  ... ${s.more} more`);
   }

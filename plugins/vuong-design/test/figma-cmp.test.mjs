@@ -23,10 +23,10 @@ const installed = (src) => src.replace(/\r\n/g, '\n').replace('const D = __DATA_
 const BG = 'rgb(255, 255, 255)', INK = 'rgb(38, 51, 92)';
 const F = (cls, o = {}, ...kids) => ({ t: 'F', cls, ...o, kids });
 const T = (text, cls = 't', o = {}) => ({ t: 'T', cls, text, ...o });
-const V = (ref, cls = 'ic') => ({ t: 'V', cls, icon: ref, tag: 'svg' });
+const V = (ref, cls = 'ic', size) => ({ t: 'V', cls, icon: ref, tag: 'svg', ...(size ? { size } : {}) });
 const SVG = Object.fromEntries(['i-a', 'i-b', 'i-c'].map((r) => [r, `<symbol id="${r}" viewBox="0 0 24 24"><path d="M1 1h${r.length}" stroke="currentColor"></path></symbol>`]));
 function specOf(d, id) {
-  const sn = { id, t: d.t, w: d.t === 'V' ? 24 : 80, h: d.t === 'V' ? 24 : 20, sz: d.t === 'V' ? ['FIXED', 'FIXED'] : ['HUG', 'HUG'] };
+  const sn = { id, t: d.t, w: d.t === 'V' ? d.size || 24 : 80, h: d.t === 'V' ? d.size || 24 : 20, sz: d.t === 'V' ? ['FIXED', 'FIXED'] : ['HUG', 'HUG'] };
   if (d.t === 'F') sn.lay = { d: d.d || 'H', p: d.p || [4, 8, 4, 8], g: 4, pa: 'S', ca: 'C' };
   if (d.bg) sn.paint = { bg: d.bg };
   if (d.text != null) { sn.runs = [{ t: d.text }]; sn.font = { ff: 'Inter', fs: d.fs || '14px', fw: '400', fst: 'normal', lh: 20, ls: 'normal', c: d.c || INK, ta: 'start', td: 'none', tt: 'none' }; }
@@ -57,8 +57,8 @@ const SCREENS = () => [
   scr('s2', F('card', { bg: 'rgb(240, 240, 240)', d: 'V' }, row('C1'), row('C2')), F('card', { bg: 'rgb(240, 240, 240)', d: 'V' }, row('D1'), row('D2'))),
 ];
 
-function setup({ components = true, map = {}, vars = [] } = {}) {
-  const src = SCREENS();
+function setup({ components = true, map = {}, vars = [], screens: mk = SCREENS } = {}) {
+  const src = mk();
   const found = findComponents(src, { decl: DECL });
   const screens = src.map((s) => ({ id: s.screen.id, W: [320, 420], svgDefs: SVG, spec: s.spec }));
   const tables = newTables(vars);
@@ -213,6 +213,36 @@ test('R102: an instance swap to the icon the instance already shows is not set (
   for (const r of res.screens) for (const x of r.screens || []) assert.deepEqual((x.nodes || []).filter((n) => n[3] && n[3].vars), [], x.screen);
 });
 
+test('R104: an icon both hidden by a BOOLEAN and swapped by an INSTANCE_SWAP keeps both references (a row without an icon hides it)', async () => {
+  // rows with icon i-a, with icon i-b and without an icon: the icon layer is bound to show-ic (visible) and to the icon
+  // property (mainComponent). Real Figma 2026-11-29: assigning componentPropertyReferences replaces the object, so the
+  // second binding used to drop the first, and the row without an icon showed it (20 px wider)
+  const s = setup({ screens: () => [scr('s1', F('row', { bg: BG }, V('i-a'), T('Alpha')), F('row', { bg: BG }, V('i-b'), T('Beta')), row('Gamma'))] });
+  const { fig, res } = await build(s);
+  for (const r of [...res.cmp, ...res.screens]) for (const x of r.screens || []) assert.deepEqual(x.errors, [], x.screen);
+  const main = cmpOf(fig).find((n) => n.type === 'COMPONENT' && n.name === 'row');
+  const refs = main.children[0].componentPropertyReferences;
+  assert.deepEqual(Object.keys(refs).sort(), ['mainComponent', 'visible'], JSON.stringify(refs));
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  assert.equal(s1['n.1.0'].mainComponent.name, 'icon/i-b');
+  assert.equal(s1['n.2'].children[0].visible, false, 'the row without an icon hides it');
+});
+
+test('R105: a swapped icon drawn larger than its icon component keeps the stroke weight of its own size', async () => {
+  // chip (first by name) binds its icons at 20 px: the icon components are 20 px, strokes 1 x 20 / 24. row shows them at
+  // 32 px: real Figma 2026-11-29 keeps the main's stroke weight on a resized instance (1.67 instead of 2.67, thin icons)
+  const chip = (ref, t) => F('chip', { bg: BG }, V(ref, 'ic', 20), T(t));
+  const big = (ref, t) => F('row', { bg: BG }, V(ref, 'ic', 32), T(t));
+  const s = setup({ screens: () => [scr('s1', chip('i-a', 'A'), chip('i-b', 'B'), big('i-a', 'C'), big('i-b', 'D'), big('i-c', 'E'))] });
+  const { fig, res } = await build(s);
+  for (const r of [...res.cmp, ...res.screens]) for (const x of r.screens || []) assert.deepEqual(x.errors, [], x.screen);
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  const sw = (n) => all(n).filter((x) => x.type === 'VECTOR').map((x) => Math.round(x.strokeWeight * 100) / 100);
+  assert.equal(s1['n.3.0'].mainComponent.width, 20, 'the icon component is 20 px');
+  for (const o of ['n.3.0', 'n.4.0']) assert.deepEqual(sw(s1[o]), [1.33], o); // stroke-width 1 (the fixture svg) x 32 / 24
+  assert.deepEqual(sw(s1['n.1.0']), [0.83], 'the chip icon stays at its own size');
+});
+
 test('override kept: a row with its own fill is an instance whose root fill is overridden; the main keeps its own', async () => {
   const s = setup();
   const { fig } = await build(s);
@@ -262,6 +292,27 @@ test('R92: the instance swap of a component rebuild is not a hand edit: the scre
   for (const b of s.batches) sent.push(await run(b.code, fig));
   const edited = sent.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen));
   assert.deepEqual(edited, ['s1'], 'only the screen edited by hand is kept');
+});
+
+test('R106: a screen the component rebuild changed after its signature pass (real Figma lays the swapped instances out late) is rebuilt, not kept as edited', async () => {
+  // real Figma 2026-11-29: six screens whose button instances shrank 20 px when the fixed component replaced the old
+  // one read as edited by hand in the same serve; the swap re-signed them before the instances took their new size.
+  // The late layout is played by hand after the component batch: an instance on s1 changes width
+  const s = setup();
+  const { fig } = await build(s);
+  for (const b of s.cmpBatches) await run(b.code, fig);
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  s1['n.1'].resize(s1['n.1'].width - 20, s1['n.1'].height);
+  const sent = [];
+  for (const b of s.batches) sent.push(await run(b.code, fig));
+  assert.deepEqual(sent.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), [], 'no screen kept as edited');
+  // a later hand edit, long after the rebuild, is an edit again
+  const t = page(fig, 'Screens').children.find((n) => n.name === 's1');
+  t.setSharedPluginData('vuongdesign', 'swp', String(Date.now() - 31 * 60e3));
+  t.fills = [{ type: 'SOLID', color: { r: 0.1, g: 0.2, b: 0.3 }, opacity: 1 }];
+  const again = [];
+  for (const b of s.batches) again.push(await run(b.code, fig));
+  assert.deepEqual(again.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), ['s1']);
 });
 
 // R99: a variable value change reflows hug frames on real Figma (sizes and positions of unbound nodes move). The fake
@@ -508,6 +559,21 @@ test('plan with components.json: runtime-cmp and cmp batches before the screens;
   const l2 = [];
   assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: (m) => l2.push(m) }), 0);
   assert.ok(l2.some((l) => /this run .*send nothing/.test(l)), l2.join('\n'));
+});
+
+test('R106: a component batch sent again (a new component runtime): every screen with instances is sent again, so its instances are built, not moved', async () => {
+  // real Figma 2026-11-29: instances moved to a second rebuild of their components lost their overrides (texts,
+  // icon colours) on the screens that were not sent again; built from their encoding they have them
+  const { h } = await builtDs();
+  const st = rj(h.F, 'state.json');
+  st.batches['cmp-01'].hash = 'older-runtime';
+  writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
+  const lines = [];
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: (m) => lines.push(m) }), 0);
+  const st2 = rj(h.F, 'state.json');
+  assert.equal(st2.batches['cmp-01'].status, 'pending');
+  assert.deepEqual(Object.entries(st2.screens).map(([id, x]) => [id, x.status]), [['s1', 'pending'], ['s2', 'pending']]);
+  assert.ok(lines.some((l) => /components sent again: s1, s2 sent again too/.test(l)), lines.join('\n'));
 });
 
 test('plan --no-components: the plan 3 batches, byte for byte', async () => {

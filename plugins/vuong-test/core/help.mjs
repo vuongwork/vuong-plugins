@@ -26,6 +26,9 @@ const GROUPS = [
     [`node ${P}/core/cases-summary.mjs W/cases.md --flows W/flows.md`, "Tổng quan trước khi duyệt: mỗi vùng (entry point + nhánh) có bao nhiêu case, layer nào, flow nào còn thiếu case"],
     [`node ${P}/core/sync-tables.mjs W`, "Điền các cột chép tay: answers.md → Answer / Resolved by / Decision (spec-sources.md, diff.md), cases.md → cột Cases của diff.md — 0 token"],
     [`node ${P}/core/check-refs.mjs W/flows.md W/diff.md ...`, "Kiểm trích dẫn: mọi file:line có dòng đó, mọi Sheet!Cell có trong spec đã chuyển (test-work/_spec) — 0 token, khỏi soát tay"],
+    [`node ${P}/core/split.mjs W/flows.md [--per 150]`, "Bước 4 song song (split-flows.mjs): chia flows.md theo entry point + nhánh, mỗi writer ≤ 150 mục (scope nhỏ hơn → 1 writer, rẻ nhất) → W/_split4/<writer>.md — in sẵn bảng để đề xuất"],
+    [`node ${P}/core/merge-cases.mjs W`, "Gộp W/_cases/<writer>.md → cases.md (đánh lại ID theo layer, Pre theo ID mới), data-plan.md (gộp nhu cầu trùng), câu hỏi BA mới → spec-sources.md; rồi sync-tables + lint + cases-summary"],
+    [`node ${P}/core/fill-rows.mjs <file.md> <fill.md>`, "Điền nhiều ô của một bảng từ một bảng nhỏ (cột đầu = khoá, vd # / ID): thay cho sửa từng dòng hay sed -i, vd Case / Matches Expected? của existing-tests.md"],
     [`node ${P}/core/lint-cases.mjs W/cases.md [--require-approval]`, "Kiểm tra cases.md: thiếu nguồn, thiếu data, layer, ID trùng, Pre sai thứ tự, chưa duyệt"],
   ]],
   ["Viết test (bước 6)", [
@@ -34,9 +37,9 @@ const GROUPS = [
     [`require("${P}/kit/fake-api.cjs")  /  kit/fake-api.mjs`, "API giả cho tầng mount/ut: route strict, ghi lời gọi, assertCalled, adapter axios / fetch"],
     [`node ${P}/core/account.mjs ~/.<project>-test-account.sh --vars A,B`, "Tạo sẵn file tài khoản test (mode 600, ngoài repo) để user chỉ điền giá trị; chạy lại để kiểm tra (không in giá trị)"],
     [`node ${P}/core/manual-runbook.mjs W/cases.md --out W/manual/ [--lang vi] [--all]`, "Case layer manual → file Excel cho người test tay: Hướng dẫn, dropdown Trạng thái tô màu, Tổng hợp tự đếm; không ghi đè file đã có"],
-    [`node ${P}/core/split.mjs W/cases.md`, "Chia case cho các writer song song (bước 6): ít agent nhất, nhóm đều tải, E2E chia trước — in sẵn bảng để duyệt"],
+    [`node ${P}/core/split.mjs W/cases.md`, "Chia case cho các writer song song (bước 6): ưu tiên tốc độ — mỗi nhóm ≤ ~15 case E2E (tối đa 8 writer), E2E chia trước, đều tải — in sẵn bảng để đề xuất"],
     [`node ${P}/core/run.mjs <scope> --page-map [.,x?id=1]`, "Bản đồ trang cho E2E (bước 6): mỗi control một selector duy nhất, trạng thái hidden/disabled, container 0×0 → W/page-map.md (tự bật/tắt server; core/page-map.mjs --base <url> nếu server đã chạy)"],
-    [`node ${P}/core/lint-tests.mjs <dir>...`, "Quét test: chờ cố định (sleep/waitForTimeout), mật khẩu/token viết cứng"],
+    [`node ${P}/core/lint-tests.mjs <dir>...`, "Quét test: chờ cố định (sleep/waitForTimeout), chờ có timeout bị .catch nuốt lỗi, mật khẩu/token viết cứng, out của createRun không trùng tên file"],
     [`node ${P}/core/review-tests.mjs <dir>... [--cases W/cases.md] [--out W/existing-tests.md]`, "Soát test có sẵn (JS/TS, Java): không assert, assert yếu, chỉ check mock, tautology, mock chính thứ đang test, catch nuốt lỗi, skip/only; case nào chưa có test gắn tag"],
   ]],
   ["Chạy & report (bước 7–8)", [

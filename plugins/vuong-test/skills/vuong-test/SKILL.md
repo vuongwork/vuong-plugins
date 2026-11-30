@@ -23,7 +23,8 @@ Create and change files with the Write / Edit tools only — never a shell hered
 
 **Delegate the writing steps.** Steps 2–3 (spec-sources.md, flows.md, diff.md), step 4 (cases.md + data-plan.md)
 and step 6 (write + dry-run tests) go to the `vuong-test:writer` agent (runs on Sonnet: same score measured, about
-a third cheaper per step) — one agent per scope, or one per group when step 6 is split. Before delegating, do not
+a third cheaper per step) — one agent per scope, or one per group when step 4 or step 6 is split (`core/split.mjs`
+decides, speed first: start the groups together). Before delegating, do not
 read the inputs the agent will read: check they exist (one `ls`). What the user answered (BA answers, diff
 decisions, conflicts) goes, in their words, as rows of `W/answers.md` (`$PLUGIN/templates/answers.md`; one Write, or
 one Edit appending the rows; a range `Q1–Q13` is one row) — never edit spec-sources.md / diff.md yourself: the agent
@@ -42,9 +43,11 @@ approval gate (5), the run and report (7). No Agent tool available → do the st
 **Review existing tests** (`/vuong-test:review-tests <tests> [scope]`, or "review the UT that dev / TDD tooling
 wrote"): follow `$PLUGIN/references/review-tests.md` › Existing tests. Run
 `node $PLUGIN/core/review-tests.mjs <tests> [--cases W/cases.md] --out W/existing-tests.md` (`W` of the scope, or
-`test-work/_review/` without one), read every flagged test, fill Case / Matches Expected?, show the user the
+`test-work/_review/` without one), read every flagged test, fill Case / Matches Expected? (one Write of a small
+`| # | Case | Matches Expected? | Verdict |` table, then `node $PLUGIN/core/fill-rows.mjs W/existing-tests.md <that file>`), show the user the
 errors, the `no` rows and the cases without a test, and record their Decision per test. Never edit, rename or
-delete a test before that. No `cases.md` yet → say that matching asserted values to the spec needs steps 1–5.
+delete a test before that. No `cases.md` yet → compare the asserted values with the spec itself (`read-spec.mjs`,
+cite the cell; reference step 3).
 
 ## 0. Setup (once per project)
 
@@ -119,6 +122,13 @@ components too) cited in the row; no hit → "not found by `<search>`, unverifie
 ## 4. Cases → `W/cases.md`
 
 **Main session: hand this step to the `vuong-test:writer` agent** (see Delegate the writing steps); the writer does it.
+Parallel (no tester file): run `node $PLUGIN/core/split.mjs W/flows.md`. One writer printed → hand it the step as
+usual. More → **suggest** the printed table to the user and start them together (no one to ask: as printed): run
+`node $PLUGIN/core/sync-tables.mjs W` once first, then one `vuong-test:writer` per row (prompt: `PLUGIN`, `W`,
+step 4, the agent name). When all have returned, run `node $PLUGIN/core/merge-cases.mjs W` — it writes cases.md,
+data-plan.md and the new BA questions, then runs sync-tables, lint-cases and cases-summary; errors, gaps and
+data-plan conflicts (one record written by two groups, different fixed dates) go back to the writer whose flow
+items they are (`W/_split4/groups.json`, SendMessage); never edit cases.md / data-plan.md yourself. A tester's file → one writer, no split.
 
 Tester's file given in step 1 → start from it: `node $PLUGIN/core/import-cases.mjs <file> --scope <scope> --out W/cases.md`
 (layout from `cfg.caseTemplates`; no matching entry → read the file with `read-spec.mjs`, ask the user which
@@ -181,8 +191,8 @@ Follow `$PLUGIN/references/stacks/<stack>.md` and `$PLUGIN/references/review-tes
   <scope> --dry` lists every test file of the scope.
 - Self-review the tests against `$PLUGIN/references/review-tests.md` before the real run, and run
   `node $PLUGIN/core/lint-tests.mjs <test dirs>` (fixed waits, hard-coded secrets) until it passes.
-- Parallel work: run `node $PLUGIN/core/split.mjs W/cases.md` — it prints the split (fewest `vuong-test:writer`
-  agents whose groups stay ≤ 25 E2E-case weight, E2E groups split first, equal weight) as the fixed table
+- Parallel work: run `node $PLUGIN/core/split.mjs W/cases.md` — it prints the split (speed first: groups of about 15 E2E
+  cases or the same weight of other layers, up to 8 `vuong-test:writer` agents, E2E groups split first, equal weight) as the fixed table
   `| Agent | Cases | Test file (own) | Out dir (own) | Notes (own) | Data |`. **Suggest** it to the user and start
   only after they agree (no one to ask: use it as printed); never split by hand. Each agent gets its table row; its cases are in `W/_split/<agent>.md` (written by split.mjs).
   Its last lines say what test.config.json still needs (the e2e stack's `each`, the server's `portEnv` so dry

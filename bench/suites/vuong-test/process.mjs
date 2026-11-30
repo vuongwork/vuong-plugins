@@ -25,7 +25,13 @@ export default function processChecks(events) {
     out.push({ name: 'process: writer agents spawned', score: 1, detail: String(nWriters), by: 'code', info: true });
     // more than one writer for step 6 → the split comes from core/split.mjs, not by hand
     const step6 = main.filter((t) => /writer/.test(t.input?.subagent_type || '') && /step:?\s*6|step 6/i.test(t.input.prompt || t.input.description || ''));
-    if (step6.length > 1) add('parallel split from core/split.mjs', main.some((t) => t.name === 'Bash' && /split\.mjs/.test(t.input.command || '')) ? [] : [1], () => 'split by hand');
+    if (step6.length > 1) add('parallel split from core/split.mjs', main.some((t) => ['Bash', 'PowerShell'].includes(t.name) && /split\.mjs/.test(t.input.command || '')) ? [] : [1], () => 'split by hand');
+    // step 4 in parallel: split.mjs W/flows.md before, merge-cases.mjs after
+    const step4 = main.filter((t) => /writer/.test(t.input?.subagent_type || '') && /step:?\s*4\b/i.test(`${t.input.description || ''} ${t.input.prompt || ''}`));
+    if (step4.length > 1) {
+      const cmd = (re) => main.some((t) => ['Bash', 'PowerShell'].includes(t.name) && re.test(t.input.command || ''));
+      add('step-4 split from split.mjs flows.md and merge-cases.mjs', [...(cmd(/split\.mjs\S*\s+\S*flows\.md/) ? [] : ['split by hand']), ...(cmd(/merge-cases\.mjs/) ? [] : ['no merge-cases'])], (b) => b.join(', '));
+    }
     add('main session does not write writer-owned files after delegating', mainWritesOwned.filter((t) => afterSpawn.includes(t)), (b) => b.map((t) => short(t.input.file_path || t.input.command)).join(', '));
     // user answers go to answers.md in one Write / Edit; the writer copies them into spec-sources.md / diff.md
     add('answers recorded in answers.md, not by editing spec-sources.md / diff.md', mainWritesOwned.filter((t) => /(spec-sources|diff)\.md$/.test(norm(t.input.file_path))), (b) => Object.entries(b.reduce((n, t) => { const f = norm(t.input.file_path).split('/').pop(); n[f] = (n[f] || 0) + 1; return n; }, {})).map(([f, k]) => `${f} ×${k}`).join(', '));

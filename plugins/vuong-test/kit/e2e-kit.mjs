@@ -185,6 +185,15 @@ export async function createRun(opts = {}) {
       const writesDeclared = !!tcOpts.writes;
       const rec = { file, name: `[${id}] ${title}`, ids: [id], status: "passed", error: null, note: null, shots, writesDeclared, aborted: [], writes: [], exchanges: [] };
       cur = { writes: false, aborted: rec.aborted, writesLog: rec.writes, exchanges: rec.exchanges };
+      // routes a case adds (page.route / ctx.route, e.g. a mocked 500) end with the case: the page is shared, and a
+      // left-over mock made a later case fail (measured: balance 500 from an earlier case)
+      const added = [];
+      const track = (o) => {
+        const orig = o.route;
+        o.route = (url, h, ro) => (added.push([o, url, h]), orig.call(o, url, h, ro));
+        return () => delete o.route;
+      };
+      const untrack = [track(page), track(ctx)];
       try {
         if (writesDeclared) {
           const why = await writeBlockReason();
@@ -200,6 +209,8 @@ export async function createRun(opts = {}) {
         rec.error = e.message;
       }
       await shot("end");
+      untrack.forEach((f) => f());
+      for (const [o, url, h] of added) await o.unroute(url, h).catch(() => {});
       cur = null;
       rec.duration = Date.now() - t0;
       tests.push(rec);

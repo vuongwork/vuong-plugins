@@ -29,7 +29,7 @@ Giả định (ghi lại vì không có ai trả lời trong lần này):
 | N15 | Người dùng màn mới (số dư 12,0) cho case tạo đơn qua màn: E102, E103, E105, E106, E109, E115, E116, E117, E118 | create-in-test | mở màn với `?user=<mã>`; đơn tạo bằng Lưu nháp / Gửi duyệt trong case | L01-E17 (E102), L01-E21 (E103), L01-E23 (E105), L01-E25 (E106), L01-E30 (E109), L01-E40 (E115), L01-E41 (E116), L01-E44 (E117), L01-M02 (E118) | ready |
 | N16 | Route giả của Playwright: A6 trả 500; POST /api/leaves bị abort; POST /api/leaves trả 500 `{code:"LV-E500"}` | create-in-test | `page.route(...)` trong case, không ghi server | L01-E29, L01-E30, L01-E42, L01-E43 | ready |
 | N17 | Đồng hồ trình duyệt: 2026-11-25 (mặc định), 2026-11-26 (L01-E44), 2026-11-24 (L01-E45) | create-in-test | Playwright clock (`page.clock.setFixedTime` / `install`) | mọi case e2e; L01-E44, L01-E45 | ready |
-| N18 | Chuỗi Lý do: 26 ký tự "Về quê thăm gia đình 3 ngày", 200 / 201 / 210 / 255 ký tự 'a', 3 dấu cách | create-in-test | sinh trong code test (`'a'.repeat(n)`) | L01-U11, L01-U13, L01-A09, L01-A10, L01-E14, L01-E16, L01-E19 | ready |
+| N18 | Chuỗi Lý do: 26 ký tự "Về quê dự đám cưới em gái.", 200 / 201 / 210 / 255 ký tự 'a', 3 dấu cách | create-in-test | sinh trong code test (`'a'.repeat(n)`) | L01-U11, L01-U13, L01-A09, L01-A10, L01-E14, L01-E16, L01-E19 | ready |
 | N19 | Trình duyệt Chrome chế độ thiết bị 360 × 800 cho người chạy case manual | user-provides | người chạy (Vuong) tự mở DevTools device mode | L01-M01, L01-M02, L01-M03 | waiting |
 | N20 | Hàm thuần của `lib/leave.js` (không cần server) | exists | `require('../lib/leave.js')` trong Jest | L01-U01 … L01-U18 | ready |
 

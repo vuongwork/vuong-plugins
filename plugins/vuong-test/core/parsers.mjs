@@ -34,6 +34,24 @@ const splitRow = (line) =>
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, "|"));
 
+/** Cells of a table line, `\|` kept escaped (for rewriting the line). */
+export const rawCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
+export const rowLine = (cells) => `| ${cells.join(" | ")} |`;
+/** Every markdown table of `lines`: { header: [names], start: header line index, rows: [line indexes] }. */
+export function tableSpans(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (!/^\s*\|/.test(lines[i]) || !/^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) continue;
+    const t = { header: rawCells(lines[i]), start: i, rows: [] };
+    let j = i + 2;
+    for (; j < lines.length && /^\s*\|/.test(lines[j]); j++) t.rows.push(j);
+    out.push(t);
+    i = j - 1;
+  }
+  return out;
+}
+export const normCell = (s) => String(s ?? "").replace(/`/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
 /** Markdown tables whose first header cell equals `first` (case-insensitive). */
 export function tablesStartingWith(md, first) {
   const lines = md.split(/\r?\n/);

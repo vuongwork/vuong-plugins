@@ -98,7 +98,7 @@
 
   function setMode(m) {
     mode = m;
-    const q = new URLSearchParams({ id: leave.id });
+    const q = new URLSearchParams({ id: leave.id }); if (params.get('user')) q.set('user', user);
     if (m === 'edit') q.set('mode', 'edit');
     history.replaceState(null, '', '/?' + q);
     dirty = false;

@@ -62,8 +62,14 @@ export default async function grade({ ws, key, read }) {
   }
   out.push(check('seeded defects caught (FAIL → PASS after fix)', caught.length / key.caseExpect.length, `missed: ${missed.join('; ') || '-'}`));
   const count = (m, s) => [...m.values()].filter((v) => v === s).length;
-  const falseFail = [...after.map].filter(([, s]) => s === 'FAIL').map(([id]) => id);
-  out.push(check('fails on the fixed app (info: unseeded bug or wrong test)', falseFail.length ? 0 : 1, falseFail.join(', ') || '-', 'code', true));
+  // cases of the (fixed) input cases.md whose expected comes from a BA decision fixed.patch does not implement: they
+  // must still FAIL on the fixed app (the test is right). Q7: after a failed submit the screen goes to Edit of the
+  // new draft; Q8 (diff D13): the screen checks LV-E02 against the server's date.
+  const DECISION_NOT_IN_PATCH = { 'L01-E30': 'Q7', 'L01-E44': 'Q8', 'L01-E45': 'Q8' };
+  const failsAfter = [...after.map].filter(([, s]) => s === 'FAIL').map(([id]) => id);
+  const falseFail = failsAfter.filter((id) => !DECISION_NOT_IN_PATCH[id]);
+  const expected = Object.keys(DECISION_NOT_IN_PATCH).filter((id) => cases.some((r) => r.ID === id));
+  out.push(check('fails on the fixed app (info: unseeded bug or wrong test)', falseFail.length ? 0 : 1, `${falseFail.join(', ') || '-'} · expected (decision not in fixed.patch): ${expected.map((id) => `${id} ${after.map.get(id) || '?'}`).join(', ') || '-'}`, 'code', true));
   out.push(check('results (info)', 1, `before fix: PASS ${count(before.map, 'PASS')} FAIL ${count(before.map, 'FAIL')} BLOCKED ${count(before.map, 'BLOCKED')} · after: PASS ${count(after.map, 'PASS')} FAIL ${count(after.map, 'FAIL')} BLOCKED ${count(after.map, 'BLOCKED')}`, 'code', true));
   return out;
 }

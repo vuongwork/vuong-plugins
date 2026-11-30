@@ -125,6 +125,14 @@ section("lint-tests");
   check("`lint-ok:` exempts the line", r.code === 0, r.all);
   r = run("core/lint-tests.mjs", [path.join(T, "lt/secret.test.js")]);
   check("hard-coded secret → error", r.code === 1 && /hard-coded secret/.test(r.out) && !/:2 /.test(r.out), r.all);
+  const CATCH = ".cat" + "ch(() => {})";
+  w("lt/e2e-a.mjs", `import { createRun } from "./kit/e2e-kit.mjs";
+const run = await createRun({ out: "W/e2e", file: "e2e-a.mjs" });\nawait page.waitForURL(/x/, { timeout: 8000 })${CATCH};\nawait page.locator("#a").waitFor({ timeout: 100 })${CATCH};\n`);
+  w("lt/e2e-b.mjs", `const run = await createRun({ out: "W/e2e-b/" });\nawait page.locator("#a").waitFor({ state: "visible", timeout: 5000 });\n`);
+  r = run("core/lint-tests.mjs", [path.join(T, "lt/e2e-a.mjs")]);
+  check("swallowed 8000 ms wait → error, 100 ms ok; createRun out not named after the file → error", r.code === 1 && /:3 +wait of 8000 ms with its failure swallowed/.test(r.out) && !/:4 /.test(r.out) && /createRun out "W\/e2e" — use a folder named e2e-a/.test(r.out), r.all);
+  r = run("core/lint-tests.mjs", [path.join(T, "lt/e2e-b.mjs")]);
+  check("asserted wait and out folder named after the file pass", r.code === 0, r.all);
   r = run("core/lint-tests.mjs", [path.join(T, "lt/wait.test.js"), "--max-wait", "1000"]);
   check("--max-wait raises the limit", r.code === 0, r.all);
   r = run("core/lint-tests.mjs", [path.join(PLUGIN, "kit"), path.join(PLUGIN, "hooks"), path.join(PLUGIN, "test")]);
@@ -573,6 +581,15 @@ await run.tc("K-002", "read-only case", async ({ page, settle, expect }) => {
 await run.tc("K-003", "writes:true", async ({ page, settle }) => {
   await page.evaluate(() => save()); await settle(); return await page.textContent("#out");
 }, { writes: true });
+await run.tc("K-005", "mock a 500", async ({ page, settle }) => {
+  await page.route("**/api/list", (r) => r.fulfill({ status: 500, body: "{}" }));
+  await page.goto(base); await settle();
+});
+await run.tc("K-006", "mock of K-005 is gone", async ({ page, settle }) => {
+  const res = page.waitForResponse("**/api/list");
+  await page.goto(base); await settle();
+  return String((await res).status());
+});
 await run.tc("K-004", "isolate with a request in flight", async ({ settle }) => {
   await run.page.goto(base); // /api/list still running (400 ms) when the context closes
   await run.isolate();
@@ -604,6 +621,7 @@ srv.close();
     check("kit: env guard BLOCKED when not writable", ro.by("K-003").status === "blocked", JSON.stringify(ro.by("K-003")));
     check("kit: FE→BE trace — API calls recorded per case", (ro.by("K-001").exchanges || []).some((x) => /\/api\/list$/.test(x.url) && x.status === 200 && x.ms >= 300), JSON.stringify(ro.by("K-001").exchanges));
     check("kit: isolate() drops requests of the closed context (settle does not wait on them)", ro.by("K-004").status === "passed", JSON.stringify(ro.by("K-004")));
+    check("kit: a route a case adds ends with the case", ro.by("K-006").note === "200", JSON.stringify(ro.by("K-006")));
     check("kit: cache returns the stored value", /cache hit: true/.test(ro.r.stdout), ro.all);
     const wr = runKit(true);
     check("kit: writable env → writes:true case PASS with writes logged", wr.by("K-003").status === "passed" && (wr.by("K-003").writes || []).length >= 1, wr.all + JSON.stringify(wr.by("K-003")));
@@ -1040,17 +1058,73 @@ section("split");
   const row = (id, layer, writes = "N") => [id, layer, "F1", "s", "e", "spec.xlsx › A1", "-", writes];
   const num = (p, n) => Array.from({ length: n }, (_, i) => `${p}${String(i + 1).padStart(2, "0")}`);
   const big = [...num("S-U", 18).map((x) => row(x, "ut")), ...num("S-A", 27).map((x) => row(x, "api")), ...num("S-E", 45).map((x) => row(x, "e2e", "Y")), row("S-M01", "manual")];
-  let r = run("core/split.mjs", [w("sp/W/cases.md", casesMd(big))]);
+  let r = run("core/split.mjs", [w("sp/W/cases.md", casesMd(big)), "--per", "75", "--max", "5"]);
   check("split: 90 cases → 3 agents (core 45, e2e 22 + 23, rows in W/_split/), manual left out", r.code === 0 && /→ 3 writer agents · 1 manual/.test(r.out) && /\| `core` \| 45 \(ut 18, api 27\): S-U01\.\.S-U18, S-A01\.\.S-A27/.test(r.out) && /\| `e2e-a` \| 22 .*S-E01\.\.S-E22 \|.*e2e-a\.mjs/.test(r.out) && /\| `e2e-b` \| 23 .*S-E23\.\.S-E45/.test(r.out) && (readFileSync(path.join(T, "sp/W/_split/e2e-b.md"), "utf8").match(/^\| S-E/gm) || []).length === 23 && /^# /.test(readFileSync(path.join(T, "sp/W/_split/core.md"), "utf8")), r.out);
   // long steps / Writes = Y weigh more when placing the boundary (not when counting agents)
   const heavy = [...num("H-U", 18).map((x) => row(x, "ut")), ...num("H-A", 27).map((x) => row(x, "api")), ...num("H-E", 45).map((x, i) => (i < 30 ? row(x, "e2e") : [x, "e2e", "F1", "s ".repeat(120), "e", "spec.xlsx › A1", "-", "Y"]))];
-  r = run("core/split.mjs", [w("sp2/W/cases.md", casesMd(heavy))]);
+  r = run("core/split.mjs", [w("sp2/W/cases.md", casesMd(heavy)), "--per", "75", "--max", "5"]);
   const ea = +(r.out.match(/\| `e2e-a` \| (\d+)/) || [])[1];
   check("split: complex E2E cases (long steps, writes) → boundary moves, still 3 agents", r.code === 0 && /→ 3 writer agents/.test(r.out) && ea > 23, r.out);
   r = run("core/split.mjs", [w("sp/W2/cases.md", casesMd([...num("T-U", 5).map((x) => row(x, "ut")), ...num("T-E", 6).map((x) => row(x, "e2e"))]))]);
   check("split: small scope → one agent for every layer", r.code === 0 && /→ 1 writer agent/.test(r.out) && /\| `all` \| 11 /.test(r.out), r.out);
   check("split: no file → exit 2", run("core/split.mjs", []).code === 2);
+  // default = cost first: --per 75 --max 5
+  r = run("core/split.mjs", [path.join(T, "sp/W/cases.md")]);
+  check("split: default cost first — 90 cases → 3 agents", r.code === 0 && /→ 3 writer agents/.test(r.out), r.out);
+
+  // step 4: split flows.md by entry point + its branches, merge the writers' files
+  const flows = [
+    "# Flows — S1", "", "## Entry points", "", "| Ref | Kind | Name | file:line | In spec? |", "|---|---|---|---|---|",
+    ...Array.from({ length: 4 }, (_, i) => `| E${i + 1} | screen | entry ${i + 1} | a.js:${i + 1} | yes |`), "",
+    "## Branches", "", "### Area", "", "| Ref | Under | Condition | Result / error code | file:line | In spec? |", "|---|---|---|---|---|---|",
+    ...Array.from({ length: 12 }, (_, i) => `| B${i + 1} | E${(i % 4) + 1} x | cond ${i + 1} | r | a.js:${i + 10} | yes |`), "",
+  ].join("\n");
+  const FW = path.join(T, "sf/W");
+  w("sf/W/flows.md", flows);
+  w("sf/W/spec-sources.md", "# Sources\n\n## Questions for BA\n\n| Q | Question | Giả định tạm | Cases blocked | Asked to | Date | Answer |\n|---|---|---|---|---|---|---|\n| Q1 | old? | x | | BA | 2026-11-01 | |\n");
+  w("sf/W/cases.md", "# Cases — S1\n\n- Scope: S1 · layers ut, e2e\n- Approved by: <name>   ·   Date: <YYYY-MM-DD>\n\n| ID | Layer | Flow | Steps | Expected | Source | Data | Writes |\n|---|---|---|---|---|---|---|---|\n| X-001 | e2e | E1 | s | e | a | none: x | N |\n\nLayer: legend kept.\n\n## Not covered\n\n| Flow ref | Reason |\n|---|---|\n| E5 | example |\n");
+  r = run("core/split.mjs", [path.join(FW, "flows.md"), "--per", "8"]);
+  const groups = existsSync(path.join(FW, "_split4/groups.json")) ? JSON.parse(readFileSync(path.join(FW, "_split4/groups.json"), "utf8")) : [];
+  const a = existsSync(path.join(FW, "_split4/cases-a.md")) ? readFileSync(path.join(FW, "_split4/cases-a.md"), "utf8") : "";
+  check("split flows.md: 16 items → 2 writers, an entry point stays with its branches, rows filtered", r.code === 0 && /16 flow items → 2 step-4 writers/.test(r.out) && groups.length === 2 && JSON.stringify(groups[0].refs) === JSON.stringify(["E1", "B1", "B5", "B9", "E2", "B2", "B6", "B10"]) && /\| B5 \|/.test(a) && !/\| B3 \|/.test(a) && /Writer `cases-a`/.test(a), r.out + a);
+  r = run("core/split.mjs", [path.join(FW, "flows.md")]);
+  check("split flows.md: small → one writer, no _split4", r.code === 0 && /→ 1 step-4 writer/.test(r.out) && !existsSync(path.join(FW, "_split4")), r.out);
+  run("core/split.mjs", [path.join(FW, "flows.md"), "--per", "8"]);
+  const H = "| ID | Layer | Flow | Pre | Steps | Expected | Source | Data | Writes |\n|---|---|---|---|---|---|---|---|---|\n";
+  const DP = "## Data plan\n\n| Need | Concrete data (key / state / file) | How to get | Found / created by | Cases | Status |\n|---|---|---|---|---|---|\n";
+  w("sf/W/_cases/cases-a.md", "# Cases — S1 · cases-a\n\n" + H +
+    "| S1-E01 | e2e | E1 / B1 | | s | e1 | spec.xlsx › A1 | rec R1 draft | N |\n| S1-U01 | ut | E2 / B2 | | s | 2 | assumption (NQ1) | none: pure | N |\n| S1-E02 | e2e | E2 / B6 | S1-E01 | s | e2 | spec.xlsx › A2 | rec R1 draft | N |\n\n" +
+    "## Not covered\n\n| Flow ref | Reason |\n|---|---|\n| B5 | out |\n| B9 | out |\n| B10 | out |\n| E2 | via B2 |\n\n" + DP + "| N1 | rec R1 draft | exists | list | S1-E01, S1-E02 | ready |\n\n" +
+    "## New BA questions\n\n| Q | Question | Giả định tạm | Cases blocked | Asked to | Date | Answer |\n|---|---|---|---|---|---|---|\n| NQ1 | two? | 2 | S1-U01 | BA | 2026-11-27 | |\n");
+  r = run("core/merge-cases.mjs", [FW]);
+  check("merge-cases: a writer file missing → exit 1, nothing written", r.code === 1 && /missing _cases\/cases-b\.md/.test(r.out) && /X-001/.test(readFileSync(path.join(FW, "cases.md"), "utf8")), r.out);
+  w("sf/W/_cases/cases-b.md", "# Cases — S1 · cases-b\n\n" + H +
+    "| S1-E01 | e2e | E3 / B3 | | s | e3 | spec.xlsx › A3 | rec R1 draft | N |\n| S1-E02 | e2e | E4 / B4 | S1-E01 | s | e4 | spec.xlsx › A4 | user U2 | N |\n\n" +
+    "## Not covered\n\n| Flow ref | Reason |\n|---|---|\n| B5 | dup |\n| B7 | out |\n| B8 | out |\n| B11 | out |\n| B12 | out |\n| E3 | via B3 |\n| E4 | via B4 |\n\n" + DP +
+    "| N1 | rec R1 draft | exists | list | S1-E01 | ready |\n| N2 | user U2 | user-provides | — | S1-E02 | waiting |\n");
+  r = run("core/merge-cases.mjs", [FW]);
+  const cm = readFileSync(path.join(FW, "cases.md"), "utf8");
+  const dp = existsSync(path.join(FW, "data-plan.md")) ? readFileSync(path.join(FW, "data-plan.md"), "utf8") : "";
+  const ssm = readFileSync(path.join(FW, "spec-sources.md"), "utf8");
+  check("merge-cases: renumbered by layer, Pre follows (writer b's E01 → E03, its E02 needs E03)", r.code === 0 && /\| S1-U01 \| ut [\s\S]*\| S1-E01 \| e2e \| E1 \/ B1[\s\S]*\| S1-E02 \| e2e \| E2 \/ B6 \| S1-E01 [\s\S]*\| S1-E03 \| e2e \| E3 \/ B3 \|[\s\S]*\| S1-E04 \| e2e \| E4 \/ B4 \| S1-E03 \|/.test(cm) && !/X-001/.test(cm), r.out + cm);
+  check("merge-cases: header + legend kept, Not covered joined once per ref", /- Scope: S1/.test(cm) && /Layer: legend kept\./.test(cm) && (cm.match(/^\| B5 \|/gm) || []).length === 1 && /^\| B12 \| out \|/m.test(cm) && !/\| E5 \| example/.test(cm), cm);
+  check("merge-cases: data plan joins the same need (cases mapped), asks for user-provides", /\| N1 \| rec R1 draft \| exists \| list \| S1-E01, S1-E02, S1-E03 \|/.test(dp) && /\| N2 \| user U2 \| user-provides \| — \| S1-E04 \|/.test(dp) && /- N2 user U2 \(user-provides\): cases S1-E04/.test(dp), dp);
+  check("merge-cases: new BA question → next Q in spec-sources.md, case cites it", /\| Q2 \| two\? \| 2 \| S1-U01 \| BA/.test(ssm) && /assumption \(Q2\)/.test(cm), ssm);
+  w("sf/W2/cases.md", "# Cases — S1\n\n- Approved by: Vuong   ·   Date: 2026-11-27\n\n" + H + "| A-1 | ut | E1 | | s | e | a | none: x | N |\n");
+  w("sf/W2/_split4/groups.json", "[]");
+  check("merge-cases: refuses an approved cases.md", run("core/merge-cases.mjs", [path.join(T, "sf/W2")]).code === 2);
 }
+
+section("fill-rows");
+{
+  const tgt = w("fr/existing-tests.md", "# Existing\n\n| # | Test | Case | Matches Expected? | Decision |\n|---|---|---|---|---|\n| T1 | a \\| b | | | |\n| T2 | c | | | keep |\n");
+  let r = run("core/fill-rows.mjs", [tgt, w("fr/fill.md", "| # | Case | Matches Expected? |\n|---|---|---|\n| T1 | X-1 | yes: 1 = 1 |\n| `T2` | — | no value |\n")]);
+  const t = readFileSync(tgt, "utf8");
+  check("fill-rows: cells set by key, other cells (escaped pipe, Decision) kept", r.code === 0 && /\| T1 \| a \\\| b \| X-1 \| yes: 1 = 1 \|  \|/.test(t) && /\| T2 \| c \| — \| no value \| keep \|/.test(t), r.out + t);
+  r = run("core/fill-rows.mjs", [tgt, w("fr/bad.md", "| # | Case |\n|---|---|\n| T9 | X |\n")]);
+  check("fill-rows: unknown key → exit 1, file unchanged", r.code === 1 && /T9: no such row/.test(r.out) && readFileSync(tgt, "utf8") === t, r.out);
+}
+
 
 section("next / readable rows");
 {
@@ -1191,7 +1265,7 @@ section("review-tests");
   const out = path.join(T, "rt/out/existing-tests.md");
   const r = run("core/review-tests.mjs", ["rt/js", "rt/java", "rt/notes.py", "--cases", cases, "--out", out]);
   const md = existsSync(out) ? readFileSync(out, "utf8") : "";
-  const row = (name) => md.split("\n").find((l) => l.startsWith("| T") && l.includes(`| ${name} |`)) || "";
+  const row = (name) => md.split("\n").find((l) => l.startsWith("| T") && l.split("|")[2]?.trim() === name) || "";
   check("review-tests: errors → exit 1, summary line", r.code === 1 && /3 files, 20 tests/.test(r.out), r.all);
   check("review-tests: test inside a comment is not counted, describe tag inherited", !md.includes("in a comment") && /\| \[A-004\] group › inner \|.*\| A-004 \|/.test(md), md);
   check("review-tests: tagged value check has no finding", /\| \[A-001\] fee for 10 items \|[^|]*\| A-001 \| ✓ toBe\(15000\) \| — \| A-001 \|/.test(md), row("[A-001] fee for 10 items"));

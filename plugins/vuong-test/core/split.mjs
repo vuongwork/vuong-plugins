@@ -2,11 +2,14 @@
 // Split the approved cases of a scope into parallel writer groups (step 6), the same way every time, 0 tokens.
 //
 //   node split.mjs W/cases.md [--per <max weight per agent, default 75>] [--max <agents, default 5>]
+//   node split.mjs W/flows.md [--per <flow items per agent, default 150>] [--max <agents, default 4>]   (step 4: split-flows.mjs)
 //
 // Also writes W/_split/<group>.md (cases.md header + the group's rows) so each writer reads only its part.
 // Weight per case: e2e 3 · api / mount 2 · ut 1 (manual: no test code, not split); where a boundary falls also counts
 // Writes = Y and long Steps (+1 each, see extra()). Groups weigh
-// up to --per each (1 E2E case ≈ 2 API ≈ 3 UT; 75 ≈ 25 E2E cases): the fewest agents that fit, at most --max. E2E cases get their own groups, split first;
+// up to --per each (1 E2E case ≈ 2 API ≈ 3 UT; 75 ≈ 25 E2E cases): the fewest agents that fit, at most --max. Cost
+// first, then speed: each extra agent re-reads the inputs (measured ≈ +0.3 USD), and 45 / 8 instead of 75 / 5 cost
+// +6–17% for −5% time (t4, 2026-11-27). E2E cases get their own groups, split first;
 // the other layers share the rest. Groups are contiguous runs of the table (a case stays with the case it needs
 // first, column Pre). Prints the fixed template of SKILL.md › 6 (Agent | Cases | Test file | Out dir | Notes | Data)
 // for the main session to show; file names follow core/run.mjs "each" (W/e2e-a.mjs → results in W/e2e-a/).
@@ -15,7 +18,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node
 import { parseCases } from "./parsers.mjs";
 
 const argv = process.argv.slice(2);
-const opt = { per: 75, max: 5, file: null };
+const opt = { per: null, max: null, file: null };
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--per") opt.per = Number(argv[++i]);
   else if (argv[i] === "--max") opt.max = Number(argv[++i]);
@@ -25,10 +28,17 @@ for (let i = 0; i < argv.length; i++) {
     process.exit(2);
   }
 }
-if (!opt.file || !existsSync(opt.file) || !(opt.per > 0) || !(opt.max >= 1)) {
-  console.error("usage: split.mjs W/cases.md [--per 75] [--max 5]");
+if (!opt.file || !existsSync(opt.file) || (opt.per != null && !(opt.per > 0)) || (opt.max != null && !(opt.max >= 1))) {
+  console.error("usage: split.mjs W/cases.md [--per 75] [--max 5]  |  split.mjs W/flows.md [--per 150] [--max 4]");
   process.exit(2);
 }
+if (/flows.md$/i.test(opt.file)) {
+  const { splitFlows } = await import("./split-flows.mjs");
+  splitFlows(opt.file, { per: opt.per ?? 150, max: opt.max ?? 4 });
+  process.exit(0);
+}
+opt.per ??= 75;
+opt.max ??= 5;
 const W = path.dirname(opt.file).replace(/\\/g, "/");
 const { cases } = parseCases(opt.file);
 const WEIGHT = { e2e: 3, api: 2, mount: 2, ut: 1 };

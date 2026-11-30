@@ -512,18 +512,20 @@ if (outFile) {
     "Asserts: ✓ value checked · ~ weak check · ⇢ mock call. Findings are leads, not verdicts: read the test.",
     "Filled by the reviewer (`references/review-tests.md` › Existing tests): **Case** (proposed for untagged tests, the",
     "user confirms), **Matches Expected?** (the asserted value vs the case's Expected: yes / no: <asserted> ≠ <expected> /",
-    "no value), **Decision** (keep · tag <ID> · fix · delete · keep as dev test), decided by a named person.",
+    "no value), **Verdict** (`ok` value checked and matches the spec · `weak` checks nothing real · `wrong` asserts a value",
+    "other than the spec; `weak` is pre-filled for a test with an error finding — read it, keep or change),",
+    "**Decision** (keep · tag <ID> · fix · delete · keep as dev test), decided by a named person.",
     "",
     "## Tests",
     "",
-    "| # | Test | file:line | Tags | Asserts | Findings | Case | Matches Expected? | Decision |",
-    "|---|---|---|---|---|---|---|---|---|"
+    "| # | Test | file:line | Tags | Asserts | Findings | Case | Matches Expected? | Verdict | Decision |",
+    "|---|---|---|---|---|---|---|---|---|---|"
   );
   tests.forEach((t, i) => {
     const asserts = t.asserts.length ? t.asserts.slice(0, 4).map((a) => `${mark[a.kind]} ${a.text}`).join("; ") + (t.asserts.length > 4 ? ` (+${t.asserts.length - 4})` : "") : "—";
     const fs = t.findings.filter((f) => f.code !== "untagged").map((f) => `${f.sev} ${f.code}: ${f.msg}`).join("; ") || "—";
     const cs = t.cases?.length ? t.cases.map((c) => c.aliases[0]).join(", ") : "";
-    L.push(`| T${i + 1} | ${cell(short(t.full, 70))} | ${where(t)} | ${cell(t.tags.join(", ") || "—")} | ${cell(asserts)} | ${cell(fs)} | ${cell(cs)} |  |  |`);
+    L.push(`| T${i + 1} | ${cell(short(t.full, 70))} | ${where(t)} | ${cell(t.tags.join(", ") || "—")} | ${cell(asserts)} | ${cell(fs)} | ${cell(cs)} |  | ${t.findings.some((f) => f.sev === "error") ? "weak" : ""} |  |`);
   });
   if (fileFindings.length) {
     L.push("", "## File findings", "", "Apply to every test in the file.", "");

@@ -39,6 +39,14 @@ def venv_python(base):
     return os.path.join(base, 'venv', 'bin', 'python')
 
 
+def chunk_strings(data):
+    """Source strings of a translator chunk, unique and in order: a list (chunk_k.json) or {page: [lines]} (pdf
+    pages_k.json, where a line may repeat on a page)."""
+    if isinstance(data, dict):
+        data = [s for lines in data.values() for s in lines]
+    return list(dict.fromkeys(data))
+
+
 # ---------- persistent data (translation memory, glossaries, test runs) ----------
 def vt_data():
     """Common folder that must survive reboots: $VTRANS_DATA, else ~/.vuong-trans (NOT the system temp folder)."""

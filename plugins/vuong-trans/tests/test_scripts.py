@@ -439,6 +439,15 @@ class CheckMapTests(Tmp):
         r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_pdf_pages_chunk_is_read_line_by_line(self):
+        """pdf chunks are {"d1 page 1": [lines]}; a line repeated on the page counts once."""
+        json.dump({'d1 page 1': ['出荷', '在庫', '出荷']}, open(self.p('pages_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        json.dump({'出荷': 'Xuất hàng'}, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('pages_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('1/2 translated; 1 missing', r.stdout)
+
 
 class RendererTests(Tmp):
     def test_renderer_order_comes_from_the_environment(self):
@@ -583,6 +592,14 @@ class RunlogTests(Tmp):
         self.assertIn('1,000 token', out)
         self.assertIn('0.01 USD', out)
         self.assertIn('bớt 82 %', out)            # 2 of 11 chars sent
+
+    def test_report_counts_pdf_pages_chunks(self):
+        os.makedirs(self.p('w'))
+        json.dump(['出荷', '在庫'], open(self.p('w', 'src.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'d1 page 1': ['出荷', '在庫', '出荷']}, open(self.p('w', 'pages_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        out = run(f'{SK}/runlog.py', 'report', self.p('w')).stdout
+        self.assertIn('gửi model 2 chuỗi / 4 ký tự (bớt 0 %)', out)
 
     def test_compare_groups_only_the_same_work(self):
         """Runs with the same step + input + slides form one table; a one-off run is not compared."""

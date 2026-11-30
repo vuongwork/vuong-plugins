@@ -94,7 +94,8 @@ def effectiveness(w):
     out = {}
     src = _j(os.path.join(w, 'src.json'))
     if src is not None:
-        todo = [s for p in glob.glob(os.path.join(w, 'chunk_*.json')) for s in _j(p, [])]
+        chunks = glob.glob(os.path.join(w, 'chunk_*.json')) + glob.glob(os.path.join(w, 'pages_*.json'))  # pdf: pages_k
+        todo = list(dict.fromkeys(s for p in chunks for s in common.chunk_strings(_j(p, []))))
         reused = {k: v for p in glob.glob(os.path.join(w, '*_chunk_0_tm.json')) for k, v in _j(p, {}).items()}
         total = sum(map(len, src))
         out['text'] = {'unique': len(src), 'chars': total, 'sent': len(todo), 'sent_chars': sum(map(len, todo)),

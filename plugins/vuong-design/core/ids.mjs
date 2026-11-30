@@ -6,7 +6,8 @@
 // Reads <out>/ir.json (ds.mjs) and <out>/components.json (cmp.mjs, optional; project "components": false = none),
 // proposes the IDs per screen (ids-infer), matches them with the ledger already in the ids folder (ids-ledger) and
 // writes the ledger back: <ids>/<screen code>.json per screen, <ids>/_components.json, and <out>/ids-report.json
-//   { screens: { [code]: { proposed, official, uncertain: [{ node, candidates }], gone: [id] } } }
+//   { screens: { [code]: { proposed, official, uncertain: [{ node, candidates }], gone: [id] } }, figma? }
+// (figma: the --figma folder of this run, so answer.mjs --ids without a project runs the ids step again with it)
 // (counts for proposed / official). The ids folder is the project key "ids" (default <project folder>/ids), else --ids,
 // else <out>/ids. Nodes with an unclear match wait in the ledger's `pending` without an ID.
 // The user's loop answers stored in a ledger's `loops` (template IDs to drop, node IDs to mark as a template) are
@@ -17,7 +18,10 @@
 // just built (figma-ids classifyScan) and applied (applyHand): nodes added or copied by hand become origin 'figma'
 // 'proposed' entries (list items join their template's copies, no new ID), moved nodes get their Figma parent, and the
 // IDs deleted in Figma are added to `gone` (and to `figmaGone`: the review page marks them with figmaDeleted, so their
-// HTML node is not given a new ID). Report per screen: hand: { added, copies, deleted, moved }.
+// HTML node is not given a new ID). Report per screen: hand: { added, copies, deleted, moved } (moved: only moves the
+// ledger on disk does not have yet), and notInFigma: [ID] (figma-ids notInFigma: html IDs whose node the scanned screen
+// lacks, a screen kept as edited by hand while the HTML changed; shown on the page as "not in Figma yet", never as
+// deleted in Figma).
 //
 // Exit: 0 done; 1 the ledger cannot be written (a screen code that is invalid or twice the same after cleaning:
 // nothing is written); 2 usage (no ir.json: run ds.mjs first; an unreadable ledger file, named; bad arguments). stdout <= 15 lines; the report has the rest.
@@ -29,7 +33,7 @@ import { readProject, projectDefaults } from './project-file.mjs';
 import { proposeScreen } from './ids-infer.mjs';
 import { assign, assignComponents, readLedger, writeLedger } from './ids-ledger.mjs';
 import { screenCode, IdError } from './ids-format.mjs';
-import { classifyScan, applyHand, applyHandComponents, handCounts } from './figma-ids.mjs';
+import { classifyScan, applyHand, applyHandComponents, handCounts, notInFigma } from './figma-ids.mjs';
 import { timed } from './runs.mjs';
 
 class UsageError extends Error {}
@@ -88,11 +92,15 @@ export function runIds({ ir, components, dir, hand = null }) {
   const old = readLedger(dir);
   let cl = assignComponents(components || { components: [] }, old.components, screens);
   let cHand = null;
+  // a move counts while the ledger on disk does not have it yet (assign puts the HTML parent back, applyHand moves it
+  // again on every run)
+  const oldCPar = new Map((old.components.components || []).flatMap((c) => (c.nodes || []).map((k) => [k.id, k.parent])));
   // the components are scanned per component ('_components:<name>'); counts summed
   for (const k of Object.keys(hand || {}).filter((x) => x.startsWith('_components')).sort()) {
     const cls = classifyScan(hand[k], cl);
     cl = applyHandComponents(cl, cls);
     const c = handCounts(cls);
+    c.moved = cls.moved.filter((m) => oldCPar.get(m.id) !== m.to).length;
     cHand = cHand ? Object.fromEntries(Object.entries(cHand).map(([x, v]) => [x, v + c[x]])) : c;
   }
   const out = { screens: {}, components: cl };
@@ -112,7 +120,7 @@ export function runIds({ ir, components, dir, hand = null }) {
         r = assign(prop, oldL, { components: cl, pin: w.pin });
       }
     }
-    let led = r.ledger, gone = r.gone, hc = null, figmaGone = [];
+    let led = r.ledger, gone = r.gone, hc = null, figmaGone = [], nf = [];
     if (hand && hand[code]) {
       const cls = classifyScan(hand[code], led);
       const a = applyHand(led, cls);
@@ -120,13 +128,16 @@ export function runIds({ ir, components, dir, hand = null }) {
       figmaGone = a.gone.filter((id) => !gone.includes(id));
       gone = [...gone, ...figmaGone];
       hc = handCounts(cls);
+      const oldPar = new Map(((oldL && oldL.nodes) || []).map((e) => [e.id, e.parent]));
+      hc.moved = cls.moved.filter((m) => oldPar.get(m.id) !== m.to).length;
       // copies of one node where the ledger knows none of them: which one keeps the ID is asked on the page
       if (cls.unclear.length) hc.questions = cls.unclear;
+      nf = notInFigma(hand[code], led, a.gone);
     }
     out.screens[code] = led;
     const count = (st) => led.nodes.filter((e) => e.status === st).length;
     report[code] = { proposed: count('proposed'), official: count('official'), uncertain: r.uncertain, gone };
-    if (hc) { report[code].hand = hc; if (figmaGone.length) report[code].figmaGone = figmaGone; }
+    if (hc) { report[code].hand = hc; if (figmaGone.length) report[code].figmaGone = figmaGone; if (nf.length) report[code].notInFigma = nf; }
     if (notApplied) report[code].loopsNotApplied = notApplied;
   }
   return { ledger: out, report, components: cl, ...(cHand ? { componentsHand: cHand } : {}) };
@@ -160,7 +171,7 @@ export async function main(argv, deps = {}) {
     try { r = runIds({ ir, components, dir, hand }); } catch (e) { if (e && e.ledgerFile) throw new UsageError(e.message); if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }
     const written = writeLedger(dir, r.ledger);
     const reportPath = join(out, 'ids-report.json');
-    const text = `${JSON.stringify({ screens: r.report, ...(r.componentsHand ? { components: { hand: r.componentsHand } } : {}) }, null, 2)}\n`;
+    const text = `${JSON.stringify({ screens: r.report, ...(r.componentsHand ? { components: { hand: r.componentsHand } } : {}), ...(o.figma ? { figma: resolve(cwd, o.figma) } : {}) }, null, 2)}\n`;
     if (!existsSync(reportPath) || readFileSync(reportPath, 'utf8') !== text) { mkdirSync(dirname(reportPath), { recursive: true }); writeFileSync(reportPath, text); }
     const rows = Object.entries(r.report);
     const sum = (f) => rows.reduce((n, [, x]) => n + f(x), 0);
@@ -173,6 +184,8 @@ export async function main(argv, deps = {}) {
     const naN = sum((x) => x.loopsNotApplied || 0);
     if (naN) log(`${naN} loop answer(s) not applied (the node is no longer in the HTML or cannot be a loop); see loopsNotApplied in the report`);
     if (goneN) log(`gone from the HTML or deleted in Figma: ${goneN} ID(s), kept in the ledger until deleted on purpose`);
+    const nfN = sum((x) => (x.notInFigma || []).length);
+    if (nfN) log(`not in Figma yet: ${nfN} ID(s) of nodes the HTML has and the built screen lacks (a screen kept as edited by hand; figma.mjs plan --force <screen> builds them); see notInFigma in the report`);
     const hs = rows.filter(([, x]) => x.hand);
     if (hs.length || r.componentsHand) {
       const hsum = (k) => sum((x) => (x.hand ? x.hand[k] : 0)) + (r.componentsHand ? r.componentsHand[k] : 0);

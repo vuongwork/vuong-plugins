@@ -192,9 +192,11 @@ export function ledgerFigma(L, entries, skip = new Set()) {
 // the runtime; it reads plugin data vid / vi / id and writes only `vscan` on the screen roots, never `id` nor `sig`, so the
 // runtime's sig (plugin data `id` only) is unchanged by a scan.
 //
-// Structure hash: FNV-1a of 'type:vid:vi' per reported node in tree order, each followed by '(' and its children and ')'
-// (the nesting is in the hash, so a node moved to another parent at the same tree position changes it too); a node
-// without vid counts as 'type::'. Reported nodes: every node with a vid, and every node without one outside instances
+// Structure hash: FNV-1a of 'type:vid:vi:x,y,w,h' per reported node in tree order (box rounded to 1 px, relative to the
+// screen root's top left), each followed by '(' and its children and ')' (the nesting is in the hash, so a node moved to
+// another parent at the same tree position changes it too); a node without vid counts as 'type:::x,y,w,h'. The box is
+// in the hash so a node resized or moved by hand is scanned again (export takes the boxes of a screen edited by hand
+// from its last scan); moving the whole screen frame changes nothing. Reported nodes: every node with a vid, and every node without one outside instances
 // (a node in an instance cannot be added by hand). The children of a built icon (a node with plugin data `id` whose
 // children are all vector-like without `id` / vid: createNodeFromSvg) are not walked.
 //
@@ -238,9 +240,12 @@ export function ledgerFigma(L, entries, skip = new Set()) {
 //     tree order. A node the ledger knows under another index is neither. The others are copies. copies =
 //     the copy roots (parent not a copy) { fid, vid, vi, type, box, o, idx, kids, parentId, parentFid, id, tpl, i, sub:
 //     [the copied nodes below it, same fields] }.
-//   - added: nodes without vid and without plugin data `id` (a node with `id` was built by the plugin and waits for
-//     its vid; two with the same `id` are a copy), and nodes whose vid is not in the ledger; also a node with vid + vi
-//     of a known template whose vi is not a ledger copy (a copy added by hand, its vid written since). Fields as copies.
+//   - added: nodes without vid and without plugin data `id`; nodes without vid built by the plugin (`id` = IR path)
+//     whose path has no live ledger ID (the entry at that path is deleted, or there is none: a node rebuilt from the
+//     HTML after its ID was deleted in Figma); a node whose path has a live ID, or waits in the ledger's `pending`, waits
+//     for its vid (two with the same
+//     `id` are a copy). Nodes whose vid is not in the ledger; also a node with vid + vi of a known template whose vi is
+//     not a ledger copy (a copy added by hand, its vid written since). Fields as copies.
 //     A node without vid whose fid is a ledger entry's: official -> unwritten [[id, vi, fid]] (its vid was cleared or
 //     undone: the next ids batch writes it again, figma.mjs reads `unwritten` of the hand file); a proposed hand node
 //     -> added (counted until approved); a skipped one (deleted) -> nothing.
@@ -253,8 +258,10 @@ export function ledgerFigma(L, entries, skip = new Set()) {
 //     template, same structure: types and nesting) or a copy of a loop template: no new ID, it is a list item with the
 //     template's ID and the next index i (after the ledger copies and the items in Figma; '<prefix>.<n>' in nested
 //     loops); the nodes below it take their template node's ID with the same i.
-//   - deleted: IDs that should be in Figma (official html entries on the screen, origin 'figma' entries, official
-//     component nodes) with no node of that vid or fid left (components: in none of its variants).
+//   - deleted: IDs that should be in Figma (official html entries on the screen whose Figma id is known, i.e. written
+//     there once; origin 'figma' entries; official component nodes) with no node of that vid or fid left (components:
+//     in none of its variants). An official html ID never written (its node not built: the screen was kept as edited
+//     by hand) is not deleted; the ids step reports it as notInFigma.
 //   - moved: [{ id, from, to }] an original whose parent vid differs from the ledger parent (only when the ledger parent
 //     is itself in Figma with its vid).
 // applyHand(L, cls) -> { ledger, gone }   screen ledger: added / copied nodes without an ID become origin 'figma'
@@ -286,7 +293,7 @@ bx=n=>{const b=n.absoluteBoundingBox;return b?[b.x,b.y,b.width,b.height]:[n.x||0
 w=(n,par,o,inI)=>{const v=g(n,'vid'),e=!!v||!inI;let me=par;
 if(e){const vi=v?g(n,'vi'):'',ty=TY[n.type]||'O',b=bx(n),f=n.id,k=pf&&f.startsWith(pf)&&/^\\d+$/.test(f.slice(pf.length))?+f.slice(pf.length):null,fv=k==null?f:k-q;
 if(k!=null)q=k;const B=[R(b[0]-o[0]),R(b[1]-o[1]),R(b[2]),R(b[3])];
-ad((v?ty+':'+v+':'+vi:ty+'::')+'(');me=t.length;
+ad((v?ty+':'+v+':'+vi:ty+'::')+':'+B+'(');me=t.length;
 t.push(v?[v==p?'':v.startsWith(p+'-')?v.slice(p.length):v,fv,par,...B,ty,...vi?[vi]:[]]:[0,fv,par,...B,n.type,String(n.name).slice(0,60),g(n,'id')])}
 if(!icon(n))for(const c of n.children||[])w(c,me,o,inI||n.type=='INSTANCE');if(e)ad(')')};
 for(const r of rs){const b=bx(r);w(r,-1,b,false)}
@@ -372,7 +379,7 @@ export function classifyScan(scan, ledger) {
   for (const x of items) { if (!kids.has(x.pf)) kids.set(x.pf, []); kids.get(x.pf).push(x); }
   const rootOf = (x) => { let r = x; while (r.pf && byFid.has(r.pf)) r = byFid.get(r.pf); return r; };
   // ledger views: ent (ID -> entry, expect = should be in Figma with its vid), figOf (Figma id -> { id, vi, st })
-  const ent = new Map(), figOf = new Map(), owner = new Map();
+  const ent = new Map(), figOf = new Map(), owner = new Map(), atPath = new Map(); // atPath: IR node path -> status
   if (comp) {
     for (const c of ledger.components || []) {
       ent.set(c.id, { id: c.id, parent: null, status: c.status, origin: 'html', node: c.node, loop: null, copies: [], expect: c.status === 'official' && c.node != null });
@@ -384,10 +391,16 @@ export function classifyScan(scan, ledger) {
     }
   } else {
     for (const e of ledger.nodes || []) {
-      ent.set(e.id, { ...e, expect: e.status !== 'deleted' && e.id !== ledger.screen && (e.origin === 'figma' || (e.status === 'official' && e.node != null)) });
+      // an html ID is expected in Figma once it was written there (its Figma id known): an official ID of a node not
+      // built yet (the HTML changed on a screen kept as edited by hand) is not "deleted in Figma"
+      ent.set(e.id, { ...e, expect: e.status !== 'deleted' && e.id !== ledger.screen && (e.origin === 'figma' || (e.status === 'official' && e.node != null && e.figma != null)) });
+      if (e.origin === 'html' && e.node != null) atPath.set(e.node, e.status);
+      for (const c of e.copies || []) if (c.node != null) atPath.set(c.node, e.status);
       if (e.figma) figOf.set(e.figma, { id: e.id, vi: '', st: e.status });
       for (const c of e.copies || []) if (c.figma) figOf.set(c.figma, { id: e.id, vi: String(c.i), st: c.origin === 'figma' ? c.status : e.status, hand: c.origin === 'figma' });
     }
+    // nodes waiting for an answer on the page (no ID yet): not hand-made
+    for (const p of ledger.pending || []) { atPath.set(p.node, 'pending'); for (const c of p.copies || []) if (c.node != null) atPath.set(c.node, 'pending'); }
   }
   // same vid + vi (per component for '_components'), or two built nodes with the same plugin data id: one original
   // (its Figma id is the ledger's; else the only node of the group the ledger does not know), the others copies.
@@ -420,7 +433,11 @@ export function classifyScan(scan, ledger) {
         if (f.st === 'deleted') continue;
         hand.add(x); added.push(x); continue;
       }
-      if (x.path) continue; // built by the plugin, its ID not official yet
+      // built by the plugin: waits for its vid while the ledger has a live ID at that path (proposed, or official not
+      // written yet); a path whose ID is deleted, or that the ledger lacks, is a node without an ID: added (never
+      // silent). Nodes the plugin adds that are not HTML nodes ('#stroke' overlays, '.g<n>' groups of infer) and the
+      // components are left out.
+      if (x.path && (comp || /#|\.g\d/.test(x.path) || (atPath.has(x.path) && atPath.get(x.path) !== 'deleted'))) continue;
     } else if (ent.has(x.vid)) {
       const e = ent.get(x.vid);
       if (comp || x.vi === '' || e.loop == null || (e.copies || []).some((c) => String(c.i) === x.vi)) continue;
@@ -513,6 +530,18 @@ export function classifyScan(scan, ledger) {
   }
   out.deleted.sort();
   return out;
+}
+// notInFigma(scan, ledger, skip) -> [ID]   html IDs of the screen ledger whose node the scan does not have: no node with
+//   that vid, nor with its Figma id, nor a built node with its IR path (plugin data `id`). That is a node the HTML has
+//   and Figma does not yet (the HTML changed on a screen kept as edited by hand: figma.mjs plan --force builds it). The
+//   screen root, deleted IDs, IDs in `skip` (deleted in Figma) and nodes inside an instance (not scanned) are left out.
+export function notInFigma(scan, ledger, skip = []) {
+  const vids = new Set((scan.nodes || []).map((x) => x[0]));
+  const fids = new Set([...(scan.nodes || []).map((x) => x[2]), ...(scan.bare || []).map((x) => x[2])]);
+  const paths = new Set((scan.bare || []).map((x) => x[7]).filter(Boolean));
+  const no = new Set(skip);
+  return (ledger.nodes || []).filter((e) => e.origin === 'html' && e.status !== 'deleted' && e.node != null && e.id !== ledger.screen && !no.has(e.id)
+    && !(e.cmp && e.cmp.node !== e.cmp.id) && !vids.has(e.id) && !(e.figma && fids.has(e.figma)) && !paths.has(e.node)).map((e) => e.id).sort();
 }
 // counts for the report / hand file: what waits for the user (an official node is never counted as added)
 export const handCounts = (cls) => ({ added: cls.added.length, copies: cls.copies.length, deleted: cls.deleted.length + cls.lostCopies.length, moved: cls.moved.length,

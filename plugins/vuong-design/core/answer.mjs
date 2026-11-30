@@ -39,7 +39,9 @@
 // project file (or --components <path>).
 //
 // --ids (plan 6): opens the ID review page (ids-page.mjs) at /ids; the ledger folder is --ids-dir, else the project's
-// "ids", else <out>/ids. Needs <out>/ir.json only (no design-system.html, no rules file). POST /ids/check -> the answers
+// "ids", else <out>/ids. Needs <out>/ir.json only (no design-system.html, no rules file). The ids step that runs again
+// after a list answer reads the hand files of the Figma scan: the project's figma.out, --figma <figma.mjs out folder>,
+// else the folder the last ids run used (ids-report.json `figma`). POST /ids/check -> the answers
 // of idsPage: the IDs per status after applying them, nothing written. POST /ids/save -> same body: the ledger files that
 // change are copied to <file>.bak and rewritten (every proposed ID official); when the body changed lists the ids step
 // runs again (new proposed IDs). Reply { saved: [files], rerun }. A bad answer -> 400 with the message, nothing written.
@@ -309,12 +311,12 @@ export function openBrowser(url) {
   try { spawn(cmd, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' }).unref(); } catch { /* the URL is printed anyway */ }
 }
 
-const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>] | --ids [--ids-dir <folder>]] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
+const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>] | --ids [--ids-dir <folder>] [--figma <figma out folder>]] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
 
 export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), cwd = process.cwd(), open = openBrowser } = {}) {
   let o;
   try {
-    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' }, ids: { type: 'boolean' }, 'ids-dir': { type: 'string' } } }).values;
+    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' }, ids: { type: 'boolean' }, 'ids-dir': { type: 'string' }, figma: { type: 'string' } } }).values;
     o.choose = o.components; o.components = o['components-file'];
     if (o.project) {
       const project = readProject(resolve(cwd, o.project));
@@ -330,8 +332,11 @@ export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), 
     const port0 = o.port === undefined ? 0 : Number(o.port);
     if (!Number.isInteger(port0) || port0 < 0 || port0 > 65535) { log(`bad --port ${o.port}`); return { code: 2 }; }
     const idsDir = resolve(cwd, o['ids-dir'] || join(dir, 'ids'));
-    const idsArgs = o.project ? ['--project', resolve(cwd, o.project)] : ['--out', dir, '--ids', idsDir];
-    const idsCmd = `node ${fileURLToPath(import.meta.url)} --ids ${o.project ? `--project ${resolve(cwd, o.project)}` : `--out ${dir} --ids-dir ${idsDir}`}`;
+    // the hand files of the Figma scan (ids.mjs --figma): --figma, else (no project) the folder the last ids run used
+    let figmaOut = o.figma ? resolve(cwd, o.figma) : null;
+    if (!figmaOut && !o.project) { try { figmaOut = JSON.parse(readFileSync(join(dir, 'ids-report.json'), 'utf8')).figma || null; } catch { figmaOut = null; } }
+    const idsArgs = [...(o.project ? ['--project', resolve(cwd, o.project)] : ['--out', dir, '--ids', idsDir]), ...(figmaOut ? ['--figma', figmaOut] : [])];
+    const idsCmd = `node ${fileURLToPath(import.meta.url)} --ids ${o.project ? `--project ${resolve(cwd, o.project)}` : `--out ${dir} --ids-dir ${idsDir}`}${o.figma ? ` --figma ${figmaOut}` : ''}`;
     const srv = await startAnswerServer({ dir, rulesPath: join(dir, 'vd-rules.json'), idsDir, idsArgs, idsCmd, port: port0, log });
     const url = `${srv.url}ids`;
     log(`the IDs of the ledger in ${idsDir} are made official on Submit`);

@@ -20,7 +20,7 @@
 //               chosen on the page answer.mjs --components (R108), which saves the file and runs cmp;
 //               "components": false skips the step and plans with --no-components.
 //   ids         (plan 6) the ID ledger (project "ids", default <project folder>/ids) is what ids.mjs would write now:
-//               ids.mjs runs in memory (runIds; next.mjs takes 98-184 ms per call on 20 screens) on ir.json, components.json and the hand files
+//               ids.mjs runs in memory (runIds; next.mjs takes 94-172 ms per call on 20 screens) on ir.json, components.json and the hand files
 //               of the Figma scan; a ledger file it would change -> ids.mjs (also after a scan found hand edits). Then
 //               IDs waiting for the user (proposed, unclear, gone from the HTML, components; export.mjs idsWaiting)
 //               -> answer.mjs --ids. No ir.json -> ds again.
@@ -190,7 +190,7 @@ export function nextSteps(p) {
   const idsCmd = tool('ids.mjs', proj);
   if (ist.state === 'noIr') { step('ids', false, ist.note, dsCmd, `run ds again: it writes ir.json, the tree the IDs are given on`); return { steps, next }; }
   if (ist.state === 'error') { step('ids', false, ist.note, idsCmd, `the ids step cannot run: ${ist.note}`); return { steps, next }; }
-  if (ist.state === 'new') { step('ids', false, ist.note, idsCmd, 'give every node a stable ID (0.15-0.16 s for 20 screens); the IDs are then reviewed on a page'); return { steps, next }; }
+  if (ist.state === 'new') { step('ids', false, ist.note, idsCmd, 'give every node a stable ID (0.15-0.17 s for 20 screens); the IDs are then reviewed on a page'); return { steps, next }; }
   if (ist.state === 'stale') {
     step('ids', false, ist.note, idsCmd, ist.hand ? `run ids again: the last Figma scan found ${plural(ist.hand, 'node', 'nodes')} added, copied, deleted or moved by hand; the review page follows`
       : `run ids again: the HTML, the components or the ledger changed since (${ist.changed.slice(0, 3).join(', ')}${ist.changed.length > 3 ? ', ...' : ''}); the IDs already given are kept`);

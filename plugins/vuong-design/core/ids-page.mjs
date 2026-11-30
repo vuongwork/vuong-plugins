@@ -16,8 +16,9 @@
 //   answer was given (the ids step must run again to apply it). The input is not changed. Throws IdError.
 // saveIdsLedger(dir, ledger) -> [files written]: the ledger files that change are copied to <file>.bak first.
 // idsPage({ ledger, report, irScreens, cmd }) -> HTML: one block per screen (sketch of the sections and loop groups
-//   from the IR boxes, sections table, loop groups, open match questions, gone IDs, hand-made nodes), then the
-//   component questions. Opened as a file the controls are locked (page-lock.mjs).
+//   from the IR boxes, sections table, loop groups, open match questions, IDs gone from the HTML, IDs deleted in Figma
+//   (report figmaGone), IDs not in Figma yet (report notInFigma: no control), hand-made nodes), then the component
+//   questions. Opened as a file the controls are locked (page-lock.mjs).
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { approve, approveComponents, writeLedger, screenText, componentsText } from './ids-ledger.mjs';
@@ -121,7 +122,12 @@ function screenBlock(L, rep, irScreen) {
   const goneIds = ((rep && rep.gone) || []).filter((id) => byId.has(id) && byId.get(id).status !== 'deleted');
   // Task 7: an ID deleted by hand in Figma whose node is still in the HTML is marked with figmaDeleted
   const fg = new Set((rep && rep.figmaGone) || []);
-  const goneRows = goneIds.map((id) => `<tr><td><code>${esc(id)}</code> ${esc(byId.get(id).kind)}${byId.get(id).name ? ` "${esc(byId.get(id).name)}"` : ''}${fg.has(id) ? ' <span class="muted small">deleted in Figma</span>' : ''}</td><td><label><input type="checkbox" class="${fg.has(id) && byId.get(id).origin === 'html' && byId.get(id).node != null ? 'fgone' : 'gone'}" data-id="${esc(id)}"> mark deleted</label></td></tr>`).join('');
+  const goneRow = (id) => `<tr><td><code>${esc(id)}</code> ${esc(byId.get(id).kind)}${byId.get(id).name ? ` "${esc(byId.get(id).name)}"` : ''}</td><td><label><input type="checkbox" class="${fg.has(id) && byId.get(id).origin === 'html' && byId.get(id).node != null ? 'fgone' : 'gone'}" data-id="${esc(id)}"> mark deleted</label></td></tr>`;
+  // gone from the HTML, and deleted by hand in Figma (two lists: a node deleted in Figma may still be in the HTML)
+  const goneRows = goneIds.filter((id) => !fg.has(id)).map(goneRow).join('');
+  const fgRows = goneIds.filter((id) => fg.has(id)).map(goneRow).join('');
+  // the HTML has these nodes, the built screen does not (kept as edited by hand): no question, nothing to mark
+  const nfRows = ((rep && rep.notInFigma) || []).filter((id) => byId.has(id)).map((id) => `<tr><td><code>${esc(id)}</code> ${esc(byId.get(id).kind)}${byId.get(id).name ? ` "${esc(byId.get(id).name)}"` : ''}</td><td>${esc(byId.get(id).status)}</td></tr>`).join('');
   const hand = L.nodes.filter((e) => e.origin === 'figma' && e.status !== 'deleted' && !fg.has(e.id));
   const handRows = [...hand.map((e) => `<tr><td><code>${esc(e.id)}</code>${e.inCopy ? ` <span class="muted small">added in list item ${esc(e.inCopy)} only</span>` : ''}</td><td>${esc(e.kind)}</td><td>${esc(e.name)}</td><td>${esc(e.figma)}</td><td>${esc(e.status)}</td><td>${e.status === 'proposed' ? `<label><input type="checkbox" class="gone" data-id="${esc(e.id)}"> skip: no ID</label>` : ''}</td></tr>`),
     // list items added by hand (the template's ID with a new index): written only after Submit
@@ -138,6 +144,8 @@ ${dropped.length ? `<p class="small">Already dropped: ${dropped.map((x) => `<cod
 <p class="small">A list with 1 item or none is never guessed. Mark a single node as a list template: <select class="addsel" aria-label="node to mark as list template"><option value="">(pick a node)</option>${cand.map((e) => `<option value="${esc(e.id)}">${esc(label(e.id))}</option>`).join('')}</select> <button type="button" class="addbtn">Mark as list template</button></p><ul class="chips added"></ul>`)}
 ${matchRows ? section('Questions: which old ID is it?', `<table>${matchRows}</table><p class="small muted">${below} node(s) below wait with these.</p>`) : ''}
 ${goneRows ? section('Gone from the HTML', `<table>${goneRows}</table><p class="small muted">Kept in the ledger until you mark them deleted; a deleted ID is never given again.</p>`) : ''}
+${fgRows ? section('Deleted in Figma', `<table>${fgRows}</table><p class="small muted">The last scan did not find these nodes in Figma. Mark deleted: the ID is never given again; if the screen is later built again from the HTML (figma.mjs plan --force), the rebuilt node gets a new ID.</p>`) : ''}
+${nfRows ? section('Not in Figma yet', `<table><tr><th>ID</th><th>status</th></tr>${nfRows}</table><p class="small muted">The HTML has these nodes, the screen in Figma does not: it was kept as edited by hand. They keep their IDs; figma.mjs plan --force &lt;screen&gt; builds them (nodes added by hand in Figma are then lost).</p>`) : ''}
 ${pickRows ? section('Questions: copies made in Figma', `<table>${pickRows}</table><p class="small muted">The other copies get IDs of their own on the next ids run.</p>`) : ''}
 ${handRows || hc ? section('Nodes added by hand in Figma', `${hc ? `<p class="small">Last scan: ${hc.added} added, ${hc.copies} copies, ${hc.deleted} deleted, ${hc.moved} moved${hc.unwritten ? `, ${hc.unwritten} lost their ID in Figma (written again by the next ids batch)` : ''}.</p>` : ''}${handRows ? `<table><tr><th>ID</th><th>kind</th><th>name</th><th>Figma</th><th></th><th></th></tr>${handRows}</table><p class="small muted">On Submit a proposed ID becomes official and the ids batch writes it onto that Figma node; a skipped node keeps no ID and is not proposed again.</p>` : ''}`) : ''}
 </div></div></section>`;

@@ -27,7 +27,9 @@
 //   it to result-<key>.json and merges it into state.json. Malformed JSON or shape -> exit 2, state unchanged. Vars
 //   batch: 'done', or 'failed' with its errors when `errors` is not empty. Screen batch: 'failed' when a screen's root
 //   failed, else 'done'; per screen status 'done' (built), 'skippedEdited' (edited: true, kept by the runtime) or
-//   'failed', with root, sig, extra (further frames), errors, fontMissing, unbound counts.
+//   'failed', with root, sig, extra (further frames), errors, fontMissing, unbound counts. A screen built ('done') with
+//   IDs deleted in Figma in its ledger (state.json idsDir): those IDs let their node path go (ids-ledger releaseBuilt),
+//   so its rebuilt nodes get new IDs on the next ids run.
 // check: captures the source page again (the ds run's --html / --root / --widen / --no-webfonts from its report.json;
 //   flags override), rebuilds inferred / modelled / target specs (exit 2 when a target differs from spec-norm-<id>.json
 //   on disk: the source changed since ds.mjs), renders the local proxies as pipeline.runScreen does, and verifies each
@@ -89,7 +91,7 @@ import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
 import { cmpState, openQuestions, failingScreens } from './gates.mjs';
 import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
-import { readLedger, writeLedger } from './ids-ledger.mjs';
+import { readLedger, writeLedger, releaseBuilt } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
 
 const RUNTIME = readFileSync(new URL('./figma-runtime.js', import.meta.url), 'utf8');
@@ -695,6 +697,17 @@ async function ingest(argv, log) {
     b.status = failed ? 'failed' : 'done';
     b.result = file;
     if (isObj(res.prof)) b.prof = res.prof; else delete b.prof;
+    // a screen built again from the HTML: the IDs deleted in Figma let their node path go (ids-ledger releaseBuilt), so
+    // the rebuilt nodes get new IDs on the next ids run instead of staying without one
+    const rebuilt = res.screens.filter((s) => st.screens[s.screen].status === 'done').map((s) => s.screen);
+    const idsDir = st.idsDir ? resolve(F, st.idsDir) : null;
+    if (rebuilt.length && idsDir && existsSync(idsDir)) {
+      let led = null;
+      try { led = readLedger(idsDir); } catch { led = null; } // a broken ledger is reported by the ids step
+      const changed = {};
+      for (const s of rebuilt) { let c; try { c = screenCode(s); } catch { continue; } const L = led && led.screens[c]; if (L && releaseBuilt(L)) changed[c] = L; }
+      if (Object.keys(changed).length) { writeLedger(idsDir, { screens: changed }); log(`${key}: IDs deleted in Figma on ${Object.keys(changed).join(', ')}: their rebuilt nodes get new IDs on the next ids run (ids.mjs, then answer.mjs --ids)`); }
+    }
     const by = (k) => res.screens.filter((s) => st.screens[s.screen].status === k).map((s) => s.screen);
     if (b.prof) log(`${key} prof (ms): ${Object.entries(b.prof).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
     log(`${key}: ${b.status}; built ${by('done').join(', ') || 'none'}${by('skippedEdited').length ? `; edited by hand, kept (skippedEdited): ${by('skippedEdited').join(', ')}` : ''}${failed ? `; failed: ${by('failed').join(', ')}` : ''}`);

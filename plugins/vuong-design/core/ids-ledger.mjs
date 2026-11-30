@@ -18,7 +18,10 @@
 //    the HTML gets an item with that index. approve: they become official with the screen; answers.copiesSkipped
 //    ['<ID> [<i>]'] marks them (and the copies with that index of the nodes below that template) 'deleted';
 //    answers.figmaPick { '<ID>' | '<ID> [<i>]': fid } sets the Figma node that keeps an ID; answers.figmaDeleted [ID]
-//    deletes an ID removed in Figma while still in the HTML (its node path kept, so the HTML node gets no new ID).
+//    deletes an ID removed in Figma while still in the HTML (its node path kept, so the HTML node gets no new ID while
+//    the screen in Figma is the one it was deleted from). releaseBuilt(L) forgets those paths once the screen is built
+//    again from the HTML (figma.mjs ingest of a screen batch, status done): the rebuilt node is then a new node and gets
+//    a new proposed ID on the next ids run (the deleted ID is never given again).
 //  - pending = nodes waiting for an answer: an uncertain match (candidates = old IDs) and every node below it
 //    (candidates []). They have no ID. Stored as Proposal nodes (paths) plus cmp ref, section hint and copies, so
 //    approve can place them without the Proposal. Kept in Proposal order.
@@ -325,6 +328,14 @@ export function assign(proposal, old, ctx = {}) {
   const gone = ledger.nodes.filter((e) => e.origin === 'html' && e.status !== 'deleted' && e.node == null && e.id !== ledger.screen && !underAsked(e)).map((e) => e.id);
   const uncertain = ledger.pending.filter((p) => p.candidates.length).map((p) => ({ node: p.node, candidates: p.candidates }));
   return { ledger, uncertain, gone };
+}
+
+// the screen was built again from the HTML: an ID deleted in Figma (figmaDeleted, node path kept) lets its path go, so
+// the rebuilt node gets a new ID on the next ids run. -> changed?
+export function releaseBuilt(L) {
+  let changed = false;
+  for (const e of L.nodes || []) if (e.origin === 'html' && e.status === 'deleted' && e.node != null) { e.node = null; changed = true; }
+  return changed;
 }
 
 const inSection = (L, id, code) => id === `${L.screen}-${code}` || String(id).startsWith(`${L.screen}-${code}-`);

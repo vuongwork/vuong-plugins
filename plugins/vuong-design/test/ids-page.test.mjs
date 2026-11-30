@@ -67,6 +67,23 @@ test('page: a section with an official ID is read only; open match questions, go
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+test('page: IDs deleted in Figma are listed apart from the ones gone from the HTML; IDs not in Figma yet have no control', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const A = L.screens.ABC1002;
+    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01'], figmaGone: ['ABC1002-HE-01'], notInFigma: ['ABC1002-PA-01'], hand: { added: 0, copies: 0, deleted: 1, moved: 0, unwritten: 0, unclear: 0 } } } };
+    const html = idsPage({ ledger: { screens: { ABC1002: A }, components: L.components }, report: rep, irScreens: IR.screens, cmd: 'c' });
+    const part = (title) => { const i = html.indexOf(`<h3>${title}</h3>`); assert.ok(i >= 0, title); const j = html.indexOf('<h3>', i + 4); return html.slice(i, j < 0 ? undefined : j); };
+    const gone = part('Gone from the HTML'), fig = part('Deleted in Figma'), nf = part('Not in Figma yet');
+    assert.match(gone, /class="gone"[^>]*data-id="ABC1002-TO-02"/);
+    assert.doesNotMatch(gone, /ABC1002-HE-01/, 'an ID deleted in Figma is not under "Gone from the HTML"');
+    assert.match(fig, /class="fgone"[^>]*data-id="ABC1002-HE-01"/);
+    assert.match(nf, /ABC1002-PA-01/);
+    assert.doesNotMatch(nf, /<input|<select/, 'nothing to answer for a node not built yet');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 test('applyIdsAnswers: everything proposed becomes official; counts after; bad answers throw IdError', async () => {
   const s = await setup();
   try {
@@ -141,6 +158,30 @@ test('server: a loop answer re-runs the ids step, the template keeps its ID and 
     const rep = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8'));
     assert.ok(rep.screens.ABC1002.proposed > 0);
   } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('answer.mjs --ids without a project: the ids step run again after a list answer reads the hand files (--figma, else the last ids run\'s)', async () => {
+  const s = await setup();
+  try {
+    const fo = join(s.d, 'fig');
+    mkdirSync(join(fo, 'figma'), { recursive: true });
+    assert.equal(await idsMain(['--out', s.out, '--ids', s.ids, '--figma', fo], { log() {}, err() {} }), 0);
+    assert.equal(JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).figma, fo);
+    const r = await answerMain(['--ids', '--out', s.out, '--ids-dir', s.ids, '--no-open'], { log() {}, open() {} });
+    try {
+      const x = await post(r.url.replace(/ids$/, ''), 'ids/save', { screens: { ABC1002: { loopsDropped: ['ABC1002-TA-L01'] } } });
+      assert.equal((await x.json()).rerun, true);
+    } finally { await r.close(); }
+    assert.equal(JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).figma, fo, 'the rerun had --figma');
+    // an explicit --figma wins
+    const other = join(s.d, 'fig2');
+    const r2 = await answerMain(['--ids', '--out', s.out, '--ids-dir', s.ids, '--figma', other, '--no-open'], { log() {}, open() {} });
+    try {
+      const x = await post(r2.url.replace(/ids$/, ''), 'ids/save', { screens: { ABC1002: { loopsDropped: ['ABC1002-TA-L02'] } } });
+      assert.equal((await x.json()).rerun, true);
+    } finally { await r2.close(); }
+    assert.equal(JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')).figma, other);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
 test('server: a body that is not JSON object or has a wrong content type is refused; no idsDir means 404', async () => {

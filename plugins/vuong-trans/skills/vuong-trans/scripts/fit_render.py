@@ -18,7 +18,7 @@ Per slide, on a one-slide copy, until clean or nothing can change (left = manual
   3. check again.
 The edits are replayed on the full deck, written to --out (default: overwrite OUT.pptx in place).
 """
-import argparse, os, shutil, sys, tempfile, time
+import argparse, os, shutil, sys, time
 from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: F401
@@ -243,7 +243,7 @@ def word_pages(pptx, engine):
     in render.py (a real render read back from its PDF)."""
     if engine == 'layout':
         return layout.pages(pptx)
-    return render.pdf_pages(render.RENDERERS[engine].to_pdf(pptx, tempfile.mkdtemp(prefix='vt_render_')))
+    return render.pptx_pages(pptx, render.RENDERERS[engine])
 
 
 def issues(pptx, pgs=None, engine='layout'):
@@ -446,7 +446,8 @@ def main():
                     help='slides rendered at the same time (one process + renderer each)')
     a = ap.parse_args()
     info = track(a.work, 'fit_render') if a.work else {}
-    tmp = tempfile.mkdtemp(prefix='vt_fit_')
+    tmp = render.tmpdir('fit')               # removed at exit, even on an error
+    os.environ['VTRANS_TMP'] = tmp           # pool workers put their renders and LibreOffice profiles in it
     only = None if a.slides == 'auto' else {int(x) for x in a.slides.split(',')}
     r = None if a.engine == 'layout' else render.find()
     if a.engine == 'render' and r is None:

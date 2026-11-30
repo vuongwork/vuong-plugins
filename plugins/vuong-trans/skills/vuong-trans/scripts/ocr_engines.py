@@ -133,15 +133,17 @@ class WindowsOcr:
 
     def read(self, paths, langs):
         d = tempfile.mkdtemp(prefix='vt_ocr_')
-        lst, out = os.path.join(d, 'list.txt'), os.path.join(d, 'out.json')
-        with open(lst, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(os.path.abspath(p) for p in paths))
-        r = self._run(langs, VT_LIST=lst, VT_OUT=out)
-        if r.returncode:
-            raise RuntimeError('Windows OCR failed: ' + r.stderr.decode('utf-8', 'replace')[-500:])
-        with open(out, encoding='utf-8-sig') as f:
-            res = json.load(f)
-        shutil.rmtree(d, ignore_errors=True)
+        try:
+            lst, out = os.path.join(d, 'list.txt'), os.path.join(d, 'out.json')
+            with open(lst, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(os.path.abspath(p) for p in paths))
+            r = self._run(langs, VT_LIST=lst, VT_OUT=out)
+            if r.returncode:
+                raise RuntimeError('Windows OCR failed: ' + r.stderr.decode('utf-8', 'replace')[-500:])
+            with open(out, encoding='utf-8-sig') as f:
+                res = json.load(f)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
         by_abs = {os.path.abspath(p): p for p in paths}
         return {by_abs[k]: [{'box': l['box'], 'text': join_words(l['words'] if isinstance(l['words'], list) else [l['words']]),
                              'conf': 0.9} for l in (v if isinstance(v, list) else [v])]

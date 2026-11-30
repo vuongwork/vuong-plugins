@@ -471,6 +471,43 @@ class RendererTests(Tmp):
         self.assertIn('layout: 1 slide(s) with new issues', r.stdout)
         self.assertTrue(os.path.exists(self.p('fixed.pptx')))
 
+    def two_decks(self):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        for name, text in (('src', 'Title'), ('out', 'A much longer translated title that wraps onto the next box')):
+            prs = Presentation(); sl = prs.slides.add_slide(prs.slide_layouts[6])
+            tb = sl.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(.4)); tb.text_frame.word_wrap = True
+            r = tb.text_frame.paragraphs[0].add_run(); r.text = text; r.font.size = Pt(20)
+            prs.save(self.p(f'{name}.pptx'))
+
+    @unittest.skipUnless(shutil.which('soffice') and shutil.which('pdftotext'), 'needs LibreOffice and pdftotext')
+    def test_render_runs_leave_no_temp_dirs(self):
+        """fit_render (renders in pool workers) and check_render leave the temp folder as they found it."""
+        self.two_decks()
+        tmp = self.p('tmp'); os.makedirs(tmp)
+        env = dict(os.environ, VTRANS_RENDERER='libreoffice', TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+        r = subprocess.run([sys.executable, os.path.join(SK, 'fit_render.py'), self.p('out.pptx'), '--source',
+                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2'],
+                           capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('libreoffice:', r.stdout)                 # the render pass really ran
+        r = subprocess.run([sys.executable, os.path.join(SK, 'check_render.py'), self.p('fixed.pptx')],
+                           capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.listdir(tmp), [])
+
+    def test_stale_temp_dirs_of_killed_runs_are_swept(self):
+        import time, render
+        tmp = self.p('tmp'); os.makedirs(tmp)
+        old, new, other = (os.path.join(tmp, n) for n in ('vt_render_old', 'vt_lo_1_2', 'someone_else'))
+        for d in (old, new, other):
+            os.makedirs(d)
+        day_ago = time.time() - 2 * 86400
+        for d in (old, other):
+            os.utime(d, (day_ago, day_ago))
+        render.sweep_stale(tmp)
+        self.assertEqual(sorted(os.listdir(tmp)), ['someone_else', 'vt_lo_1_2'])
+
 
 class ImageGateTests(Tmp):
     def test_one_real_label_passes_ocr_noise_does_not(self):

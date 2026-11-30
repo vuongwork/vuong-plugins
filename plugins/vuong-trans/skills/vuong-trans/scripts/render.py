@@ -101,18 +101,69 @@ def find(order=None):
     return None
 
 
-_profiles = []
+# ---------- temp folders ----------
+# Every temp folder of vuong-trans starts with one of these. A script that owns worker processes (fit_render.py) sets
+# $VTRANS_TMP to a folder of its own and removes it at the end: workers never run atexit, so they must not own folders.
+STALE_PREFIXES = ('vt_render_', 'vt_lo_', 'vt_fit_', 'vt_ocr_', 'vtrans_render_')
+STALE_AFTER = 86400                  # s; a folder older than this is left over by a killed run (one run takes minutes)
+_atexit = []
+
+
+def sweep_stale(root=None):
+    """Remove vuong-trans temp folders older than STALE_AFTER: what killed runs left behind."""
+    import time
+    root = root or tempfile.gettempdir()
+    for d in glob.glob(os.path.join(root, 'vt*_*')):
+        try:
+            if os.path.basename(d).startswith(STALE_PREFIXES) and time.time() - os.path.getmtime(d) > STALE_AFTER:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _remove_at_exit(path):
+    """`path` (a folder, or a prefix + '*') is removed when this process ends; the first call also sweeps old ones."""
+    if not _atexit:
+        import atexit
+        sweep_stale()
+        atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for p in _atexit for d in glob.glob(p)])
+    _atexit.append(path)
+
+
+def tmpdir(kind):
+    """A new temp folder: inside $VTRANS_TMP when set (its owner removes it), else vt_<kind>_* in the system temp
+    folder, removed when this process ends."""
+    root = os.environ.get('VTRANS_TMP')
+    if root:
+        os.makedirs(root, exist_ok=True)
+        return tempfile.mkdtemp(prefix=f'{kind}_', dir=root)
+    d = tempfile.mkdtemp(prefix=f'vt_{kind}_')
+    _remove_at_exit(d)
+    return d
+
+
+_lo_base = []
 
 
 def _lo_profile():
     """A LibreOffice profile of this thread's own: several renders can run at once, and a render does not fail while
-    the user has LibreOffice open on the default profile. Removed when the script ends."""
-    import atexit
-    base = os.path.join(tempfile.gettempdir(), f'vt_lo_{os.getpid()}_')
-    if not _profiles:
-        _profiles.append(base)
-        atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in glob.glob(base + '*')])
-    return pathlib.Path(base + str(threading.get_ident())).as_uri()
+    the user has LibreOffice open on the default profile. Kept for the life of the process (a new profile costs a
+    LibreOffice first start), then removed as tmpdir() says."""
+    if not _lo_base:
+        root = os.environ.get('VTRANS_TMP')
+        _lo_base.append(os.path.join(root or tempfile.gettempdir(), f'{"lo" if root else "vt_lo"}_{os.getpid()}_'))
+        if not root:
+            _remove_at_exit(_lo_base[0] + '*')
+    return pathlib.Path(_lo_base[0] + str(threading.get_ident())).as_uri()
+
+
+def pptx_pages(pptx, renderer):
+    """Words of every slide of `pptx` on a real render by `renderer`; the PDF is removed once read."""
+    d = tmpdir('render')
+    try:
+        return pdf_pages(renderer.to_pdf(pptx, d))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def to_pdf(path, renderer=None):
@@ -123,7 +174,7 @@ def to_pdf(path, renderer=None):
     if r is None:
         raise SystemExit('vuong-trans: no renderer found (PowerPoint or LibreOffice). The slides can still be checked '
                          'with layout.py; install LibreOffice to confirm on a real render.')
-    return r.to_pdf(path, tempfile.mkdtemp(prefix='vt_render_'))
+    return r.to_pdf(path, tmpdir('render'))
 
 
 # ---------- words of a PDF ----------

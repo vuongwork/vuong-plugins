@@ -15,7 +15,8 @@ Sonnet, because lint checks the result mechanically. Do not read `lint.json` int
 
 ## Steps
 
-1. Tokens.
+1. Tokens. Read `PLUGIN/DESIGN.md` first (design direction; the project's own design system or brand wins over it).
+   Write the direction sentence and the token table as a CSS comment above `:root`.
    - `tokens.css` given: use it as is, in the `:root` block. Do not invent tokens.
    - None: decide the tokens first, as a short table (color roles, space scale 4/8/12/16/20/24/32, radii, font sizes with
      integer line-heights, shadows), then write them as `--color-*`, `--space-*`, `--radius-*`, `--font-*`, `--size-*`,
@@ -50,6 +51,9 @@ Sonnet, because lint checks the result mechanically. Do not read `lint.json` int
    - content must end inside the screen (trim long text/lists); nothing cut by the screen bottom
    - no `%` width/height except 100% on in-flow elements; a progress fill or chart bar is `position:absolute; left:0;
      top:0; bottom:0; width:NN%` inside a `position:relative` track
+
+   Pilot: when the direction is new (no `tokens.css` or design system given), write one representative screen first,
+   run the lint loop on it, give the user the HTML path and wait for approval of the direction before writing the rest.
 4. Lint loop (at most 3 rounds):
    `node PLUGIN/core/lint.mjs --html <file> --out <dir> --log <runs.jsonl>`
    Fix exactly the findings it prints (stdout is at most 15 lines; the code table is in PROFILE.md) and run it again.
@@ -64,8 +68,9 @@ Sonnet, because lint checks the result mechanically. Do not read `lint.json` int
 
 ## Done
 
-The file lints with 0 errors (warnings listed), layout ran, and the answer names the HTML path, the lint line, and the
-layout line (plus diagnose lines for a failing screen). Nothing else is pasted into the conversation.
+The file lints with 0 errors (warnings listed), the review of `DESIGN.md` item 7 is done (no screenshots; its lint
+re-run does not count toward the 3 rounds), layout ran, and the answer names the HTML path, the lint line, the layout
+line (plus diagnose lines for a failing screen) and the hand-over note. Nothing else is pasted into the conversation.
 
 Next: the design system and Figma are the `design-pipeline` skill (a `vd-project.json` whose `html` is this file, then
 `core/next.mjs`). Offer it; do not start it unasked.

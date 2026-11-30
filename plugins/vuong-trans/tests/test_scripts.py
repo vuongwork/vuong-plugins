@@ -496,10 +496,12 @@ class RendererTests(Tmp):
         tmp = self.p('tmp'); os.makedirs(tmp)
         env = dict(os.environ, VTRANS_RENDERER='libreoffice', TMPDIR=tmp, TEMP=tmp, TMP=tmp)
         r = subprocess.run([sys.executable, os.path.join(SK, 'fit_render.py'), self.p('out.pptx'), '--source',
-                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2'],
+                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2',
+                            '--keep-render', self.p('kept')],
                            capture_output=True, text=True, encoding='utf-8', env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('libreoffice:', r.stdout)                 # the render pass really ran
+        self.assertIn('deck.pdf', os.listdir(self.p('kept')))   # kept for `translate.py view`
         r = subprocess.run([sys.executable, os.path.join(SK, 'check_render.py'), self.p('fixed.pptx')],
                            capture_output=True, text=True, encoding='utf-8', env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -628,6 +630,35 @@ class RunlogTests(Tmp):
         self.assertEqual((got['turns'], got['output'], got['cache_read']), (1, 50, 1000))
 
 
+    def test_transcript_is_the_session_that_spawned_the_agents(self):
+        """A subagent that drove the run is found in <session>/subagents/, not its parent (which only read its report)
+        nor a translator (which only ran commands on the work dir); its own replies are all sidechain and count."""
+        import runlog, time
+        cfg = self.p('cfg'); w = self.p('data', 'projects', 'P', 'runs', 'r1'); os.makedirs(w)
+        sess = os.path.join(cfg, 'projects', 'proj', 's1'); os.makedirs(os.path.join(sess, 'subagents'))
+        u = {'input_tokens': 1, 'cache_creation_input_tokens': 10, 'cache_read_input_tokens': 100, 'output_tokens': 5}
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        def reply(mid, block, side):
+            return json.dumps({'type': 'assistant', 'timestamp': now, 'isSidechain': side,
+                               'message': {'id': mid, 'usage': u, 'content': [block]}}, ensure_ascii=False)
+        write = lambda path, lines: open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+        write(os.path.join(cfg, 'projects', 'proj', 's1.jsonl'),
+              [reply('p1', {'type': 'text', 'text': f'report: output in {w}'}, False),
+               reply('p2', {'type': 'tool_use', 'name': 'Agent', 'input': {'prompt': 'translate the deck'}}, False)])
+        driver = os.path.join(sess, 'subagents', 'agent-d.jsonl')
+        write(driver, [reply('d1', {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'ls {w}'}}, True),
+                       reply('d2', {'type': 'tool_use', 'name': 'Agent',
+                                    'input': {'prompt': f'Read and follow {w}/agents/text_1.md'}}, True)])
+        write(os.path.join(sess, 'subagents', 'agent-t.jsonl'),
+              [reply('t1', {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'cat {w}/chunk_1.json'}}, True)])
+        old = os.environ.get('CLAUDE_CONFIG_DIR'); os.environ['CLAUDE_CONFIG_DIR'] = cfg
+        try:
+            self.assertEqual(runlog.transcript_for(w, time.time() - 60), driver)
+        finally:
+            os.environ.pop('CLAUDE_CONFIG_DIR') if old is None else os.environ.__setitem__('CLAUDE_CONFIG_DIR', old)
+        self.assertEqual(runlog.session_usage(driver, time.time() - 60, time.time() + 60)['turns'], 2)
+
+
 class OverlayTests(Tmp):
     def test_check_sheet_is_smaller_than_output(self):
         from PIL import Image
@@ -683,6 +714,43 @@ class TranslateTests(Tmp):
             translate.confirm(types.SimpleNamespace(work=w, src=self.p('s.pptx'), target='vi', project='p'))
         self.assertIn('outside the sandbox', str(e.exception))
         ran.assert_not_called()
+
+    def test_shared_terms_are_those_of_several_chunks_not_in_the_glossary(self):
+        from shared_terms import shared_terms
+        w = self.p('w'); os.makedirs(w)
+        chunks = [['デリバリーマネージャーが確認', 'テックリード', '品質保証の体制'],
+                  ['デリバリーマネージャー・テックリード', '品質保証'],
+                  ['品質保証を強化', 'ガイドライン'], ['ガイドライン']]
+        for i, c in enumerate(chunks, 1):
+            json.dump(c, open(os.path.join(w, f'chunk_{i}.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        open(os.path.join(w, 'glossary.md'), 'w', encoding='utf-8').write('| ガイドライン | Hướng dẫn |\n')
+        got = dict(shared_terms(w))
+        self.assertEqual(got.get('デリバリーマネージャー'), 2)       # ・ splits the two roles
+        self.assertEqual(got.get('テックリード'), 2)
+        self.assertEqual(got.get('品質保証'), 3)                     # kanji: 3+ chunks
+        self.assertNotIn('ガイドライン', got)                         # already in the glossary
+        self.assertNotIn('デリバリーマネージャー・テックリード', got)
+
+    def test_view_cuts_slides_from_the_kept_render(self):
+        """A slide the render pass changed comes from its own last render, any other from the deck render."""
+        import render, translate, types
+        from PIL import Image
+        if not render.poppler_tool('pdftoppm'):
+            try:
+                import pymupdf  # noqa: F401
+            except ImportError:
+                self.skipTest('needs pdftoppm or PyMuPDF')
+        d = self.p('w', 'render'); os.makedirs(d)
+        pages = [Image.new('RGB', (400, 300), c) for c in ('white', (0, 0, 200))]
+        pages[0].save(os.path.join(d, 'deck.pdf'), save_all=True, append_images=pages[1:])
+        Image.new('RGB', (400, 300), (0, 160, 0)).save(os.path.join(d, 'slide_1.pdf'))
+        a = types.SimpleNamespace(work=self.p('w'), src='x.pptx', target='vi', project='p', slides='1,2')
+        translate.view(a)
+        sheet = Image.open(os.path.join(d, 'sheet.png')).convert('RGB')
+        w, h = sheet.size
+        near = lambda got, want: max(abs(x - y) for x, y in zip(got, want)) <= 8   # PDF -> PNG colour rounding
+        self.assertTrue(near(sheet.getpixel((w // 4, h // 2)), (0, 160, 0)))        # slide 1: its own render
+        self.assertTrue(near(sheet.getpixel((3 * w // 4, h // 2)), (0, 0, 200)))    # slide 2: page 2 of the deck render
 
     def test_groups_and_no_overwrite(self):
         import translate, types

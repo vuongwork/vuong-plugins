@@ -9,13 +9,16 @@ SRC = .pptx / .xlsx / .docx / .txt / .md / .csv, or an old .ppt / .doc / .xls (c
       checks the maps -> overlay.py (stale pictures only) -> apply_pptx/xlsx/doc -> fit_render on font metrics (pptx)
       -> runlog report.
   python3 translate.py confirm SRC --target vi --work W      (pptx, in the background while the main session reports)
-      renders the delivered deck once with PowerPoint / LibreOffice, fixes what font metrics missed, in place.
+      renders the delivered deck once with PowerPoint / LibreOffice, fixes what font metrics missed, in place;
+      keeps the render in W/render/.
+  python3 translate.py view SRC --target vi --work W --slides 2,5,28   one PNG sheet of those slides from W/render/.
       OUT defaults to <src dir>/<VN|EN|JP>/<name>_<SUF>.<ext>; an existing file is never overwritten (_2, _3 … instead).
 W defaults to <vt_data>/projects/<P>/runs/<YYYY-MM-DD>_<source name>; P defaults to tm.py's project of SRC.
 """
 import argparse, datetime, glob, json, os, re, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import ensure_writable, project_dir
+from common import chunk_files, ensure_writable, project_dir
+from shared_terms import shared_terms
 import tm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,7 +92,7 @@ def write_agents(W, target, img_size):
               f'(<lang> = {target}). Document context: read {W}/context.txt. Use only the parts of the brief marked '
               f'({target}) or unmarked.\n')
     files = []
-    for c in sorted(glob.glob(os.path.join(W, 'chunk_*.json')), key=lambda p: int(p.rsplit('_', 1)[1][:-5])):
+    for c in chunk_files(W):
         k = c.rsplit('_', 1)[1][:-5]
         hint = f'Earlier translations: {W}/tm_hints.json.\n' if os.path.exists(f'{W}/tm_hints.json') else ''
         p = os.path.join(adir, f'text_{k}.md')
@@ -136,6 +139,10 @@ def prepare(a):
     print(f'  2. {gl}: ' + ('review it (restored from the project); add new names from entities.txt'
                             if os.path.exists(gl) else f'write it (key terms + "## Proper nouns" from {W}/entities.txt)')
           + f'; names also in {keep}.')
+    terms = shared_terms(W) if len(chunk_files(W)) > 1 else []
+    if terms:
+        print(f'     Terms that several text agents will meet — give every one that could be said two ways (roles, titles, '
+              f'process names) ONE translation in the glossary:\n     ' + ' '.join(f'{t}({n})' for t, n in terms))
     if sheets:
         print(f'  3. VIEW {", ".join(sheets)} once; add every picture showing text to {img}/todo.json, then re-run '
               f'`translate.py agents {a.src} --target {a.target} --work {W}`.')
@@ -229,7 +236,9 @@ def confirm(a):
         raise SystemExit(f'vuong-trans confirm: {r.blocked()}. Run this same command outside the sandbox.')
     tmp = os.path.join(W, 'confirmed.pptx')
     log = run('fit_render.py', o['out'], '--source', o['src'], '--slides', 'auto', '--out', tmp, '--work', W,
-              '--engine', 'render')
+              '--engine', 'render', '--keep-render', os.path.join(W, 'render'))
+    print(f'VIEW slides from this render (no new render, no sandbox needed): python3 {HERE}/translate.py view '
+          f'"{a.src}" --target {a.target} --work {W} --slides <n,n,…>')
     m = re.search(r'(\d+) slide\(s\) with new issues', log)
     if m and m.group(1) == '0':
         os.remove(tmp)
@@ -244,9 +253,41 @@ def confirm(a):
         print(f'=== CONFIRMED; {o["out"]} is locked, fixed copy: {alt}')
 
 
+def view(a):
+    """One PNG sheet of the chosen slides, cut from the PDFs `confirm` kept in W/render: a changed slide from its
+    own last render (as delivered), any other from the deck render."""
+    from PIL import Image, ImageDraw
+    from extract_images import render_page_png
+    d = os.path.join(work_dir(a), 'render')
+    if not os.path.exists(os.path.join(d, 'deck.pdf')):
+        raise SystemExit(f'vuong-trans view: no render kept in {d} — run `translate.py confirm` first '
+                         '(or render with check_render.py).')
+    if not a.slides:
+        raise SystemExit('vuong-trans view: give --slides, e.g. --slides 2,5,28')
+    ims = []
+    for no in [int(x) for x in a.slides.split(',')]:
+        one = os.path.join(d, f'slide_{no}.pdf')
+        png = os.path.join(d, f'slide_{no}.png')
+        if os.path.exists(one):
+            render_page_png(one, 1, 60, png)
+        else:
+            render_page_png(os.path.join(d, 'deck.pdf'), no, 60, png)
+        im = Image.open(png).convert('RGB')
+        ImageDraw.Draw(im).text((6, 4), f'slide {no}', fill=(220, 0, 0))
+        ims.append(im)
+    w, h = max(i.width for i in ims), max(i.height for i in ims)
+    cols = min(2, len(ims))
+    sheet = Image.new('RGB', (w * cols, h * (-(-len(ims) // cols))), 'white')
+    for k, im in enumerate(ims):
+        sheet.paste(im, ((k % cols) * w, (k // cols) * h))
+    out = os.path.join(d, 'sheet.png')
+    sheet.save(out)
+    print(out)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', choices=['prepare', 'agents', 'finish', 'confirm'])
+    ap.add_argument('cmd', choices=['prepare', 'agents', 'finish', 'confirm', 'view'])
     ap.add_argument('src'); ap.add_argument('--target', required=True, choices=['vi', 'en', 'ja'])
     ap.add_argument('--project'); ap.add_argument('--work'); ap.add_argument('--langs', default='ja,en',
                                                                               help='languages of the SOURCE pictures')
@@ -254,15 +295,23 @@ def main():
                                                                        help='pictures per overlay agent (10 pictures: 5/agent '
                                                                             'cost 46 %% less than 2/agent, slowest agent 151 s vs 81 s)')
     ap.add_argument('--out'); ap.add_argument('--annotate-vi', action='store_true')
+    ap.add_argument('--slides', help='view: slide numbers, e.g. 2,5,28')
     a = ap.parse_args()
     a.project = a.project or tm.default_project(a.src)
     if a.cmd == 'prepare':
         prepare(a)
-    elif a.cmd == 'agents':                                  # after todo.json was edited by hand
-        for f in write_agents(work_dir(a), a.target, a.img_group):
+    elif a.cmd == 'agents':                                  # after todo.json / the glossary was written
+        W = work_dir(a)
+        for f in write_agents(W, a.target, a.img_group):
             print(f)
+        left = shared_terms(W) if len(chunk_files(W)) > 1 else []
+        if left:
+            print(f'{len(left)} shared term(s) not in the glossary (fine when they have only one translation): '
+                  + ' '.join(f'{t}({n})' for t, n in left))
     elif a.cmd == 'confirm':
         confirm(a)
+    elif a.cmd == 'view':
+        view(a)
     else:
         finish(a)
 

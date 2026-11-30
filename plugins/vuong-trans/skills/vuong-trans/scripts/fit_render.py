@@ -239,20 +239,20 @@ def broken_words(slide, words):
             if any(x not in vocab for x in latin(w[4]))]
 
 
-def word_pages(pptx, engine):
+def word_pages(pptx, engine, keep=None):
     """Word boxes of every slide: 'layout' = font metrics (layout.py, no program needed), else the name of a renderer
     in render.py (a real render read back from its PDF)."""
     if engine == 'layout':
         return layout.pages(pptx)
-    return render.pptx_pages(pptx, render.RENDERERS[engine])
+    return render.pptx_pages(pptx, render.RENDERERS[engine], keep)
 
 
-def issues(pptx, pgs=None, engine='layout'):
+def issues(pptx, pgs=None, engine='layout', keep=None):
     """{slide_no: [issue]} for a whole deck from ONE layout / render (or the word boxes `pgs`): collisions,
-    box spills, broken words."""
+    box spills, broken words. `keep`: path to keep the rendered PDF at."""
     prs = pptx if hasattr(pptx, 'slides') else Presentation(pptx)
     if pgs is None:
-        pgs = word_pages(prs if engine == 'layout' else pptx, engine)
+        pgs = word_pages(prs if engine == 'layout' else pptx, engine, keep)
     out = {}
     for r in find_problems(pgs):
         if r['kind'] in ('COLLISION', 'OFF'):
@@ -272,14 +272,17 @@ def new_issues(found, baseline):
     return [r for r in found if not any(near(r, b) for b in baseline)]
 
 
-def collisions(pptx, baseline=(), engine='layout'):
+def collisions(pptx, baseline=(), engine='layout', keep=None):
     """Issues of a one-slide deck minus what the source slide already had."""
-    return new_issues(issues(pptx, engine=engine).get(1, []), baseline)
+    return new_issues(issues(pptx, engine=engine, keep=keep).get(1, []), baseline)
 
 
-def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None, engine='layout'):
+def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None, engine='layout', keep=None):
     """Returns (edits [(shape_id, op, value)], remaining collisions) for slide `no` of deck `full`, judged by `engine`.
-    `baseline` = issues of the source slide when already known (auto mode checked the whole source deck)."""
+    `baseline` = issues of the source slide when already known (auto mode checked the whole source deck).
+    `keep` (folder, renderer only): every render of the slide is copied to keep/slide_<no>.pdf — the last one shows
+    the slide as delivered."""
+    keep = os.path.join(keep, f'slide_{no}.pdf') if keep and engine != 'layout' else None
     if baseline is None:
         base_p = os.path.join(tmp, f'src_{no}_{engine}.pptx')
         keep_slides(src, base_p, {no})
@@ -290,7 +293,7 @@ def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None, engine='layout'
     prs = Presentation(one)               # the layout engine reads this object; a renderer reads the saved file
     best, stale = None, 0
     for _ in range(rounds):
-        left = collisions(prs if engine == 'layout' else one, baseline, engine)
+        left = collisions(prs if engine == 'layout' else one, baseline, engine, keep)
         if not left:
             return edits, []
         if engine != 'layout':            # a round = one real render (5-8 s a slide): give up after STALE_ROUNDS without
@@ -392,7 +395,7 @@ def fix_slide(full, src, no, min_pt, rounds, tmp, baseline=None, engine='layout'
             return edits, left
         if engine != 'layout':
             prs.save(one)
-    return edits, collisions(prs if engine == 'layout' else one, baseline, engine)
+    return edits, collisions(prs if engine == 'layout' else one, baseline, engine, keep)
 
 
 def replay(deck, plan, out):
@@ -422,7 +425,8 @@ def fix_pass(deck, source, slides, bases, engine, a, tmp, pool):
     """Fix `slides` of `deck` judged by `engine`: {slide: edits}, {slide: [issue text left]}. The layout engine runs
     in this process (fonts loaded once, ~0.1 s a check); a renderer runs --jobs slides at once."""
     n = len(slides)
-    args = ([deck] * n, [source] * n, slides, [a.min_pt] * n, [a.rounds] * n, [tmp] * n, bases, [engine] * n)
+    args = ([deck] * n, [source] * n, slides, [a.min_pt] * n, [a.rounds] * n, [tmp] * n, bases, [engine] * n,
+            [a.keep_render] * n)
     results = list(map(fix_slide, *args)) if engine == 'layout' else list(pool.map(fix_slide, *args))
     plan, left = {}, {}
     for no, (edits, rest) in zip(slides, results):
@@ -451,6 +455,8 @@ def main():
                          'and fix what it still finds; layout: font metrics only; render: renderer only (old way)')
     ap.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
                     help='slides rendered at the same time (one process + renderer each)')
+    ap.add_argument('--keep-render', help='folder to keep the real render in: deck.pdf (the deck before the render '
+                                          'pass) + slide_<n>.pdf for every slide that pass changed (as delivered)')
     a = ap.parse_args()
     info = track(a.work, 'fit_render') if a.work else {}
     tmp = render.tmpdir('fit')               # removed at exit, even on an error
@@ -477,7 +483,11 @@ def main():
                       '; '.join(f'{k} -> {", ".join(v)}' for k, v in subs.items()))
         if r is not None:                 # confirm on a real render, fix what it still finds
             t1 = time.time()
-            src_i, out_i = pool.map(issues, (a.source, deck1), (None, None), (r.name, r.name))
+            if a.keep_render:
+                shutil.rmtree(a.keep_render, ignore_errors=True)
+                os.makedirs(a.keep_render)
+            deck_pdf = os.path.join(a.keep_render, 'deck.pdf') if a.keep_render else None
+            src_i, out_i = pool.map(issues, (a.source, deck1), (None, None), (r.name, r.name), (None, deck_pdf))
             slides, bases = new_slides(src_i, out_i, only)
             print(f'{r.name}: {len(slides)} slide(s) with new issues' + (' after the layout pass' if deck1 != a.deck
                                                                          else '') + f': {slides}')

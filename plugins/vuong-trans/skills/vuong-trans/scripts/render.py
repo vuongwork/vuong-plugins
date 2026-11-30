@@ -170,11 +170,15 @@ def _lo_profile():
     return pathlib.Path(_lo_base[0] + str(threading.get_ident())).as_uri()
 
 
-def pptx_pages(pptx, renderer):
-    """Words of every slide of `pptx` on a real render by `renderer`; the PDF is removed once read."""
+def pptx_pages(pptx, renderer, keep=None):
+    """Words of every slide of `pptx` on a real render by `renderer`; the PDF is removed once read (copied to the path
+    `keep` first when given: the slides can then be looked at without rendering again)."""
     d = tmpdir('render')
     try:
-        return pdf_pages(renderer.to_pdf(pptx, d))
+        pdf = renderer.to_pdf(pptx, d)
+        if keep:
+            shutil.copyfile(pdf, keep)
+        return pdf_pages(pdf)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

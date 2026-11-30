@@ -34,14 +34,21 @@
 //   unequal counts is not certain and pairs nothing.
 //   4. what is left: old kids left of the same kind (layout counts as a kind) or same tag + class are candidates ->
 //      uncertain (pending, no ID). No candidate -> new ID. So a class change is always asked, even with 1 candidate.
+//   5. moves: a node still new is tried against every free old ID of the screen (not asked elsewhere): exactly one
+//      old and one new with the same tag + class + text + kid count -> moved (ID kept, parent updated, its kids
+//      matched under it); several, or only tag + class alike -> uncertain.
 // Nodes below an uncertain node wait with it. Old entries left unclaimed are `gone` (except candidates of a pending
 // node and their descendants, which wait for the answer).
 //
 // ComponentsLedger (ids/_components.json): { v: 1, components: [{ id: 'C-x', key: <components.json name>, kind,
-//   screen, node: <template root path> | null, fp: <structure hash>, next, status, pending: [{ node, candidates }],
-//   nodes: [{ id: 'C-x-NN', kind, status, parent, fp, node: <template path> | null, name }] }] }
+//   screen, node: <template root path> | null, fp: <structure hash>, next, status,
+//   pending: [{ node, parent, kind, fp, name, candidates }],
+//   nodes: [{ id: 'C-x-NN', kind, status, parent, fp, node: <template path> | null, name }] }],
+//   pending: [{ key, kind, screen, node, fp, nodes: [{ node, parent, kind, fp, name }], candidates }] }
 // assignComponents matches components by key, then by structure hash (one old and one new with the same hash: a
-// rename keeps the ID, key updated); template nodes (variants[0].template) match as above, one number series.
+// rename keeps the ID, key updated; several -> top `pending`, no ID); template nodes (variants[0].template) match
+// in-parent as above, one number series, unclear ones in the component's `pending`. approveComponents resolves both
+// with { matches: { [key | template path]: id | 'new' } } and makes present IDs official.
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatId, sectionCode, componentId, IdError } from './ids-format.mjs';
@@ -80,7 +87,7 @@ function pairKids(news, olds, forced = {}) {
     if (f === 'new') out.set(n.key, 'new');
     else if (f) {
       const i = O.findIndex((o) => o.id === f);
-      if (i < 0) throw new IdError(`${n.key}: ${f} is not a free old ID under the same parent`);
+      if (i < 0) { out.set(n.key, { global: f }); continue; } // an answer naming an ID from another parent (a move)
       out.set(n.key, f);
       O.splice(i, 1);
     } else N.push(n);
@@ -130,20 +137,57 @@ function place(L, items, forced = {}) {
   const stateOf = (path) => (itemOf.has(path) ? decided.get(path) : byNode.get(path) || 'new');
   const claim = (it, e) => { e.node = it.node; byNode.set(it.node, e); decided.set(it.node, e); };
 
-  for (const it of items) {
-    if (decided.has(it.node)) continue;
-    const group = kidsOf.get(it.parent);
-    const par = stateOf(it.parent);
-    if (typeof par === 'string') { for (const g of group) decided.set(g.node, par); continue; }
-    const olds = L.nodes.filter((e) => e.parent === par.id && e.origin === 'html' && e.status !== 'deleted' && e.node == null)
-      .sort((a, b) => natCmp(a.id, b.id)).map((e) => ({ id: e.id, fp: e.fp, kind: e.kind, sec: SR.has(e.id) }));
-    const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.layout ? 'layout' : g.kind, sec: g.section === g.node })), olds, forced);
-    for (const g of group) {
-      const r = res.get(g.node);
-      if (r === 'new') decided.set(g.node, 'new');
-      else if (typeof r === 'string') claim(g, byId.get(r));
-      else { decided.set(g.node, 'wait'); cand.set(g.node, r.candidates); }
+  const free = (e) => e.origin === 'html' && e.status !== 'deleted' && e.node == null && e.id !== L.screen;
+  // pass 1: kids of a matched parent against the free old kids of that entry
+  const down = (list) => {
+    for (const it of list) {
+      if (decided.has(it.node)) continue;
+      const group = kidsOf.get(it.parent);
+      const par = stateOf(it.parent);
+      if (typeof par === 'string') { for (const g of group) decided.set(g.node, par); continue; }
+      const olds = L.nodes.filter((e) => e.parent === par.id && free(e))
+        .sort((a, b) => natCmp(a.id, b.id)).map((e) => ({ id: e.id, fp: e.fp, kind: e.kind, sec: SR.has(e.id) }));
+      const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.layout ? 'layout' : g.kind, sec: g.section === g.node })), olds, forced);
+      for (const g of group) {
+        const r = res.get(g.node);
+        if (r === 'new') decided.set(g.node, 'new');
+        else if (typeof r === 'string') claim(g, byId.get(r));
+        else if (r.global) {
+          const e = byId.get(r.global);
+          if (!e || !free(e)) throw new IdError(`${g.node}: ${r.global} is not a free old ID`);
+          claim(g, e);
+        } else { decided.set(g.node, 'wait'); cand.set(g.node, r.candidates); }
+      }
     }
+  };
+  const subtree = (it) => { const out = []; const walk = (x) => { for (const k of kidsOf.get(x.node) || []) { out.push(k); walk(k); } }; walk(it); return out; };
+  down(items);
+  // pass 2: moves. A node still new is tried against every free old ID of the screen: exactly one old and one new
+  // with the same tag + class + text + kid count -> moved (ID kept, parent updated, its kids matched under it);
+  // several, or only tag + class alike -> uncertain.
+  const k4 = (fp, sec) => { const p = fpParts(fp); return p && JSON.stringify([sec, p[1], p[2], p[3], p[4]]); };
+  const k2 = (fp, sec) => { const p = fpParts(fp); return p && JSON.stringify([sec, p[1], p[2]]); };
+  for (const it of items) {
+    if (decided.get(it.node) !== 'new') continue;
+    const asked = new Set([...cand.values()].flat());
+    const olds = L.nodes.filter((e) => free(e) && !asked.has(e.id));
+    if (!olds.length) break;
+    const sec = it.section === it.node;
+    const key = k4(it.fp, sec);
+    const exact = olds.filter((e) => k4(e.fp, SR.has(e.id)) === key);
+    const twins = items.filter((x) => decided.get(x.node) === 'new' && k4(x.fp, x.section === x.node) === key);
+    if (exact.length === 1 && twins.length === 1) {
+      claim(it, exact[0]);
+      const below = subtree(it);
+      for (const k of below) { decided.delete(k.node); cand.delete(k.node); }
+      down(below);
+      continue;
+    }
+    const c = exact.length ? exact : olds.filter((e) => k2(e.fp, SR.has(e.id)) === k2(it.fp, sec));
+    if (!c.length) continue;
+    decided.set(it.node, 'wait');
+    cand.set(it.node, c.map((e) => e.id).sort(natCmp));
+    for (const k of subtree(it)) { decided.set(k.node, 'wait'); cand.delete(k.node); }
   }
 
   const idOf = (path) => { const d = stateOf(path); return typeof d === 'object' ? d.id : null; };
@@ -316,68 +360,128 @@ const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = 
 const structFp = (root) => { const out = []; const walk = (n, d) => { out.push([d, n.tag || '', n.cls || '', n.kind || '']); (n.kids || []).forEach((k) => walk(k, d + 1)); }; walk(root, 0); return fnv(JSON.stringify(out)); };
 const kindL = (n) => (n.kind === 'frame' && (n.kids || []).length ? 'layout' : n.kind);
 const nameOf = (n) => (n.kind === 'text' ? textOf(n).slice(0, 40) : n.kind === 'icon' ? (n.icon?.ref || '') : (n.cls || '').trim().split(/\s+/)[0] || n.tag || '');
+const CREC = ['node', 'parent', 'kind', 'fp', 'name'];
+// template descendants in tree order -> records { node, parent, kind, fp, name }
+const recordsOf = (root) => {
+  const out = [];
+  const walk = (n) => { for (const k of n.kids || []) { out.push({ node: k.id, parent: n.id, kind: kindL(k), fp: fingerprint(k, pkey(n), sameIdx(k, n)), name: nameOf(k) }); walk(k); } };
+  walk(root);
+  return out;
+};
 
-function placeComponentNodes(c, root) {
-  for (const k of c.nodes) if (k.status !== 'deleted') k.node = null;
-  c.pending = [];
-  const state = new Map([[root.id, c.id]]); // path -> id | 'wait'
-  const visit = (n) => {
-    const kids = n.kids || [];
-    const pid = state.get(n.id);
-    const items = kids.map((k) => ({ key: k.id, fp: fingerprint(k, pkey(n), sameIdx(k, n)), kindL: kindL(k), sec: false, ir: k }));
-    const olds = pid === 'wait' ? [] : c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted')
+// place template records into component c (same matcher as screens, in-parent only); unclear -> c.pending
+function placeComponentNodes(c, recs, forced = {}) {
+  const byNode = new Map(c.nodes.filter((k) => k.node != null).map((k) => [k.node, k.id]));
+  if (c.node != null) byNode.set(c.node, c.id);
+  const kidsOf = new Map();
+  for (const r of recs) { if (!kidsOf.has(r.parent)) kidsOf.set(r.parent, []); kidsOf.get(r.parent).push(r); }
+  const state = new Map(); // path -> id | 'wait'
+  const cand = new Map();
+  for (const r of recs) {
+    if (state.has(r.node)) continue;
+    const group = kidsOf.get(r.parent);
+    const pid = state.has(r.parent) ? state.get(r.parent) : byNode.get(r.parent) ?? 'wait';
+    if (pid === 'wait') { for (const g of group) state.set(g.node, 'wait'); continue; }
+    const olds = c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted')
       .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false }));
-    const res = pid === 'wait' ? new Map() : pairKids(items, olds);
-    for (const it of items) {
-      const r = res.get(it.key);
-      if (pid === 'wait' || (r && typeof r === 'object')) { state.set(it.key, 'wait'); c.pending.push({ node: it.key, candidates: r?.candidates || [] }); continue; }
-      let e = r === 'new' ? null : c.nodes.find((k) => k.id === r);
-      if (!e) {
-        e = { id: `${c.id}-${String(c.next++).padStart(2, '0')}`, kind: null, status: 'proposed', parent: pid, fp: '', node: null, name: '' };
-        c.nodes.push(e);
-      }
-      Object.assign(e, { kind: it.kindL, parent: pid, fp: it.fp, node: it.key, name: nameOf(it.ir) });
-      state.set(it.key, e.id);
+    const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.kind, sec: false })), olds, forced);
+    for (const g of group) {
+      const x = res.get(g.node);
+      if (x && typeof x === 'object' && !x.global) { state.set(g.node, 'wait'); cand.set(g.node, x.candidates); continue; }
+      let e = x === 'new' ? null : c.nodes.find((k) => k.id === (x.global || x) && k.node == null && k.status !== 'deleted');
+      if (x !== 'new' && !e) throw new IdError(`${g.node}: ${x.global || x} is not a free ID of ${c.id}`);
+      if (!e) { e = { id: `${c.id}-${String(c.next++).padStart(2, '0')}`, kind: null, status: 'proposed', parent: pid, fp: '', node: null, name: '' }; c.nodes.push(e); }
+      Object.assign(e, { kind: g.kind, parent: pid, fp: g.fp, node: g.node, name: g.name });
+      state.set(g.node, e.id);
     }
-    kids.forEach(visit);
-  };
-  visit(root);
+  }
+  c.pending.push(...recs.filter((r) => state.get(r.node) === 'wait').map((r) => ({ ...pick(r, CREC), candidates: cand.get(r.node) || [] })));
 }
 
+const setComponent = (e, p) => Object.assign(e, { key: p.key, kind: p.kind, screen: p.screen, node: p.node, fp: p.fp });
+const newComponent = (C, p) => {
+  const id = componentId(p.key, new Set(C.components.map((c) => c.id)));
+  const e = { id, key: p.key, kind: null, screen: null, node: null, fp: '', next: 1, status: 'proposed', pending: [], nodes: [] };
+  C.components.push(e);
+  return e;
+};
+const resetComponent = (e) => { e.pending = []; for (const k of e.nodes) if (k.status !== 'deleted') k.node = null; };
+
+// Components match by key, then by structure hash: one old and one new with the same hash -> rename (ID kept, key
+// updated); several old with the hash -> C.pending (no ID) until approveComponents answers { matches: { key: id|'new' } }.
 export function assignComponents(components, old, irScreens = []) {
-  const C = old ? clone(old) : { v: 1, components: [] };
+  const C = old ? clone(old) : { v: 1, components: [], pending: [] };
+  C.pending = [];
   const screens = new Map((irScreens || []).map((s) => [String(s.id ?? s.name), s]));
-  const taken = new Set(C.components.map((c) => c.id));
   const free = new Set(C.components);
   const plan = ((components && components.components) || []).map((c) => {
     const t = c.variants?.[0]?.template;
     const s = t && screens.get(String(t.screen));
     const root = s ? findIr(s.tree, t.node) : null;
-    return { c, t, root, fp: root ? structFp(root) : '', e: null };
+    return { key: c.name, kind: c.kind && c.kind !== 'other' ? c.kind : 'instance', screen: t ? String(t.screen) : null,
+      node: root ? root.id : null, fp: root ? structFp(root) : '', nodes: root ? recordsOf(root) : [], e: null };
   });
-  for (const p of plan) { const o = [...free].find((x) => x.key === p.c.name); if (o) { p.e = o; free.delete(o); } }
+  for (const c of C.components) { c.node = null; resetComponent(c); }
+  for (const p of plan) { const o = [...free].find((x) => x.key === p.key); if (o) { p.e = o; free.delete(o); } }
   for (const p of plan) {
     if (p.e || !p.fp) continue;
-    const os = [...free].filter((o) => o.fp === p.fp);
+    const os = [...free].filter((o) => o.fp === p.fp && o.status !== 'deleted');
     if (os.length === 1 && plan.filter((q) => !q.e && q.fp === p.fp).length === 1) { p.e = os[0]; free.delete(os[0]); }
+    else if (os.length) p.ask = os.map((o) => o.id).sort(natCmp);
   }
   for (const p of plan) {
-    if (!p.e) {
-      const id = componentId(p.c.name, taken);
-      taken.add(id);
-      p.e = { id, key: p.c.name, kind: null, screen: null, node: null, fp: '', next: 1, status: 'proposed', pending: [], nodes: [] };
-      C.components.push(p.e);
-    }
-    Object.assign(p.e, { key: p.c.name, kind: p.c.kind && p.c.kind !== 'other' ? p.c.kind : 'instance', screen: p.t ? String(p.t.screen) : null, node: p.root ? p.root.id : null, fp: p.fp });
-    if (p.root) placeComponentNodes(p.e, p.root);
+    if (p.ask) { C.pending.push({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes']), candidates: p.ask }); continue; }
+    p.e ??= newComponent(C, p);
+    setComponent(p.e, p);
+    if (p.node != null) placeComponentNodes(p.e, p.nodes);
   }
-  for (const o of free) { o.node = null; for (const k of o.nodes) k.node = null; }
+  return normalizeComponents(C);
+}
+
+// answers: { matches: { [component key | template node path]: id | 'new' }, deleted: [id] }; then every present
+// proposed component and node becomes official.
+export function approveComponents(ledger, answers = {}) {
+  const C = clone(ledger);
+  C.pending ??= [];
+  for (const [k, v] of Object.entries(answers.matches || {})) {
+    const p = C.pending.find((x) => x.key === k);
+    if (p) {
+      if (v !== 'new' && !p.candidates.includes(v)) throw new IdError(`${k}: ${v} is not one of ${p.candidates.join(', ')}`);
+      C.pending = C.pending.filter((x) => x !== p);
+      const e = v === 'new' ? newComponent(C, p) : C.components.find((c) => c.id === v);
+      if (v !== 'new' && e.node != null) throw new IdError(`${v} is already used by ${e.key}`);
+      resetComponent(e);
+      setComponent(e, p);
+      placeComponentNodes(e, p.nodes);
+      continue;
+    }
+    const owners = C.components.filter((c) => c.pending.some((x) => x.node === k && x.candidates.length));
+    if (owners.length !== 1) throw new IdError(`${k} is not an open match question`);
+    const c = owners[0];
+    const q = c.pending.find((x) => x.node === k);
+    if (v !== 'new' && !q.candidates.includes(v)) throw new IdError(`${k}: ${v} is not one of ${q.candidates.join(', ')}`);
+    const recs = c.pending;
+    c.pending = [];
+    placeComponentNodes(c, recs, { [k]: v });
+  }
+  const all = new Map(C.components.flatMap((c) => [[c.id, c], ...c.nodes.map((k) => [k.id, k])]));
+  for (const id of answers.deleted || []) {
+    const e = all.get(id);
+    if (!e) throw new IdError(`no ID ${id}`);
+    if (e.node != null) throw new IdError(`${id} is still in use (${e.node})`);
+    e.status = 'deleted';
+  }
+  for (const c of C.components) {
+    if (c.status === 'proposed' && c.node != null) c.status = 'official';
+    for (const k of c.nodes) if (k.status === 'proposed' && k.node != null) k.status = 'official';
+  }
   return normalizeComponents(C);
 }
 
 function normalizeComponents(C) {
-  return { v: 1, components: C.components.map((c) => pick({ ...c, pending: (c.pending || []).map((p) => pick(p, ['node', 'candidates'])),
-    nodes: c.nodes.map((k) => pick(k, CNODE)).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)) };
+  return { v: 1, components: C.components.map((c) => pick({ ...c, pending: (c.pending || []).map((p) => pick(p, [...CREC, 'candidates'])),
+    nodes: c.nodes.map((k) => pick(k, CNODE)).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)),
+  pending: (C.pending || []).map((p) => pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes', 'candidates'])) };
 }
 
 // ---- files ----
@@ -394,11 +498,11 @@ export function screenText(ledger) {
 export function componentsText(components) {
   const n = normalizeComponents(components);
   const rows = n.components.map((c) => { const { nodes, ...head } = c; return `    ${J(head).slice(0, -1)},"nodes":${lines(nodes, '    ')}}`; });
-  return `{\n  "v": 1,\n  "components": ${rows.length ? `[\n${rows.join(',\n')}\n  ]` : '[]'}\n}\n`;
+  return `{\n  "v": 1,\n  "components": ${rows.length ? `[\n${rows.join(',\n')}\n  ]` : '[]'},\n  "pending": ${lines(n.pending, '  ')}\n}\n`;
 }
 
 export function readLedger(dir) {
-  const out = { screens: {}, components: { v: 1, components: [] } };
+  const out = { screens: {}, components: { v: 1, components: [], pending: [] } };
   if (!existsSync(dir)) return out;
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
     const j = JSON.parse(readFileSync(join(dir, f), 'utf8'));

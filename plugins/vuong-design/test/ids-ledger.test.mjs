@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { proposeScreen } from '../core/ids-infer.mjs';
-import { assign, approve, readLedger, writeLedger, assignComponents } from '../core/ids-ledger.mjs';
+import { assign, approve, readLedger, writeLedger, assignComponents, approveComponents } from '../core/ids-ledger.mjs';
 import { IdError } from '../core/ids-format.mjs';
 
 const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
@@ -78,7 +78,7 @@ test('writeLedger/readLedger round trip, byte-identical rewrite, one node per li
     assert.deepEqual(back.components, CL);
     assert.deepEqual(writeLedger(dir, back), [], 'nothing to rewrite');
     assert.equal(readFileSync(join(dir, 'ABC1002.json'), 'utf8'), text);
-    assert.deepEqual(readLedger(join(dir, 'missing')), { screens: {}, components: { v: 1, components: [] } });
+    assert.deepEqual(readLedger(join(dir, 'missing')), { screens: {}, components: { v: 1, components: [], pending: [] } });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -128,7 +128,7 @@ test('a class change with 2 candidates is uncertain: no new ID until approve ans
   // 'new' takes the next number; an answer that is not a candidate throws
   const b = approve(r.ledger, { matches: { ...matches, 'n.0.1': 'new' } });
   assert.equal(byNode(b, 'n.0.1').id, 'XYZ01-BO-L03');
-  assert.equal(byNode(b, 'n.0.1.0').id, 'XYZ01-BO-04');
+  assert.equal(byNode(b, 'n.0.1.0').id, 'XYZ01-BO-02', 'its kid is the only free match on the screen: moved under the new box');
   assert.throws(() => approve(r.ledger, { matches: { 'n.0.1': 'XYZ01-BO-01' } }), IdError);
 });
 
@@ -222,4 +222,61 @@ test('instances on a screen: root and children carry cmp from the components led
   assert.deepEqual(byNode(L, 'n.3.0.0').cmp, { id: 'C-Tab', node: 'C-Tab-01' });
   assert.equal(byNode(L, 'n.1.0').cmp, null);
   assert.deepEqual(assign(proposeScreen(SCREEN, CMPS()), L, { components: C }).ledger, L);
+});
+
+test('a node moved to another section keeps its ID; parent updated, its kids matched under it', () => {
+  const s = edit((t) => { const btn = at(t, 'n.1').kids.splice(1, 1)[0]; at(t, 'n.4').kids.push(btn); at(t, 'n.1').kids.push(T('p', 'sub', 'Sub')); });
+  const r = assign(proposeScreen(s, null), L0);
+  assert.deepEqual([r.uncertain, r.gone], [[], []]);
+  const b = byId(r.ledger, 'ABC1002-HE-L01');
+  assert.deepEqual([b.node, b.parent], ['n.4.2', 'ABC1002-PA']);
+  assert.deepEqual([byId(r.ledger, 'ABC1002-HE-02').node, byId(r.ledger, 'ABC1002-HE-02').parent], ['n.4.2.0', 'ABC1002-HE-L01']);
+  assert.equal(byNode(r.ledger, 'n.1.1').id, 'ABC1002-HE-03', 'the node added in its old place is new');
+  assert.equal(r.ledger.nodes.length, L0.nodes.length + 1);
+  assert.deepEqual(assign(proposeScreen(s, null), r.ledger).ledger, r.ledger, 'stable after the move');
+});
+
+test('a move with two equal candidates is uncertain; the answer keeps the chosen ID', () => {
+  // class-less twins are not a loop (ids-infer rule a)
+  const scr = (box, side) => ({ id: 'XYZ01', tree: renumber(F('screen', [F('box', [T('h2', 'ttl', 'Box'), T('span', 'k', 'K'), ...box]), F('side', [T('h2', 'st', 'Side'), T('span', 'k2', 'K2'), ...side])])) });
+  const L1 = assign(proposeScreen(scr([T('p', '', 'Hi'), T('p', '', 'Hi')], []), null), null).ledger;
+  const r = assign(proposeScreen(scr([], [T('p', '', 'Hi')]), null), L1);
+  assert.deepEqual(r.uncertain, [{ node: 'n.1.2', candidates: ['XYZ01-BO-03', 'XYZ01-BO-04'] }]);
+  assert.equal(r.ledger.nodes.length, L1.nodes.length, 'no new ID');
+  assert.deepEqual(r.gone, []);
+  const a = approve(r.ledger, { matches: { 'n.1.2': 'XYZ01-BO-04' } });
+  assert.deepEqual([byId(a, 'XYZ01-BO-04').node, byId(a, 'XYZ01-BO-04').parent], ['n.1.2', 'XYZ01-SI']);
+  assert.deepEqual(assign(proposeScreen(scr([], [T('p', '', 'Hi')]), null), a).gone, ['XYZ01-BO-03']);
+});
+
+test('components: an unclear rename (two candidates) waits with no ID; approveComponents resolves it', () => {
+  const tabs = (names) => ({ components: names.map(([name, node]) => ({ name, kind: 'other', variants: [{ template: { screen: 'ABC1002', node }, nodes: [] }] })) });
+  const C = assignComponents(tabs([['Tab', 'n.3.0'], ['Tab2', 'n.3.1']]), null, IR.screens);
+  assert.deepEqual(C.components.map((c) => c.id), ['C-Tab', 'C-Tab2']);
+  const R = assignComponents(tabs([['TabX', 'n.3.0']]), C, IR.screens);
+  assert.deepEqual(R.pending.map((p) => [p.key, p.candidates]), [['TabX', ['C-Tab', 'C-Tab2']]]);
+  assert.deepEqual(R.components.map((c) => c.id), ['C-Tab', 'C-Tab2'], 'no new component ID');
+  const A = approveComponents(R, { matches: { TabX: 'C-Tab2' } });
+  const t2 = A.components.find((c) => c.id === 'C-Tab2');
+  assert.deepEqual([t2.key, t2.node, t2.status, t2.nodes.map((k) => [k.id, k.node, k.status])], ['TabX', 'n.3.0', 'official', [['C-Tab2-01', 'n.3.0.0', 'official']]]);
+  assert.deepEqual(A.pending, []);
+  assert.equal(A.components.find((c) => c.id === 'C-Tab').status, 'proposed', 'a gone component is not made official');
+  const N = approveComponents(R, { matches: { TabX: 'new' } });
+  assert.ok(N.components.some((c) => c.id === 'C-TabX' && c.nodes.length === 1));
+  assert.throws(() => approveComponents(R, { matches: { TabX: 'C-Button' } }), IdError);
+  assert.deepEqual(assignComponents(tabs([['TabX', 'n.3.0']]), A, IR.screens), A, 'stable after the answer');
+});
+
+test('components: an unclear template node waits; the answer keeps the chosen ID', () => {
+  const scr = (cls0) => ({ id: 'XYZ01', tree: renumber(F('screen', [F('cmp', [F(cls0, [T('span', 'v', 'A')]), F('', [T('span', 'v', 'B')])])])) });
+  const cm = { components: [{ name: 'Card', kind: 'card', variants: [{ template: { screen: 'XYZ01', node: 'n.0' }, nodes: [] }] }] };
+  const C = assignComponents(cm, null, [scr('')]);
+  assert.deepEqual(C.components[0].nodes.map((k) => [k.id, k.node]), [['C-Card-01', 'n.0.0'], ['C-Card-02', 'n.0.1'], ['C-Card-03', 'n.0.0.0'], ['C-Card-04', 'n.0.1.0']]);
+  const R = assignComponents(cm, C, [scr('panel')]);
+  const c = R.components[0];
+  assert.deepEqual(c.pending.filter((p) => p.candidates.length).map((p) => [p.node, p.candidates]), [['n.0.0', ['C-Card-01', 'C-Card-02']], ['n.0.1', ['C-Card-01', 'C-Card-02']]]);
+  assert.equal(c.next, 5, 'no new ID');
+  const A = approveComponents(R, { matches: { 'n.0.0': 'C-Card-01' } });
+  assert.deepEqual(A.components[0].nodes.map((k) => [k.id, k.node]), C.components[0].nodes.map((k) => [k.id, k.node]));
+  assert.deepEqual(A.components[0].pending, []);
 });

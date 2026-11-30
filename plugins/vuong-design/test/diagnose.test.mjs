@@ -94,8 +94,25 @@ test('newestTranscript: walks up from a sub folder to the project folder of a pa
   mkdirSync(pdir, { recursive: true });
   writeFileSync(join(pdir, 's1.jsonl'), transcript);
   assert.equal(newestTranscript(sub, { CLAUDE_CONFIG_DIR: cfg }), join(pdir, 's1.jsonl'));
-  // nothing for an unrelated folder except a fresh transcript of another project
+  // R107: never a transcript of another project, however fresh
   const other = mkdtempSync(join(tmpdir(), 'vd-other-'));
-  assert.equal(newestTranscript(other, { CLAUDE_CONFIG_DIR: cfg }), join(pdir, 's1.jsonl'));
-  assert.equal(newestTranscript(other, { CLAUDE_CONFIG_DIR: cfg }, Date.now() + 11 * 60 * 1000), null);
+  assert.equal(newestTranscript(other, { CLAUDE_CONFIG_DIR: cfg }), null);
+});
+
+test('newestTranscript: the session id names the transcript, even when a newer one of the same project exists (R107)', () => {
+  const cfg = mkdtempSync(join(tmpdir(), 'vd-cfg-'));
+  const pdir = join(cfg, 'projects', '-somewhere-else');
+  mkdirSync(join(pdir, 'sid-1', 'subagents'), { recursive: true });
+  writeFileSync(join(pdir, 'sid-1.jsonl'), transcript);
+  writeFileSync(join(pdir, 'sid-1', 'subagents', 'agent-a1.jsonl'), transcript);
+  writeFileSync(join(pdir, 'sid-2.jsonl'), transcript); // newer, another session
+  const cwd = mkdtempSync(join(tmpdir(), 'vd-cwd-'));
+  assert.equal(newestTranscript(cwd, { CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_SESSION_ID: 'sid-1' }), join(pdir, 'sid-1.jsonl'));
+  const log = join(cwd, 'runs.jsonl');
+  const prev = process.cwd();
+  process.chdir(cwd);
+  try { assert.equal(logMain(['--log', log], () => {}, { CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_SESSION_ID: 'sid-1' }), 0); } finally { process.chdir(prev); }
+  const row = JSON.parse(readFileSync(log, 'utf8').trim());
+  assert.equal(row.session, 'sid-1');
+  assert.deepEqual(row.subagents.map((a) => [a.agent, a.output]), [['a1', 140]]);
 });

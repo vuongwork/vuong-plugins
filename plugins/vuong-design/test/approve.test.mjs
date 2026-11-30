@@ -78,7 +78,7 @@ test('report.html: an approve box on every finding that can be approved, a note 
   assert.match(html, /Approved together with the layout error on <code>n\.5<\/code>/);
   assert.match(html, /<div id="approvebar">[\s\S]*id="ap-submit"/);
   assert.match(html, /<input type="checkbox" id="ap-only"> show only items left to approve/);
-  assert.equal((html.match(/<\/script>/g) || []).length, 1);
+  assert.equal((html.match(/<\/script>/g) || []).length, 2); // R109: the bar's script and the file lock
   assert.doesNotMatch(renderReportHtml({ screens: [view([items[1]])] }), /id="approvebar"/);
 });
 
@@ -215,4 +215,19 @@ test('R101 GET /allowlist: an entry made from another measurement of a finding s
     writeFileSync(al, JSON.stringify({ allowlist: [{ ...draft, approved: true }] }));
     assert.deepEqual((await (await fetch(`${srv.url}allowlist`)).json()).entries.map((e) => e.node), ['n.1'], 'the same numbers: saved');
   } finally { await srv.close(); }
+});
+
+test('R119 an item at width B with no picture shows the pictures of the same node at A; a large one without any says so', () => {
+  const big = { explainedBy: 'figmaModel', magnitude: 20, delta: [0, 20, 0, 0] };
+  const a = it('approval', 'n.7', big, { approvable: true, srcImg: 'data:image/png;base64,QQ==', simImg: 'data:image/png;base64,Qg==', src: [0, 0, 10, 10], box: [0, 0, 10, 30] });
+  const b = it('approval', 'n.7', big, { approvable: true, width: 'B' });
+  const lone = it('approval', 'n.9', big, { approvable: true, width: 'B' });
+  const html = renderReportHtml({ screens: [{ ...view([a, b, lone]), figma: null }] });
+  const blocks = html.split('<div class="item').slice(1);
+  const bBlock = blocks.find((x) => x.includes('n.7') && x.includes('width B'));
+  assert.ok(bBlock && bBlock.includes('picture at width A: this width has no picture'), bBlock);
+  assert.match(bBlock, /Look at the pictures before you tick it/);
+  const lBlock = blocks.find((x) => x.includes('n.9'));
+  assert.match(lBlock, /There is no picture of it: judge it by the numbers above/);
+  assert.doesNotMatch(lBlock, /Look at the pictures/);
 });

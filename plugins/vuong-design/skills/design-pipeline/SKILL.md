@@ -46,9 +46,14 @@ What each step needs from you:
   report it with the screen and node. A data finding or an unchecked node means the HTML must change. Read
   `report.html` for that one screen only.
 - **components** (`cmp.mjs --project`): no browser, quick. It must come before the first Figma send (next.mjs and
-  `figma.mjs plan` enforce it). Without a declarations file, show the user `vd-components.draft.json` and
-  `components.html`; the user decides which classes become components and saves `vd-components.json` (never copy the
-  draft over it yourself), then run cmp again.
+  `figma.mjs plan` enforce it). Without a declarations file next.mjs then prints `answer.mjs --project --components`:
+  start it in the background and give the user the URL it prints (the chooser page). Tell them in one message how many
+  classes there are, how many are recommended (ticked) and the buttons (Check counts what the choice builds, Submit
+  saves it and builds the components). Never hand the user a file to decide on, never write or copy
+  `vd-components.json` yourself. After Submit: stop the server.
+- **Pages are opened only through their server** (answer.mjs, approve.mjs). Never open `components.html`,
+  `design-system.html` or `report.html` as a file (xdg-open, file://): a page opened as a file cannot save, and shows a
+  red bar saying so.
 - **states** (`answer.mjs --project --states`): start it in the background; it opens the component preview at its
   states form. Tell the user in one message: how many proposed states and variants, which components, how many are
   below WCAG contrast, the URL, and the two buttons (Approve / Do not draw them). Never write the states section

@@ -592,6 +592,9 @@ export function inferScreen(screen, opts = {}) {
         if (gi.length && new Set(gi.map((k) => fx[k].g)).size === 1 && gi.every((k) => zeroBasis(fx[k].b)) &&
           spread('A') <= 1 && spread('B') <= 1 && Math.abs(free) <= 1) {
           for (const k of gi) {
+            // R114: a one-line text that fills its share exactly (no room left) stays HUG: Figma measures text a little
+            // wider than Chrome, and a FILL text with no room breaks onto a second line (a checkbox label read 20 px taller)
+            if (P === 0 && textHug(items[k])) { flag(items[k].id, 'fillFromFlex', 'kept HUG: a one-line text with no room left would wrap in Figma'); continue; }
             itemSpecs[k].sz[P] = 'FILL'; inf.fillAx[P] = true; fills.push([items[k], itemSpecs[k]]);
             flag(items[k].id, 'fillFromFlex', `FILL from flex-grow ${fx[k].g} (the container's size does not change between the widths)`);
           }
@@ -645,9 +648,27 @@ export function inferScreen(screen, opts = {}) {
       // HUG is valid on an axis when frame size == content bbox + padding at BOTH widths
       const cb = union(items.map((i) => i.A)), cbB = union(items.map((i) => i.B));
       const pads = [[lay.p[3], lay.p[1]], [lay.p[0], lay.p[2]]];
+      // R113: a padding the author did not write (the capture's insets, R84: padding + border, + a child's margin) came
+      // from centring content in a box of a set size (width: 36px; justify-content: center): that box is FIXED, else
+      // Figma sizes it from its text, whose width differs from Chrome's (a pager of 10 such boxes read 5.7 px wider)
+      const ins = L.src && Array.isArray(L.src.ins) ? L.src.ins : null;
+      const authored = (side, v) => !ins || !Array.isArray(ins[side]) || ins[side].some((w) => Math.abs(w - v) <= 0.5);
+      const sides = [[3, 1], [0, 2]];
       inf.hugOK = [0, 1].map((ax) => !inf.fillAx[ax] && !(ax === P && (lay.sb || lay.wrap)) &&
+        authored(sides[ax][0], pads[ax][0]) && authored(sides[ax][1], pads[ax][1]) &&
         Math.abs(L.A[ax + 2] - (cb[ax + 2] + pads[ax][0] + pads[ax][1])) <= EPS &&
         Math.abs(L.B[ax + 2] - (cbB[ax + 2] + pads[ax][0] + pads[ax][1])) <= EPS);
+      // R113: one child centred in a FIXED box by a padding nobody wrote: the authored insets and CENTER alignment,
+      // so a text that Figma measures wider stays centred instead of growing to one side
+      if (ins && items.length === 1) for (const ax of [0, 1]) {
+        if (inf.hugOK[ax] || inf.fillAx[ax]) continue;
+        const [s0, s1] = sides[ax];
+        if (authored(s0, pads[ax][0]) && authored(s1, pads[ax][1])) continue;
+        const it = items[0], st = it.A[ax] - L.A[ax], en = L.A[ax] + L.A[ax + 2] - (it.A[ax] + it.A[ax + 2]);
+        if (Math.abs(st - en) > 1 || !Array.isArray(ins[s0]) || !Array.isArray(ins[s1])) continue;
+        lay.p[s0] = Math.min(...ins[s0]); lay.p[s1] = Math.min(...ins[s1]);
+        if (ax === P) lay.pa = 'C'; else lay.ca = 'C';
+      }
     }
     // absolute children with constraints from two widths
     for (const [k] of abs) {

@@ -43,7 +43,8 @@ test('design-system.html: inputs on every open card, the answer bar and the run 
   assert.match(html, /<input type="radio" name="grid4\|space\|10\|12" value="12">/);
   assert.match(html, /<input type="text" class="free" name="project\.i18n" placeholder="vi"/);
   assert.match(html, /<div id="answerbar">[\s\S]*class="submit primary"/);
-  assert.equal(html.match(/<\/script>/g).length, 2, 'the question text cannot close a script');
+  assert.equal(html.match(/<\/script>/g).length, 3, 'the question text cannot close a script'); // R109: + the file lock
+  assert.match(html, /Opened as a file: nothing can be saved from this page/);
   assert.deepEqual(pageContext(html), { rulesPath: 'E:/p/vd-rules.json', rules: RULES });
   const none = renderDsReport({ questions: [QUESTIONS[3]] });
   assert.doesNotMatch(none, /id="answerbar"/);

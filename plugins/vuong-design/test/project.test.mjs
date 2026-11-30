@@ -167,12 +167,13 @@ test('next: the components step is always there; a project without the key stops
   age(put(s.out, 'components.json', { components: [] }), 2500);
   const st = nextSteps(s.project());
   assert.equal(st.next.id, 'figma-plan');
-  assert.match(st.steps.find((x) => x.id === 'components').note, /no "components" in the project.*vd-components\.draft\.json/);
-  // declared but the file is missing: stop, the draft is the way to write it
+  assert.match(st.steps.find((x) => x.id === 'components').note, /no "components" in the project.*answer\.mjs .*--components/);
+  // declared but the file is missing: stop, the components are chosen on the page (R108)
   const decl = { version: 1, html: 'ui.html', out: 'ds', figma: { out: 'fig' }, components: 'vd-components.json' };
   n = nextSteps(readProject(put(s.d, 'p2.json', decl))).next;
   assert.equal(n.id, 'components');
-  assert.match(n.why, /draft/);
+  assert.match(n.cmd, /answer\.mjs .*--components$/);
+  assert.match(n.why, /choose on the page/);
   // declared and the file is newer than components.json: out of date
   age(put(s.d, 'vd-components.json', { version: 1, classes: {} }), 2600);
   n = nextSteps(readProject(join(s.d, 'p2.json'))).next;

@@ -47,15 +47,19 @@ export function diagnose({ report, ir, lint }, { max = 4 } = {}) {
     const label = nodeLabels(irS);
     const name = (id) => label.get(id) || id;
     const items = [];
-    for (const x of (v.roots || []).filter((x) => !x.explained && !x.explanation)) {
+    // R116: only what is still open: a finding the allowlist already allows (gate.allowed) is not listed, so the lines
+    // match the counts of the header (they listed every approval, 8 lines under "2 approval")
+    const open = s.gate && s.gate.open ? s.gate.open : null;
+    const isOpen = (kind, x) => !open || (open[kind] || []).some((o) => o.id === x.id && o.width === x.width);
+    for (const x of (v.roots || []).filter((x) => !x.explained && !x.explanation && isOpen('roots', x))) {
       items.push({ kind: 'root', width: x.width, delta: (x.delta || []).map(r2), node: name(x.id) });
     }
-    for (const x of v.needsApproval || []) {
+    for (const x of (v.needsApproval || []).filter((x) => isOpen('approvals', x))) {
       items.push({ kind: 'approval', width: x.width, delta: (x.delta || []).map(r2), node: name(x.id), by: x.explainedBy || '' });
     }
     const tol = v.tol || {};
     const ratio = tol.cropRatio ?? 0.05, peak = tol.cropPeak ?? 40;
-    for (const x of (v.crop || []).filter((c) => c.ratio > ratio || (c.peak ?? 0) >= peak)) {
+    for (const x of (v.crop || []).filter((c) => (c.ratio > ratio || (c.peak ?? 0) >= peak) && isOpen('crops', c))) {
       items.push({ kind: 'crop', width: x.width, ratio: r2(x.ratio), node: name(x.id) });
     }
     for (const x of Array.isArray(v.data) ? v.data : []) items.push({ kind: 'data', node: name(x.id || x.node), what: x.kind || x.prop || x.type || '' });
@@ -86,7 +90,7 @@ export function formatDiagnosis(d) {
       const at = it.width ? ` @${it.width}` : '';
       const d4 = it.delta ? ` d[${it.delta.join(',')}]` : '';
       const extra = it.ratio != null ? ` ratio ${it.ratio}` : it.n != null ? ` ${it.n} nodes, ${it.why}` : it.what ? ` ${it.what}` : '';
-      // R107: 5 px or more is no rounding (real Figma 2026-11-29: a component bug read 21 px)
+      // R112: 5 px or more is no rounding (real Figma 2026-11-29: a component bug read 21 px)
       const big = it.kind === 'approval' && it.delta ? Math.max(...it.delta.map(Math.abs)) : 0;
       const hint = big >= BIG ? `${big} px off: not rounding, check the component or the HTML before approving` : HINT[it.kind];
       lines.push(`  ${it.kind}${at}${d4}${extra}: ${it.node || ''} (${hint})`.replace(/: \(/, ' ('));

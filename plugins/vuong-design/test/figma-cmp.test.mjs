@@ -228,6 +228,17 @@ test('R104: an icon both hidden by a BOOLEAN and swapped by an INSTANCE_SWAP kee
   assert.equal(s1['n.2'].children[0].visible, false, 'the row without an icon hides it');
 });
 
+test('R115: an icon layer that loses its size variables when it is referenced as the INSTANCE_SWAP default is bound again', async () => {
+  const ic = { 'icon-width': 'role.icon-w', 'icon-height': 'role.icon-h' };
+  const s = setup({ map: { s1: { 'n.3.0': ic, 'n.4.0': ic, 'n.5.0': ic } }, vars: ['role/icon-w', 'role/icon-h'] });
+  const { fig, res } = await build(s, makeFakeFigma({ variables: ['role/icon-w', 'role/icon-h'], dropSizeOnDefaultRef: true }));
+  for (const r of [...res.cmp, ...res.screens]) for (const x of r.screens || []) assert.deepEqual(x.errors, [], x.screen);
+  const mains = cmpOf(fig).filter((n) => n.type === 'COMPONENT' && !n.name.startsWith('icon/'));
+  const icons = mains.flatMap((m) => all(m).filter((n) => n.type === 'INSTANCE' && n.componentPropertyReferences && n.componentPropertyReferences.mainComponent));
+  assert.ok(icons.length > 0, 'the fixture has swapped icons');
+  for (const n of icons) assert.deepEqual(Object.keys(n.boundVariables).filter((k) => k === 'width' || k === 'height').sort(), ['height', 'width'], n.name);
+});
+
 test('R105: a swapped icon drawn larger than its icon component keeps the stroke weight of its own size', async () => {
   // chip (first by name) binds its icons at 20 px: the icon components are 20 px, strokes 1 x 20 / 24. row shows them at
   // 32 px: real Figma 2026-11-29 keeps the main's stroke weight on a resized instance (1.67 instead of 2.67, thin icons)
@@ -294,7 +305,7 @@ test('R92: the instance swap of a component rebuild is not a hand edit: the scre
   assert.deepEqual(edited, ['s1'], 'only the screen edited by hand is kept');
 });
 
-test('R106: a screen the component rebuild changed after its signature pass (real Figma lays the swapped instances out late) is rebuilt, not kept as edited', async () => {
+test('R110: a screen the component rebuild changed after its signature pass (real Figma lays the swapped instances out late) is rebuilt, not kept as edited', async () => {
   // real Figma 2026-11-29: six screens whose button instances shrank 20 px when the fixed component replaced the old
   // one read as edited by hand in the same serve; the swap re-signed them before the instances took their new size.
   // The late layout is played by hand after the component batch: an instance on s1 changes width
@@ -561,7 +572,7 @@ test('plan with components.json: runtime-cmp and cmp batches before the screens;
   assert.ok(l2.some((l) => /this run .*send nothing/.test(l)), l2.join('\n'));
 });
 
-test('R106: a component batch sent again (a new component runtime): every screen with instances is sent again, so its instances are built, not moved', async () => {
+test('R111: a component batch sent again (a new component runtime): every screen with instances is sent again, so its instances are built, not moved', async () => {
   // real Figma 2026-11-29: instances moved to a second rebuild of their components lost their overrides (texts,
   // icon colours) on the screens that were not sent again; built from their encoding they have them
   const { h } = await builtDs();

@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { diagnose, formatDiagnosis } from '../core/diagnose.mjs';
 
-// R107: real Figma 2026-11-29: buttons 21 px wider than the HTML (a component bug, R104) were listed as "Figma-model
+// R112: real Figma 2026-11-29: buttons 21 px wider than the HTML (a component bug, R104) were listed as "Figma-model
 // rounding": an approval of 5 px or more is named as a real difference to look at before approving
-test('R107: an approval of 5 px or more is not called rounding; a small one still is', () => {
+test('R112: an approval of 5 px or more is not called rounding; a small one still is', () => {
   const ir = { screens: [{ id: 's0', tree: { id: 'n', tag: 'div', cls: 'screen', kids: [{ id: 'n.1', tag: 'button', cls: 'btn sm', kids: [] }, { id: 'n.2', tag: 'div', cls: 'row', kids: [] }] } }] };
   const report = { screens: [{ summary: { screen: 's0', pass: false, needsApproval: 2, data: {} }, report: { needsApproval: [
     { id: 'n.1', width: 'A', delta: [-21.7, 0, 21, 0], explainedBy: 'figmaModel' },

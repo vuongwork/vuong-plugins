@@ -29,7 +29,15 @@
 // It records "decided" (gates.statesKey: the proposed set) and runs cmp again, so components.json follows at once.
 // POST /preview -> body { states }: the components page drawn with those rules (the code cmp runs, nothing written).
 // mergeStates({ rules, states, approved }) -> { rules, errors }: that pure merge.
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+//
+// --components (R108): opens the components chooser (components-choose.mjs) at /choose: one row per class of the
+// draft, the recommended ones ticked. POST /components/check -> body { classes: { [class]: { kind, shapes } } } (the
+// ticked ones): what that choice builds { components, variants, instances, layers, names, dropped }, nothing written.
+// POST /components/save -> same body: the declarations (declFromChoice) are saved into the project's "components" file
+// (checked with readComponentsFile before it replaces the old one, the old one copied to <file>.bak), then cmp runs, so
+// components.json follows at once. Reply { path, backup, counts, cmp: { code, lines } }. Needs "components" in the
+// project file (or --components <path>).
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -39,6 +47,7 @@ import { readRules, RULES_VERSION } from './rules-file.mjs';
 import { readProject, projectDefaults } from './project-file.mjs';
 import { stateRules } from './states.mjs';
 import { statesKey } from './gates.mjs';
+import { timed } from './runs.mjs';
 
 const FREE_MAX = 500;
 const BODY_MAX = 1 << 20;
@@ -89,6 +98,19 @@ function saveRules(rulesPath, rules) {
   return backup;
 }
 
+// R108: the declarations file, written as saveRules writes the rules (checked before it replaces the old one)
+function saveDecl(path, decl) {
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(decl, null, 2)}\n`);
+  return import('./components.mjs').then(({ readComponentsFile }) => {
+    try { readComponentsFile(tmp); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+    let backup = null;
+    if (existsSync(path)) { backup = `${path}.bak`; copyFileSync(path, backup); }
+    renameSync(tmp, path);
+    return backup;
+  });
+}
+
 function readRaw(rulesPath) {
   if (!existsSync(rulesPath)) return { version: RULES_VERSION, answers: {} };
   readRules(rulesPath); // same checks as the run
@@ -103,8 +125,24 @@ export function pageContext(html) {
 
 // componentsPath: the declarations cmp reads (the project's "components"), for the states preview and the cmp run after
 // a states decision (R101)
-export function startAnswerServer({ dir, rulesPath, componentsPath = null, port = 0, host = '127.0.0.1', log = () => {} }) {
+export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, port = 0, host = '127.0.0.1', log = () => {} }) {
   const cmpArgs = () => ['--ds', dir, ...(componentsPath && existsSync(componentsPath) ? ['--components', componentsPath] : []), ...(existsSync(rulesPath) ? ['--rules', rulesPath] : [])];
+  // R108: the chooser reads the ds run as cmp does; the draft (with its advice) is made fresh from the screens
+  const chooser = async () => {
+    const { loadScreens } = await import('./cmp.mjs');
+    const { componentsDraft, readComponentsFile, overridableFrom } = await import('./components.mjs');
+    const { declFromChoice, chooserPage, countsOf } = await import('./components-choose.mjs');
+    const { loadFacts } = await import('./figma-probe.mjs');
+    const { screens } = loadScreens(dir);
+    const draft = componentsDraft(screens);
+    const facts = loadFacts();
+    const overridable = overridableFrom(facts && facts.cmp);
+    return {
+      page: () => chooserPage({ draft, current: existsSync(componentsPath) ? readComponentsFile(componentsPath) : null, target: componentsPath, cmd: chooseCmd || `node core/answer.mjs --components --out ${dir}` }),
+      choose: (classes) => declFromChoice(screens, draft, classes, { overridable }),
+      counts: countsOf,
+    };
+  };
   const jsonBody = (req, done) => {
     let size = 0; const chunks = [];
     req.on('data', (c) => { size += c.length; if (size > BODY_MAX) { req.destroy(); return; } chunks.push(c); });
@@ -127,6 +165,31 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, port 
     }
     if (req.method === 'GET' && path === '/components.html' && existsSync(join(dir, 'components.html'))) {
       return reply(res, 200, readFileSync(join(dir, 'components.html'), 'utf8'), 'text/html; charset=utf-8');
+    }
+    // R108: the components chooser
+    if (componentsPath && req.method === 'GET' && (path === '/choose' || path === '/choose.html')) {
+      chooser().then((c) => reply(res, 200, c.page(), 'text/html; charset=utf-8'), (e) => reply(res, 500, { error: e.message }));
+      return undefined;
+    }
+    if (componentsPath && req.method === 'POST' && (path === '/components/check' || path === '/components/save')) {
+      if (!/^application\/json\b/.test(String(req.headers['content-type']))) return reply(res, 415, { error: 'content-type must be application/json' });
+      jsonBody(req, async (body) => {
+        try {
+          const c = await chooser();
+          const { decl, found, dropped } = c.choose(body.classes);
+          if (path === '/components/check') return reply(res, 200, { ...c.counts(found), dropped });
+          const backup = await saveDecl(componentsPath, decl);
+          log(`saved ${Object.keys(decl.classes).length} component class(es), ${decl.drop.length} dropped name(s) into ${componentsPath}${backup ? ` (backup ${backup})` : ''}`);
+          const { main: cmpMain } = await import('./cmp.mjs');
+          const lines = [];
+          // R117: logged in runs.jsonl as a cmp run from the command line is
+          const code = await timed('cmp', cmpArgs(), () => cmpMain(cmpArgs(), { log: (x) => lines.push(x), err: (x) => lines.push(x) }));
+          for (const l of lines) log(`  cmp: ${l}`);
+          const built = code ? found : JSON.parse(readFileSync(join(dir, 'components.json'), 'utf8'));
+          return reply(res, 200, { path: componentsPath, backup: backup || 'none (new file)', counts: c.counts(built), cmp: { code, lines } });
+        } catch (e) { return reply(res, 400, { error: e.message }); }
+      });
+      return undefined;
     }
     // R101 preview: the components page drawn with these states rules (the code cmp runs), nothing written
     if (req.method === 'POST' && path === '/preview') {
@@ -155,7 +218,8 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, port 
           // cmp again right away, so components.json and the page follow the decision (next.mjs goes on)
           const { main: cmpMain } = await import('./cmp.mjs');
           const lines = [];
-          const code = await cmpMain(cmpArgs(), { log: (x) => lines.push(x), err: (x) => lines.push(x) });
+          // R117: logged in runs.jsonl as a cmp run from the command line is
+          const code = await timed('cmp', cmpArgs(), () => cmpMain(cmpArgs(), { log: (x) => lines.push(x), err: (x) => lines.push(x) }));
           for (const l of lines) log(`  cmp: ${l}`);
           return reply(res, 200, { approved: body.approved, path: rulesPath, backup: backup || 'none (new file)', cmp: { code, lines } });
         } catch (e) { return reply(res, 400, { error: e.message }); }
@@ -197,13 +261,14 @@ export function openBrowser(url) {
   try { spawn(cmd, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' }).unref(); } catch { /* the URL is printed anyway */ }
 }
 
-const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
+const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>]] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
 
 export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), cwd = process.cwd(), open = openBrowser } = {}) {
   let o;
   try {
-    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' } } }).values;
-    if (o.project) Object.assign(o, projectDefaults(readProject(resolve(cwd, o.project)), o, ['out', 'rules', 'components'], { create: ['rules'] }));
+    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' } } }).values;
+    o.choose = o.components; o.components = o['components-file'];
+    if (o.project) Object.assign(o, projectDefaults(readProject(resolve(cwd, o.project)), o, ['out', 'rules', 'components'], { create: ['rules', 'components'] }));
   } catch (e) { log(`${e.message}\n${USAGE}`); return { code: 2 }; }
   if (!o.out) { log(USAGE); return { code: 2 }; }
   const dir = resolve(cwd, o.out);
@@ -217,7 +282,17 @@ export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), 
   const port = o.port === undefined ? 0 : Number(o.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) { log(`bad --port ${o.port}`); return { code: 2 }; }
   if (o.states && !existsSync(join(dir, 'components.html'))) { log(`components.html not found in ${dir} (run cmp.mjs first)`); return { code: 2 }; }
-  const srv = await startAnswerServer({ dir, rulesPath, componentsPath: o.components ? resolve(cwd, o.components) : null, port, log });
+  if (o.choose && !o.components) { log(`no components file: add "components": "vd-components.json" to the project file (or pass --components-file <path>)\n${USAGE}`); return { code: 2 }; }
+  if (o.choose && !existsSync(join(dir, 'ir.json'))) { log(`ir.json not found in ${dir} (run ds.mjs first)`); return { code: 2 }; }
+  const self = `node ${fileURLToPath(import.meta.url)} ${o.project ? `--project ${resolve(cwd, o.project)}` : `--out ${dir}`}`;
+  const srv = await startAnswerServer({ dir, rulesPath, componentsPath: o.components ? resolve(cwd, o.components) : null, chooseCmd: `${self} --components`, port, log });
+  if (o.choose) {
+    const url = `${srv.url}choose`;
+    log(`the components you tick go into ${resolve(cwd, o.components)}`);
+    log(`open ${url} : tick the classes that become components (the recommended ones are ticked), Check, then Submit; Ctrl+C to stop`);
+    if (!o['no-open']) open(url);
+    return { code: 0, ...srv, url };
+  }
   if (o.states) {
     const url = `${srv.url}components.html#states-rules`;
     log(`the states rules go into ${rulesPath}`);

@@ -28,6 +28,7 @@
 // a link to components.html.
 import { buildProxyHtml } from './proxy.mjs';
 import { parseColor, toHex } from './color.mjs';
+import { fileLock } from './page-lock.mjs';
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -282,7 +283,7 @@ export function statesForm({ states, rulesDraft, tokenPaths = [] }) {
 <datalist id="vd-tokens">${tokenPaths.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
 <div class="wrap"><table><tr><th>rule</th><th>what it draws here</th><th>values</th></tr>${rows}</table></div>
 <p><button type="button" id="st-approve"><b>Approve: draw these states in Figma</b></button> <button type="button" id="st-skip">Do not draw them</button> <span id="st-msg"></span></p>
-<script>${STATES_JS}</script></section>`;
+<script>${STATES_JS}</script>${fileLock('node core/answer.mjs --project <vd-project.json> --states', '#states-rules button,#states-rules input')}</section>`;
 }
 const STATES_JS = `(function(){var msg=document.getElementById('st-msg');function say(t,e){msg.textContent=t;msg.style.color=e?'#b3261e':'';}
 var served=/^https?:$/.test(location.protocol),timer=null,seq=0;

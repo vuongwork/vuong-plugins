@@ -89,7 +89,7 @@ test('CLI without a rules file: every question asks, the target spec is the mode
   assert.deepEqual(strip(readJson(out, 'report.json')), strip(readJson(outL, 'report.json')));
   // questions: open ones drafted; the last line counts them
   const qs = readJson(out, 'questions.json');
-  const open = qs.filter((x) => x.code !== 'PROJECT' && x.answered === undefined && !x.resolved);
+  const open = qs.filter((x) => x.answered === undefined && !x.resolved); // R106: confirmations count too, as next.mjs
   assert.ok(open.some((x) => x.key === 'project.lineHeightInt'));
   assert.equal(readJson(out, 'vd-rules.draft.json').answers['project.lineHeightInt'], 'no'); // R97: keep by default
   assert.match(q.lines.at(-1), new RegExp(`^${open.length} open questions? \\(no rules file\\)`));
@@ -151,7 +151,7 @@ test('deterministic: reversing the screens gives byte-identical tokens and norma
   assert.equal(tmJson(a), tmJson(b));
   assert.equal(tmJson(a), readFileSync(join(dir, 'token-map.json'), 'utf8'));
   assert.deepEqual(Object.keys(readJson(dir, 'token-map.json')).length > 0, true);
-  assert.ok(q.lines.some((l) => /^ds-mini\.html: \d+ auto, \d+ answered, \d+ asked; 0 unexplained norm root/.test(l)), q.lines.join('\n'));
+  assert.ok(q.lines.some((l) => /^ds-mini\.html: questions \d+ open \(\d+ of them confirmations\), \d+ answered; changes \d+ automatic, \d+ from answers, \d+ waiting for an answer; 0 unexplained norm root/.test(l)), q.lines.join('\n'));
   assert.ok(readdirSync(out).every((f) => ['ds-mini', 'capture-basic', 'report.json', 'report.html', '.cache'].includes(f)), readdirSync(out).join());
   rmSync(cwd, { recursive: true, force: true });
 });

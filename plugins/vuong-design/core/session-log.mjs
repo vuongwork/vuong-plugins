@@ -3,12 +3,16 @@
 //
 //   node core/session-log.mjs --log <runs.jsonl> [--transcript <session.jsonl>] [--label <text>] [--print]
 //
-// Without --transcript it reads the newest *.jsonl in <config>/projects/<slug of the working directory or the nearest
-// parent that has one>/ (else the newest transcript of any project written in the last 10 minutes), where
-// <config> is $CLAUDE_CONFIG_DIR or ~/.claude and the slug replaces ':', '\', '/' and '.' by '-' (E:\tools\Planora ->
-// E--tools-Planora): the session that runs this command is the one writing that file. Appends one JSON line:
+// Without --transcript (R107): the transcript of the session that runs this command, <config>/projects/*/<id>.jsonl
+// with <id> = $CLAUDE_CODE_SESSION_ID (Claude Code sets it for every command it runs, subagents included). Without that
+// variable: the newest *.jsonl in <config>/projects/<slug of the working directory or the nearest parent that has one>/,
+// where <config> is $CLAUDE_CONFIG_DIR or ~/.claude and the slug replaces ':', '\', '/' and '.' by '-'
+// (E:\tools\Planora -> E--tools-Planora). Nothing else: a transcript of another project is never taken (it was, as the
+// newest one of the last 10 minutes, and logged another session's cost). Appends one JSON line:
 //   { ts, tool: 'session', label?, session, models: { id: assistant turns }, apiCalls, output, input, cacheRead,
-//     cacheWrite, minutes }
+//     cacheWrite, minutes, subagents?: [{ agent, models, apiCalls, output, input, cacheRead, cacheWrite, minutes }] }
+// subagents: the session's subagent transcripts (<id>/subagents/agent-*.jsonl), each counted on its own; the top-level
+// counts are the main transcript only.
 // Token counts are summed once per API message id (a message split over several transcript lines counts once).
 // Reads only the transcript; never sends anything anywhere. Exit 0, 2 on a usage error or no transcript.
 import { parseArgs } from 'node:util';
@@ -26,20 +30,27 @@ const newestIn = (dir) => {
   return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 };
 
-// The session was started in the working directory or one of its parents (a skill often cd's into an output folder):
-// try the project folder of the cwd, then of each parent. Last resort: the newest transcript of any project, if it was
-// written in the last 10 minutes (the running session writes its transcript continuously).
-export function newestTranscript(cwd = process.cwd(), env = process.env, now = Date.now()) {
+// R107: the session id names the transcript exactly; else the project folder of the cwd, then of each parent (a skill
+// often cd's into an output folder). Never a transcript of another project.
+export function newestTranscript(cwd = process.cwd(), env = process.env) {
   const projects = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
+  const sid = env.CLAUDE_CODE_SESSION_ID;
+  if (sid && /^[A-Za-z0-9-]+$/.test(sid) && existsSync(projects)) {
+    for (const p of readdirSync(projects)) { const f = join(projects, p, `${sid}.jsonl`); if (existsSync(f)) return f; }
+  }
   for (let d = resolve(cwd); ; d = dirname(d)) {
     const hit = newestIn(join(projects, projectSlug(d)));
     if (hit) return hit;
     if (dirname(d) === d) break;
   }
-  if (!existsSync(projects)) return null;
-  const all = readdirSync(projects).map((p) => newestIn(join(projects, p))).filter(Boolean);
-  const best = all.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-  return best && now - statSync(best).mtimeMs < 10 * 60 * 1000 ? best : null;
+  return null;
+}
+
+// the subagent transcripts of a session transcript <dir>/<id>.jsonl: <dir>/<id>/subagents/agent-*.jsonl
+export function subagentTranscripts(file) {
+  const dir = join(dirname(file), basename(file, '.jsonl'), 'subagents');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => /^agent-.*\.jsonl$/.test(f)).sort().map((f) => join(dir, f));
 }
 
 export function sessionCost(text) {
@@ -75,9 +86,11 @@ export function main(argv, log = console.log, env = process.env) {
   const file = values.transcript || newestTranscript(process.cwd(), env);
   if (!file || !existsSync(file)) { log('no session transcript found (pass --transcript)'); return 2; }
   const cost = sessionCost(readFileSync(file, 'utf8'));
-  const row = { ts: new Date().toISOString(), tool: 'session', ...(values.label ? { label: values.label } : {}), session: basename(file, '.jsonl'), ...cost };
+  const subs = subagentTranscripts(file).map((f) => ({ agent: basename(f, '.jsonl').replace(/^agent-/, ''), ...sessionCost(readFileSync(f, 'utf8')) }));
+  const row = { ts: new Date().toISOString(), tool: 'session', ...(values.label ? { label: values.label } : {}), session: basename(file, '.jsonl'), ...cost, ...(subs.length ? { subagents: subs } : {}) };
   appendFileSync(values.log, JSON.stringify(row) + '\n');
   log(`session ${row.session}: ${cost.output} output tokens, ${cost.apiCalls} calls, ${cost.minutes} min (${Object.keys(cost.models).join(', ')})`);
+  for (const a of subs) log(`  subagent ${a.agent}: ${a.output} output tokens, ${a.apiCalls} calls, ${a.minutes} min`);
   if (values.print) log(JSON.stringify(row));
   return 0;
 }

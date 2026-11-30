@@ -44,8 +44,9 @@ or to set `VTRANS_FONT_DIR`.
 ## 0. Decide
 - **Project**: `python3 $SK/scripts/tm.py project <file>` prints the default name (nearest parent folder that is not a date /
   VN / EN / input… folder); same name for every file of one customer; tell the user. Data: `$VTRANS_DATA` (default
-  `~/.vuong-trans/projects/<project>/`: `tm/<target>.json`, `glossary_<target>.md`, `keep.txt`, `runs/`) — writing there may
-  need the user's approval outside a sandbox.
+  `~/.vuong-trans/projects/<project>/`: `tm/<target>.json`, `glossary_<target>.md`, `keep.txt`, `runs/`). In a Claude Code
+  sandbox Bash (yours and every subagent's) cannot write there: `prepare` stops and prints the fix (folder created once
+  + `sandbox.filesystem.allowWrite` in `~/.claude/settings.json`, which `/sandbox` cannot add) — show it to the user.
 - **Target** `vi` | `en` | `ja`; the source may be any of them or mixed. Always pass `--target` (without it the scripts fall back
   to Japanese-only mode and silently skip vi/en source text). pptx / xlsx / docx → A+B; txt / md / csv → A;
   .ppt / .doc / .xls → converted, then as their new format; pdf → `references/pdf.md` (ask first whether the original

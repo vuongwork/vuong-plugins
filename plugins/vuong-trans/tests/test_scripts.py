@@ -644,6 +644,19 @@ class OverlayTests(Tmp):
 
 
 class TranslateTests(Tmp):
+    def test_unwritable_work_dir_stops_with_the_sandbox_fix(self):
+        import common
+        self.assertEqual(common.ensure_writable(self.p('w')), self.p('w'))
+        ro = self.p('ro'); os.makedirs(ro); os.chmod(ro, 0o500)
+        self.addCleanup(os.chmod, ro, 0o700)
+        if os.access(ro, os.W_OK):
+            self.skipTest('running as a user who can write read-only folders')
+        with self.assertRaises(SystemExit) as e:
+            common.ensure_writable(os.path.join(ro, 'w'))
+        msg = str(e.exception)
+        self.assertIn('"allowWrite"', msg)
+        self.assertIn('VTRANS_DATA', msg)
+
     def test_groups_and_no_overwrite(self):
         import translate, types
         self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])

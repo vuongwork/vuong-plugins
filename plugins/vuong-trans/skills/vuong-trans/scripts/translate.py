@@ -15,7 +15,7 @@ W defaults to <vt_data>/projects/<P>/runs/<YYYY-MM-DD>_<source name>; P defaults
 """
 import argparse, datetime, glob, json, os, re, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import project_dir
+from common import ensure_writable, project_dir
 import tm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -110,8 +110,7 @@ def write_agents(W, target, img_size):
 
 
 def prepare(a):
-    W = work_dir(a)
-    os.makedirs(W, exist_ok=True)
+    W = ensure_writable(work_dir(a))                         # stops with the sandbox fix before any work is done
     got = tm.restore_glossary(a.project, a.target, W)        # before extract: the saved keep.txt decides what is kept
     keep = os.path.join(W, 'keep.txt')
     k = source(a, W)

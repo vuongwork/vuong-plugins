@@ -53,6 +53,24 @@ def vt_data():
     return os.environ.get('VTRANS_DATA') or os.path.join(os.path.expanduser('~'), '.vuong-trans')
 
 
+def ensure_writable(path):
+    """Create `path` and prove a file can be written there, else stop with how to fix it. A Claude Code sandbox lets
+    Bash write only the working folder and temp: every later step (and every subagent) would fail on ~/.vuong-trans."""
+    import tempfile
+    try:
+        os.makedirs(path, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path):
+            pass
+    except OSError as e:
+        raise SystemExit(
+            f'vuong-trans: cannot write {path} ({e.strerror}).\n'
+            f'In a Claude Code sandbox (/sandbox cannot add folders): run once outside the sandbox `mkdir -p {vt_data()}`, '
+            f'then add to ~/.claude/settings.json\n'
+            f'  "sandbox": {{"filesystem": {{"allowWrite": ["{vt_data()}"]}}}}\n'
+            f'Or set VTRANS_DATA to a folder that survives restarts and can be written (not a temp folder).')
+    return path
+
+
 def project_dir(project):
     """<vt_data>/projects/<project>/ — one folder per project/customer (tm/, glossary, keep.txt, runs/)."""
     safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in project).strip('._') or 'default'

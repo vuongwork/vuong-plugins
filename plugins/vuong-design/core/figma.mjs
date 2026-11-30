@@ -2,7 +2,7 @@
 // Figma CLI (plan 3 Task 7). The script never calls Figma: it prepares `use_figma` calls, takes their results back, and
 // verifies the real Figma screens with the plan 1-2 verifier (README "Figma CLI").
 //
-//   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components]
+//   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components] [--ids <dir>]
 //   node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | N]
 //   node core/figma.mjs shots --out <dir>; ingest-shots --out <dir> --result <file>; shots-clean --out <dir>
 //   node core/figma.mjs serve  --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--port 8787] [--wait <s>]
@@ -66,6 +66,9 @@ import { cmpEncode } from './figma-cmp.mjs';
 import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
 import { cmpState, openQuestions, failingScreens } from './gates.mjs';
+import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma } from './figma-ids.mjs';
+import { readLedger, writeLedger } from './ids-ledger.mjs';
+import { screenCode } from './ids-format.mjs';
 
 const RUNTIME = readFileSync(new URL('./figma-runtime.js', import.meta.url), 'utf8');
 const shaOf = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -119,7 +122,7 @@ out.h=h(JSON.stringify(out));return out;
 }
 // the hash the loader adds to a screen batch result (over the result without h, in its key order)
 export const resultHash = (res) => { const { h, ...r } = res; return fnv(JSON.stringify(r)); };
-export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components]
+export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components] [--ids <dir>]
        node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN|batch-NN|N]
        node core/figma.mjs shots --out <dir> | ingest-shots --out <dir> --result <file> | shots-clean --out <dir>
        node core/figma.mjs serve --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--port 8787] [--wait <s>]
@@ -221,12 +224,51 @@ export function planAll(dsData, { page = 'Screens', force = [], keep = new Set()
   ].map((b) => ({ ...b, hash: b.hash || sha(b.code) }));
 }
 
+// ids batches (plan 6 Task 6, figma-ids.mjs): one job per built screen (done or kept as edited) with official IDs in
+// the ledger folder `dir`, and one '_components' job for the built component variants, each left out when its entries
+// hash is the one recorded in st.ids (written before). Figma node ids come from the batch results on disk (the
+// readback of the build); a screen without readback (edited by hand) uses the ledger's `figma` ids. A screen or
+// component batch still to send has no ids job (its nodes are new after it): `waiting` lists those screens.
+export function planIds(st, F, dir) {
+  if (!existsSync(dir)) return { batches: [], waiting: [] };
+  const led = readLedger(dir), done = (st.ids) || {};
+  const read = (f) => { try { return f && existsSync(join(F, f)) ? JSON.parse(readFileSync(join(F, f), 'utf8')) : null; } catch { return null; } };
+  const jobs = [], waiting = [];
+  const decoded = new Map(); // result file -> decoded result
+  const decodedOf = (res, data) => {
+    if (!decoded.has(res)) { const r = read(res), D = read(data); decoded.set(res, r && D && Array.isArray(r.screens) ? decode(r, D) : null); }
+    return decoded.get(res);
+  };
+  for (const [s, sc] of Object.entries(st.screens)) {
+    const L = led.screens[screenCode(s)];
+    if (!L || !L.nodes.some((e) => e.status === 'official')) continue;
+    if (sc.status !== 'done' && sc.status !== 'skippedEdited') { waiting.push(screenCode(s)); continue; }
+    const b = st.batches[sc.batch], r = b && decodedOf(sc.result, b.data);
+    const x = r && r.screens.find((y) => y.screen === s);
+    const entries = idsEntries(L, x && x.N ? x.N : null);
+    if (entries.length) jobs.push({ screen: L.screen, hash: jobHash(entries), entries });
+  }
+  const variants = [];
+  for (const k of st.order) {
+    const b = st.batches[k];
+    if (b.kind !== 'cmp' || b.status !== 'done') continue;
+    const r = decodedOf(b.result, b.data), D = read(b.data);
+    for (const x of (r && r.screens) || []) {
+      const sd = x.N && D.screens.find((y) => y.screen === x.screen);
+      if (sd && sd.cm && !String(sd.cm.n).startsWith('icon/')) variants.push({ name: sd.cm.n, root: sd.T.o, N: x.N });
+    }
+  }
+  const ce = componentEntries(led.components, variants);
+  if (ce.length) jobs.push({ screen: '_components', hash: jobHash(ce), entries: ce });
+  return { batches: planIdsBatches(jobs.filter((j) => !done[j.screen] || done[j.screen].hash !== j.hash)), waiting };
+}
+
 // calls of a batch: one use_figma, plus one get_screenshot per screen
 const callsOf = (b) => ({ useFigma: 1, screenshot: b.kind === 'screens' ? b.screens.length : 0 });
 
 async function plan(argv, log) {
   const o = args(argv, { ds: { type: 'string' }, out: { type: 'string' }, page: { type: 'string' }, 'max-calls': { type: 'string' }, force: { type: 'string', multiple: true }, redo: { type: 'boolean' }, prof: { type: 'boolean' },
-    'no-components': { type: 'boolean' }, 'cmp-page': { type: 'string' } });
+    'no-components': { type: 'boolean' }, 'cmp-page': { type: 'string' }, ids: { type: 'string' } });
   if (!o.ds) throw new UsageError('--ds <ds.mjs output folder> is required');
   if (!o.out) throw new UsageError('--out <dir> is required');
   const maxCalls = num('max-calls', o['max-calls'], 40);
@@ -265,7 +307,7 @@ async function plan(argv, log) {
   mkdirSync(F, { recursive: true });
   const prev = existsSync(statePath(o.out)) ? loadState(o.out) : null;
   const pb = (prev && prev.batches) || {}, ps = (prev && prev.screens) || {};
-  const filesOf = (key, kind) => ({ file: `${key}.js`, ...(kind === 'screens' || kind === 'cmp' ? { data: `${key}.data.json` } : {}) });
+  const filesOf = (key, kind) => ({ file: `${key}.js`, ...(kind === 'screens' || kind === 'cmp' || kind === 'ids' ? { data: `${key}.data.json` } : {}) });
   const has = (key, kind) => Object.values(filesOf(key, kind)).every((f) => existsSync(join(F, f)));
   let all, encoded, keep, cmpAgain = false, cmpScreens = [];
   try {
@@ -303,6 +345,8 @@ async function plan(argv, log) {
     ...(prev && prev.shots ? { shots: prev.shots } : {}),
     // the Figma file the batches were sent to (serve --file): a new plan of the same --out is still that file's
     ...(prev && prev.figmaFile ? { figmaFile: prev.figmaFile } : {}),
+    // the IDs written per screen (ids batches): { [screen code | '_components']: { hash } }
+    ...(prev && prev.ids ? { ids: prev.ids } : {}),
   };
   const changed = [];
   // batches whose screens are all or partly kept stay in the state (check reads their data), before the new ones
@@ -328,6 +372,18 @@ async function plan(argv, log) {
     if (keep.has(s)) { st.screens[s] = ps[s]; continue; }
     if (ps[s] && (ps[s].status === 'done' || ps[s].status === 'skippedEdited') && !o.redo) changed.push(s);
     st.screens[s] = { batch: all.find((b) => b.screens.includes(s)).key, status: 'pending', hash: encoded.hashes[s] };
+  }
+  // ids batches (plan 6): the official IDs of the built screens and components whose IDs changed since last written
+  const idsDir = resolve(o.ids || join(dsData.ds, 'ids'));
+  let idsPlan = { batches: [], waiting: [] };
+  try { idsPlan = planIds(st, F, idsDir); } catch (e) { throw new UsageError(e.ledgerFile ? e.message : `cannot plan the ids batches: ${e.message}`); }
+  for (const b of idsPlan.batches) {
+    const p = pb[b.key], files = filesOf(b.key, 'ids'), hash = sha(b.code);
+    writeFileSync(join(F, files.file), b.code);
+    writeFileSync(join(F, files.data), JSON.stringify({ ...b.data, dir: idsDir }));
+    const lastFailed = !p ? null : p.status === 'failed' ? (p.errors || []) : (p.lastFailed || null);
+    st.batches[b.key] = { kind: 'ids', n: b.n, ...files, screens: b.screens, bytes: b.bytes, hash, status: 'pending', ...(lastFailed && p.hash === hash ? { lastFailed } : {}) };
+    st.order.push(b.key);
   }
   // batches of an earlier plan that no longer exist
   for (const k of Object.keys(pb)) {
@@ -355,7 +411,8 @@ async function plan(argv, log) {
   writeFileSync(statePath(o.out), json(st));
   const skippedDone = st.order.length - todo.length;
   const nc = st.order.filter((k) => st.batches[k].kind === 'cmp').length;
-  log(`plan: ${st.order.length} batches (${st.order.filter((k) => st.batches[k].kind === 'vars').length} vars, ${st.order.filter((k) => st.batches[k].kind === 'runtime').length} runtime, ${nc ? `${nc} component, ` : ''}${st.order.filter((k) => st.batches[k].kind === 'screens').length} screen), ${ids.length} screens${skippedDone ? `; ${skippedDone} already done (kept)` : ''}`);
+  const nIds = idsPlan.batches.length;
+  log(`plan: ${st.order.length} batches (${st.order.filter((k) => st.batches[k].kind === 'vars').length} vars, ${st.order.filter((k) => st.batches[k].kind === 'runtime').length} runtime, ${nc ? `${nc} component, ` : ''}${st.order.filter((k) => st.batches[k].kind === 'screens').length} screen${nIds ? `, ${nIds} ids` : ''}), ${ids.length} screens${skippedDone ? `; ${skippedDone} already done (kept)` : ''}`);
   if (encoded.cmp) {
     let inst = 0;
     const w = (e) => { if (e.i !== undefined) inst++; (e.k || []).forEach(w); };
@@ -366,7 +423,9 @@ async function plan(argv, log) {
   if (changed.length) log(`changed since they were sent: ${changed.join(', ')} (pending again)`);
   if (cmpScreens.length) log(`components sent again: ${cmpScreens.join(', ')} sent again too (their instances are built from the HTML, not moved: R111)`);
   const nr = todo.filter((k) => st.batches[k].kind === 'runtime').length, ncb = todo.filter((k) => st.batches[k].kind === 'cmp').length;
-  log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb} screen batches), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
+  log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb - nIds} screen batches${nIds ? ` + ${nIds} ids` : ''}), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
+  if (nIds) log(`ids: ${idsPlan.batches.flatMap((b) => b.screens).join(', ')} get their official IDs (${idsPlan.batches.reduce((a, b) => a + b.data.jobs.reduce((c, j) => c + j.entries.length, 0), 0)} nodes) in ${nIds} ids batch${nIds > 1 ? 'es' : ''} (${idsPlan.batches.map((b) => b.bytes).join(' / ')} B)`);
+  if (idsPlan.waiting.length) log(`ids: ${idsPlan.waiting.join(', ')} get their IDs once built: ingest the screen batches, then plan again`);
   const ks = ids.filter((s) => keep.has(s));
   if (ks.length) log(`screens unchanged since they were built (not sent again): ${ks.join(', ')}`);
   log(`this run (--max-calls ${maxCalls}): send ${send.length ? send.join(', ') : 'nothing'} (${used} calls)${stopBefore ? `; stops before ${stopBefore}` : ''}`);
@@ -442,6 +501,7 @@ const keyOf = (st, res, given) => {
   if (isObj(res) && typeof res.runtime === 'string' && res.rtc && st.batches['runtime-cmp']) return 'runtime-cmp';
   if (isObj(res) && typeof res.runtime === 'string' && st.batches.runtime) return 'runtime';
   if (isObj(res) && isObj(res.cm) && Number.isInteger(res.batch)) return `cmp-${pad(res.batch)}`;
+  if (isObj(res) && isObj(res.screens) && Number.isInteger(res.ids)) return `ids-${pad(res.ids)}`;
   if (isObj(res) && isArr(res.screens) && Number.isInteger(res.batch)) return `batch-${pad(res.batch)}`;
   if (isObj(res) && isObj(res.collections) && Number.isInteger(res.batch)) return `vars-${pad(res.batch + 1)}`;
   throw new UsageError('cannot tell which batch this result belongs to (no batch number); pass --batch');
@@ -460,12 +520,13 @@ async function ingest(argv, log) {
   const b = st.batches[key];
   if (!b) throw new UsageError(`${key}: not in the plan (${st.order.join(', ')})`);
   const built = b.kind === 'screens' || b.kind === 'cmp'; // a component batch returns screen-like results, one per variant
-  const D = built ? readJson(join(F, b.data), `data of ${key}`) : null;
+  const D = built || b.kind === 'ids' ? readJson(join(F, b.data), `data of ${key}`) : null;
   const bad = built ? [...validateScreenBatch(res, b, D), ...(b.kind === 'cmp' && !isObj(res.cm) ? ['cm is missing (not the result of a component batch)'] : [])]
+    : b.kind === 'ids' ? validateIdsResult(res, D.jobs, b.n)
     : b.kind === 'runtime' ? (isObj(res) && res.runtime === b.hash ? [] : [`runtime is ${JSON.stringify(isObj(res) ? res.runtime : res)}, expected ${b.hash}`])
       : validateVarsBatch(res, b, st.order.filter((k) => st.batches[k].kind === 'vars').indexOf(key));
   // a screen batch result carries the hash the loader computed in Figma: a result retyped or cut on the way fails here
-  if (built && !bad.length && res.h !== resultHash(res)) bad.push(res.h === undefined ? 'no result hash h (not the output of this batch\'s loader)' : `result hash h ${res.h} does not match its content (${resultHash(res)}): it was changed after Figma returned it; save the use_figma output verbatim`);
+  if ((built || b.kind === 'ids') && !bad.length && res.h !== resultHash(res)) bad.push(res.h === undefined ? 'no result hash h (not the output of this batch\'s loader)' : `result hash h ${res.h} does not match its content (${resultHash(res)}): it was changed after Figma returned it; save the use_figma output verbatim`);
   if (bad.length) throw new UsageError(`${o.result} is not a valid result of ${key}:\n  ${bad.slice(0, 20).join('\n  ')}${bad.length > 20 ? `\n  ... ${bad.length - 20} more` : ''}`);
   const file = `result-${key}.json`;
   // a compact screen result (z: 1) is kept expanded, so later steps read plain nodes
@@ -490,6 +551,29 @@ async function ingest(argv, log) {
     if (res.cm.errors && res.cm.errors.length) b.errors = res.cm.errors; else delete b.errors;
     const kept = res.screens.filter((s) => s.edited === true).map((s) => s.screen.replace(/^cmp:/, ''));
     log(`${key}: ${b.status}; ${res.screens.filter((s) => s.root !== undefined && s.edited !== true).length}/${res.screens.length} variants built,${kept.length ? ` edited by hand, kept (skippedEdited; --force cmp:<name> rebuilds): ${kept.join(', ')},` : ''} ${Object.keys(res.cm.sets || {}).length} components${res.cm.swapped ? `, ${res.cm.swapped} instances moved to the new build` : ''}${res.cm.oldKept ? `, ${res.cm.oldKept} old components kept (instances left)` : ''}${failed ? `; errors: ${[...(res.cm.errors || []).map((x) => `${x.o}: ${x.msg}`), ...res.screens.filter((s) => s.root === undefined).map((s) => s.screen)].slice(0, 3).join('; ')}` : ''}`);
+  } else if (b.kind === 'ids') {
+    // the screens whose every node got its ID are recorded (st.ids); a node missing in Figma or an error keeps the
+    // screen pending (the next plan sends it again); the Figma ids of the written nodes go into the ledger
+    let led;
+    try { led = readLedger(D.dir); } catch (e) { throw new UsageError(e.message); }
+    st.ids ||= {};
+    const changed = {}, miss = [], errs = res.errors;
+    let nodes = 0;
+    for (const j of D.jobs) {
+      const r = res.screens[j.screen], je = errs.filter((x) => x.s === j.screen);
+      nodes += r.n;
+      const L = led.screens[j.screen];
+      // more missing than listed: which ones is not known, so none of that screen's Figma ids is recorded
+      if (L && !r.more && ledgerFigma(L, j.entries, new Set([...r.missing, ...je.map((x) => x.f)]))) changed[j.screen] = L;
+      const nm = r.missing.length + (r.more || 0);
+      if (!nm && !je.length && r.n === j.entries.length) st.ids[j.screen] = { hash: j.hash };
+      else if (nm) miss.push(`${j.screen} ${nm} (${r.missing.slice(0, 3).join(', ')}${nm > 3 ? ', ...' : ''})`);
+    }
+    if (Object.keys(changed).length) writeLedger(D.dir, { screens: changed });
+    b.status = errs.length ? 'failed' : 'done';
+    b.result = file;
+    if (errs.length) b.errors = errs; else { delete b.errors; delete b.lastFailed; }
+    log(`${key}: ${b.status}; IDs on ${nodes} nodes of ${D.jobs.map((j) => j.screen).join(', ')}${miss.length ? `; missing in Figma (not written, the screen stays pending): ${miss.join('; ')}` : ''}${errs.length ? `; errors: ${errs.slice(0, 3).map((x) => `${x.f}: ${x.msg}`).join('; ')}` : ''}`);
   } else if (b.kind === 'vars') {
     b.status = res.errors.length ? 'failed' : 'done';
     b.result = file;

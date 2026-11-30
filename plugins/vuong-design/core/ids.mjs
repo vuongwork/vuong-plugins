@@ -1,7 +1,7 @@
 // ids step (plan 6, Task 4): gives every node of every screen a stable ID and keeps it when the HTML changes.
 //
 //   node core/ids.mjs --project vd-project.json
-//   node core/ids.mjs --out build/vd-ds [--ids build/ids] [--components build/vd-ds/components.json]
+//   node core/ids.mjs --out build/vd-ds [--ids build/ids] [--components build/vd-ds/components.json] [--figma build/vd-figma]
 //
 // Reads <out>/ir.json (ds.mjs) and <out>/components.json (cmp.mjs, optional; project "components": false = none),
 // proposes the IDs per screen (ids-infer), matches them with the ledger already in the ids folder (ids-ledger) and
@@ -12,10 +12,16 @@
 // The user's loop answers stored in a ledger's `loops` (template IDs to drop, node IDs to mark as a template) are
 // turned into node paths and fed to proposeScreen; a dropped loop keeps the IDs of its template and everything below it
 // (assign ctx.pin), its former copies get new IDs. Running it twice on the same input rewrites no ledger byte.
+// Hand edits in Figma (Task 7, spec 10): with --figma <figma.mjs --out folder> (project: figma.out), every
+// <figma out>/figma/hand-<screen>.json (figma.mjs ingest-shots / ingest-scan) is classified again against the ledger
+// just built (figma-ids classifyScan) and applied (applyHand): nodes added or copied by hand become origin 'figma'
+// 'proposed' entries (list items join their template's copies, no new ID), moved nodes get their Figma parent, and the
+// IDs deleted in Figma are added to `gone` (and to `figmaGone`: the review page marks them with figmaDeleted, so their
+// HTML node is not given a new ID). Report per screen: hand: { added, copies, deleted, moved }.
 //
 // Exit: 0 done; 1 the ledger cannot be written (a screen code that is invalid or twice the same after cleaning:
 // nothing is written); 2 usage (no ir.json: run ds.mjs first; an unreadable ledger file, named; bad arguments). stdout <= 15 lines; the report has the rest.
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -23,10 +29,23 @@ import { readProject, projectDefaults } from './project-file.mjs';
 import { proposeScreen } from './ids-infer.mjs';
 import { assign, assignComponents, readLedger, writeLedger } from './ids-ledger.mjs';
 import { screenCode, IdError } from './ids-format.mjs';
+import { classifyScan, applyHand, applyHandComponents } from './figma-ids.mjs';
 import { timed } from './runs.mjs';
 
 class UsageError extends Error {}
-const USAGE = 'usage: ids.mjs --project <vd-project.json> | --out <ds folder> [--ids <folder>] [--components <components.json>]';
+const USAGE = 'usage: ids.mjs --project <vd-project.json> | --out <ds folder> [--ids <folder>] [--components <components.json>] [--figma <figma.mjs out folder>]';
+
+// <figma out>/figma/hand-<screen>.json -> { [screen | '_components']: { screen, nodes, bare } } (a broken file: UsageError)
+export function readHandFiles(figmaOut) {
+  const F = join(figmaOut, 'figma'), out = {};
+  if (!existsSync(F)) return out;
+  for (const f of readdirSync(F).filter((x) => /^hand-.+\.json$/.test(x)).sort()) {
+    let j;
+    try { j = JSON.parse(readFileSync(join(F, f), 'utf8')); } catch (e) { throw new UsageError(`${join(F, f)}: not valid JSON (${e.message}); run figma.mjs scan --all again`); }
+    if (j && typeof j.screen === 'string' && Array.isArray(j.nodes) && Array.isArray(j.bare)) out[j.screen] = j;
+  }
+  return out;
+}
 
 function readJson(p, what) {
   if (!existsSync(p)) throw new UsageError(`${what} not found: ${p}`);
@@ -55,7 +74,7 @@ function loopPaths(answers, first, old) {
   return { opts: { dropped, added }, pin, unmapped };
 }
 
-export function runIds({ ir, components, dir }) {
+export function runIds({ ir, components, dir, hand = null }) {
   const screens = ir.screens || [];
   const seen = new Map();
   for (const s of screens) {
@@ -65,7 +84,13 @@ export function runIds({ ir, components, dir }) {
     seen.set(code, raw);
   }
   const old = readLedger(dir);
-  const cl = assignComponents(components || { components: [] }, old.components, screens);
+  let cl = assignComponents(components || { components: [] }, old.components, screens);
+  let cHand = null;
+  if (hand && hand._components) {
+    const cls = classifyScan(hand._components, cl);
+    cl = applyHandComponents(cl, cls);
+    cHand = { added: cls.added.length, copies: cls.copies.length, deleted: cls.deleted.length, moved: cls.moved.length };
+  }
   const out = { screens: {}, components: cl };
   const report = {};
   for (const s of screens) {
@@ -83,12 +108,22 @@ export function runIds({ ir, components, dir }) {
         r = assign(prop, oldL, { components: cl, pin: w.pin });
       }
     }
-    out.screens[code] = r.ledger;
-    const count = (st) => r.ledger.nodes.filter((e) => e.status === st).length;
-    report[code] = { proposed: count('proposed'), official: count('official'), uncertain: r.uncertain, gone: r.gone };
+    let led = r.ledger, gone = r.gone, hc = null, figmaGone = [];
+    if (hand && hand[code]) {
+      const cls = classifyScan(hand[code], led);
+      const a = applyHand(led, cls);
+      led = a.ledger;
+      figmaGone = a.gone.filter((id) => !gone.includes(id));
+      gone = [...gone, ...figmaGone];
+      hc = { added: cls.added.length, copies: cls.copies.length, deleted: cls.deleted.length, moved: cls.moved.length };
+    }
+    out.screens[code] = led;
+    const count = (st) => led.nodes.filter((e) => e.status === st).length;
+    report[code] = { proposed: count('proposed'), official: count('official'), uncertain: r.uncertain, gone };
+    if (hc) { report[code].hand = hc; if (figmaGone.length) report[code].figmaGone = figmaGone; }
     if (notApplied) report[code].loopsNotApplied = notApplied;
   }
-  return { ledger: out, report, components: cl };
+  return { ledger: out, report, components: cl, ...(cHand ? { componentsHand: cHand } : {}) };
 }
 
 export async function main(argv, deps = {}) {
@@ -97,9 +132,10 @@ export async function main(argv, deps = {}) {
   const cwd = deps.cwd || process.cwd();
   try {
     let o, project = null;
-    try { o = parseArgs({ args: argv, options: { project: { type: 'string' }, out: { type: 'string' }, ids: { type: 'string' }, components: { type: 'string' } }, strict: true, allowPositionals: false }).values; } catch (e) { throw new UsageError(e.message); }
+    try { o = parseArgs({ args: argv, options: { project: { type: 'string' }, out: { type: 'string' }, ids: { type: 'string' }, components: { type: 'string' }, figma: { type: 'string' } }, strict: true, allowPositionals: false }).values; } catch (e) { throw new UsageError(e.message); }
     if (o.project) {
       try { project = readProject(resolve(cwd, o.project)); Object.assign(o, projectDefaults(project, o, ['out', 'ids'])); } catch (e) { throw new UsageError(e.message); }
+      if (!o.figma && project.figma && project.figma.out) o.figma = project.figma.out;
     }
     if (!o.out) throw new UsageError('--out is required (or --project with an "out" key)');
     const out = resolve(cwd, o.out);
@@ -113,11 +149,12 @@ export async function main(argv, deps = {}) {
       if (o.components && !existsSync(cp)) throw new UsageError(`components file not found: ${cp}`);
       if (existsSync(cp)) components = readJson(cp, 'components.json');
     }
+    const hand = o.figma ? readHandFiles(resolve(cwd, o.figma)) : null;
     let r;
-    try { r = runIds({ ir, components, dir }); } catch (e) { if (e && e.ledgerFile) throw new UsageError(e.message); if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }
+    try { r = runIds({ ir, components, dir, hand }); } catch (e) { if (e && e.ledgerFile) throw new UsageError(e.message); if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }
     const written = writeLedger(dir, r.ledger);
     const reportPath = join(out, 'ids-report.json');
-    const text = `${JSON.stringify({ screens: r.report }, null, 2)}\n`;
+    const text = `${JSON.stringify({ screens: r.report, ...(r.componentsHand ? { components: { hand: r.componentsHand } } : {}) }, null, 2)}\n`;
     if (!existsSync(reportPath) || readFileSync(reportPath, 'utf8') !== text) { mkdirSync(dirname(reportPath), { recursive: true }); writeFileSync(reportPath, text); }
     const rows = Object.entries(r.report);
     const sum = (f) => rows.reduce((n, [, x]) => n + f(x), 0);
@@ -129,7 +166,12 @@ export async function main(argv, deps = {}) {
     if (ask.length) log(`unclear matches: ${sum((x) => x.uncertain.length)} node(s) in ${ask.length} screen(s) (${ask.slice(0, 5).map(([c]) => c).join(', ')}${ask.length > 5 ? ', ...' : ''}); they wait without an ID until answered`);
     const naN = sum((x) => x.loopsNotApplied || 0);
     if (naN) log(`${naN} loop answer(s) not applied (the node is no longer in the HTML or cannot be a loop); see loopsNotApplied in the report`);
-    if (goneN) log(`gone from the HTML: ${goneN} ID(s), kept in the ledger until deleted on purpose`);
+    if (goneN) log(`gone from the HTML or deleted in Figma: ${goneN} ID(s), kept in the ledger until deleted on purpose`);
+    const hs = rows.filter(([, x]) => x.hand);
+    if (hs.length || r.componentsHand) {
+      const hsum = (k) => sum((x) => (x.hand ? x.hand[k] : 0)) + (r.componentsHand ? r.componentsHand[k] : 0);
+      log(`edited by hand in Figma (${hs.length + (r.componentsHand ? 1 : 0)} scanned): ${hsum('added')} added, ${hsum('copies')} copies, ${hsum('deleted')} deleted, ${hsum('moved')} moved; the new IDs wait as proposed (answer.mjs --ids)`);
+    }
     if (r.components.pending.length) log(`components waiting for an answer: ${r.components.pending.length}`);
     log(`report: ${reportPath}`);
     return 0;

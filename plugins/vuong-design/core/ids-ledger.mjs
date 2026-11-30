@@ -129,7 +129,7 @@ function pairKids(news, olds, forced = {}) {
 
 // Place items (Proposal nodes + { cmp, hint, copies }) into the working ledger L. Parents come before kids.
 // A parent is an item of this batch or a present entry of L (by node path).
-function place(L, items, forced = {}) {
+function place(L, items, forced = {}, held = {}) {
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   const byNode = new Map(L.nodes.filter((e) => e.node != null && e.origin === 'html').map((e) => [e.node, e]));
   const itemOf = new Map(items.map((it) => [it.node, it]));
@@ -140,13 +140,14 @@ function place(L, items, forced = {}) {
   const cand = new Map();
   const stateOf = (path) => (itemOf.has(path) ? decided.get(path) : byNode.get(path) || 'new');
   const claim = (it, e) => { e.node = it.node; byNode.set(it.node, e); decided.set(it.node, e); };
+  for (const it of items) if (held[it.node]) claim(it, held[it.node]);
 
   const free = (e) => e.origin === 'html' && e.status !== 'deleted' && e.node == null && e.id !== L.screen;
   // pass 1: kids of a matched parent against the free old kids of that entry
   const down = (list) => {
     for (const it of list) {
       if (decided.has(it.node)) continue;
-      const group = kidsOf.get(it.parent);
+      const group = kidsOf.get(it.parent).filter((g) => !held[g.node]);
       const par = stateOf(it.parent);
       if (typeof par === 'string') { for (const g of group) decided.set(g.node, par); continue; }
       const olds = L.nodes.filter((e) => e.parent === par.id && free(e))
@@ -284,6 +285,14 @@ export function assign(proposal, old, ctx = {}) {
   L.pending = [];
   for (const s of Object.values(L.sections)) s.root = null;
   for (const e of L.nodes) if (e.origin === 'html' && e.status !== 'deleted') e.node = null;
+  // an entry deleted by hand in Figma keeps its node path (approve figmaDeleted): the HTML node there, with the same
+  // fingerprint, stays with it (no new ID); otherwise the path is forgotten
+  const fpAt = new Map(proposal.nodes.map((n) => [n.node, n.fp]));
+  const held = {};
+  for (const e of L.nodes) {
+    if (e.origin !== 'html' || e.status !== 'deleted' || e.node == null) continue;
+    if (fpAt.get(e.node) === e.fp) held[e.node] = e; else e.node = null;
+  }
   const inNodes = new Set(proposal.nodes.map((n) => n.node));
   const rootPath = proposal.nodes.find((n) => !inNodes.has(n.parent))?.parent ?? null;
   let root = L.nodes.find((e) => e.id === L.screen);
@@ -292,8 +301,8 @@ export function assign(proposal, old, ctx = {}) {
     L.nodes.push(root);
   }
   root.node = rootPath;
-  place(L, itemsOf(proposal, ctx.components), ctx.pin || {});
-  for (const e of L.nodes) if (e.origin === 'html' && e.node == null) e.copies = [];
+  place(L, itemsOf(proposal, ctx.components), ctx.pin || {}, held);
+  for (const e of L.nodes) if (e.origin === 'html' && (e.node == null || e.status === 'deleted')) e.copies = [];
   const ledger = normalize(L);
   // gone: unclaimed html entries, except candidates of a pending node and what is below them
   const byId = new Map(ledger.nodes.map((e) => [e.id, e]));
@@ -348,6 +357,14 @@ export function approve(ledger, answers = {}) {
     if (e.origin === 'html' && e.node != null) throw new IdError(`${id} is still on the screen (${e.node})`);
     Object.assign(e, { status: 'deleted', node: null, copies: [] });
   }
+  // deleted by hand in Figma while still in the HTML (Task 7): the entry keeps its node path, so the ids step does not
+  // give that HTML node a new ID (assign claims it for the deleted entry while its fingerprint is the same)
+  for (const id of answers.figmaDeleted || []) {
+    const e = byId.get(id);
+    if (!e) throw new IdError(`no ID ${id}`);
+    if (id === L.screen) throw new IdError(`${id} is the screen root`);
+    Object.assign(e, { status: 'deleted', copies: [] });
+  }
   for (const k of ['dropped', 'added']) {
     const list = answers[k === 'dropped' ? 'loopsDropped' : 'loopsAdded'] || [];
     for (const id of list) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
@@ -389,7 +406,7 @@ function placeComponentNodes(c, recs, forced = {}) {
     const group = kidsOf.get(r.parent);
     const pid = state.has(r.parent) ? state.get(r.parent) : byNode.get(r.parent) ?? 'wait';
     if (pid === 'wait') { for (const g of group) state.set(g.node, 'wait'); continue; }
-    const olds = c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted')
+    const olds = c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted' && k.origin !== 'figma')
       .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false }));
     const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.kind, sec: false })), olds, forced);
     for (const g of group) {
@@ -481,14 +498,14 @@ export function approveComponents(ledger, answers = {}) {
   }
   for (const c of C.components) {
     if (c.status === 'proposed' && c.node != null) c.status = 'official';
-    for (const k of c.nodes) if (k.status === 'proposed' && k.node != null) k.status = 'official';
+    for (const k of c.nodes) if (k.status === 'proposed' && (k.node != null || k.origin === 'figma')) k.status = 'official';
   }
   return normalizeComponents(C);
 }
 
 function normalizeComponents(C) {
   return { v: 1, components: C.components.map((c) => pick({ ...c, pending: (c.pending || []).map((p) => pick(p, [...CREC, 'candidates'])),
-    nodes: c.nodes.map((k) => pick(k, CNODE)).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)),
+    nodes: c.nodes.map((k) => ({ ...pick(k, CNODE), ...(k.origin === 'figma' ? { origin: 'figma', figma: k.figma ?? null } : {}) })).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)),
   pending: (C.pending || []).map((p) => pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes', 'candidates'])) };
 }
 

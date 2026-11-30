@@ -31,6 +31,7 @@
 // ledgerFigma(L, entries, skip) -> changed?   writes the fids of entries (not in `skip`) into the screen ledger:
 //   entry `figma` (template) / copies[].figma.
 import { createHash } from 'node:crypto';
+import { sectionCode, formatId } from './ids-format.mjs';
 
 export const IDS_LIMIT = 50000;
 const NS = 'vuongdesign';
@@ -49,7 +50,7 @@ export function idsEntries(L, N) {
     if (f) out.push(ent(f, e.id, ''));
     if (e.origin === 'figma') continue;
     for (const c of e.copies || []) {
-      const g = fidOf(c.node, c.figma);
+      const g = c.node == null ? c.figma || null : fidOf(c.node, c.figma); // a list item added by hand: its Figma id
       if (g) out.push(ent(g, e.id, String(c.i)));
     }
   }
@@ -64,12 +65,15 @@ export function componentEntries(CL, variants) {
       const r = v.N[v.root];
       if (r) out.push(ent(r.fid, c.id, ''));
       for (const k of c.nodes || []) {
+        if (k.origin === 'figma') continue;
         if (k.status !== 'official' || k.node == null || !String(k.node).startsWith(`${c.node}.`)) continue;
         const x = v.N[`${v.root}.${k.node.slice(c.node.length + 1)}`];
         if (x) out.push(ent(x.fid, k.id, ''));
       }
     }
   }
+  // nodes added by hand in a component variant (Task 7): by their Figma id
+  for (const c of (CL && CL.components) || []) for (const k of c.nodes || []) if (k.origin === 'figma' && k.status === 'official' && k.figma) out.push(ent(k.figma, k.id, ''));
   return out;
 }
 
@@ -177,4 +181,381 @@ export function ledgerFigma(L, entries, skip = new Set()) {
     if (t && t.figma !== f) { t.figma = f; changed = true; }
   }
   return changed;
+}
+
+// ---------------- scan: nodes added, copied, deleted or moved by hand (plan 6 Task 7, spec 10) ----------------
+// The scan rides in the shots call (figma.mjs shots writes shots.js with the scan of the first screens) or goes alone
+// (figma.mjs scan -> scan-NN.js); the serve bridge sends it as code jobs. Only screens whose IDs were written (state.json
+// ids, the ids batch up to date) are scanned: before that, no node has a vid. Its code is a payload of its own, not in
+// the runtime; it reads plugin data vid / vi / id and writes only `vscan` on the screen roots, never `id` nor `sig`, so the
+// runtime's sig (plugin data `id` only) is unchanged by a scan.
+//
+// Structure hash: FNV-1a of 'type:vid:vi' per reported node in tree order, each followed by '(' and its children and ')'
+// (the nesting is in the hash, so a node moved to another parent at the same tree position changes it too); a node
+// without vid counts as 'type::'. Reported nodes: every node with a vid, and every node without one outside instances
+// (a node in an instance cannot be added by hand). The children of a built icon (a node with plugin data `id` whose
+// children are all vector-like without `id` / vid: createNodeFromSvg) are not walked.
+//
+// scanPayload(screens, { n = 1, all = false, max }) -> code   screens: [{ screen (ledger code | '_components'), root (fid,
+//   or fids: the component variants), vscan (false = scan even when the root's vscan equals the hash) }]. all = every
+//   screen as vscan false (figma.mjs scan --all). The code returns { scan: n, screens: [r], h } with per screen r:
+//   { screen, hash, same: true }  the hash is the vscan of every root: nothing changed since the last scan
+//   { screen, hash, p, f, t }     scanned; vscan = hash written on every root (only here: a screen whose scan is not in
+//                                 the result is scanned again next time)
+//   { screen, hash, later: 1 }    not returned: the result would pass `max` characters (another call scans it)
+//   { screen, missing: 1 } | { screen, error }
+//   t (tree order): [vidRest, f, q, x, y, w, h, typeCode, vi?] for a node with vid (vidRest: vid without the prefix p =
+//   the screen code, 'C' for '_components'; '' = p itself), [0, f, q, x, y, w, h, type, name, plugin data id] for a node
+//   without. f = fid: a number when '<f prefix><digits>' (difference to the previous number), else the string. q = index
+//   of the nearest reported ancestor in t (-1 for a root). Box rounded, relative to its root's top left.
+//   h = fnv of the result without h.
+// decodeScan(r) -> { screen, hash, nodes: [[vid, vi, fid, parentVid, box, pf, type, o]], bare: [[type, name, fid,
+//   parentVid, box, pf, o, path]] } (other results returned as they are). parentVid = vid of the nearest ancestor with a
+//   vid (null for a root), pf = fid of the nearest reported ancestor ('' for a root), o = tree position, path = plugin
+//   data `id` ('' = none: not built by the plugin).
+// planScan(screens, { limit = SCAN_LIMIT, base = 0, first = 1, all }) -> [{ n, screens, code, bytes, est, max }]: screens
+//   [{ screen, root, vscan, nodes (expected count) }] in order, cut so that code + estimated result <= limit; the first
+//   chunk has `base` bytes less (the shots call it rides in), and may be empty. Each code's `max` = what is left of the
+//   limit, so a result never passes it (screens beyond: later).
+// classifyScan(scan, ledger) -> { added, copies, deleted, moved } (scan decoded; ledger = the screen ledger, or the
+//   components ledger for '_components'):
+//   - a group of nodes with the same vid + vi (a copy: Ctrl+D or copy-paste copies plugin data): the one whose fid is the
+//     ledger's (entry or copy `figma`) is the original, else the first in tree order; the others are copies. copies =
+//     the copy roots (parent not a copy) { fid, vid, vi, type, box, o, idx, kids, parentId, parentFid, id, tpl, i, sub:
+//     [the copied nodes below it, same fields] }.
+//   - added: nodes without vid and without plugin data `id` (a node with `id` was built by the plugin and waits for
+//     its vid; two with the same `id` are a copy), and nodes whose vid is not in the ledger; also a node with vid + vi
+//     of a known template whose vi is not a ledger copy (a copy added by hand, its vid written since). Fields as copies.
+//   - parentId = ID of the parent (nearest ancestor with a vid), parentFid = fid of the parent when it is itself added
+//     or copied (its new ID is given first: tree order); id = ledger ID already given to that fid (an origin 'figma'
+//     entry: deleted ones too, so a node the user skipped stays skipped), else null.
+//   - tpl, i (screens only): a node added next to the items of a list (same parent as a node whose vid is a loop
+//     template, same structure: types and nesting) or a copy of a loop template: no new ID, it is a list item with the
+//     template's ID and the next index i (after the ledger copies and the items in Figma; '<prefix>.<n>' in nested
+//     loops); the nodes below it take their template node's ID with the same i.
+//   - deleted: IDs that should be in Figma (official html entries on the screen, origin 'figma' entries, official
+//     component nodes) with no node of that vid or fid left (components: in none of its variants).
+//   - moved: [{ id, from, to }] an original whose parent vid differs from the ledger parent (only when the ledger parent
+//     is itself in Figma with its vid).
+// applyHand(L, cls) -> { ledger, gone }   screen ledger: added / copied nodes without an ID become origin 'figma'
+//   'proposed' entries (ID: the section of the parent, next number; 'L' series for a frame or group with children; a
+//   node right under the screen root starts a new section), list items join their template's `copies` ({ i, node: null,
+//   figma }); moved entries get the Figma parent. gone = deleted IDs (the ids step adds them to the report's gone).
+// applyHandComponents(C, cls) -> components ledger with the added nodes as origin 'figma' proposed C-<name>-NN.
+//
+// Hand file <figma>/hand-<screen>.json (figma.mjs ingest-shots / ingest-scan; read by ids.mjs --figma):
+//   { v: 1, screen, hash, nodes: [decoded nodes], bare: [decoded bare], counts: { added, copies, deleted, moved } }
+//   one node per line. counts = classifyScan against the ledger when the scan was ingested; the ids step classifies
+//   again against the ledger it builds. A screen whose scan is 'same' keeps its file.
+export const SCAN_LIMIT = IDS_LIMIT;
+const TY = { FRAME: 'F', TEXT: 'T', INSTANCE: 'I', COMPONENT: 'C', COMPONENT_SET: 'S', GROUP: 'G', VECTOR: 'V', BOOLEAN_OPERATION: 'B', RECTANGLE: 'R', ELLIPSE: 'E', LINE: 'L', POLYGON: 'P', STAR: 'A', SECTION: 'X' };
+const YT = Object.fromEntries(Object.entries(TY).map(([k, v]) => [v, k]));
+const SCAN_JS = `const SCN=async(D)=>{const NS='${NS}',${FNV_JS},TY=${JSON.stringify(TY)},VX={VECTOR:1,BOOLEAN_OPERATION:1,GROUP:1,STAR:1,LINE:1,ELLIPSE:1,POLYGON:1},
+g=(n,k)=>n.getSharedPluginData(NS,k),R=Math.round,SC={scan:D.n,screens:[]};let SZ=0;
+for(const[s,RS,p,a]of D.s){try{const rs=[];for(const id of RS){const n=await figma.getNodeByIdAsync(id);if(n&&!n.removed)rs.push(n)}
+if(!rs.length){SC.screens.push({screen:s,missing:1});continue}
+const t=[],pf=(rs[0].id.match(/^\\d+:/)||[''])[0];let H=2166136261,q=0;
+const ad=x=>{for(let i=0;i<x.length;i++)H=Math.imul(H^x.charCodeAt(i),16777619)},
+icon=n=>g(n,'id')&&n.children&&n.children.length&&n.children.every(c=>VX[c.type]&&!g(c,'id')&&!g(c,'vid')),
+bx=n=>{const b=n.absoluteBoundingBox;return b?[b.x,b.y,b.width,b.height]:[n.x||0,n.y||0,n.width||0,n.height||0]},
+w=(n,par,o,inI)=>{const v=g(n,'vid'),e=!!v||!inI;let me=par;
+if(e){const vi=v?g(n,'vi'):'',ty=TY[n.type]||'O',b=bx(n),f=n.id,k=pf&&f.startsWith(pf)&&/^\\d+$/.test(f.slice(pf.length))?+f.slice(pf.length):null,fv=k==null?f:k-q;
+if(k!=null)q=k;const B=[R(b[0]-o[0]),R(b[1]-o[1]),R(b[2]),R(b[3])];
+ad((v?ty+':'+v+':'+vi:ty+'::')+'(');me=t.length;
+t.push(v?[v==p?'':v.startsWith(p+'-')?v.slice(p.length):v,fv,par,...B,ty,...vi?[vi]:[]]:[0,fv,par,...B,n.type,String(n.name).slice(0,60),g(n,'id')])}
+if(!icon(n))for(const c of n.children||[])w(c,me,o,inI||n.type=='INSTANCE');if(e)ad(')')};
+for(const r of rs){const b=bx(r);w(r,-1,b,false)}
+const hash=(H>>>0).toString(36);
+if(!a&&rs.every(r=>g(r,'vscan')==hash)){SC.screens.push({screen:s,hash,same:true});continue}
+const r={screen:s,hash,p,f:pf,t},z=JSON.stringify(r).length;
+if(SC.screens.some(x=>x.t)&&SZ+z>D.max){SC.screens.push({screen:s,hash,later:1});continue}
+SZ+=z;for(const x of rs)x.setSharedPluginData(NS,'vscan',hash);SC.screens.push(r)
+}catch(e){SC.screens.push({screen:s,error:String(e&&e.message||e).replace(/[^ -~]/g,'?').slice(0,100)})}}
+SC.h=h(JSON.stringify(SC));return SC};`;
+
+export const scanPrefix = (screen) => (screen === '_components' ? 'C' : screen);
+export function scanData(screens, { n = 1, all = false, max = SCAN_LIMIT } = {}) {
+  return { n, max, s: screens.map((x) => [x.screen, [].concat(x.root), scanPrefix(x.screen), all || x.vscan === false ? 1 : 0]) };
+}
+// the scan part as statements that leave the result in `name` (shots.js embeds it)
+export const scanSnippet = (D, name = 'out.scan') => `${SCAN_JS}\n${name}=await SCN(${JSON.stringify(D)});\n`;
+export function scanPayload(screens, opts = {}) {
+  return `// vuong-design: scan the built screens for nodes added, copied, deleted or moved by hand (figma.mjs scan)
+${SCAN_JS}
+return await SCN(${JSON.stringify(scanData(screens, opts))});
+`;
+}
+
+// the largest result of a screen of `nodes` nodes: per node vid rest, fid difference, parent index, box, type, vi
+const SCAN_NODE = 40;
+export const scanEstimate = (screens) => 40 + screens.reduce((a, x) => a + 90 + 2 * Buffer.byteLength(x.screen) + Math.ceil(((x.nodes || 0) * 1.1 + 8) * SCAN_NODE), 0);
+export function planScan(screens, { limit = SCAN_LIMIT, base = 0, first = 1, all = false } = {}) {
+  const out = [];
+  const make = (xs, n, budget) => {
+    const bytes = Buffer.byteLength(scanPayload(xs, { n, all, max: 0 }), 'utf8') + 8;
+    const max = Math.max(0, budget - bytes - 60);
+    const code = scanPayload(xs, { n, all, max });
+    return { n, screens: xs, code, bytes: Buffer.byteLength(code, 'utf8'), est: scanEstimate(xs), max };
+  };
+  let cur = [], n = first, budget = limit - base;
+  for (const x of screens) {
+    const t = make([...cur, x], n, budget);
+    if (t.bytes + t.est <= budget) { cur.push(x); continue; }
+    if (cur.length || budget < limit) { out.push(make(cur, n, budget)); n++; budget = limit; cur = []; }
+    // a screen alone over the limit still goes alone: its code caps the result, the rest comes back as `later`
+    const one = make([x], n, budget);
+    if (one.bytes + one.est <= budget) cur = [x]; else { out.push(one); n++; }
+  }
+  if (cur.length || !out.length) out.push(make(cur, n, budget));
+  return out;
+}
+
+export function decodeScan(r) {
+  if (!r || !Array.isArray(r.t)) return r;
+  const nodes = [], bare = [], vidAt = [], fidAt = [];
+  let q = 0;
+  r.t.forEach((e, o) => {
+    let f = e[1];
+    if (typeof f === 'number') { q += f; f = r.f + q; }
+    fidAt[o] = f;
+    let pv = null;
+    for (let k = e[2]; k >= 0; k = r.t[k][2]) if (vidAt[k]) { pv = vidAt[k]; break; }
+    const box = e.slice(3, 7), pf = e[2] >= 0 ? fidAt[e[2]] : '';
+    if (typeof e[0] === 'string') {
+      const v = e[0] === '' ? r.p : e[0][0] === '-' ? r.p + e[0] : e[0];
+      vidAt[o] = v;
+      nodes.push([v, e[8] ?? '', f, pv, box, pf, YT[e[7]] || 'OTHER', o]);
+    } else bare.push([e[7], e[8], f, pv, box, pf, o, e[9] || '']);
+  });
+  return { screen: r.screen, hash: r.hash, nodes, bare };
+}
+
+const VEC = new Set(['VECTOR', 'BOOLEAN_OPERATION', 'STAR', 'LINE', 'ELLIPSE', 'POLYGON']);
+const kindOf = (type, kids) => (type === 'TEXT' ? 'text' : type === 'INSTANCE' ? 'instance' : VEC.has(type) ? 'icon'
+  : kids && ['FRAME', 'GROUP', 'COMPONENT', 'SECTION'].includes(type) ? 'layout' : 'frame');
+const last = (i) => +String(i).split('.').pop();
+const prefixOfI = (i) => (String(i).includes('.') ? String(i).split('.').slice(0, -1).join('.') : '');
+
+export function classifyScan(scan, ledger) {
+  const comp = scan.screen === '_components';
+  const items = [
+    ...scan.nodes.map(([vid, vi, fid, pv, box, pf, type, o]) => ({ vid, vi: vi || '', fid, pv, box, pf, type, o, name: '', path: '' })),
+    ...scan.bare.map(([type, name, fid, pv, box, pf, o, path]) => ({ vid: null, vi: '', fid, pv, box, pf, type, o, name: name || '', path: path || '' })),
+  ].sort((a, b) => a.o - b.o);
+  const byFid = new Map(items.map((x) => [x.fid, x]));
+  const kids = new Map();
+  for (const x of items) { if (!kids.has(x.pf)) kids.set(x.pf, []); kids.get(x.pf).push(x); }
+  const rootOf = (x) => { let r = x; while (r.pf && byFid.has(r.pf)) r = byFid.get(r.pf); return r; };
+  // ledger views
+  const ent = new Map(), figOf = new Map(), owner = new Map();
+  if (comp) {
+    for (const c of ledger.components || []) {
+      ent.set(c.id, { id: c.id, parent: null, status: c.status, origin: 'html', node: c.node, loop: null, copies: [], expect: c.status === 'official' && c.node != null });
+      for (const k of c.nodes || []) {
+        const e = { ...k, origin: k.origin || 'html', loop: null, copies: [], expect: k.status !== 'deleted' && (k.origin === 'figma' || (k.status === 'official' && k.node != null)) };
+        ent.set(k.id, e); owner.set(k.id, c.id);
+        if (k.figma) figOf.set(k.figma, { id: k.id, vi: '' });
+      }
+    }
+  } else {
+    for (const e of ledger.nodes || []) {
+      ent.set(e.id, { ...e, expect: e.status !== 'deleted' && e.id !== ledger.screen && (e.origin === 'figma' || (e.status === 'official' && e.node != null)) });
+      if (e.figma) figOf.set(e.figma, { id: e.id, vi: '' });
+      for (const c of e.copies || []) if (c.figma) figOf.set(c.figma, { id: e.id, vi: String(c.i) });
+    }
+  }
+  // copies: same vid + vi (per variant root for components), or two built nodes with the same plugin data id
+  const dup = new Set(), groups = new Map();
+  const gkey = (x) => `${comp ? rootOf(x).fid : ''}|${x.vid != null ? `v${x.vid}|${x.vi}` : `p${x.path}`}`;
+  for (const x of items) if ((x.vid != null && ent.has(x.vid)) || (x.vid == null && x.path)) { const k = gkey(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const orig = g.find((x) => { const f = figOf.get(x.fid); return f && f.id === x.vid && f.vi === x.vi; }) || g[0];
+    for (const x of g) if (x !== orig) dup.add(x);
+  }
+  const hand = new Set(dup);
+  const added = [];
+  for (const x of items) {
+    if (dup.has(x)) continue;
+    if (x.vid == null) {
+      if (x.path) continue; // built by the plugin, its vid not written yet
+      const f = figOf.get(x.fid);
+      if (f && ent.get(f.id) && ent.get(f.id).origin !== 'figma') continue; // a ledger node whose vid write failed
+    } else if (ent.has(x.vid)) {
+      const e = ent.get(x.vid);
+      // a vi the ledger does not know on a node of a list: a list item added by hand whose vid was written since
+      if (comp || x.vi === '' || e.loop == null || (e.copies || []).some((c) => String(c.i) === x.vi)) continue;
+    }
+    hand.add(x);
+    added.push(x);
+  }
+  const rec = (x) => {
+    const p = x.pf && byFid.get(x.pf);
+    const f = figOf.get(x.fid);
+    const known = f && ent.get(f.id) && ent.get(f.id).origin === 'figma' ? f.id : null;
+    const sib = kids.get(x.pf) || [];
+    return { fid: x.fid, vid: x.vid, vi: x.vi, type: x.type, name: x.name, box: x.box, o: x.o, idx: sib.indexOf(x), kids: (kids.get(x.fid) || []).length,
+      parentId: p && !hand.has(p) ? (p.vid != null && !dup.has(p) ? p.vid : x.pv) : (p ? null : x.pv), parentFid: p && hand.has(p) ? p.fid : null, id: known, tpl: null, i: null };
+  };
+  const shape = (x, d = 0, out = []) => { out.push(`${d}:${x.type}`); for (const k of kids.get(x.fid) || []) shape(k, d + 1, out); return out; };
+  const flat = (x, out = []) => { out.push(x); for (const k of kids.get(x.fid) || []) flat(k, out); return out; };
+  const taken = new Map(); // template id -> Set of i given in this scan
+  const nextI = (tpl, x) => {
+    const e = ent.get(tpl);
+    const sv = (kids.get(x.pf) || []).filter((y) => y.vid === tpl && !hand.has(y)).map((y) => y.vi);
+    const pre = (sv.find((v) => v.includes('.')) && prefixOfI(sv.find((v) => v.includes('.')))) || '';
+    const tk = taken.get(tpl) || new Set();
+    taken.set(tpl, tk);
+    const used = [1, ...sv.filter((v) => v && prefixOfI(v) === pre).map(last), ...(e.copies || []).filter((c) => prefixOfI(c.i) === pre).map((c) => last(c.i)), ...[...tk].filter((v) => prefixOfI(v) === pre).map(last)];
+    const i = `${pre ? `${pre}.` : ''}${Math.max(...used.filter(Number.isFinite)) + 1}`;
+    tk.add(i);
+    return i;
+  };
+  const loopOf = (x) => {
+    // a copy of a loop template, or a node added next to list items with their structure
+    if (comp) return null;
+    if (x.vid != null) { const e = ent.get(x.vid); return e && e.loop === e.id ? { tpl: x.vid, map: null } : null; }
+    for (const y of kids.get(x.pf) || []) {
+      if (y.vid == null || hand.has(y)) continue;
+      const e = ent.get(y.vid);
+      if (!e || e.loop !== e.id || y.type !== x.type) continue;
+      const a = flat(x), b = flat(y);
+      if (shape(x).join() !== shape(y).join() || a.some((z) => z.vid != null)) continue;
+      return { tpl: y.vid, map: new Map(a.map((z, k) => [z, b[k].vid])) };
+    }
+    return null;
+  };
+  const out = { added: [], copies: [], deleted: [], moved: [] };
+  const inLoop = new Map(); // node -> { tpl, i } for the nodes below a list item
+  const below = (x, acc = []) => { for (const k of kids.get(x.fid) || []) if (hand.has(k)) { acc.push(k); below(k, acc); } return acc; };
+  // a list item added by hand whose vid was written since: its own vid and vi (a vid of another screen: a new ID)
+  const own = (z) => z.vid != null && !dup.has(z) && ent.has(z.vid);
+  const tplOf = (z, r) => { const l = inLoop.get(z); if (l) { r.tpl = l.tpl; r.i = l.i; } else if (own(z)) { r.tpl = z.vid; r.i = z.vi; } return r; };
+  for (const x of [...hand].sort((a, b) => a.o - b.o)) {
+    const p = x.pf && byFid.get(x.pf);
+    if (p && hand.has(p)) continue; // below another hand node: listed with it (sub)
+    const r = rec(x);
+    if (!own(x)) {
+      const l = loopOf(x);
+      if (l) {
+        r.tpl = l.tpl; r.i = nextI(l.tpl, x);
+        for (const z of flat(x).slice(1)) { const t = l.map ? l.map.get(z) : z.vid; if (t && ent.has(t)) inLoop.set(z, { tpl: t, i: r.i }); }
+      }
+    } else tplOf(x, r);
+    r.sub = below(x).map((z) => tplOf(z, rec(z)));
+    (dup.has(x) ? out.copies : out.added).push(r);
+  }
+  // deleted: expected IDs with no node of that vid (or fid); components: per component, in none of its variants
+  const seen = new Set(items.filter((x) => x.vid != null).map((x) => x.vid)), fids = new Set(items.map((x) => x.fid));
+  const scanned = new Set(items.filter((x) => !x.pf && x.vid != null).map((x) => x.vid));
+  for (const e of ent.values()) {
+    if (!e.expect || seen.has(e.id) || (e.figma && fids.has(e.figma))) continue;
+    if (comp && !scanned.has(owner.get(e.id))) continue;
+    out.deleted.push(e.id);
+  }
+  // moved: originals whose parent vid is not the ledger parent (the ledger parent being in Figma)
+  const done = new Set();
+  for (const x of items) {
+    if (x.vid == null || x.vi !== '' || hand.has(x) || done.has(x.vid) || x.pv == null) continue;
+    const e = ent.get(x.vid);
+    if (!e || e.parent == null) continue;
+    done.add(x.vid);
+    const pe = ent.get(e.parent);
+    if (!pe || !(pe.expect || (comp && !owner.has(pe.id)) || pe.id === ledger.screen) || !seen.has(e.parent)) continue;
+    if (x.pv !== e.parent) out.moved.push({ id: x.vid, from: e.parent, to: x.pv });
+  }
+  out.deleted.sort();
+  return out;
+}
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const fpOf = (r, parent) => JSON.stringify(['figma', r.type, r.name, parent || '', r.kids, r.idx]);
+const handItems = (cls) => [...cls.added, ...cls.copies].flatMap((r) => [r, ...(r.sub || [])]).sort((a, b) => a.o - b.o);
+
+export function applyHand(ledger, cls) {
+  const L = clone(ledger), scr = L.screen;
+  L.sections ??= {};
+  const byId = new Map(L.nodes.map((e) => [e.id, e]));
+  const idOf = new Map(); // fid -> ID
+  const nameOf = (r) => r.name || (r.vid && byId.get(r.vid) ? byId.get(r.vid).name : '') || r.type.toLowerCase();
+  for (const r of handItems(cls)) {
+    const parent = r.parentFid != null && idOf.has(r.parentFid) ? idOf.get(r.parentFid) : r.parentId;
+    if (r.tpl) {
+      const e = byId.get(r.tpl);
+      if (!e) continue;
+      e.copies ??= [];
+      if (!e.copies.some((c) => String(c.i) === r.i)) { e.copies.push({ i: r.i, node: null, figma: r.fid }); e.copies.sort((a, b) => cmpI(a.i, b.i)); }
+      idOf.set(r.fid, r.tpl);
+      continue;
+    }
+    if (r.id) { idOf.set(r.fid, r.id); continue; }
+    const name = nameOf(r), layout = kindOf(r.type, r.kids) === 'layout';
+    let code = parent && parent !== scr && String(parent).startsWith(`${scr}-`) ? String(parent).slice(scr.length + 1).split('-')[0] : null;
+    let id;
+    if (!code || !L.sections[code]) {
+      code = sectionCode(name, new Set(Object.keys(L.sections)));
+      L.sections[code] = { name, root: null, next: 1, nextL: 1 };
+      id = `${scr}-${code}`;
+    } else {
+      const sec = L.sections[code];
+      do id = formatId({ screen: scr, section: code, n: layout ? sec.nextL++ : sec.next++, layout }); while (byId.has(id));
+    }
+    const e = { id, kind: kindOf(r.type, r.kids), status: 'proposed', parent: parent || scr, loop: null, optional: false, fp: fpOf(r, parent), origin: 'figma', node: null, figma: r.fid, cmp: null, name, copies: [] };
+    L.nodes.push(e); byId.set(id, e); idOf.set(r.fid, id);
+  }
+  for (const m of cls.moved) { const e = byId.get(m.id); if (e) e.parent = m.to; }
+  return { ledger: L, gone: [...cls.deleted] };
+}
+const cmpI = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k]; return x.length - y.length; };
+
+export function applyHandComponents(components, cls) {
+  const C = clone(components);
+  const comps = new Map(C.components.map((c) => [c.id, c]));
+  const ownerOf = new Map(C.components.flatMap((c) => [[c.id, c], ...c.nodes.map((k) => [k.id, c])]));
+  const idOf = new Map();
+  for (const r of handItems(cls)) {
+    const parent = r.parentFid != null && idOf.has(r.parentFid) ? idOf.get(r.parentFid) : r.parentId;
+    if (r.id) { idOf.set(r.fid, r.id); continue; }
+    const c = ownerOf.get(parent) || comps.get(parent);
+    if (!c) continue;
+    const id = `${c.id}-${String(c.next++).padStart(2, '0')}`;
+    const src = r.vid && ownerOf.get(r.vid) ? ownerOf.get(r.vid).nodes.find((k) => k.id === r.vid) : null;
+    c.nodes.push({ id, kind: kindOf(r.type, r.kids), status: 'proposed', parent, fp: fpOf(r, parent), node: null, name: r.name || (src && src.name) || r.type.toLowerCase(), origin: 'figma', figma: r.fid });
+    ownerOf.set(id, c); idOf.set(r.fid, id);
+  }
+  for (const m of cls.moved) { const c = ownerOf.get(m.id); const k = c && c.nodes.find((x) => x.id === m.id); if (k) k.parent = m.to; }
+  return C;
+}
+
+// a scan result of job { n, screens: [screen] } -> [problem]
+export function validateScanResult(res, job) {
+  if (!isObj(res)) return ['not an object'];
+  const bad = [];
+  if (res.scan !== job.n) bad.push(`scan is ${JSON.stringify(res.scan)}, expected ${job.n}`);
+  if (!Array.isArray(res.screens)) return [...bad, 'screens is not an array'];
+  const seen = new Set();
+  for (const [k, r] of res.screens.entries()) {
+    if (!isObj(r) || typeof r.screen !== 'string') { bad.push(`screens[${k}]: no screen`); continue; }
+    if (!job.screens.includes(r.screen)) { bad.push(`screens[${k}]: ${r.screen} is not in this scan`); continue; }
+    if (seen.has(r.screen)) bad.push(`screens[${k}]: ${r.screen} twice`);
+    seen.add(r.screen);
+    if (r.missing || typeof r.error === 'string') continue;
+    if (typeof r.hash !== 'string') bad.push(`${r.screen}: hash is missing`);
+    if (r.same === true || r.later === 1) continue;
+    if (typeof r.p !== 'string' || typeof r.f !== 'string' || !Array.isArray(r.t)) { bad.push(`${r.screen}: not { p, f, t }`); continue; }
+    r.t.forEach((e, i) => {
+      const ok = Array.isArray(e) && (typeof e[1] === 'number' || typeof e[1] === 'string') && Number.isInteger(e[2]) && e[2] < i && e[2] >= -1
+        && e.slice(3, 7).every((v) => typeof v === 'number') && (typeof e[0] === 'string' ? typeof e[7] === 'string' : e[0] === 0 && typeof e[7] === 'string');
+      if (!ok) bad.push(`${r.screen}.t[${i}]: not a scanned node`);
+    });
+  }
+  for (const s of job.screens) if (!seen.has(s)) bad.push(`screen ${s} is missing`);
+  return bad;
+}
+
+// the hand file: keys in a fixed order, one node per line
+export function handText(h) {
+  const J = (x) => JSON.stringify(x);
+  const rows = (xs) => (xs.length ? `[\n${xs.map((x) => `  ${J(x)}`).join(',\n')}\n ]` : '[]');
+  return `{"v":1,"screen":${J(h.screen)},"hash":${J(h.hash)},"counts":${J(h.counts || null)},\n "nodes":${rows(h.nodes)},\n "bare":${rows(h.bare)}\n}\n`;
 }

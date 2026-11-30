@@ -7,6 +7,7 @@ import { main as idsMain } from '../core/ids.mjs';
 import { readLedger } from '../core/ids-ledger.mjs';
 import { startAnswerServer, main as answerMain } from '../core/answer.mjs';
 import { idsPage, applyIdsAnswers } from '../core/ids-page.mjs';
+import { readProject } from '../core/project-file.mjs';
 import { IdError } from '../core/ids-format.mjs';
 
 const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
@@ -311,4 +312,27 @@ test('browser: no page errors; Check shows counts; drop a list, answer a match, 
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: the /ids/check preview takes components like the ids step does (project components false: none)', async () => {
+  for (const off of [true, false]) {
+    const d = mkdtempSync(join(tmpdir(), 'vd-idscmp-'));
+    const out = join(d, 'out'), ids = join(d, 'ids'), proj = join(d, 'p.json');
+    mkdirSync(out);
+    writeFileSync(join(out, 'ir.json'), JSON.stringify(IR));
+    writeFileSync(join(out, 'components.json'), JSON.stringify({ components: [{ name: 'row', kind: 'other', variants: [{ props: {}, template: { screen: 'ABC1002', node: 'n.2.0.1' }, nodes: ['n.2.0.1', 'n.2.0.2', 'n.2.2.1'].map((n) => ({ screen: 'ABC1002', node: n })) }] }] }));
+    writeFileSync(proj, JSON.stringify({ version: 1, html: 'a.html', out: 'out', ids: 'ids', ...(off ? { components: false } : {}) }));
+    const none = { log() {}, err() {} };
+    assert.equal(await idsMain(['--project', proj], none), 0);
+    const srv = await startAnswerServer({ dir: out, rulesPath: join(d, 'r.json'), idsDir: ids, idsArgs: ['--project', proj], idsProject: readProject(proj) });
+    try {
+      const body = { screens: { ABC1002: { loopsDropped: ['ABC1002-LI-L01'] } } };
+      const pv = (await (await post(srv.url, 'ids/check', body)).json()).preview.ABC1002;
+      assert.equal((await post(srv.url, 'ids/save', body)).status, 200);
+      const L = readLedger(ids).screens.ABC1002;
+      const real = {};
+      for (const e of L.nodes) { if (e.status === 'deleted') continue; if (e.node) real[e.node] = e.id; for (const c of e.copies || []) if (c.node && c.status !== 'deleted') real[c.node] = `${e.id} [${c.i}]`; }
+      assert.deepEqual(pv.ids, real, `components ${off ? 'off' : 'on'}: preview ids equal the saved ids run`);
+    } finally { await srv.close(); rmSync(d, { recursive: true, force: true }); }
+  }
 });

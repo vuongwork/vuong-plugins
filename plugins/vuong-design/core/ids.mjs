@@ -62,6 +62,15 @@ function readJson(p, what) {
   try { return JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, '')); } catch (e) { throw new UsageError(`${p}: not valid JSON (${e.message})`); }
 }
 
+// The components the ids step reads: --components file, else <out>/components.json (optional); a project with
+// "components": false has none unless a file was given. Shared by main and the review page's preview (answer.mjs).
+export function loadComponents({ out, project = null, components = null }) {
+  const cp = components || join(out, 'components.json');
+  if (project && project.components === false && !components) return null;
+  if (components && !existsSync(cp)) throw new UsageError(`components file not found: ${cp}`);
+  return existsSync(cp) ? readJson(cp, 'components.json') : null;
+}
+
 // The screen's loop answers (IDs) as node paths of this run, from the first-pass ledger (else the old one).
 // A dropped template pins its node and every node below it to their old IDs (the user said what they are), so the
 // former copies are the only new IDs. -> { opts: { dropped, added }, pin, unmapped }
@@ -177,7 +186,8 @@ export function runIdsOn({ ir, components, old, hand = null }) {
 }
 
 // Preview of what the review page's answers would do (spec 6.5), all in memory: applyIdsAnswers, then the ids step on that
-// ledger when a list answer changed, then Submit's approval of the submitted screens. Compared with `ledger` (as on disk):
+// ledger when a list answer changed, then approve({}) of the submitted screens (counts only: that cannot retire an ID). Compared with `ledger` (as on disk):
+// (the new IDs are approved in the result like Submit would, but Submit's own ids re-run leaves them proposed until the next Submit)
 //   { [screen code]: { kept: official IDs still official, new: IDs the ledger did not have, retired: IDs that become
 //     deleted, pending: open match questions, retiredInFigma: [retired IDs that have a Figma node],
 //     ids: { [node path]: 'ID' | 'ID [i]' } } }
@@ -197,7 +207,7 @@ export function previewIds({ ir, components, ledger, hand = null, body }) {
     for (const e of L.nodes) {
       const o = was.get(e.id);
       if (!o) { if (e.status !== 'deleted') x.new++; } else if (o.status === 'official' && e.status === 'official') x.kept++;
-      else if (o.status !== 'deleted' && e.status === 'deleted') { x.retired++; if (o.figma) x.retiredInFigma.push(e.id); }
+      else if (o.status !== 'deleted' && e.status === 'deleted') { x.retired++; if (o.status === 'official' && o.figma) x.retiredInFigma.push(e.id); }
       if (e.status === 'deleted') continue;
       if (e.node) x.ids[e.node] = e.id;
       for (const c of e.copies || []) if (c.node && c.status !== 'deleted') x.ids[c.node] = `${e.id} [${c.i}]`;
@@ -224,12 +234,7 @@ export async function main(argv, deps = {}) {
     const irPath = join(out, 'ir.json');
     if (!existsSync(irPath)) throw new UsageError(`${irPath} not found: run ds.mjs first (it writes ir.json)`);
     const ir = readJson(irPath, 'ir.json');
-    let components = null;
-    const cp = o.components ? resolve(cwd, o.components) : join(out, 'components.json');
-    if (!(project && project.components === false && !o.components)) {
-      if (o.components && !existsSync(cp)) throw new UsageError(`components file not found: ${cp}`);
-      if (existsSync(cp)) components = readJson(cp, 'components.json');
-    }
+    const components = loadComponents({ out, project, components: o.components ? resolve(cwd, o.components) : null });
     const hand = o.figma ? readHandFiles(resolve(cwd, o.figma)) : null;
     let r;
     try { r = runIds({ ir, components, dir, hand }); } catch (e) { if (e && e.ledgerFile) throw new UsageError(e.message); if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }

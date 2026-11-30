@@ -275,10 +275,18 @@ test('preview: dropping a list shows its new IDs, undropping shows the retired o
     const un = prev(L1f, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
     assert.equal(un.retired, realNew);
     assert.deepEqual(un.retiredInFigma, [figmaId.id]);
+    const L1p = { ...L1f, screens: { ...L1f.screens, ABC1002: { ...L1f.screens.ABC1002, nodes: L1f.screens.ABC1002.nodes.map((e) => (e.id === figmaId.id ? { ...e, status: 'proposed' } : e)) } } };
+    assert.deepEqual(prev(L1p, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002.retiredInFigma, [], 'only official IDs count as in Figma');
     assert.equal(un.new, 0);
     // toggling twice (drop, then undrop on the state the preview made) is zero
-    const back = prev(L0, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
-    assert.equal(back.new, 0); assert.equal(back.retired, 0);
+    // drop (state { dropped: [tpl] }) then undrop, each through the ids step: the rows come back as copies, IDs retired
+    // for the rows that were separate items; nothing new at the end of the round trip
+    const dropped = prev(L0, { screens: { ABC1002: { loops: { dropped: [tpl], added: [] } } } });
+    assert.equal(dropped.ABC1002.new, realNew, 'the loops state drops like the old key');
+    const L0d = readLedger(d2); // the folder with the really dropped and approved state
+    const back = prev(L0d, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
+    assert.equal(back.new, 0); assert.equal(back.retired, realNew);
+    for (const c of tplE.copies) assert.equal(back.ids[c.node], `${tpl} [${c.i}]`, 'the rows are copies of the template again');
     assert.deepEqual(snap(), before, 'no file written or touched');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

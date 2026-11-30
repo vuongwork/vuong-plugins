@@ -207,6 +207,50 @@ test('next (R101): a screen edited by hand in Figma names both ways out: approve
   assert.match(n.why, /s0 edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with .*plan .* --force s0/);
 });
 
+test('next: a Figma check entry with no readback (edited by hand and kept, or not built) has no gate and names its way out', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const F = join(s.d, 'fig', 'figma');
+  mkdirSync(F, { recursive: true });
+  age(put(F, 'state.json', { batches: { 'batch-01': { status: 'done' } }, screens: { s0: { status: 'done' }, s1: { status: 'skippedEdited' }, s2: { status: 'failed' } } }), 3000);
+  age(put(F, 'shot-s0.png', 'png'), 3100);
+  // figma.mjs check writes these two without gate, report or allowlistDraft
+  const nb = (id, status) => ({ summary: { file: 'ui.html', screen: id, pass: false, notBuilt: status }, notBuilt: true, figma: { status } });
+  age(put(F, 'report.json', { screens: [screen(true), nb('s1', 'skippedEdited'), nb('s2', 'failed')] }), 3200);
+  const n = nextSteps(s.project()).next;
+  assert.equal(n.id, 'figma-approve');
+  assert.equal(n.cmd, null);
+  assert.match(n.why, /s1 edited by hand in Figma and kept unchecked: leave it as it is, or rebuild from the HTML with .*plan .* --force s1/);
+  assert.match(n.why, /s2 not built in Figma \(no readback\): send again with .*serve .*--send pending/);
+});
+
+test('next: "themes" in the project adds --theme to plan; a new or changed theme page asks for plan again', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const dark = put(s.d, 'dark.html', '<style>:root{--color-ink:#eee}</style>');
+  age(dark, 2000);
+  const p = readProject(put(s.d, 'pt.json', { version: 1, html: 'ui.html', out: 'ds', figma: { out: 'fig', file: 'Design' }, themes: { Dark: 'dark.html' } }));
+  assert.equal(p.themes.Dark, dark);
+  let n = nextSteps(p).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.match(n.cmd, / --theme Dark=.*dark\.html/);
+  const F = join(s.d, 'fig', 'figma');
+  mkdirSync(F, { recursive: true });
+  // planned before the project had the theme: plan again
+  age(put(F, 'state.json', { batches: { 'batch-01': { status: 'pending' } }, screens: { s0: { status: 'pending' } } }), 3000);
+  n = nextSteps(p).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.match(n.why, /variables batch goes again/);
+  // planned with it: on to send; the theme page edited after the plan: plan again
+  age(put(F, 'state.json', { themes: { Dark: dark }, batches: { 'batch-01': { status: 'pending' } }, screens: { s0: { status: 'pending' } } }), 3000);
+  assert.equal(nextSteps(p).next.id, 'figma-send');
+  age(dark, 3500);
+  assert.equal(nextSteps(p).next.id, 'figma-plan');
+  assert.throws(() => readProject(put(s.d, 'bad-t.json', { version: 1, html: 'a', themes: ['dark.html'] })), /"themes" must be an object/);
+});
+
 test('next (R101): proposed states with no decision stop before Figma; approve or decline lets it go on, after cmp again', () => {
   const s = stage();
   ds(s.out, [screen(true)]);

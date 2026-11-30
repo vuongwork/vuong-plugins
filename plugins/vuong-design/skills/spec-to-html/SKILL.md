@@ -23,14 +23,19 @@ Sonnet, because lint checks the result mechanically. Do not read `lint.json` int
      `--shadow-*`.
 2. Copy `PLUGIN/templates/starter.html` to the target path. Keep its structure (one `.frame[data-vd-widen]` per screen,
    a `[data-vd-screen]` inside) and reuse its components (`<!-- vd:component name -->`) instead of re-inventing them:
-   progress bars, centred text, equal columns, segmented controls, switches, fields, dropdowns and dialogs are there,
-   each already proven to pass layout.
+   progress bars, centred text, equal columns, segmented controls, switches, fields, dropdowns, dialogs, key-value rows,
+   table rows, a side panel (drawer) and a drawn status dot are there, each already proven to pass layout. They are
+   structure only: take their layout, give them the look of the direction from step 1.
+   When the screens share a shell (nav, top bar) or there are many of them, write a small generator script and keep it
+   in the project (e.g. `src/`, next to the HTML), never only in a temp folder: the next change starts from it.
 3. Write the screens, one per state (tab, modal, sheet, step), with `data-vd-screen` ids taken from the spec's screen
    codes. Remove the sample screens. Hard rules, all from PROFILE.md:
    - every color, space, radius and font size is `var(--...)`; no `var()` inside a function or with a fallback
    - flex only; stretching items use `flex: 1` / `align-self: stretch` / `width: 100%`; text blocks next to icons get
      `min-width: 0; flex: 1`; do not rely on flex-shrink; absolute only for overlays (FAB, badge, bottom bar)
    - images as `data:` URIs, icons as inline SVG or `<symbol>` + `<use href="#id">`, only Figma fonts
+   - no symbol glyph in text (● ▲ ✓, emoji): draw a shape or an svg icon next to the text in a flex row (W21)
+   - one meaning per class name: never define the same `.class` twice for two things (W22)
    - none of: outline, filter, backdrop-filter, blend modes, mask, text-shadow, line-clamp, per-side border colors,
      transform (except rotating an icon), `vw`/`vh`, scripts, iframes
    - a wrapping row must break at the same items at width A and A + 120 px

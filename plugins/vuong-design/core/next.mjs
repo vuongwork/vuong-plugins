@@ -19,7 +19,8 @@
 //               stops here until cmp ran; with "components" in the project and no such file yet, the classes are
 //               chosen on the page answer.mjs --components (R108), which saves the file and runs cmp;
 //               "components": false skips the step and plans with --no-components.
-//   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report), send
+//   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report and the
+//               "themes" pages; each theme is a --theme <mode>=<page> of plan), send
 //               (every batch done; serve --send pending --shots through the Figma bridge), shots (shot-<id>.png of
 //               every done screen), check (<figma out>/report.json newer than the state and the shots), approve
 //               (the check passes: approve.mjs --project --figma, then check again).
@@ -41,7 +42,8 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // an open finding the gate cannot allowlist (pipeline.gate: an unexplained norm root outside a real-Figma check, or
 // any norm root from the record check or the norm layout)
-const fixedOnly = (s) => (s.gate.open.roots || []).filter((r) => r.layer === 'norm' && !(s.report && s.report.figmaReal && !r.recordCheck && !r.on));
+// a Figma check entry with no readback (notBuilt: never sent, failed, or kept as edited by hand) has no gate
+const fixedOnly = (s) => ((s.gate && s.gate.open && s.gate.open.roots) || []).filter((r) => r.layer === 'norm' && !(s.report && s.report.figmaReal && !r.recordCheck && !r.on));
 
 function gateState(rep) {
   const failing = rep.screens.filter((s) => !s.summary.pass);
@@ -130,10 +132,15 @@ export function nextSteps(p) {
   const FD = join(F, 'figma'); // figma.mjs writes everything into <out>/figma/
   const fig = (args) => tool('figma.mjs', args);
   const st = readJson(join(FD, 'state.json'));
-  const planCmd = fig(`plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${p.components === false ? ' --no-components' : ''}`);
+  const themes = Object.entries(p.themes || {});
+  const planCmd = fig(`plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${p.components === false ? ' --no-components' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run
   if (mtime(repPath) > mtime(join(FD, 'state.json'))) { step('figma-plan', false, 'the design system changed since the plan', planCmd, 'plan again (only changed screens are sent again)'); return { steps, next }; }
+  const planned = st.themes || {};
+  const themeNew = [...new Set([...themes.filter(([n, f]) => planned[n] !== f || mtime(f) > mtime(join(FD, 'state.json'))).map(([n]) => n),
+    ...Object.keys(planned).filter((n) => !(p.themes || {})[n])])];
+  if (themeNew.length) { step('figma-plan', false, `theme ${themeNew.join(', ')} changed since the plan`, planCmd, 'plan again (the variables batch goes again with the theme colours)'); return { steps, next }; }
   step('figma-plan', true, 'planned');
   const batches = Object.values(st.batches || {});
   const pending = batches.filter((b) => b.status !== 'done').length;
@@ -155,9 +162,16 @@ export function nextSteps(p) {
   if (fg.failing) {
     // R101: screens edited by hand in Figma: keep the edit (approve) or rebuild them (the edit is lost)
     const ed = fr.screens.filter((x) => x.summary && x.summary.edited === 'open').map((x) => x.summary.screen);
-    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${fig(`plan --ds ${q(p.out)} --out ${q(F)} --force ${ed.join(' --force ')}`)} then send (the edit is lost)` : '';
-    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length ? ` (${ed.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
-      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote);
+    // no readback (summary.notBuilt): kept by the runtime as edited by hand (not checked, so nothing to approve), or
+    // never built (pending, failed): send again
+    const nbBy = (f) => fr.screens.filter((x) => x.summary && x.summary.notBuilt && f(x.summary.notBuilt)).map((x) => x.summary.screen);
+    const kept = nbBy((v) => v === 'skippedEdited'), nb = nbBy((v) => v !== 'skippedEdited');
+    const force = (ids) => fig(`plan --ds ${q(p.out)} --out ${q(F)} --force ${ids.join(' --force ')}`);
+    const nbNote = (kept.length ? `; ${kept.join(', ')} edited by hand in Figma and kept unchecked: leave it as it is, or rebuild from the HTML with ${force(kept)} then send (the edit is lost)` : '') +
+      (nb.length ? `; ${nb.join(', ')} not built in Figma (no readback): send again with ${sendCmd}` : '');
+    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${force(ed)} then send (the edit is lost)` : '';
+    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length + kept.length ? ` (${ed.length + kept.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
+      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote + nbNote);
     return { steps, next };
   }
   step('figma-approve', true, `${fg.total}/${plural(fg.total, 'screen', 'screens')} pass on Figma`);

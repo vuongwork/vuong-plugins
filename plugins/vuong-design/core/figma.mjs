@@ -2,7 +2,9 @@
 // Figma CLI (plan 3 Task 7). The script never calls Figma: it prepares `use_figma` calls, takes their results back, and
 // verifies the real Figma screens with the plan 1-2 verifier (README "Figma CLI").
 //
-//   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components]
+//   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components] [--theme <mode>=<page.html>]...
+//   --theme Dark=dark.html: the colour custom properties of that page's :root become the mode "Dark" of the Role
+//   collection (figma-vars.mjs themeColors); the default mode is then named Light
 //   node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | N]
 //   node core/figma.mjs shots --out <dir>; ingest-shots --out <dir> --result <file>; shots-clean --out <dir>
 //   node core/figma.mjs serve  --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--port 8787] [--wait <s>]
@@ -58,7 +60,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, readAllowlist, runVerdict } from './layout.mjs';
 import { encodeScreen, planBatches, newTables, OversizeError, batchData, compactIds, jsLiteral, fnv } from './figma-encode.mjs';
-import { varsPayload, varNames, varsPlan } from './figma-vars.mjs';
+import { varsPayload, varNames, varsPlan, themeColors } from './figma-vars.mjs';
 import { ordOf, decode, expandNodes, figmaProxy, shotAtDsf, proxyVsFigma, effectNodes, pngSize } from './figma-check.mjs';
 import { startBridge, BRIDGE_PORT } from './figma-bridge.mjs';
 import { installPlugin, installLines } from './figma-plugin-install.mjs';
@@ -128,7 +130,7 @@ out.h=h(JSON.stringify(out));return out;
 }
 // the hash the loader adds to a screen batch result (over the result without h, in its key order)
 export const resultHash = (res) => { const { h, ...r } = res; return fnv(JSON.stringify(r)); };
-export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components]
+export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components] [--theme <mode>=<page.html>]...
        node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN|batch-NN|N]
        node core/figma.mjs shots --out <dir> | ingest-shots --out <dir> --result <file> | shots-clean --out <dir>
        node core/figma.mjs serve --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--port 8787] [--wait <s>]
@@ -212,14 +214,14 @@ export function encodeAll(dsData, { page = 'Screens', force = [], cmpPage = 'Com
 // component batches cmp-NN, atoms first), screen batches of the screens not in `keep` (numbered from `first`)
 // force: screen ids and 'cmp:<component name>' (Task 7: a component edited by hand is rebuilt): the screen batches get
 // the screen ids, the component batches the cmp: ones (a batch without any: no force, byte for byte as before)
-export function planAll(dsData, { page = 'Screens', force = [], keep = new Set(), first = 1, encoded, prof = false, cmpPage = 'Components' } = {}) {
+export function planAll(dsData, { page = 'Screens', force = [], keep = new Set(), first = 1, encoded, prof = false, cmpPage = 'Components', modes = [] } = {}) {
   const sf = force.filter((f) => !f.startsWith('cmp:')), cf = force.filter((f) => f.startsWith('cmp:'));
   const { encs, cmp } = encoded || encodeAll(dsData, { page, force: sf, cmpPage });
   const batches = planBatches(encs.filter((e) => !keep.has(e.screen)), { wrap: loaderCode, page, force: sf, first, prof, ...(cmp ? { extra: { cp: cmpPage } } : {}) });
   const cmpBatches = cmp ? planBatches(cmp.items, { wrap: loaderCode, page: cmpPage, prof, extra: { cm: 1 }, unit: (x) => x.cm.n, ...(cf.length ? { force: cf } : {}) }) : [];
   const rtc = cmp ? runtimeCmpInstallCode() : null;
   // the text style variants of every screen (kept ones too: the vars batches are sent whole)
-  const vars = varsPayload(dsData.tokens, { variants: [...new Map(encs.flatMap((e) => e.variants || []).map((v) => [v[0], v])).values()], pages: [page, ...(cmp ? [cmpPage] : [])] });
+  const vars = varsPayload(dsData.tokens, { variants: [...new Map(encs.flatMap((e) => e.variants || []).map((v) => [v[0], v])).values()], pages: [page, ...(cmp ? [cmpPage] : [])], modes });
   const rt = runtimeInstallCode();
   return [
     ...vars.map((code, i) => ({ key: `vars-${pad(i + 1)}`, kind: 'vars', code, bytes: Buffer.byteLength(code, 'utf8'), screens: [] })),
@@ -235,11 +237,19 @@ const callsOf = (b) => ({ useFigma: 1, screenshot: b.kind === 'screens' ? b.scre
 
 async function plan(argv, log) {
   const o = args(argv, { ds: { type: 'string' }, out: { type: 'string' }, page: { type: 'string' }, 'max-calls': { type: 'string' }, force: { type: 'string', multiple: true }, redo: { type: 'boolean' }, prof: { type: 'boolean' },
-    'no-components': { type: 'boolean' }, 'cmp-page': { type: 'string' } });
+    'no-components': { type: 'boolean' }, 'cmp-page': { type: 'string' }, theme: { type: 'string', multiple: true } });
   if (!o.ds) throw new UsageError('--ds <ds.mjs output folder> is required');
   if (!o.out) throw new UsageError('--out <dir> is required');
   const maxCalls = num('max-calls', o['max-calls'], 40);
   const dsData = readDs(o.ds);
+  // themes (--theme Dark=dark.html): the colour custom properties of each page become a mode of the Role collection
+  const modes = (o.theme || []).map((x) => {
+    const m = /^([^=]+)=(.+)$/.exec(x);
+    if (!m) throw new UsageError(`--theme ${x}: expected <mode name>=<page.html>`);
+    const file = resolve(m[2].trim());
+    if (!existsSync(file)) throw new UsageError(`--theme ${x}: ${file} not found`);
+    return { name: m[1].trim(), file, colors: themeColors(readFileSync(file, 'utf8')) };
+  });
   // the gates next.mjs checks (gates.mjs), so a plan run by hand does not skip them unnoticed: open questions and
   // failing screens warn (a trial send stays possible); a stale components.json stops the plan (the component batches
   // would come from screens that changed); none warns (the screens would go as plain layers)
@@ -285,7 +295,7 @@ async function plan(argv, log) {
       return p && (p.status === 'done' || p.status === 'skippedEdited') && p.hash === encoded.hashes[s] && pb[p.batch] && has(p.batch, 'screens');
     }));
     const first = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;
-    all = planAll(dsData, { page, force, keep, first, encoded, prof: !!o.prof, cmpPage });
+    all = planAll(dsData, { page, force, keep, first, encoded, prof: !!o.prof, cmpPage, modes });
     // R111: a component batch to send again (its data, the component runtime or a force changed): every component batch
     // goes again and so does every screen with instances. Real Figma (2026-11-29) lost the overrides of instances moved
     // to a second rebuild; a screen built from its encoding has them (a screen edited by hand is still kept by the runtime)
@@ -297,7 +307,7 @@ async function plan(argv, log) {
       if (cmpScreens.length) {
         for (const s of cmpScreens) keep.delete(s);
         const f2 = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;
-        all = planAll(dsData, { page, force, keep, first: f2, encoded, prof: !!o.prof, cmpPage });
+        all = planAll(dsData, { page, force, keep, first: f2, encoded, prof: !!o.prof, cmpPage, modes });
       }
     }
   } catch (e) {
@@ -308,6 +318,8 @@ async function plan(argv, log) {
     version: 2, ds: dsData.ds, file: dsData.ir.file, page, source: dsData.source, force, runtime: RUNTIME_VERSION,
     ...(encoded.cmp ? { cmpPage, runtimeCmp: RUNTIME_CMP_VERSION, components: (prev && prev.components) || {} } : {}),
     order: [], batches: {}, screens: {}, run: null,
+    // the theme modes planned (next.mjs plans again when the project's themes differ)
+    ...(modes.length ? { themes: Object.fromEntries(modes.map((m) => [m.name, m.file])) } : {}),
     // the shots on disk stay recorded (with the frame each is of), so check can tell a shot of an earlier build
     ...(prev && prev.shots ? { shots: prev.shots } : {}),
     // the Figma file the batches were sent to (serve --file): a new plan of the same --out is still that file's
@@ -375,6 +387,11 @@ async function plan(argv, log) {
   if (changed.length) log(`changed since they were sent: ${changed.join(', ')} (pending again)`);
   if (cmpScreens.length) log(`components sent again: ${cmpScreens.join(', ')} sent again too (their instances are built from the HTML, not moved: R111)`);
   const nr = todo.filter((k) => st.batches[k].kind === 'runtime').length, ncb = todo.filter((k) => st.batches[k].kind === 'cmp').length;
+  if (modes.length) {
+    for (const t of varsPlan(dsData.tokens, [], modes).themes) {
+      log(`theme ${t.name}: ${t.set} role colours get a value in the Role mode "${t.name}"${t.noValue.length ? `; ${t.noValue.length} keep the default value (no --${t.noValue[0].replace(/^role\//, '')}${t.noValue.length > 1 ? ', …' : ''} in the page)` : ''}${t.noRole.length ? `; ${t.noRole.length} page colours match no role (${t.noRole.slice(0, 3).join(', ')}${t.noRole.length > 3 ? ', …' : ''})` : ''}`);
+    }
+  }
   log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb} screen batches), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
   const ks = ids.filter((s) => keep.has(s));
   if (ks.length) log(`screens unchanged since they were built (not sent again): ${ks.join(', ')}`);

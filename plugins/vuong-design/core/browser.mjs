@@ -89,5 +89,17 @@ export async function launchBrowser() {
   const executablePath = findChromium();
   const mod = createRequire(modPath)(modPath);
   const chromium = mod.chromium || (mod.default && mod.default.chromium);
-  return chromium.launch({ headless: true, executablePath });
+  try {
+    return await chromium.launch({ headless: true, executablePath });
+  } catch (e) {
+    // a process sandbox (Claude Code's bash sandbox, a container without user namespaces) refuses Chromium's sockets
+    if (SANDBOX_RE.test(String(e && e.message))) throw new SetupError(`Chromium could not start: ${String(e.message).split('\n')[0]}`, SANDBOX_HINT);
+    throw e;
+  }
 }
+
+const SANDBOX_RE = /socket\(\) failed|Operation not permitted|No usable sandbox|setuid sandbox/i;
+export const SANDBOX_HINT =
+  'The command runs inside a process sandbox that blocks Chromium (in Claude Code: the bash sandbox). ' +
+  'Run this command outside the sandbox (Claude Code: dangerouslyDisableSandbox, or /sandbox to change the rules).';
+export const isSandboxError = (msg) => SANDBOX_RE.test(String(msg));

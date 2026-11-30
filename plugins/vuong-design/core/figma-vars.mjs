@@ -5,7 +5,13 @@
 //   take Figma longer than its 10 s limit)
 //   One use_figma code string per batch (UTF-8 bytes <= limit; one self-contained call each: aliases to Primitive
 //   variables made in an earlier batch are found by name). Run them in order. Each returns BatchResult (below).
-// varsPlan(tokens, variants = []) -> { vars, textStyles, effectStyles, skipped }   the data of the payload, for tests and tools.
+// varsPlan(tokens, variants = [], modes = []) -> { vars, textStyles, effectStyles, skipped, themes }   the data of the payload.
+//   modes (themes, e.g. dark): [{ name, colors: { 'color-ink': [r, g, b, a], ... } }] from themeColors(<theme page>): a
+//   role colour variable role/<css name> gets that value in the Role collection's mode <name> (the CSS custom property
+//   --<css name> of the theme page's :root). themes = [{ name, set, noRole: [css names], noValue: [role names] }].
+//   The default mode of the Role collection is then named "Light" ("Default" when a theme is named Light).
+// themeColors(html) -> { 'color-ink': [r, g, b, a], ... }   the colour custom properties of the page's top-level :root
+//   rules (not inside @media); values the colour parser cannot read are left out.
 //   variants: figma-encode.mjs enc.variants ([name, base style, decoration, case], see "Style variants" there): each is
 //   a text style copied from its base with that textDecoration ('' = NONE) and textCase, listed after the token styles;
 //   one whose base is not a token style is skipped (reason 'variant-base-missing').
@@ -34,6 +40,10 @@
 //   Effect styles: one DROP_SHADOW / INNER_SHADOW per layer, same order as the encoder's `sh` (first = top).
 // Skipped (never silently): a token the payload cannot express (colour space other than srgb, unit other than px, an
 //   alias that resolves nowhere, a shadow without $type): varsPlan().skipped, and in the first batch's result.
+// Primitive colours: the description starts with the roles that alias them ("roles: color-ink, color-btn | ..."), so the
+//   Figma panel says what color/c01 is.
+// Modes: only the first mode of a collection gets the token values (a mode the user added by hand, e.g. a Dark mode on
+//   Primitive, is never written); theme modes are found by name on Role, created when missing (addMode).
 // Idempotent: found by name (variables within their collection); created when missing; values, scopes, description
 //   updated when they differ (colours within 1e-4); nothing is ever deleted.
 // BatchResult = { batch, collections: { created, updated, unchanged }, variables: {..}, textStyles: {..}, effectStyles: {..},
@@ -41,6 +51,7 @@
 //   fontStyle, used }], errors: [{ kind, name, msg }], skipped: [{ path, reason }] (first batch only) }.
 //   An item that throws is listed in errors and the rest of the batch still runs.
 import { PAYLOAD_LIMIT } from './pipeline.mjs';
+import { parseColor } from './color.mjs';
 
 const COLOR_SC = ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL', 'STROKE_COLOR', 'EFFECT_COLOR'];
 // scope sets, referenced by index from the data (the same table is in the runtime)
@@ -91,7 +102,34 @@ const roleScope = (name) => (/radius/.test(name) ? 3 : /padding|gap/.test(name) 
 // T8 item E: Figma reads a FLOAT variable bound to opacity as a percentage (0..100), so the token's 0..1 is x 100
 const stored = (val, sc) => (sc === 5 ? r4(val * 100) : val);
 
-export function varsPlan(tokens, variants = []) {
+// the colour custom properties of the top-level :root rules of a page (later rules win)
+export function themeColors(html) {
+  const css = [...String(html).matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const out = {};
+  let depth = 0, i = 0;
+  while (i < css.length) {
+    const open = css.indexOf('{', i), close = css.indexOf('}', i);
+    if (open < 0 && close < 0) break;
+    if (open >= 0 && (close < 0 || open < close)) {
+      const sel = css.slice(i, open).split(/[;}]/).pop().trim();
+      if (depth === 0 && /^(:root|html)(\s*,\s*(:root|html))*$/.test(sel)) {
+        const end = css.indexOf('}', open);
+        for (const d of css.slice(open + 1, end).split(';')) {
+          const m = /^\s*--([\w-]+)\s*:\s*(.+?)\s*$/.exec(d);
+          if (!m) continue;
+          const c = parseColor(m[2]);
+          if (c && c.unparsed === undefined && typeof c.r === 'number') out[m[1]] = [c.r, c.g, c.b, c.a == null ? 1 : c.a].map(r4);
+        }
+        i = end + 1; continue;
+      }
+      depth++; i = open + 1;
+    } else { depth = Math.max(0, depth - 1); i = close + 1; }
+  }
+  return out;
+}
+export const defaultModeName = (modes) => (modes.some((m) => m.name === 'Light') ? 'Default' : 'Light');
+
+export function varsPlan(tokens, variants = [], modes = []) {
   const skipped = [], vars = [];
   const desc = (t) => (typeof t.$description === 'string' ? t.$description : '');
   const known = new Set();
@@ -119,6 +157,27 @@ export function varsPlan(tokens, variants = []) {
       vars.push({ name, coll: 1, ty: v.ty, val: stored(v.val, sc), sc, desc: desc(t) });
     }
   }
+
+  // primitive colours: which roles alias them
+  for (const v of vars) {
+    if (v.coll !== 0 || v.ty !== 0) continue;
+    const roles = vars.filter((r) => r.coll === 1 && r.val === v.name).map((r) => r.name.replace(/^role\//, ''));
+    if (roles.length) v.desc = [`roles: ${roles.join(', ')}`, v.desc].filter(Boolean).join(' | ');
+  }
+  // theme modes on the Role collection: role/<css name> <- --<css name> of the theme page
+  const themes = modes.map((m) => {
+    const roleKeys = new Set(), noValue = [];
+    let set = 0;
+    for (const v of vars) {
+      if (v.coll !== 1 || v.ty !== 0) continue;
+      const key = v.name.replace(/^role\//, '');
+      roleKeys.add(key);
+      const c = m.colors[key];
+      if (!c) { noValue.push(v.name); continue; }
+      (v.m || (v.m = [])).push([m.name, c]); set++;
+    }
+    return { name: m.name, set, noRole: Object.keys(m.colors).filter((k) => !roleKeys.has(k)).sort(), noValue };
+  });
 
   // state tokens (plan 3b Task 6 part 2, states.mjs stateTokens): collection State; a width is a stroke weight, every
   // other value an opacity (x 100, as above)
@@ -174,7 +233,7 @@ export function varsPlan(tokens, variants = []) {
     textStyles.push({ ...b, name, tc: tc === 'ORIGINAL' ? '' : tc, td: td || '', desc: [b.desc, `vuong-design variant of ${base}: ${what}`].filter(Boolean).join(' | ') });
   }
   skipped.sort((a, b) => cmp(a.path, b.path) || cmp(a.reason, b.reason));
-  return { vars, textStyles, effectStyles, skipped };
+  return { vars, textStyles, effectStyles, skipped, themes };
 }
 
 export const varNames = (tokens) => varsPlan(tokens).vars.map((v) => v.name);
@@ -228,10 +287,21 @@ const coll = (i) => {
   let c = CL.get(name);
   if (!c) {
     c = F.variables.createVariableCollection(name);
-    c.renameMode(c.modes[0].modeId, 'Value');
+    c.renameMode(c.modes[0].modeId, i === 1 && D.dm ? D.dm : 'Value');
     CL.set(name, c); tally('collections', name, true, false, c); seen.add(name);
-  } else if (!seen.has(name)) { seen.add(name); R.collections.unchanged++; }
+  } else if (!seen.has(name)) {
+    seen.add(name);
+    if (i === 1 && D.dm && c.modes[0].name === 'Value') { c.renameMode(c.modes[0].modeId, D.dm); R.collections.updated++; } else R.collections.unchanged++;
+  }
   return c;
+};
+// a theme mode of a collection, by name; created when missing
+const modeOf = (c, mn) => {
+  const m = c.modes.find((x) => x.name === mn);
+  if (m) return m.modeId;
+  const id = c.addMode(mn);
+  R.modes = R.modes || []; R.modes.push(mn);
+  return id;
 };
 const same = (a, b) => {
   if (a === undefined || a === null) return false;
@@ -239,7 +309,7 @@ const same = (a, b) => {
   if (typeof b === 'number') return typeof a === 'number' && near(a, b);
   return typeof a === 'object' && near(a.r, b.r) && near(a.g, b.g) && near(a.b, b.b) && near(a.a === undefined ? 1 : a.a, b.a);
 };
-for (const [name, ci, ty, val, si, desc] of D.v) {
+for (const [name, ci, ty, val, si, desc, mv] of D.v) {
   try {
     const c = coll(ci), mode = c.modes[0].modeId, scopes = SC[si], rt = ty === 0 ? 'COLOR' : 'FLOAT';
     let want = val;
@@ -254,6 +324,10 @@ for (const [name, ci, ty, val, si, desc] of D.v) {
     if (made || !same(v.valuesByMode[mode], want)) { if (!made) await pre(); v.setValueForMode(mode, want); changed = true; }
     if (made || JSON.stringify(v.scopes) !== JSON.stringify(scopes)) { v.scopes = scopes; changed = true; }
     if (made || v.description !== desc) { v.description = desc; changed = true; }
+    for (const [mn, mval] of mv || []) {
+      const mid = modeOf(c, mn), w = { r: mval[0], g: mval[1], b: mval[2], a: mval[3] };
+      if (!same(v.valuesByMode[mid], w)) { v.setValueForMode(mid, w); changed = true; }
+    }
     tally('variables', name, made, changed, v);
   } catch (x) { err('variable', name, x); }
 }
@@ -317,11 +391,12 @@ if (PRE && PRE.sig) {
 return R;
 `;
 
-export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, variants = [], pages = ['Screens', 'Components'] } = {}) {
-  const plan = varsPlan(tokens, variants);
+export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, variants = [], pages = ['Screens', 'Components'], modes = [] } = {}) {
+  const plan = varsPlan(tokens, variants, modes);
+  const dm = modes.length ? `,"dm":${JSON.stringify(defaultModeName(modes))}` : '';
   const cn = [collections.primitive || 'Primitive', collections.role || 'Role', ...(plan.vars.some((v) => v.coll === 2) ? [collections.state || 'State'] : [])];
   const items = [
-    ...plan.vars.map((v) => ['v', JSON.stringify([v.name, v.coll, v.ty, v.val, v.sc, v.desc])]),
+    ...plan.vars.map((v) => ['v', JSON.stringify([v.name, v.coll, v.ty, v.val, v.sc, v.desc, ...(v.m ? [v.m] : [])])]),
     ...plan.textStyles.map((t) => ['t', JSON.stringify([t.name, t.ff, t.fw, t.it, t.fs, t.lh, t.ls, t.tc, t.desc, ...(t.td ? [t.td] : [])])]),
     ...plan.effectStyles.map((e) => ['e', JSON.stringify([e.name, e.fx, e.desc])]),
   ];
@@ -329,7 +404,7 @@ export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, v
   const bytes = (s) => Buffer.byteLength(s, 'utf8');
   const make = (n, group, skipped) => {
     const by = (k) => group.filter((g) => g[0] === k).map((g) => g[1]).join(',');
-    const D = `{"n":${n},"cn":${JSON.stringify(cn)},"pg":${JSON.stringify(pages)},"v":[${by('v')}],"t":[${by('t')}],"e":[${by('e')}]${skipped.length ? ',"skipped":' + JSON.stringify(skipped) : ''}}`;
+    const D = `{"n":${n},"cn":${JSON.stringify(cn)}${dm},"pg":${JSON.stringify(pages)},"v":[${by('v')}],"t":[${by('t')}],"e":[${by('e')}]${skipped.length ? ',"skipped":' + JSON.stringify(skipped) : ''}}`;
     return pre + D + post;
   };
   const out = [];

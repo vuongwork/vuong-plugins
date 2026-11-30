@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { varsPayload, varsPlan, varNames, SCOPE_SETS } from '../core/figma-vars.mjs';
+import { varsPayload, varsPlan, varNames, SCOPE_SETS, themeColors } from '../core/figma-vars.mjs';
 import { encodeScreen, newTables } from '../core/figma-encode.mjs';
 import { makeFakeFigma, DEFAULT_FONTS } from './fake-figma.mjs';
 
@@ -102,7 +102,7 @@ test('payload on the fake: collections, variables, aliases, scopes, descriptions
   assert.deepEqual((await byName(f, 'font/size/12')).scopes, ['FONT_SIZE']);
   assert.deepEqual((await byName(f, 'font/lineHeight/18')).scopes, ['LINE_HEIGHT']);
   assert.deepEqual((await byName(f, 'font/letterSpacing/0')).scopes, ['LETTER_SPACING']);
-  assert.equal((await byName(f, 'color/c01')).description, 'ink');
+  assert.equal((await byName(f, 'color/c01')).description, 'roles: text-muted, second | ink', 'the roles that alias a primitive colour come first');
   // role aliases
   const prim = f._collections[0], role = f._collections[1];
   const alias = (n) => { const a = val(n); assert.equal(a.type, 'VARIABLE_ALIAS'); return vs.find((v) => v.id === a.id); };
@@ -204,7 +204,7 @@ test('rerun: nothing is added, nothing is updated; a changed value updates in pl
   const ids = (await f.variables.getLocalVariablesAsync()).map((v) => v.id).sort();
   const r3 = await runAll(varsPayload(t), f);
   assert.deepEqual(r3[0].errors, []);
-  assert.deepEqual(sum(r3, 'variables'), { created: 0, updated: 4, unchanged: 15 }); // color/c01, space/12, role/text-muted and role/second (both now end on c02)
+  assert.deepEqual(sum(r3, 'variables'), { created: 0, updated: 5, unchanged: 14 }); // color/c01, space/12, role/text-muted and role/second (both now end on c02), color/c02 (its description now names those roles)
   assert.deepEqual(sum(r3, 'textStyles'), { created: 0, updated: 1, unchanged: 1 });
   assert.deepEqual(sum(r3, 'effectStyles'), { created: 0, updated: 1, unchanged: 0 });
   assert.deepEqual((await f.variables.getLocalVariablesAsync()).map((v) => v.id).sort(), ids, 'same variables, no new ones');
@@ -214,9 +214,9 @@ test('rerun: nothing is added, nothing is updated; a changed value updates in pl
 });
 
 test('batches: a small limit splits the data, later batches find earlier variables by name', async () => {
-  const codes = varsPayload(small(), { limit: 9000 });
+  const codes = varsPayload(small(), { limit: 9800 });
   assert.ok(codes.length > 1, 'split into ' + codes.length);
-  assert.ok(codes.every((c) => bytes(c) <= 9000));
+  assert.ok(codes.every((c) => bytes(c) <= 9800));
   const f = makeFakeFigma({ fonts });
   const rs = await runAll(codes, f);
   assert.deepEqual(rs.flatMap((r) => r.errors), []);
@@ -323,4 +323,41 @@ test('opacity variables hold percentages (0.9 -> 90), literal role opacities too
   const v = (n) => vs.find((x) => x.name === n);
   assert.equal(v('opacity/90').valuesByMode[coll.modes[0].modeId], 90);
   assert.equal(Object.values(v('role/chip-opacity').valuesByMode)[0], 80);
+});
+
+test('themeColors: the colour custom properties of the top-level :root, not those inside @media', () => {
+  const html = `<style>/* c */ :root{--color-ink:#ececec;--space-2:8px;--color-scrim:rgba(0,0,0,.6)}
+  @media (prefers-color-scheme: light){:root{--color-ink:#000000}}
+  .a{color:var(--color-ink)} html{--color-line:#26282b}</style>`;
+  assert.deepEqual(themeColors(html), { 'color-ink': [0.9255, 0.9255, 0.9255, 1], 'color-scrim': [0, 0, 0, 0.6], 'color-line': [0.149, 0.1569, 0.1686, 1] });
+});
+
+test('theme modes: role colours get the theme value in a Role mode; the default mode is Light; a hand-made mode is kept; rerun is a no-op', async () => {
+  const t = small();
+  t.role['color-ink'] = { $type: 'color', $value: '{primitive.color.c01}' };
+  const modes = [{ name: 'Dark', colors: { 'color-ink': [0.9, 0.9, 0.9, 1], 'color-unused': [0, 0, 0, 1] } }];
+  const p = varsPlan(t, [], modes);
+  assert.deepEqual(p.themes, [{ name: 'Dark', set: 1, noRole: ['color-unused'], noValue: ['role/text-muted', 'role/second'] }]);
+  const f = makeFakeFigma({ fonts });
+  // the user added a Dark mode to Primitive by hand before (Listener 2026-11-30): it is never written
+  await runAll(varsPayload(t), f);
+  const prim = f._collections[0];
+  const handMade = prim.addMode('Dark');
+  const c01 = await byName(f, 'color/c01');
+  c01.setValueForMode(handMade, { r: 0.5, g: 0.5, b: 0.5, a: 1 });
+  const rs = await runAll(varsPayload(t, { modes }), f);
+  assert.deepEqual(rs.flatMap((r) => r.errors), []);
+  const role = f._collections[1];
+  assert.deepEqual(role.modes.map((m) => m.name), ['Light', 'Dark'], 'Value renamed Light, Dark added');
+  assert.deepEqual(rs[0].modes, ['Dark']);
+  const ink = await byName(f, 'role/color-ink'), dark = role.modes[1].modeId;
+  assert.deepEqual(ink.valuesByMode[dark], { r: 0.9, g: 0.9, b: 0.9, a: 1 });
+  assert.equal(ink.valuesByMode[role.modes[0].modeId].type, 'VARIABLE_ALIAS', 'the default mode keeps the alias');
+  assert.deepEqual(c01.valuesByMode[handMade], { r: 0.5, g: 0.5, b: 0.5, a: 1 }, 'the hand-made Primitive mode is untouched');
+  const again = await runAll(varsPayload(t, { modes }), f);
+  assert.deepEqual(sum(again, 'variables').updated, 0);
+  assert.equal(again[0].modes, undefined);
+  // without themes: a payload never touches the modes (no rename, no value)
+  const plain = varsPayload(t);
+  assert.ok(!plain[0].includes('"dm"'));
 });

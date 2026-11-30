@@ -496,6 +496,47 @@ function lintPage({ rootSel, widenSel, widenBy, defaultRoot }) {
       if (hasText && inline) add('W18', si, 'icon or image inside running text: Figma text cannot hold it; put text and icon in a flex row, or drop the icon', el, root);
     }
   });
+  // W21: a symbol glyph in text (geometric shapes, dingbats, misc symbols, emoji). The text font rarely has it, so the
+  // browser and Figma each pick their own fallback font: a different width (Listener 2026-11-30: "● SAP mailbox down"
+  // 5 px wider in Figma, 16/17 screens failed the Figma check)
+  const SYMBOL = /[\u25A0-\u27BF\u2B00-\u2BFF]|[\u{1F000}-\u{1FAFF}]/u;
+  roots.forEach((root, si) => {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+      const m = SYMBOL.exec(n.textContent);
+      if (!m || !n.parentElement || isSvgInner(n.parentElement) || !visible(n.parentElement)) continue;
+      add('W21', si, `symbol "${m[0]}" in text: the browser and Figma draw it with different fallback fonts (other width); draw it as a shape or an svg icon next to the text in a flex row`, n.parentElement, root);
+    }
+  });
+  // W22: one class set twice to different values by plain single-class rules (".sw" for a swatch and for a switch):
+  // the later rule silently wins in every place the class is used
+  {
+    const seen = new Map(); // class -> Map(prop -> value)
+    const clash = new Map(); // class -> props
+    const walkC = (rules) => {
+      for (const r of rules) {
+        if (r.cssRules && !(r instanceof CSSStyleRule)) continue; // @media, @supports: an intended override
+        if (!(r instanceof CSSStyleRule)) continue;
+        for (const sel of r.selectorText.split(',').map((x) => x.trim())) {
+          if (!/^\.[A-Za-z_][\w-]*$/.test(sel)) continue;
+          const c = sel.slice(1), props = seen.get(c) || new Map();
+          for (let i = 0; i < r.style.length; i++) {
+            const k = r.style[i], v = r.style.getPropertyValue(k).trim();
+            if (props.has(k) && props.get(k) !== v) (clash.get(c) || clash.set(c, new Set()).get(c)).add(k);
+            props.set(k, v);
+          }
+          seen.set(c, props);
+        }
+      }
+    };
+    for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch { rules = null; } if (rules) walkC(rules); }
+    for (const [c, props] of clash) {
+      roots.forEach((root, si) => {
+        const el = root.querySelector(`.${CSS.escape(c)}`);
+        if (el) add('W22', si, `class .${c} is defined twice with different ${[...props].slice(0, 3).join(', ')}: the later rule wins everywhere; rename one`, el, root);
+      });
+    }
+  }
   lap('w16w18');
   // W17: max-width that starts capping between A and B (the Figma model keeps filling)
   // W20: an empty, unpainted flex item that grows is a spacer: capture drops it (nothing to draw), its siblings fall

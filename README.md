@@ -11,6 +11,7 @@ Claude Code plugin marketplace by vuongwork.
 |---|---|
 | [vuong-test](plugins/vuong-test) | One test process for every layer (UT, component, integration, API, E2E) and stack: spec → flows → cases → approval → tests → HTML report |
 | [vuong-trans](plugins/vuong-trans) | Translate pptx, xlsx, docx, pdf and txt/md/csv between Japanese, Vietnamese and English, keeping the layout and the text inside images (tested on Windows only so far) |
+| [vuong-design](plugins/vuong-design) | Static HTML → design system → Figma with variables, components and IDs, verified node by node |
 
 Update with `/plugin marketplace update vuong-plugins`.
 

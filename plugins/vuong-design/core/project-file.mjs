@@ -9,7 +9,9 @@
 //   "name": "...", "viewport": 390, "widenBy": 120, "webFonts": true,
 //   "out": "build/vd-ds",            // ds.mjs output folder
 //   "rules": "vd-rules.json", "names": "vd-names.json", "allowlist": "vd-allowlist.json", "components": "vd-components.json",
-//   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens" }
+//   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens" },
+//   "themes": { "Dark": "screens-dark.html" }   // more pages of the same screens in another theme: each one's :root
+//                                              // colours become a mode of the Figma Role collection (figma.mjs --theme)
 // }
 //
 // "components": the vd-components.json declarations (cmp.mjs). Leave it in: without it next.mjs stops at the
@@ -62,8 +64,16 @@ export function readProject(path) {
         if (typeof fv !== 'string' || !fv.trim()) throw new ProjectError(`${abs}: "figma.${fk}" must be a non-empty string`);
         out.figma[fk] = FIGMA[fk] === 'path' ? resolve(dir, fv) : fv;
       }
+    } else if (k === 'themes') {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ProjectError(`${abs}: "themes" must be an object { "<mode name>": "<page.html>" }`);
+      out.themes = {};
+      for (const [tk, tv] of Object.entries(v)) {
+        if (!tk.trim() || tk.includes('=')) throw new ProjectError(`${abs}: "themes": bad mode name "${tk}"`);
+        if (typeof tv !== 'string' || !tv.trim()) throw new ProjectError(`${abs}: "themes.${tk}" must be a non-empty string (a page path)`);
+        out.themes[tk] = resolve(dir, tv);
+      }
     } else {
-      throw new ProjectError(`${abs}: unknown key "${k}" (known: version, about, ${[...STR, ...NUM, 'webFonts', 'figma'].join(', ')})`);
+      throw new ProjectError(`${abs}: unknown key "${k}" (known: version, about, ${[...STR, ...NUM, 'webFonts', 'figma', 'themes'].join(', ')})`);
     }
   }
   if (!out.html) throw new ProjectError(`${abs}: "html" is required`);

@@ -9,7 +9,7 @@
 //     readback: { nodes, missing } | null, diffs: [{ o, d }], sizes: [{ o, A: [w, h], e: [w, h], stretch? } | { o, fin,
 //     e: [w, h], s }], errors, pass }
 //   done: pass when every node is read back, no node differs from its encoding (d, the main check mc included; a text
-//   bound to a TEXT property reads back as the property's default: propertyTexts, results from before R121), every FIXED
+//   bound to a TEXT property reads back as the property's default, in one style: propertyTexts, results from before R121), every FIXED
 //   size is within TOL_FRAME and a frame's HUG size within TOL_TEXT (texts TOL_TEXT) of the encoded one (not around a
 //   property text that is not the default), a layer stretched to its parent (LR / TB) keeps the browser's insets in it
 //   within TOL_FRAME (R122), the root as the batch left it (fin, R123) still hugs on its HUG axes and keeps its FIXED
@@ -73,7 +73,9 @@ export function cmpCheckOne(s, D, key) {
   for (const o of enc.keys()) if (o.split('.').pop().startsWith('~') && grown.has(o.slice(0, o.lastIndexOf('.')))) grown.add(o);
   const diffs = [], sizes = [], propertyTexts = [];
   for (const [o, x] of Object.entries(N)) {
-    if (x.d && bound.has(o) && x.d.text === bound.get(o) && Object.keys(x.d).every((k) => k === 'text' || k === 'runs')) propertyTexts.push(o);
+    // the text itself may match (d has runs only): Figma sets a TEXT property's value in one style, so a mixed-style
+    // default ("Monitor / **Dashboard**") reads back as one run (Listener 2026-11-30, component top 65/66)
+    if (x.d && bound.has(o) && (x.d.text === undefined || x.d.text === bound.get(o)) && Object.keys(x.d).every((k) => k === 'text' || k === 'runs')) propertyTexts.push(o);
     else if (x.d) diffs.push({ o, d: x.d });
     const e = enc.get(o);
     if (!e || o.endsWith('#stroke') || !x.A) continue;

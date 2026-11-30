@@ -169,6 +169,19 @@ test('icon recolour that throws: its scratch svg is removed, nothing is left on 
   }
 });
 
+test('cmpCheckOne: a mixed-style text bound to a TEXT property reads back in one style: a property text, not a diff', () => {
+  // Listener 2026-11-30: the breadcrumb "Monitor / **Dashboard**" of the top bar, its TEXT property default the same text
+  const T = { o: 'n', w: 300, h: 48, s: 'XX', k: [{ o: 'n.0', t: 'T', tx: 'Monitor / Dashboard', w: 150, h: 22, s: 'HH', rn: [[10, { ts: 2 }], [9, { f: 0, ts: 0 }]] }] };
+  const D = { screens: [{ screen: 'cmp:top', T, cm: { n: 'top', p: { crumb: ['TEXT', 'Monitor / Dashboard'] }, b: { crumb: '0' } } }] };
+  const N = { n: { A: [0, 0, 300, 48] }, 'n.0': { A: [24, 13, 150, 22], d: { runs: [[19, 15, 'Inter Regular', '#5b5e63', '', 'role/color-muted', '', '']] } } };
+  const c = cmpCheckOne({ N }, D, 'top');
+  assert.deepEqual(c.diffs, []);
+  assert.deepEqual(c.propertyTexts, ['n.0']);
+  // a text not bound to a property: the same runs diff stays a diff
+  const D2 = JSON.parse(JSON.stringify(D)); D2.screens[0].cm = { n: 'top' };
+  assert.deepEqual(cmpCheckOne({ N }, D2, 'top').diffs.map((x) => x.o), ['n.0']);
+});
+
 test('cmpCheckOne: a state overlay stretched to a parent grown by the property default is not a size failure', () => {
   // an invented tag component: its label is bound to a TEXT property whose default is longer than this variant's text
   const T = { o: 'n', w: 60, h: 30, s: 'HH', k: [{ o: 'n.0', t: 'T', tx: 'Hi', w: 20, h: 16, s: 'HH' }, { o: 'n.~disabled', w: 60, h: 30, s: 'XX' }] };

@@ -655,7 +655,9 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       createVariableCollection(name) {
         const id = 'VariableCollectionId:' + (COLLS.length + 1);
         const c = { id, name, modes: [{ modeId: id + ':0', name: 'Mode 1' }], defaultModeId: id + ':0', variableIds: [],
-          renameMode(modeId, n) { const m = c.modes.find((x) => x.modeId === modeId); if (!m) throw new Error('renameMode: unknown mode'); m.name = n; } };
+          renameMode(modeId, n) { const m = c.modes.find((x) => x.modeId === modeId); if (!m) throw new Error('renameMode: unknown mode'); m.name = n; },
+          // a new mode starts with every variable's default-mode value (Figma copies it)
+          addMode(n) { const mid = id + ':' + c.modes.length; c.modes.push({ modeId: mid, name: n }); for (const v of VARS) if (v.variableCollectionId === id) v.valuesByMode[mid] = v.valuesByMode[c.defaultModeId]; return mid; } };
         COLLS.push(c); return c;
       },
       createVariable(name, collection, type) {

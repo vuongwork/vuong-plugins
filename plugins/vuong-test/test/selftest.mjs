@@ -1206,10 +1206,12 @@ section("account");
   const home = path.join(os.tmpdir(), `vt-acc-${process.pid}`);
   const f = path.join(home, "acc.sh");
   let r = run("core/account.mjs", [f, "--vars", "APP_USER,APP_PW"]);
-  check("account: creates file mode 600 with empty exports, exit 1", r.code === 1 && existsSync(f) && (statSync(f).mode & 0o777) === 0o600 && readFileSync(f, "utf8").includes("export APP_PW=\n"), r.all);
+  // Windows has no POSIX modes (Node reports 666): check mode 600 only elsewhere, and no "chmod 600" warning on Windows
+  const win = process.platform === "win32";
+  check("account: creates file (mode 600 on POSIX) with empty exports, exit 1", r.code === 1 && existsSync(f) && (win || (statSync(f).mode & 0o777) === 0o600) && readFileSync(f, "utf8").includes("export APP_PW=\n"), r.all);
   writeFileSync(f, "export APP_USER=alice\nexport APP_PW=\n", { mode: 0o600 });
   r = run("core/account.mjs", [f, "--vars", "APP_USER,APP_PW,APP_X"]);
-  check("account: reports empty / missing, never prints values", r.code === 1 && /empty: APP_PW/.test(r.out) && /missing: APP_X/.test(r.out) && !r.all.includes("alice"), r.all);
+  check("account: reports empty / missing, never prints values", r.code === 1 && /empty: APP_PW/.test(r.out) && /missing: APP_X/.test(r.out) && !r.all.includes("alice") && !(win && /chmod 600/.test(r.all)), r.all);
   writeFileSync(f, "export APP_USER=alice\nexport APP_PW='p w'\n", { mode: 0o600 });
   r = run("core/account.mjs", [f, "--vars", "APP_USER,APP_PW"]);
   check("account: all set → exit 0", r.code === 0 && !r.all.includes("p w"), r.all);

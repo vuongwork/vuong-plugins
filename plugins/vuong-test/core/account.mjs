@@ -29,11 +29,14 @@ if (bad.length) {
   console.error(`[vuong-test] not a variable name: ${bad.join(", ")}`);
   process.exit(2);
 }
+// Windows has no POSIX file modes: Node reports 666 whatever chmod does, so the mode check and its warning are POSIX
+// only (on Windows the file is private through the user's profile folder ACL).
+const POSIX = process.platform !== "win32";
 if (!existsSync(file)) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, `# test account — fill the values, keep this file out of git\n${vars.map((v) => `export ${v}=`).join("\n")}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
-  console.log(`[vuong-test] created ${file} (mode 600) with empty ${vars.join(", ")}.\nFill the values after "=" (quote values with spaces), save, then tell Claude "done".`);
+  console.log(`[vuong-test] created ${file}${POSIX ? " (mode 600)" : ""} with empty ${vars.join(", ")}.\nFill the values after "=" (quote values with spaces), save, then tell Claude "done".`);
   process.exit(1);
 }
 const text = readFileSync(file, "utf8");
@@ -45,7 +48,7 @@ for (const line of text.split(/\r?\n/)) {
 const missing = vars.filter((v) => !(v in val));
 const empty = vars.filter((v) => v in val && !val[v]);
 const mode = statSync(file).mode & 0o777;
-if (mode & 0o077) console.log(`[vuong-test] warning: ${file} is readable by others (mode ${mode.toString(8)}) — chmod 600`);
+if (POSIX && mode & 0o077) console.log(`[vuong-test] warning: ${file} is readable by others (mode ${mode.toString(8)}) — chmod 600`);
 if (!missing.length && !empty.length) {
   console.log(`[vuong-test] ${file}: ${vars.join(", ")} set. Run tests with: source ${file} && <test command>`);
   process.exit(0);

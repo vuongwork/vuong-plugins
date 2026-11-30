@@ -14,7 +14,7 @@
     {
       "name": "vuong-trans",
       "source": "./plugins/vuong-trans",
-      "description": "Translate pptx, xlsx and pdf between Japanese, Vietnamese and English, keeping the layout, including text inside images"
+      "description": "Translate pptx, xlsx, docx, pdf and txt/md/csv between Japanese, Vietnamese and English, keeping the layout, including text inside images"
     },
     {
       "name": "vuong-design",

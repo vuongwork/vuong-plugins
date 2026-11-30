@@ -1,16 +1,16 @@
-"""Extract slide pictures to PNG for OCR/overlay (every picture by default; duplicates by content hash are listed once).
+"""Extract the pictures of a .pptx (or, through media.py, a .docx / .xlsx) to PNG for OCR/overlay (every picture by default; duplicates by content hash are listed once).
 
 PNG/JPEG blobs are saved as PNG; icons below --min-px are skipped. Vector pictures (WMF/EMF, e.g. pasted Excel tables) are cropped from a
 high-DPI render of the slide (render.py: PowerPoint or LibreOffice → PDF → pdftoppm / PyMuPDF) so they stay sharp.
 
-Usage: extract_images.py SRC.pptx --out IMGDIR [--min-width 0] [--min-px 64] [--dpi 220]
+Usage: extract_images.py SRC.pptx|docx|xlsx --out IMGDIR [--min-width 0] [--min-px 64] [--dpi 220]
 Writes IMGDIR/<name>.png and IMGDIR/meta.json [{name, slide, shape_id, sha1, px, dup_of?, vector?, missing?}].
 Which images need overlay is decided by ocr.py (todo.json), not by size.
 """
 import argparse, hashlib, io, json, os, shutil, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
-import render
+import render, formats, media
 import common  # noqa: F401  (UTF-8 stdout on Windows)
 from pptx import Presentation
 from PIL import Image
@@ -72,6 +72,14 @@ def main():
     a = ap.parse_args()
     track(a.out, 'extract_images')
     os.makedirs(a.out, exist_ok=True)
+    if formats.kind(a.src, allow={'pptx', 'xlsx', 'docx'}) != 'pptx':    # media folder of the zip: media.py
+        meta, skipped, unread = media.extract(a.src, a.out, a.min_px)
+        dups = sum('dup_of' in m for m in meta)
+        print(f'{len(meta) - dups} unique images, {dups} duplicate(s) reuse them, {skipped} icon(s) < {a.min_px} px '
+              f'skipped -> {a.out}')
+        if unread:
+            print(f'  not extracted (vector / unreadable) — view these yourself, translate text in them by hand: {unread}')
+        return
     prs = Presentation(a.src)
     W, H = prs.slide_width, prs.slide_height
     meta, vector, first, skipped, unread = [], [], {}, 0, []

@@ -3,15 +3,16 @@
 Translates sharedStrings and inline strings (rich-text runs merged into the first run, phonetic <rPh> dropped), drawing/shape
 paragraphs, cell comments, cached text results of formulas (t="str") and sheet names; renamed sheets are fixed inside formulas,
 defined names and chart references. String literals used in formulas / validation lists (e.g. "YES") are never translated.
-Sets fullCalcOnLoad so Excel recalculates on open. Images in xl/media are listed, not translated.
+Sets fullCalcOnLoad so Excel recalculates on open. --images swaps in the overlaid pictures of xl/media (media.py).
 
-Usage: apply_xlsx.py SRC.xlsx --maps "GLOB" --out OUT.xlsx
+Usage: apply_xlsx.py SRC.xlsx --maps "GLOB" --out OUT.xlsx [--images IMGDIR]
 """
 import argparse, glob, json, os, re, sys, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
-from langcheck import foreign_words, load_keep, JP as JPc, VI as VIc
+from langcheck import load_keep, verdict
 from lxml import etree
+import media
 
 A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -69,6 +70,7 @@ def main():
     ap.add_argument('--target', choices=['vi', 'en', 'ja'], help='target language; enables the leftover check for every source language')
     ap.add_argument('--keep', help='keep.txt (terms allowed to stay as written)')
     ap.add_argument('--report', help='write LEFT / REVIEW lists as JSON here (work dir)')
+    ap.add_argument('--images', help='IMGDIR of extract_images.py: swap in the overlaid pictures (media.py)')
     a = ap.parse_args()
     track(os.path.dirname(os.path.abspath(a.maps)), 'apply_xlsx')
     keep = load_keep(a.keep) if a.keep else []
@@ -90,16 +92,9 @@ def main():
                 kept_literals.add(text)
             return None
         new = tmap.get(text)
-        out = text if new is None else new
-        if a.target:
-            fw = foreign_words(out, a.target, keep)
-            src_script = (JPc.search(out) and a.target != 'ja') or (VIc.search(out) and a.target != 'vi')
-            if fw and src_script:
-                left.append(out)
-            elif fw and out == text:
-                review.append(out)
-        elif new is None and JP.search(text):
-            left.append(text)
+        v = verdict(text, new, a.target, keep)
+        if v:
+            (left if v == 'left' else review).append(text if new is None else new)
         return new
 
     def set_runs(runs, ttag, new):
@@ -239,6 +234,7 @@ def main():
             data = s.encode('utf-8')
         parts[item.filename] = data
     sync_table_headers(parts)
+    swapped = media.swap(parts, a.images) if a.images else 0
     for item in zin.infolist():
         if item.filename.endswith('/'):       # directory entries make Excel Online refuse the file
             continue
@@ -252,9 +248,9 @@ def main():
         print('   REVIEW', t[:90])
     if kept_literals:
         print(f'  kept untranslated because formulas/validation lists compare against them: {sorted(kept_literals)}')
-    media = [n for n in zin.namelist() if n.startswith('xl/media/')]
-    if media:
-        print(f'  images NOT translated by this script — view each, redraw charts / overlay text (track B): {media}')
+    pics = [n for n in zin.namelist() if n.startswith('xl/media/')]
+    if pics:
+        print(f'  pictures swapped: {swapped} of {len(pics)}' + ('' if a.images else ' (no --images: run the image track)'))
     print('  note: cell text never shrinks/widens automatically — check wrapped/overflowing cells and column widths in the render')
     if a.report:
         json.dump({'left': left, 'review': review}, open(a.report, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

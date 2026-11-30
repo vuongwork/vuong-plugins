@@ -1,11 +1,12 @@
 """One command per side of the translators: every mechanical step of a run, so the main session needs few turns.
+SRC = .pptx / .xlsx / .docx / .txt / .md / .csv, or an old .ppt / .doc / .xls (converted first by convert.py).
 
   python3 translate.py prepare SRC --target vi [--project P] [--langs ja,en] [--work W]
-      extract (TM + chunks) -> proper-noun candidates -> pictures + OCR (pptx) -> one prompt file per agent in W/agents/.
+      extract (TM + chunks) -> proper-noun candidates -> pictures + OCR (pptx/xlsx/docx) -> one prompt file per agent.
       Prints what the main session still has to do: write W/context.txt + glossary proper nouns, view the skipped
       sheets, then spawn every agent of W/agents/ in ONE turn ("Read and follow W/agents/<file>").
-  python3 translate.py finish SRC --target vi [--work W] [--out OUT.pptx|xlsx] [--annotate-vi]
-      checks the maps -> overlay.py (stale pictures only) -> apply_pptx/apply_xlsx -> fit_render on font metrics (pptx)
+  python3 translate.py finish SRC --target vi [--work W] [--out OUT] [--annotate-vi]
+      checks the maps -> overlay.py (stale pictures only) -> apply_pptx/xlsx/doc -> fit_render on font metrics (pptx)
       -> runlog report.
   python3 translate.py confirm SRC --target vi --work W      (pptx, in the background while the main session reports)
       renders the delivered deck once with PowerPoint / LibreOffice, fixes what font metrics missed, in place.
@@ -32,6 +33,22 @@ def run(script, *args, check=True, quiet=False):
     if r.returncode and check:
         raise SystemExit(f'translate.py: {script} failed (exit {r.returncode})')
     return out
+
+
+PICTURES = {'pptx', 'xlsx', 'docx'}                          # kinds with an image track (OCR + overlay agents)
+
+
+def source(a, W):
+    """Kind of a.src (formats.py). An old .ppt/.doc/.xls is converted once into W/source/ (convert.py: Office, then
+    LibreOffice) and a.src becomes the copy; a.orig keeps the user's file (the output goes next to it)."""
+    import formats
+    a.orig = a.src
+    if formats.ext(a.src) in formats.LEGACY:
+        import convert
+        a.src, by = convert.convert(a.src, os.path.join(W, 'source'))
+        print(f'--- {os.path.basename(a.orig)} converted to {os.path.basename(a.src)} by {by}'
+              + (' (LibreOffice: check the layout against the original)' if by == 'libreoffice' else ''))
+    return formats.kind(a.src, allow={'pptx', 'xlsx', 'docx', 'text'})
 
 
 def work_dir(a):
@@ -79,6 +96,10 @@ def write_agents(W, target, img_size):
     todo_p = os.path.join(W, 'img', 'todo.json')
     todo = json.load(open(todo_p, encoding='utf-8')) if os.path.exists(todo_p) else []
     weight = {n: src_boxes(os.path.join(W, 'img'), n) for n in todo}
+    import draft                                             # regions + colours from the OCR: agents fill the text
+    for n in todo:
+        if os.path.exists(os.path.join(W, 'img', f'ocr_{n}.json')):
+            draft.draft(os.path.join(W, 'img'), n)
     for g, names in enumerate(groups(todo, img_size, weight) if todo else [], 1):
         p = os.path.join(adir, f'image_{g}.md')
         open(p, 'w', encoding='utf-8').write(
@@ -93,16 +114,14 @@ def prepare(a):
     os.makedirs(W, exist_ok=True)
     got = tm.restore_glossary(a.project, a.target, W)        # before extract: the saved keep.txt decides what is kept
     keep = os.path.join(W, 'keep.txt')
-    ext = os.path.splitext(a.src)[1].lower()
-    if ext not in ('.pptx', '.xlsx'):
-        raise SystemExit('translate.py handles .pptx / .xlsx; for PDF follow references/pdf.md')
+    k = source(a, W)
     run('extract.py', a.src, '--out', W, '--target', a.target, '--project', a.project, '--chunk', a.chunk,
         *(['--keep', keep] if os.path.exists(keep) else []))
     ents = run('find_entities.py', os.path.join(W, 'src.json'), quiet=True)
     open(os.path.join(W, 'entities.txt'), 'w', encoding='utf-8').write(ents + '\n')
     print(f'    {sum(not l.startswith("##") for l in ents.splitlines())} proper-noun candidates -> {W}/entities.txt')
     img = os.path.join(W, 'img')
-    if ext == '.pptx':
+    if k in PICTURES:
         run('extract_images.py', a.src, '--out', img)
         run('ocr.py', img, '--langs', a.langs, '--target', a.target, '--project', a.project,
             *(['--keep', keep] if os.path.exists(keep) else []))
@@ -128,9 +147,9 @@ def prepare(a):
 def out_path(a):
     if a.out:
         p = a.out
-    else:
-        d, base = os.path.split(os.path.abspath(a.src))
-        stem, ext = os.path.splitext(base)
+    else:                                                    # next to the file the user gave (an old .ppt too)
+        d = os.path.dirname(os.path.abspath(getattr(a, 'orig', a.src)))
+        stem, ext = os.path.splitext(os.path.basename(a.src))
         p = os.path.join(d, SUF[a.target], f'{stem}_{SUF[a.target]}{ext}')
     stem, ext = os.path.splitext(p)
     i = 2
@@ -150,6 +169,7 @@ def stale_overlay(img, name, lang):
 
 def finish(a):
     W = work_dir(a)
+    k = source(a, W)
     keep = os.path.join(W, 'keep.txt')
     kp = ['--keep', keep] if os.path.exists(keep) else []
     missing = [c for c in glob.glob(os.path.join(W, 'chunk_*.json'))
@@ -162,20 +182,24 @@ def finish(a):
     out = out_path(a)
     maps = os.path.join(W, f'{a.target}_chunk_*.json')
     img = os.path.join(W, 'img')
-    if a.src.lower().endswith('.xlsx'):
+    regions = glob.glob(os.path.join(img, f'{a.target}_*.json'))
+    has_img = bool(regions)
+    stale = [n for n in (os.path.basename(r)[len(a.target) + 1:-5] for r in regions) if stale_overlay(img, n, a.target)]
+    if stale:                                                # agents already rendered the rest with the same script
+        run('overlay.py', img, '--lang', a.target, *stale)
+    if has_img:
+        print(f'    overlays: {len(regions) - len(stale)} up to date, {len(stale)} rendered')
+    pics = ['--images', img] if has_img else []
+    if k == 'xlsx':
         run('apply_xlsx.py', a.src, '--maps', maps, '--out', out, '--target', a.target, *kp,
-            '--report', os.path.join(W, 'check_xlsx.json'))
+            '--report', os.path.join(W, 'check_xlsx.json'), *pics)
+    elif k in ('docx', 'text'):
+        run('apply_doc.py', a.src, '--maps', maps, '--out', out, '--target', a.target, *kp,
+            '--report', os.path.join(W, 'check_doc.json'), *pics)
     else:
-        regions = glob.glob(os.path.join(img, f'{a.target}_*.json'))
-        has_img = bool(regions)
-        stale = [n for n in (os.path.basename(r)[len(a.target) + 1:-5] for r in regions) if stale_overlay(img, n, a.target)]
-        if stale:                                            # agents already rendered the rest with the same script
-            run('overlay.py', img, '--lang', a.target, *stale)
-        if has_img:
-            print(f'    overlays: {len(regions) - len(stale)} up to date, {len(stale)} rendered')
         applied = os.path.join(W, 'applied.pptx')
         run('apply_pptx.py', a.src, '--maps', maps, '--out', applied, '--target', a.target, *kp,
-            '--report', os.path.join(W, 'check.json'), *(['--images', img] if has_img else []),
+            '--report', os.path.join(W, 'check.json'), *pics,
             *(['--annotate-vi'] if a.annotate_vi else []))
         run('fit_render.py', applied, '--source', a.src, '--slides', 'auto', '--out', out, '--work', W,
             '--engine', 'layout')                            # font metrics: seconds; the render check runs in `confirm`

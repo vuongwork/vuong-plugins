@@ -1,6 +1,7 @@
 """Check a translator's output map against its chunk in one call (the subagent runs it right after writing the map).
 
   python3 check_map.py CHUNK.json OUT.json --target vi|en|ja [--keep keep.txt] [--sample 30]
+CHUNK = chunk_k.json (list of strings) or, for pdf, pages_k.json ({"d1 page 3": [lines]}).
 Prints: source strings missing from OUT, values that still need translation (langcheck.foreign_words), and a random
 sample of pairs to re-read. Exit code 1 while anything is missing or untranslated.
 """
@@ -16,7 +17,7 @@ def main():
     ap.add_argument('--keep'); ap.add_argument('--sample', type=int, default=30)
     a = ap.parse_args()
     with open(a.chunk, encoding='utf-8') as f:
-        src = json.load(f)
+        src = common.chunk_strings(json.load(f))           # chunk_k.json list, or pdf pages_k.json {page: [lines]}
     with open(a.out, encoding='utf-8') as f:
         out = json.load(f)
     keep = load_keep(a.keep) if a.keep and os.path.exists(a.keep) else []

@@ -439,6 +439,15 @@ class CheckMapTests(Tmp):
         r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_pdf_pages_chunk_is_read_line_by_line(self):
+        """pdf chunks are {"d1 page 1": [lines]}; a line repeated on the page counts once."""
+        json.dump({'d1 page 1': ['出荷', '在庫', '出荷']}, open(self.p('pages_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        json.dump({'出荷': 'Xuất hàng'}, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('pages_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('1/2 translated; 1 missing', r.stdout)
+
 
 class RendererTests(Tmp):
     def test_renderer_order_comes_from_the_environment(self):
@@ -584,6 +593,14 @@ class RunlogTests(Tmp):
         self.assertIn('0.01 USD', out)
         self.assertIn('bớt 82 %', out)            # 2 of 11 chars sent
 
+    def test_report_counts_pdf_pages_chunks(self):
+        os.makedirs(self.p('w'))
+        json.dump(['出荷', '在庫'], open(self.p('w', 'src.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'d1 page 1': ['出荷', '在庫', '出荷']}, open(self.p('w', 'pages_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        out = run(f'{SK}/runlog.py', 'report', self.p('w')).stdout
+        self.assertIn('gửi model 2 chuỗi / 4 ký tự (bớt 0 %)', out)
+
     def test_compare_groups_only_the_same_work(self):
         """Runs with the same step + input + slides form one table; a one-off run is not compared."""
         from runlog import _append, compare
@@ -647,6 +664,189 @@ class TranslateTests(Tmp):
         self.assertEqual(files, ['text_1.md', 'text_2.md', 'image_1.md', 'image_2.md'])
         body = open(self.p('agents', 'image_1.md'), encoding='utf-8').read()
         self.assertIn('brief-image.md', body); self.assertIn('s1 s3 s5', body)
+
+
+def png_bytes(size=(200, 120), color='white', fmt='PNG'):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', size, color).save(buf, fmt)
+    return buf.getvalue()
+
+
+def make_docx(path, media=None):
+    """A .docx with: a body paragraph in two runs, a table cell, a text box (its own paragraph), deleted text, a header."""
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    body = (f'<w:document {W}><w:body>'
+            '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>入荷</w:t></w:r><w:r><w:t>検品</w:t></w:r>'
+            '<w:del><w:r><w:delText>削除</w:delText></w:r></w:del>'
+            '<w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>出荷</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p>'
+            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>在庫</w:t></w:r><w:r><w:tab/><w:t>一覧</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+            '<w:p><w:r><w:t>API</w:t></w:r></w:p>'
+            '</w:body></w:document>')
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('[Content_Types].xml', '<Types/>')
+        z.writestr('word/document.xml', body)
+        z.writestr('word/header1.xml', f'<w:hdr {W}><w:p><w:r><w:t>社外秘</w:t></w:r></w:p></w:hdr>')
+        for name, data in (media or {}).items():
+            z.writestr(name, data)
+
+
+class DraftTests(Tmp):
+    def test_lines_of_a_block_merge_and_colours_are_sampled(self):
+        """Two lines of one red label merge; a far-away label stays apart; bg / fg come from the pixels."""
+        from PIL import Image, ImageDraw
+        import draft
+        os.makedirs(self.p('img'))
+        im = Image.new('RGB', (600, 300), (250, 250, 250))
+        d = ImageDraw.Draw(im)
+        d.rectangle([40, 40, 260, 120], fill=(176, 0, 0))
+        d.rectangle([60, 55, 240, 75], fill=(255, 255, 255)); d.rectangle([60, 82, 200, 102], fill=(255, 255, 255))
+        d.rectangle([400, 200, 520, 220], fill=(0, 112, 192))
+        im.save(self.p('img', 'a.png'))
+        ocr = [{'box': [60, 55, 240, 75], 'text': '売上高', 'src': True}, {'box': [60, 82, 200, 102], 'text': '急成長', 'src': True},
+               {'box': [400, 200, 520, 220], 'text': '従業員数', 'src': True}, {'box': [10, 280, 50, 295], 'text': '2024', 'src': False}]
+        json.dump(ocr, open(self.p('img', 'ocr_a.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        self.assertEqual(draft.draft(self.p('img'), 'a'), (3, 2))
+        regions = json.load(open(self.p('img', 'draft_a.json'), encoding='utf-8'))
+        self.assertEqual(regions[0]['box'], [60, 55, 240, 102])
+        self.assertEqual(regions[0]['ocr'], '売上高\n急成長')
+        self.assertEqual((regions[0]['bg'], regions[0]['fg']), ('#b00000', '#f8f8f8'))
+        self.assertEqual(regions[1]['fg'], '#0070c0')
+        self.assertTrue(all(r['text'] == '' for r in regions))
+
+
+class FormatTests(Tmp):
+    def test_unsupported_and_old_formats_stop_with_what_to_do(self):
+        for name, says in (('a.rtf', 'not supported'), ('a.doc', 'old .doc format'), ('a.ppt', 'old .ppt format')):
+            open(self.p(name), 'w').close()
+            r = run(f'{SK}/extract.py', self.p(name), '--out', self.p('w'), '--target', 'vi')
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(says, r.stderr)
+        self.assertFalse(os.path.exists(self.p('w')))                       # nothing written before the check
+
+    def test_docx_paragraphs_round_trip(self):
+        import docx_text
+        make_docx(self.p('a.docx'))
+        got = [s for s in docx_text.strings(self.p('a.docx')) if s]
+        self.assertEqual(sorted(got), sorted(['入荷検品', '出荷', '在庫\t一覧', 'API', '社外秘']))
+        maps = {'入荷検品': 'Kiểm hàng nhập', '出荷': 'Xuất hàng', '在庫\t一覧': 'Tồn kho\tDanh sách', '社外秘': 'Mật'}
+        json.dump(maps, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(f'{SK}/apply_doc.py', self.p('a.docx'), '--maps', self.p('vi_chunk_*.json'), '--out', self.p('o.docx'),
+                '--target', 'vi')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('leftover source-language strings: 0', r.stdout)
+        out = sorted(s for s in docx_text.strings(self.p('o.docx')) if s)
+        self.assertEqual(out, sorted(['Kiểm hàng nhập', 'Xuất hàng', 'Tồn kho\tDanh sách', 'API', 'Mật']))
+        xml = zipfile.ZipFile(self.p('o.docx')).read('word/document.xml').decode('utf-8')
+        self.assertIn('<w:b/>', xml)                                        # first run's formatting kept
+        self.assertIn('削除', xml)                                          # tracked deletion untouched
+        import docx                                                         # a real package still opens after writing
+        d = docx.Document(); d.add_paragraph('入荷検品'); d.add_table(1, 1).cell(0, 0).text = '出荷'
+        d.save(self.p('real.docx'))
+        r = run(f'{SK}/apply_doc.py', self.p('real.docx'), '--maps', self.p('vi_chunk_*.json'), '--out',
+                self.p('real_o.docx'), '--target', 'vi')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = docx.Document(self.p('real_o.docx'))
+        self.assertEqual((o.paragraphs[0].text, o.tables[0].cell(0, 0).text), ('Kiểm hàng nhập', 'Xuất hàng'))
+
+    def test_text_md_csv_round_trip(self):
+        import plain_text
+        open(self.p('a.txt'), 'w', encoding='utf-8').write('  入荷予定\n\nAPI\n')
+        open(self.p('a.md'), 'w', encoding='utf-8').write(
+            '# 入荷\n- [x] 検品する\n\n| 項目 | 説明 |\n|---|---|\n| 在庫 | 一覧 |\n```\nコード\n```\n')
+        open(self.p('a.csv'), 'wb').write('品名,数量\r\n部品A,3\r\n'.encode('cp932'))
+        self.assertEqual([s for s in plain_text.strings(self.p('a.md')) if s.strip()],
+                         ['入荷', '検品する', '項目', '説明', '在庫', '一覧'])
+        tmap = {'入荷予定': 'Dự kiến nhập', '入荷': 'Nhập hàng', '検品する': 'Kiểm hàng', '項目': 'Mục',
+                '説明': 'Mô tả', '在庫': 'Tồn kho', '一覧': 'Danh sách', '品名': 'Tên hàng', '数量': 'Số lượng',
+                '部品A': 'Linh kiện A'}
+        json.dump(tmap, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        for n in ('a.txt', 'a.md', 'a.csv'):
+            r = run(f'{SK}/apply_doc.py', self.p(n), '--maps', self.p('vi_chunk_*.json'), '--out', self.p('o_' + n),
+                    '--target', 'vi')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('leftover source-language strings: 0', r.stdout)
+        self.assertEqual(open(self.p('o_a.txt'), encoding='utf-8').read(), '  Dự kiến nhập\n\nAPI\n')
+        self.assertEqual(open(self.p('o_a.md'), encoding='utf-8').read(),
+                         '# Nhập hàng\n- [x] Kiểm hàng\n\n| Mục | Mô tả |\n|---|---|\n| Tồn kho | Danh sách |\n```\nコード\n```\n')
+        raw = open(self.p('o_a.csv'), 'rb').read()                          # Vietnamese does not fit Shift_JIS
+        self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+        self.assertEqual(raw[3:].decode('utf-8'), 'Tên hàng,Số lượng\r\nLinh kiện A,3\r\n')
+
+    def test_xlsx_and_docx_pictures_extracted_and_swapped(self):
+        """Pictures of an .xlsx / .docx go through the pptx image track and come back in the same format."""
+        from PIL import Image
+        from openpyxl import Workbook
+        from openpyxl.drawing.image import Image as XlImage
+        Image.new('RGB', (300, 200), 'white').save(self.p('pic.png'))
+        wb = Workbook(); wb.active['A1'] = '入荷'; wb.active.add_image(XlImage(self.p('pic.png')), 'B2')
+        wb.save(self.p('a.xlsx'))
+        make_docx(self.p('a.docx'), {'word/media/image1.jpeg': png_bytes(fmt='JPEG'),
+                                     'word/media/icon.png': png_bytes((20, 20))})
+        for src, ext in ((self.p('a.xlsx'), 'xlsx'), (self.p('a.docx'), 'docx')):
+            img = self.p('img_' + ext)
+            r = run(f'{SK}/extract_images.py', src, '--out', img)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            meta = json.load(open(os.path.join(img, 'meta.json')))
+            self.assertEqual(len(meta), 1, meta)                            # the 20 px icon is skipped
+            name, part = meta[0]['name'], meta[0]['part']
+            os.makedirs(os.path.join(img, 'out'))
+            Image.new('RGB', (600, 400), 'red').save(os.path.join(img, 'out', name + '.png'))
+            json.dump({}, open(self.p('vi_chunk_1.json'), 'w'))
+            tool = 'apply_xlsx.py' if ext == 'xlsx' else 'apply_doc.py'
+            out = self.p('o.' + ext)
+            r = run(f'{SK}/{tool}', src, '--maps', self.p('vi_chunk_*.json'), '--out', out, '--target', 'vi',
+                    '--images', img)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('pictures swapped: 1', r.stdout)
+            new = Image.open(io.BytesIO(zipfile.ZipFile(out).read(part)))
+            self.assertEqual(new.format, Image.open(io.BytesIO(zipfile.ZipFile(src).read(part))).format)
+            self.assertEqual(new.convert('RGB').getpixel((5, 5)), (255, 0, 0) if new.format == 'PNG' else new.convert('RGB').getpixel((5, 5)))
+
+    def test_old_format_without_converter_says_what_to_do(self):
+        open(self.p('a.doc'), 'wb').write(b'\xd0\xcf\x11\xe0')
+        env = dict(os.environ, VTRANS_CONVERTER='none')
+        r = subprocess.run([sys.executable, f'{SK}/convert.py', self.p('a.doc'), '--out', self.p('w')],
+                           capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('save it as .docx', r.stderr)
+
+    @unittest.skipUnless(shutil.which('soffice'), 'needs LibreOffice')
+    def test_old_doc_translated_through_conversion(self):
+        """.doc -> .docx by the converter found (LibreOffice here), then the normal flow; output next to the .doc."""
+        import docx
+        d = docx.Document(); d.add_paragraph('入荷予定'); d.save(self.p('src.docx'))
+        lo = subprocess.run(['soffice', f'-env:UserInstallation=file://{self.p("lo")}', '--headless', '--convert-to',
+                             'doc', '--outdir', self.p('in'), self.p('src.docx')], capture_output=True)
+        if lo.returncode or not os.path.exists(self.p('in', 'src.doc')):
+            self.skipTest('LibreOffice cannot run here (sandbox)')
+        env = dict(os.environ, VTRANS_CONVERTER='libreoffice', VTRANS_DATA=self.p('data'))
+        go = lambda *x: subprocess.run([sys.executable, f'{SK}/translate.py', *x, self.p('in', 'src.doc'), '--target',
+                                        'vi', '--work', self.p('w')], capture_output=True, text=True,
+                                       encoding='utf-8', env=env)
+        r = go('prepare')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('converted to src.docx by libreoffice', r.stdout)
+        chunk = json.load(open(self.p('w', 'chunk_1.json'), encoding='utf-8'))
+        json.dump({c: 'Dự kiến nhập' for c in chunk}, open(self.p('w', 'vi_chunk_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        r = go('finish')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = docx.Document(self.p('in', 'VN', 'src_VN.docx'))
+        self.assertIn('Dự kiến nhập', [p.text for p in out.paragraphs])
+
+    def test_translate_prepare_finish_on_markdown(self):
+        open(self.p('note.md'), 'w', encoding='utf-8').write('# 入荷\n本文です。\n')
+        go = lambda *x: run(f'{SK}/translate.py', *x, self.p('note.md'), '--target', 'vi', '--work', self.p('w'))
+        r = go('prepare')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(self.p('w', 'agents', 'text_1.md')))
+        self.assertFalse(os.path.exists(self.p('w', 'img')))               # no image track for text files
+        json.dump({'入荷': 'Nhập hàng', '本文です。': 'Đây là nội dung.'},
+                  open(self.p('w', 'vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = go('finish')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(open(self.p('VN', 'note_VN.md'), encoding='utf-8').read(), '# Nhập hàng\nĐây là nội dung.\n')
 
 
 if __name__ == '__main__':

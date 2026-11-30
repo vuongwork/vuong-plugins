@@ -8,6 +8,7 @@
 //   "widen": ".phone",               // element widened for width B (omit: [data-vd-widen] when the file has one)
 //   "name": "...", "viewport": 390, "widenBy": 120, "webFonts": true,
 //   "out": "build/vd-ds",            // ds.mjs output folder
+//   "ids": "ids",                    // the ID ledger folder (ids.mjs); default <project folder>/ids
 //   "rules": "vd-rules.json", "names": "vd-names.json", "allowlist": "vd-allowlist.json", "components": "vd-components.json",
 //   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens" }
 // }
@@ -23,13 +24,13 @@
 //   (`have`: option name -> value given). A rules / names / allowlist / components file that does not exist yet is
 //   left out (a new project has none), except for the commands that create it (answer: rules, approve: allowlist).
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export class ProjectError extends Error {}
 
 export const PROJECT_VERSION = 1;
-const STR = ['html', 'root', 'widen', 'name', 'out', 'rules', 'names', 'allowlist', 'components'];
-const PATHS = new Set(['html', 'out', 'rules', 'names', 'allowlist', 'components']);
+const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'allowlist', 'components'];
+const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components']);
 const NUM = ['viewport', 'widenBy'];
 const FIGMA = { out: 'path', file: 'string', page: 'string' };
 
@@ -72,7 +73,7 @@ export function readProject(path) {
 
 // option name (as the CLI spells it) -> project key
 const OPT = { html: 'html', root: 'root', widen: 'widen', name: 'name', out: 'out', rules: 'rules', names: 'names', allowlist: 'allowlist',
-  components: 'components', viewport: 'viewport', 'widen-by': 'widenBy', ds: 'out' };
+  components: 'components', ids: 'ids', viewport: 'viewport', 'widen-by': 'widenBy', ds: 'out' };
 const OPTIONAL_FILES = new Set(['rules', 'names', 'allowlist', 'components']);
 
 export function projectDefaults(project, have, wanted, { create = [] } = {}) {
@@ -81,7 +82,7 @@ export function projectDefaults(project, have, wanted, { create = [] } = {}) {
     if (have[opt] !== undefined) continue;
     if (opt === 'no-webfonts') { if (project.webFonts === false) d[opt] = true; continue; }
     const k = OPT[opt];
-    const v = k && project[k];
+    const v = k && (project[k] !== undefined ? project[k] : k === 'ids' ? join(project.dir, 'ids') : undefined);
     if (v === undefined || v === false) continue;
     if (OPTIONAL_FILES.has(k) && !create.includes(opt) && !existsSync(v)) continue;
     d[opt] = typeof v === 'number' ? String(v) : v;

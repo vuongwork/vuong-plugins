@@ -51,6 +51,11 @@
 // Optional is relative to the copies of the parent: a node present in every copy where its parent exists is not
 // optional (the optional parent already says so).
 //
+// Loop answers (third argument opts = { dropped: [path], added: [path] }, default none; ids.mjs passes the user's
+// answers from the ledger's `loops`, turned into node paths): `dropped` = template paths of candidate loop groups that
+// are not loops (aligned by occurrence); `added` = a single node (a one-item or empty list) that is a loop template with
+// zero copies.
+//
 // fingerprint(irNode, parentKey, idx = 0) -> string: JSON of [parentKey, tag, class, text (whitespace collapsed, 40
 // chars) or '@' + icon ref, kid count, idx = index among the siblings with the same tag and class]. idx is a third
 // argument (the brief names two) because a node does not know its siblings. In the Proposal, parentKey is the
@@ -107,7 +112,9 @@ function instanceIndex(components, sid) {
   return m;
 }
 
-export function proposeScreen(irScreen, components) {
+export function proposeScreen(irScreen, components, opts = { dropped: [], added: [] }) {
+  const dropped = new Set((opts && opts.dropped) || []);
+  const added = new Set((opts && opts.added) || []);
   const sid = String(irScreen.id ?? irScreen.name);
   const inst = instanceIndex(components, sid);
   const root = irScreen.tree;
@@ -146,7 +153,7 @@ export function proposeScreen(irScreen, components) {
     const groups = [];
     for (const key of keys) {
       const parts = byKey.get(key);
-      const isLoop = parts.some((p) => p.list.length >= 2) && isLoopGroup(parts.flatMap((p) => p.list));
+      const isLoop = parts.some((p) => p.list.length >= 2) && !dropped.has(parts[0].list[0].id) && isLoopGroup(parts.flatMap((p) => p.list));
       if (isLoop) {
         const cons = [];
         for (const { c, list } of parts) list.forEach((k, j) => cons.push({ n: k, path: [...c.path, j + 1], parent: c.n }));
@@ -157,7 +164,8 @@ export function proposeScreen(irScreen, components) {
       const most = Math.max(...parts.map((p) => p.list.length));
       for (let j = 0; j < most; j++) {
         const has = parts.filter((p) => p.list.length > j);
-        groups.push({ cons: has.map(({ c, list }) => ({ n: list[j], path: c.path, parent: c.n })), isLoop: false, optional: has.length < u.cons.length });
+        const cons = has.map(({ c, list }) => ({ n: list[j], path: c.path, parent: c.n }));
+        groups.push({ cons, isLoop: added.has(cons[0].n.id), optional: has.length < u.cons.length });
       }
     }
     // display order: index among the kids of the first copy that has it, then that copy's rank (the template first)

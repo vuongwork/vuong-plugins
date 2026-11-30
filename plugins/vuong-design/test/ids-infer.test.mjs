@@ -199,3 +199,20 @@ test('nodes follow tree order when a rejected group is re-merged by occurrence',
   const ids = P.nodes.map((n) => n.node);
   assert.ok(ids.indexOf('n.2.0.0') < ids.indexOf('n.2.0.1') && ids.indexOf('n.2.0.1') < ids.indexOf('n.2.0.2.1'));
 });
+
+test('loop answers: dropped = candidate templates treated as plain nodes; added = a single node is a loop template with no copies', () => {
+  const base = proposeScreen(SCREEN, CMPS);
+  assert.ok(base.loops.some((l) => l.tpl === 'n.3.0'));
+  const d = proposeScreen(SCREEN, CMPS, { dropped: ['n.3.0'], added: [] });
+  assert.ok(!d.loops.some((l) => l.tpl === 'n.3.0'), 'the tabs are no loop any more');
+  assert.equal(d.loops.length, base.loops.length - 1);
+  assert.equal(d.nodes.find((n) => n.node === 'n.3.0').loop, null);
+  assert.ok(d.nodes.length > base.nodes.length - 1, 'the tabs are aligned by occurrence: their merged nodes stay');
+  const a = proposeScreen(SCREEN, CMPS, { dropped: [], added: ['n.4.0.0'] });
+  const l = a.loops.find((x) => x.tpl === 'n.4.0.0');
+  assert.deepEqual(l && [l.parentLoop, l.copies], [null, []]);
+  assert.equal(a.nodes.find((n) => n.node === 'n.4.0.0').loop, 'n.4.0.0');
+  assert.equal(a.nodes.find((n) => n.node === 'n.4.1').loop, null);
+  assert.deepEqual(proposeScreen(SCREEN, CMPS, { dropped: [], added: [] }), base, 'empty answers change nothing');
+  assert.deepEqual(proposeScreen(SCREEN, CMPS, undefined), base);
+});

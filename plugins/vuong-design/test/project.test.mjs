@@ -258,3 +258,15 @@ test('next (R101): approvals of the Figma check added to the allowlist do not as
   age(put(s.d, 'vd-allowlist.json', { allowlist: [fig] }), 3000);
   assert.equal(nextSteps(s.project()).next.id, 'ds', 'only a figma entry: ds does not honour it, ds again');
 });
+
+test('"ids" key: a path against the project folder; projectDefaults falls back to <project folder>/ids', () => {
+  const d = tmp();
+  const p = readProject(put(d, 'p.json', { version: 1, html: 'a.html', ids: 'led/ids' }));
+  assert.equal(p.ids, join(d, 'led', 'ids'));
+  assert.deepEqual(projectDefaults(p, {}, ['ids']), { ids: join(d, 'led', 'ids') });
+  const q = readProject(put(d, 'q.json', { version: 1, html: 'a.html' }));
+  assert.equal(q.ids, undefined);
+  assert.deepEqual(projectDefaults(q, {}, ['ids']), { ids: join(d, 'ids') });
+  assert.deepEqual(projectDefaults(q, { ids: 'x' }, ['ids']), {});
+  assert.throws(() => readProject(put(d, 'r.json', { version: 1, html: 'a.html', ids: '' })), ProjectError);
+});

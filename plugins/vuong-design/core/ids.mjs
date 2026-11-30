@@ -1,0 +1,121 @@
+// ids step (plan 6, Task 4): gives every node of every screen a stable ID and keeps it when the HTML changes.
+//
+//   node core/ids.mjs --project vd-project.json
+//   node core/ids.mjs --out build/vd-ds [--ids build/ids] [--components build/vd-ds/components.json]
+//
+// Reads <out>/ir.json (ds.mjs) and <out>/components.json (cmp.mjs, optional; project "components": false = none),
+// proposes the IDs per screen (ids-infer), matches them with the ledger already in the ids folder (ids-ledger) and
+// writes the ledger back: <ids>/<screen code>.json per screen, <ids>/_components.json, and <out>/ids-report.json
+//   { screens: { [code]: { proposed, official, uncertain: [{ node, candidates }], gone: [id] } } }
+// (counts for proposed / official). The ids folder is the project key "ids" (default <project folder>/ids), else --ids,
+// else <out>/ids. Nodes with an unclear match wait in the ledger's `pending` without an ID.
+// The user's loop answers stored in a ledger's `loops` (template IDs to drop, node IDs to mark as a template) are
+// turned into node paths and fed to proposeScreen. Running it twice on the same input rewrites no ledger byte.
+//
+// Exit: 0 done; 1 the ledger cannot be written (a screen code that is invalid or twice the same after cleaning:
+// nothing is written); 2 usage (no ir.json: run ds.mjs first, bad arguments). stdout <= 15 lines; the report has the rest.
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { readProject, projectDefaults } from './project-file.mjs';
+import { proposeScreen } from './ids-infer.mjs';
+import { assign, assignComponents, readLedger, writeLedger } from './ids-ledger.mjs';
+import { screenCode, IdError } from './ids-format.mjs';
+import { timed } from './runs.mjs';
+
+class UsageError extends Error {}
+const USAGE = 'usage: ids.mjs --project <vd-project.json> | --out <ds folder> [--ids <folder>] [--components <components.json>]';
+
+function readJson(p, what) {
+  if (!existsSync(p)) throw new UsageError(`${what} not found: ${p}`);
+  try { return JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, '')); } catch (e) { throw new UsageError(`${p}: not valid JSON (${e.message})`); }
+}
+
+// the screen's ledger answers (IDs) as node paths of this run, found in the first-pass ledger (else the old one)
+function loopPaths(answers, first, old) {
+  const path = new Map();
+  for (const L of [old, first]) for (const e of (L && L.nodes) || []) if (e.node) path.set(e.id, e.node);
+  const of = (ids) => (ids || []).map((id) => path.get(id)).filter(Boolean);
+  return { dropped: of(answers.dropped), added: of(answers.added) };
+}
+
+export function runIds({ ir, components, dir }) {
+  const screens = ir.screens || [];
+  const seen = new Map();
+  for (const s of screens) {
+    const raw = String(s.id ?? s.name);
+    const code = screenCode(raw);
+    if (seen.has(code)) throw new IdError(`screens '${seen.get(code)}' and '${raw}' both give the screen code '${code}'; rename one of them`);
+    seen.set(code, raw);
+  }
+  const old = readLedger(dir);
+  const cl = assignComponents(components || { components: [] }, old.components, screens);
+  const out = { screens: {}, components: cl };
+  const report = {};
+  for (const s of screens) {
+    const code = screenCode(s.id ?? s.name);
+    const oldL = old.screens[code] || null;
+    let r = assign(proposeScreen(s, components), oldL, { components: cl });
+    const lp = oldL && oldL.loops;
+    if (lp && (lp.dropped.length || lp.added.length)) {
+      const opts = loopPaths(lp, r.ledger, oldL);
+      if (opts.dropped.length || opts.added.length) r = assign(proposeScreen(s, components, opts), oldL, { components: cl });
+    }
+    out.screens[code] = r.ledger;
+    const count = (st) => r.ledger.nodes.filter((e) => e.status === st).length;
+    report[code] = { proposed: count('proposed'), official: count('official'), uncertain: r.uncertain, gone: r.gone };
+  }
+  return { ledger: out, report, components: cl };
+}
+
+export async function main(argv, deps = {}) {
+  const log = deps.log || ((s) => process.stdout.write(`${s}\n`));
+  const err = deps.err || ((s) => process.stderr.write(`${s}\n`));
+  const cwd = deps.cwd || process.cwd();
+  try {
+    let o, project = null;
+    try { o = parseArgs({ args: argv, options: { project: { type: 'string' }, out: { type: 'string' }, ids: { type: 'string' }, components: { type: 'string' } }, strict: true, allowPositionals: false }).values; } catch (e) { throw new UsageError(e.message); }
+    if (o.project) {
+      try { project = readProject(resolve(cwd, o.project)); Object.assign(o, projectDefaults(project, o, ['out', 'ids'])); } catch (e) { throw new UsageError(e.message); }
+    }
+    if (!o.out) throw new UsageError('--out is required (or --project with an "out" key)');
+    const out = resolve(cwd, o.out);
+    const dir = o.ids ? resolve(cwd, o.ids) : join(out, 'ids');
+    const irPath = join(out, 'ir.json');
+    if (!existsSync(irPath)) throw new UsageError(`${irPath} not found: run ds.mjs first (it writes ir.json)`);
+    const ir = readJson(irPath, 'ir.json');
+    let components = null;
+    const cp = o.components ? resolve(cwd, o.components) : join(out, 'components.json');
+    if (!(project && project.components === false && !o.components)) {
+      if (o.components && !existsSync(cp)) throw new UsageError(`components file not found: ${cp}`);
+      if (existsSync(cp)) components = readJson(cp, 'components.json');
+    }
+    let r;
+    try { r = runIds({ ir, components, dir }); } catch (e) { if (e instanceof IdError) { err(`error: ${e.message}`); return 1; } throw e; }
+    const written = writeLedger(dir, r.ledger);
+    const reportPath = join(out, 'ids-report.json');
+    const text = `${JSON.stringify({ screens: r.report }, null, 2)}\n`;
+    if (!existsSync(reportPath) || readFileSync(reportPath, 'utf8') !== text) { mkdirSync(dirname(reportPath), { recursive: true }); writeFileSync(reportPath, text); }
+    const rows = Object.entries(r.report);
+    const sum = (f) => rows.reduce((n, [, x]) => n + f(x), 0);
+    const ask = rows.filter(([, x]) => x.uncertain.length);
+    const goneN = sum((x) => x.gone.length);
+    const cmpN = r.components.components.filter((c) => c.status !== 'deleted').length;
+    log(`ids: ${rows.length} screens, ${sum((x) => x.proposed + x.official)} nodes (${sum((x) => x.proposed)} proposed, ${sum((x) => x.official)} official), ${cmpN} components`);
+    log(`ledger: ${dir} (${written.length} of ${rows.length + 1} files written${written.length ? '' : ', all unchanged'})`);
+    if (ask.length) log(`unclear matches: ${sum((x) => x.uncertain.length)} node(s) in ${ask.length} screen(s) (${ask.slice(0, 5).map(([c]) => c).join(', ')}${ask.length > 5 ? ', ...' : ''}); they wait without an ID until answered`);
+    if (goneN) log(`gone from the HTML: ${goneN} ID(s), kept in the ledger until deleted on purpose`);
+    if (r.components.pending.length) log(`components waiting for an answer: ${r.components.pending.length}`);
+    log(`report: ${reportPath}`);
+    return 0;
+  } catch (e) {
+    if (e instanceof UsageError) { err(`error: ${e.message}\n${USAGE}`); return 2; }
+    throw e;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  timed('ids', argv, () => main(argv)).then((code) => process.exit(code), (e) => { process.stderr.write(`error: ${e.stack || e.message}\n`); process.exit(2); });
+}

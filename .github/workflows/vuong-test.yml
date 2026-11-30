@@ -7,14 +7,21 @@ on:
   push:
     paths: ['plugins/vuong-test/**', '.github/workflows/vuong-test.yml']
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: ['plugins/vuong-test/**', '.github/workflows/vuong-test.yml']
   workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * 1' # Mondays 02:30 UTC, all three systems
+# macOS only on Run workflow, the weekly run, and PRs labeled `macos`: hosted macOS runners are often short of capacity,
+# and a job no runner picks up is cancelled after about 15 minutes, which marked push and PR runs as failed.
 jobs:
   selftest:
+    if: github.event.action != 'labeled' || github.event.label.name == 'macos'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest] # ubuntu-latest is 26.04, where Playwright 1.55 has no Chromium
+        # ubuntu-latest is 26.04, where Playwright 1.55 has no Chromium
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'macos')) && '["ubuntu-24.04","macos-latest","windows-latest"]' || '["ubuntu-24.04","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

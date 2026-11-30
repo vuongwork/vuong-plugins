@@ -21,8 +21,9 @@ are what the two commands run, read them only to fix or tune a step):
 2. In ONE turn: write `$W/context.txt` (2–3 lines, §0) and `$W/glossary.md` + `$W/keep.txt` (§0; review if restored),
    view `$W/img/maybe_*.png` (large tiles: pictures where OCR read only noise — photo labels it missed show here) and
    `$W/img/skipped_*.png` if printed; add pictures with text to `todo.json`, then `translate.py agents …`.
-3. In ONE turn: spawn every file of `$W/agents/` (prompt = "Read and follow <file>"; ≈ 2 pictures per agent, the
-   heaviest alone). Skip the image pilot (B.3); agents check their own sheets.
+3. In ONE turn: spawn every file of `$W/agents/` (subagent_type `vuong-trans:translator` — only Read/Write/Bash, so
+   it starts without the tool and skill descriptions a general-purpose agent loads; `general-purpose` only when that
+   type is not listed; prompt = "Read and follow <file>"; ≈ 5 pictures per agent). Skip the image pilot (B.3); agents check their own sheets.
 4. `python3 $SK/scripts/translate.py finish <file> --target <lang> --work $W` — overlay (stale pictures only), apply,
    fit_render on font metrics, report; never overwrites (new name `_2`…).
 5. It prints `translate.py confirm …` when this machine has a renderer: run it with run_in_background (real render,
@@ -77,7 +78,7 @@ or to set `VTRANS_FONT_DIR`.
      brief. The project's saved glossary/keep.txt are copied into `$W` if missing: review instead of rebuilding. 0 chunks →
      skip step 2.
    - `--loc` (xlsx): `$W/loc.json` = sheet + cell / shape anchor of every string and image.
-2. Spawn one subagent per chunk **in the same turn**, brief = `references/brief-text.md` with paths filled in. `effort: "lower"`
+2. Spawn one subagent (type `vuong-trans:translator`) per chunk **in the same turn**, brief = `references/brief-text.md` with paths filled in. `effort: "lower"`
    only for EN (word-by-word is the classic JA→VI failure). Each writes `$W/<lang>_chunk_k.json` = `{source: translation}`.
    After each one returns, record its usage line: `python3 $SK/scripts/runlog.py agent $W --step text --name chunk_k --tokens <total_tokens> --ms <duration_ms>`.
 3. Write back:
@@ -145,7 +146,8 @@ or to set `VTRANS_FONT_DIR`.
 3. **Pilot one diagram yourself**: write `$W/img/<lang>_<name>.json` (format in `references/brief-image.md`), run
    `python3 $SK/scripts/overlay.py $W/img --lang <lang> <name>`, view `$W/img/out/check_<name>.png`. Catches box/colour/font
    issues before fanning out.
-4. Overlay subagents for `todo.json` (≈ 3–4 images each, OCR order, all in the same turn: the slowest agent sets the time) with `references/brief-image.md`; give each its own
+4. Overlay subagents (type `vuong-trans:translator`) for `todo.json` (≈ 5 images each — 10 pictures: 46 % cheaper than
+   2 each, slowest agent 151 s vs 81 s; OCR order, all in the same turn) with `references/brief-image.md`; give each its own
    scratch sub-folder. **Always view `$W/img/skipped_k.png` once** (thumbnails of every image OCR left out, ≈ 1,600 tokens
    per 36 images): catches clearly visible text OCR did not recognise (vertical, stylised) — add every image showing text to
    `todo.json`; `maybe_k.png` (512 px tiles) holds the pictures where OCR read only noise (sample deck: 12, of which 3

@@ -657,6 +657,16 @@ class TranslateTests(Tmp):
         self.assertIn('"allowWrite"', msg)
         self.assertIn('VTRANS_DATA', msg)
 
+    def test_agent_type_exists_with_only_the_tools_agents_use(self):
+        import translate
+        plugin_dir = os.path.join(SK, '..', '..', '..')
+        plugin = json.load(open(os.path.join(plugin_dir, '.claude-plugin', 'plugin.json')))['name']
+        name = translate.AGENT.split(':', 1)[1]
+        self.assertEqual(translate.AGENT, f'{plugin}:{name}')
+        head = open(os.path.join(plugin_dir, 'agents', f'{name}.md'), encoding='utf-8').read().split('---')[1]
+        self.assertIn(f'name: {name}\n', head)
+        self.assertIn('tools: Read, Write, Bash\n', head)
+
     def test_groups_and_no_overwrite(self):
         import translate, types
         self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])

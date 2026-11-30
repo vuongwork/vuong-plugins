@@ -22,6 +22,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SK = os.path.dirname(HERE)
 SUF = {'vi': 'VN', 'en': 'EN', 'ja': 'JP'}
 LANG = {'vi': 'Vietnamese', 'en': 'English', 'ja': 'Japanese'}
+# Plugin agent with only Read/Write/Bash (agents/translator.md): a general-purpose agent starts at ~40.6k tokens, most
+# of it tool and skill descriptions a translator never uses (Artifact ~13.8k, skill list ~11k).
+AGENT = 'vuong-trans:translator'
 
 
 def run(script, *args, check=True, quiet=False):
@@ -136,7 +139,8 @@ def prepare(a):
     if sheets:
         print(f'  3. VIEW {", ".join(sheets)} once; add every picture showing text to {img}/todo.json, then re-run '
               f'`translate.py agents {a.src} --target {a.target} --work {W}`.')
-    print(f'Then spawn ALL agents in one turn, prompt = "Read and follow <file>":' if files else
+    print(f'Then spawn ALL agents in one turn, subagent_type = "{AGENT}" (if not listed: general-purpose), '
+          f'prompt = "Read and follow <file>":' if files else
           'No agent needed (everything came from the translation memory / image store).')
     for f in files:
         print('   ', f)
@@ -239,8 +243,9 @@ def main():
     ap.add_argument('src'); ap.add_argument('--target', required=True, choices=['vi', 'en', 'ja'])
     ap.add_argument('--project'); ap.add_argument('--work'); ap.add_argument('--langs', default='ja,en',
                                                                               help='languages of the SOURCE pictures')
-    ap.add_argument('--chunk', type=int, default=350); ap.add_argument('--img-group', type=int, default=2,
-                                                                       help='pictures per overlay agent')
+    ap.add_argument('--chunk', type=int, default=350); ap.add_argument('--img-group', type=int, default=5,
+                                                                       help='pictures per overlay agent (10 pictures: 5/agent '
+                                                                            'cost 46 %% less than 2/agent, slowest agent 151 s vs 81 s)')
     ap.add_argument('--out'); ap.add_argument('--annotate-vi', action='store_true')
     a = ap.parse_args()
     a.project = a.project or tm.default_project(a.src)

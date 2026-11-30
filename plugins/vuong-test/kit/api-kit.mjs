@@ -27,7 +27,7 @@
 // Env: API_MERGE=1 (or E2E_MERGE=1) — rerun of a subset replaces only those cases in api-results.json.
 import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync } from "node:fs";
 import path from "node:path";
-import { loadEnvironments, writeBlockReason, clip, redact, makeVerify } from "./env.mjs";
+import { loadEnvironments, writeBlockReason, clip, redact, makeVerify, onlyCases } from "./env.mjs";
 
 export class Blocked extends Error {}
 export class GuardError extends Error {}
@@ -78,6 +78,7 @@ export async function createApiRun(opts = {}) {
   let session = { ...(opts.headers || {}) };
   let cur = null; // { id, writes, rec }
   const tests = [];
+  const only = onlyCases(); // VT_CASES (run.mjs --failed / --cases): run only these, keep the other results
 
   const urlOf = (p, query) => {
     const u = new URL(/^https?:\/\//.test(p) ? p : `${baseUrl}${p.startsWith("/") ? "" : "/"}${p}`);
@@ -178,6 +179,7 @@ export async function createApiRun(opts = {}) {
       session = { ...session, ...h };
     },
     async tc(id, title, fn, tcOpts = {}) {
+      if (only && !only.has(id)) return { ids: [id], name: `[${id}] ${title}`, status: "notrun" }; // VT_CASES: not this time
       const t0 = Date.now();
       const rec = { file, name: `[${id}] ${title}`, ids: [id], status: "passed", error: null, note: null, stack: "api", shots: [],
         writesDeclared: !!tcOpts.writes, aborted: [], writes: [], exchanges: [], dataCreated: [] };
@@ -209,7 +211,7 @@ export async function createApiRun(opts = {}) {
     async finish() {
       const f = path.join(out, "api-results.json");
       let all = tests;
-      if ((opts.merge || process.env.API_MERGE || process.env.E2E_MERGE) && existsSync(f)) {
+      if ((opts.merge || process.env.API_MERGE || process.env.E2E_MERGE || only) && existsSync(f)) {
         const ran = new Set(all.flatMap((t) => t.ids));
         all = [...(JSON.parse(readFileSync(f, "utf8")).tests || []).filter((t) => !t.ids.some((id) => ran.has(id))), ...all];
       }

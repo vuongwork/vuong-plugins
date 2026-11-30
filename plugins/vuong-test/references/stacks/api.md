@@ -72,7 +72,7 @@ await run.finish();                               // W/api/api-results.json
 - `created({ record, action, cleanup, status })` appends to `data-created.md` (only in writes cases).
 - Evidence: every request/response of a case is stored (`exchanges`, bodies clipped to 2 KB, password /
   token / authorization redacted) and shown under "API calls" in the report.
-- Rerun a subset: `API_MERGE=1`.
+- Rerun a subset: `core/run.mjs <scope> … --failed` / `--cases ID,ID` (the kit runs only `VT_CASES`, results merged).
 - Project helpers (login variants, common headers, ID lookups) live in the project repo, not here.
 
 ## FE → BE in one run (full-stack)

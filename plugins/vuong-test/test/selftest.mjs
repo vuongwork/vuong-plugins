@@ -602,13 +602,13 @@ await run.finish();
 srv.close();
 `;
     const kitScript = w("kit/kit-run.mjs", script);
-    const runKit = (writable) => {
+    const runKit = (writable, extraEnv = {}) => {
       const out = path.join(T, "kit", writable ? "w" : "ro", "e2e");
       const r = spawnSync(process.execPath, [kitScript], {
         cwd: T,
         encoding: "utf8",
         timeout: 120000,
-        env: { ...process.env, OUT: out, WRITABLE: writable ? "1" : "0", VT_PLAYWRIGHT_FROM: path.resolve(from) },
+        env: { ...process.env, OUT: out, WRITABLE: writable ? "1" : "0", VT_PLAYWRIGHT_FROM: path.resolve(from), ...extraEnv },
       });
       const f = path.join(out, "e2e-results.json");
       const res = existsSync(f) ? readJson(f) : { tests: [] };
@@ -625,6 +625,9 @@ srv.close();
     check("kit: cache returns the stored value", /cache hit: true/.test(ro.r.stdout), ro.all);
     const wr = runKit(true);
     check("kit: writable env → writes:true case PASS with writes logged", wr.by("K-003").status === "passed" && (wr.by("K-003").writes || []).length >= 1, wr.all + JSON.stringify(wr.by("K-003")));
+    // VT_CASES (run.mjs --failed / --cases): only K-003 runs again; the other cases keep the read-only run's results
+    const sub = runKit(false, { VT_CASES: "K-003" });
+    check("kit: VT_CASES runs only those cases, the others' results kept", /0\/1 passed/.test(sub.r.stdout) && !/K-001/.test(sub.r.stdout) && sub.by("K-001").status === "passed" && sub.by("K-003").status === "blocked", sub.all);
 
     // core/page-map.mjs: a page served by a child process (page-map runs as its own process meanwhile)
     const pmHtml = `<!doctype html><title>PM</title><body><button id="save">Save</button><button data-part="am">AM</button>
@@ -1390,6 +1393,67 @@ section("run");
   const envTxt = existsSync(path.join(R, "out/env.txt")) ? readFileSync(path.join(R, "out/env.txt"), "utf8") : "";
   check("run: stacks get BASE_URL / API_BASE / VT_ENV / VT_SCOPE from the environment", envTxt === `${url}|http://api:1/x|local|S1`, envTxt);
   check("run --help: usage, exit 0", (() => { const h = run("core/run.mjs", ["--help"], { cwd: R }); return h.code === 0 && /BASE_URL/.test(h.out); })());
+
+  // --failed / --cases: the kits run only VT_CASES (+ Pre from cases.md), results merged
+  const KHEAD = ["ID", "Layer", "Flow", "Pre", "Steps", "Expected", "Source", "Data", "Writes"];
+  w("runrepo/test-work/S2/cases.md", ["# Cases — S2", "- Environment: local   ·   Writes data: N", "- Approved by: Tester   ·   Date: 2026-11-30", "",
+    table(KHEAD, [["S2-A01", "api", "F1", "", "a", "1", "spec.xlsx › A1", "x", "N"], ["S2-A02", "api", "F1", "S2-A01", "b", "2", "spec.xlsx › A2", "x", "N"], ["S2-A03", "api", "F1", "", "c", "3", "spec.xlsx › A3", "x", "N"]]), ""].join("\n"));
+  const kitUrl = pathToFileURL(path.join(PLUGIN, "kit/api-kit.mjs")).href;
+  w("runrepo/test-work/S2/api.mjs", [
+    `import { createApiRun } from ${JSON.stringify(kitUrl)};`,
+    `import { appendFileSync, existsSync } from "node:fs";`,
+    `const run = await createApiRun({ out: "test-work/S2/api", baseUrl: "http://127.0.0.1:9" });`,
+    `for (const id of ["S2-A01", "S2-A02", "S2-A03"]) await run.tc(id, "t", async ({ expect }) => { appendFileSync("test-work/S2/ran.txt", id + "\\n"); if (id === "S2-A02") expect(existsSync("test-work/S2/fix.txt"), "fixed"); });`,
+    `await run.finish();`, ""].join("\n"));
+  j("runrepo/test.config.kit.json", { workDir: "test-work", stacks: [{ id: "api", stack: "api", dir: ".", server: false, run: "node test-work/<scope>/api.mjs", results: { "api-json": "test-work/<scope>/api/api-results.json" } }] });
+  const ran = () => (existsSync(path.join(R, "test-work/S2/ran.txt")) ? readFileSync(path.join(R, "test-work/S2/ran.txt"), "utf8").trim().split(/\s+/) : []);
+  const k = (args) => run("core/run.mjs", ["S2", "--config", "test.config.kit.json", "--no-report", ...args], { cwd: R });
+  const s2 = (id) => (existsSync(path.join(R, "test-work/S2/results.json")) ? readJson(path.join(R, "test-work/S2/results.json")).cases : []).find((c) => c.id === id)?.status;
+  const k1 = k([]);
+  check("run: failing kit cases → the --failed rerun line is printed", ran().length === 3 && s2("S2-A02") === "failed" && /1 case\(s\) did not pass[\s\S]*run\.mjs S2 --config test\.config\.kit\.json --failed/.test(k1.out), k1.all);
+  w("runrepo/test-work/S2/fix.txt", "");
+  rmSync(path.join(R, "test-work/S2/ran.txt"));
+  const kd = k(["--failed", "--dry"]);
+  check("run --failed --dry: the cases each run will rerun (+ Pre)", /cases S2-A02,S2-A01/.test(kd.out) && ran().length === 0, kd.all);
+  const k2 = k(["--failed"]);
+  check("run --failed: only the failed case and its Pre run, results merged", ran().sort().join() === "S2-A01,S2-A02" && s2("S2-A02") === "passed" && s2("S2-A03") === "passed" && k2.code === 0, ran().join() + "\n" + k2.all);
+  const k3 = k(["--failed"]);
+  check("run --failed: nothing failed → nothing run, exit 0", k3.code === 0 && /nothing to rerun/.test(k3.out), k3.all);
+  rmSync(path.join(R, "test-work/S2/ran.txt"));
+  k(["--cases", "S2-A03"]);
+  check("run --cases: only those cases", ran().join() === "S2-A03" && s2("S2-A01") === "passed", ran().join());
+  check("run: --failed with --cases → exit 2", k(["--failed", "--cases", "S2-A01"]).code === 2);
+
+  // runs start together: no server → at once (config parallel: 1 → one after another); portEnv → own server each
+  const timed = (id) => `const fs=require("fs"),p=require("path");const d=p.join(__dirname,p.basename(__filename).replace(/\\.[^.]+$/,""));fs.mkdirSync(d,{recursive:true});const t0=Date.now();setTimeout(()=>{fs.writeFileSync(p.join(d,"e2e-results.json"),JSON.stringify({tests:[{name:"[${id}] t",ids:["${id}"],status:"passed",note:t0+"-"+Date.now()}]}));},800);\n`;
+  w("runrepo/test-work/S3/e2e-a.cjs", timed("S1-U01"));
+  w("runrepo/test-work/S3/e2e-b.cjs", timed("S1-A01"));
+  w("runrepo/test-work/S3/cases.md", readFileSync(path.join(R, "test-work/S1/cases.md"), "utf8"));
+  const span = (g) => readJson(path.join(R, `test-work/S3/${g}/e2e-results.json`)).tests[0].note.split("-").map(Number);
+  const overlap = () => { const [a0, a1] = span("e2e-a"), [b0, b1] = span("e2e-b"); return a0 < b1 && b0 < a1; };
+  const eachCfg = { workDir: "test-work", stacks: [{ id: "e2e", dir: ".", server: false, each: "test-work/<scope>/e2e*.cjs", run: "node {file}", results: { "e2e-json": "test-work/<scope>/e2e/e2e-results.json" } }] };
+  j("runrepo/test.config.par.json", eachCfg);
+  const p1 = run("core/run.mjs", ["S3", "--config", "test.config.par.json", "--no-report"], { cwd: R });
+  check("run: no server → the group files run at the same time, outputs printed whole", p1.code === 0 && overlap() && /2 runs start together/.test(p1.out) && /── e2e test-work\/S3\/e2e-a\.cjs/.test(p1.out), p1.all);
+  j("runrepo/test.config.seq.json", { ...eachCfg, parallel: 1 });
+  const p2 = run("core/run.mjs", ["S3", "--config", "test.config.seq.json", "--no-report"], { cwd: R });
+  check("run: config parallel 1 → one after another", p2.code === 0 && !overlap(), p2.all);
+  const viaSrv = (id) => `const fs=require("fs"),p=require("path");const d=p.join(__dirname,p.basename(__filename).replace(/\\.[^.]+$/,""));const u=process.env.BASE_URL;fetch(u).then(()=>{fs.mkdirSync(d,{recursive:true});fs.writeFileSync(p.join(d,"e2e-results.json"),JSON.stringify({tests:[{name:"[${id}] t",ids:["${id}"],status:"passed"}]}));console.log("PORT "+new URL(u).port);},()=>process.exit(3));\n`;
+  w("runrepo/test-work/S3/e2e-a.cjs", viaSrv("S1-U01"));
+  w("runrepo/test-work/S3/e2e-b.cjs", viaSrv("S1-A01"));
+  j("runrepo/test.config.parsrv.json", { ...eachCfg, stacks: [{ ...eachCfg.stacks[0], server: true }], environments: { local: { baseUrl: url, server: { start: "node srvp.js", ready: url, portEnv: "PORT", env: { PORT: String(port) } } } } });
+  const pd = run("core/run.mjs", ["S3", "--config", "test.config.parsrv.json", "--dry"], { cwd: R });
+  check("run --dry: says the runs start together, each its own server", /runs start together, 2 at a time — each its own server/.test(pd.out), pd.all);
+  const p3 = run("core/run.mjs", ["S3", "--config", "test.config.parsrv.json", "--no-report"], { cwd: R });
+  const ports = [...p3.out.matchAll(/PORT (\d+)/g)].map((m) => m[1]);
+  const up = await fetch(url).then(() => true, () => false);
+  check("run portEnv: group files together, each its own server (configured port first), all stopped", p3.code === 0 && ports.length === 2 && new Set(ports).size === 2 && ports.includes(String(port)) && !up && !existsSync(LOCK), p3.all);
+  const noPort = { ...readJson(path.join(R, "test.config.parsrv.json")) };
+  delete noPort.environments.local.server.portEnv;
+  noPort.environments.local.server.start = "node srv.js";
+  j("runrepo/test.config.parnoport.json", noPort);
+  const pn = run("core/run.mjs", ["S3", "--config", "test.config.parnoport.json", "--dry"], { cwd: R });
+  check("run: server without portEnv → one after another (one shared port)", /runs one after another/.test(pn.out), pn.all);
 }
 
 // ── node --check every script ─────────────────────────────────────────────────

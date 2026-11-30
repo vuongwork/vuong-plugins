@@ -53,7 +53,8 @@ const values = await run.cache("master-values", () => discoverFromUi(run.page), 
   local env only).
 - `run.cache(key, fn, { ttlHours })` stores slow discovery (e.g. which master values have dependent data) in
   `W/.cache/<key>.json` (gitignored). Delete the file to refresh.
-- Rerun a subset: `E2E_MERGE=1` replaces only those cases in `e2e-results.json`.
+- Rerun a subset: `core/run.mjs <scope> … --failed` (the cases that did not pass, + their Pre) or `--cases ID,ID`:
+  the kit runs only `VT_CASES` and keeps the other results. `E2E_MERGE=1` alone keeps old results but runs every case.
 
 - Project-specific helpers (login, custom grid/combobox widgets, error panels) live in the PROJECT repo
   (e.g. `<project>/test/e2e/lib/`), never in this plugin.

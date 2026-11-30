@@ -96,6 +96,10 @@ def write_agents(W, target, img_size):
     todo_p = os.path.join(W, 'img', 'todo.json')
     todo = json.load(open(todo_p, encoding='utf-8')) if os.path.exists(todo_p) else []
     weight = {n: src_boxes(os.path.join(W, 'img'), n) for n in todo}
+    import draft                                             # regions + colours from the OCR: agents fill the text
+    for n in todo:
+        if os.path.exists(os.path.join(W, 'img', f'ocr_{n}.json')):
+            draft.draft(os.path.join(W, 'img'), n)
     for g, names in enumerate(groups(todo, img_size, weight) if todo else [], 1):
         p = os.path.join(adir, f'image_{g}.md')
         open(p, 'w', encoding='utf-8').write(

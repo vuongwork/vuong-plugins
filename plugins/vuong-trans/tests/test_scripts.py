@@ -674,6 +674,30 @@ def make_docx(path, media=None):
             z.writestr(name, data)
 
 
+class DraftTests(Tmp):
+    def test_lines_of_a_block_merge_and_colours_are_sampled(self):
+        """Two lines of one red label merge; a far-away label stays apart; bg / fg come from the pixels."""
+        from PIL import Image, ImageDraw
+        import draft
+        os.makedirs(self.p('img'))
+        im = Image.new('RGB', (600, 300), (250, 250, 250))
+        d = ImageDraw.Draw(im)
+        d.rectangle([40, 40, 260, 120], fill=(176, 0, 0))
+        d.rectangle([60, 55, 240, 75], fill=(255, 255, 255)); d.rectangle([60, 82, 200, 102], fill=(255, 255, 255))
+        d.rectangle([400, 200, 520, 220], fill=(0, 112, 192))
+        im.save(self.p('img', 'a.png'))
+        ocr = [{'box': [60, 55, 240, 75], 'text': '売上高', 'src': True}, {'box': [60, 82, 200, 102], 'text': '急成長', 'src': True},
+               {'box': [400, 200, 520, 220], 'text': '従業員数', 'src': True}, {'box': [10, 280, 50, 295], 'text': '2024', 'src': False}]
+        json.dump(ocr, open(self.p('img', 'ocr_a.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        self.assertEqual(draft.draft(self.p('img'), 'a'), (3, 2))
+        regions = json.load(open(self.p('img', 'draft_a.json'), encoding='utf-8'))
+        self.assertEqual(regions[0]['box'], [60, 55, 240, 102])
+        self.assertEqual(regions[0]['ocr'], '売上高\n急成長')
+        self.assertEqual((regions[0]['bg'], regions[0]['fg']), ('#b00000', '#f8f8f8'))
+        self.assertEqual(regions[1]['fg'], '#0070c0')
+        self.assertTrue(all(r['text'] == '' for r in regions))
+
+
 class FormatTests(Tmp):
     def test_unsupported_and_old_formats_stop_with_what_to_do(self):
         for name, says in (('a.rtf', 'not supported'), ('a.doc', 'old .doc format'), ('a.ppt', 'old .ppt format')):

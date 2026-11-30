@@ -1,3 +1,5 @@
+<p align="center"><img src=".claude-plugin/icon.png" alt="vuong-design logo" width="120"></p>
+
 # vuong-design
 
 Static HTML → design system → Figma with variables, components and IDs, verified node by node.

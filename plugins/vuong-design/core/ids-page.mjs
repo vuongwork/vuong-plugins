@@ -29,14 +29,17 @@
 //     data-of is a list candidate, else the copy is asked as hand), rowAdded ('keep' | 'skip'; key 'ID [i]'),
 //     pick (Figma node id; each answer and its own button.show carry data-fid; copies named by place from the scan),
 //     cmatch (C-ID | 'new'). None: p.none "Nothing to decide."
-//   - section.scr[data-screen] per screen: h2 (code, IDs, questions), button.preview, button.save; div.shot (img of
-//     /ids/shot/<code>.png at 1x, else svg.sketch) with div.hl[data-id][data-loop] per box (lroot l<k>: a list row,
-//     cand: a list candidate, b.lab: label), div.hl.pend[data-node] for nodes that wait, div.hl.fid[data-fid] for the
-//     copies of a pick question; div.list[data-tpl] per list (input.is-list checked = a list; a dropped list
-//     unchecked; p.effect; button.unmark when marked by hand);
+//   - section.scr[data-screen][data-nids][data-keep-dropped][data-keep-added] per screen (nids = IDs on a node, as the
+//     preview counts them; keep-* = loops entries no card shows, sent back unchanged): h2 (code, span.count: IDs,
+//     questions), button.preview, button.save; div.shot (img of /ids/shot/<code>.png at 1x, else svg.sketch) with
+//     div.hl[data-id][data-loop][data-node] per box (lroot l<k>: a list row, cand: a list candidate, b.lab: label),
+//     div.hl.pend[data-node] for nodes that wait, div.hl.fid[data-fid] for the copies of a pick question (only on a
+//     figma-scan picture); div.list[data-tpl][data-rows][data-own] per list (rows: node paths of the rows after the
+//     first; own: the rows' separate IDs; input.is-list checked = a list; a dropped list unchecked; p.effect;
+//     button.unmark when marked by hand);
 //     button.pick-on-image, select.addsel (candidates only), ul.marks, button.labels; details.more: input.sec
 //     (read only once the section has an official ID), not in Figma yet, last scan, IDs with node paths and Figma ids.
-//   - #bar: button#preview-all, button#save. Node paths and Figma ids are shown only inside details.more (the
+//   - #bar: button#preview-all, button#save, #msg, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
 //     components group has its own details.more.cmp for nodes added by hand); attributes keep them plain. Opened as
 //     a file the controls are locked (page-lock.mjs).
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
@@ -244,7 +247,20 @@ function componentQuestions(C) {
 }
 
 // ---- one screen ----
-function listCards(L) {
+// the node paths of a list's rows other than the first: the copies of an active list; for a dropped one the siblings of
+// its template with the same tag and class in the IR (how the ids step finds a repeat); [] when unknown
+const keyOf = (n) => `${n.tag || n.kind || ''}|${n.cls || ''}`;
+function parentIr(n, path) { for (const k of n.kids || []) { if (k.id === path) return n; const f = parentIr(k, path); if (f) return f; } return null; }
+function rowPaths(e, yes, irScreen) {
+  if (yes) return (e.copies || []).filter((c) => live(c) && c.node != null).map((c) => c.node);
+  const par = irScreen && e.node != null ? parentIr(irScreen.tree, e.node) : null;
+  const t = par && (par.kids || []).find((k) => k.id === e.node);
+  return t ? par.kids.filter((k) => k !== t && keyOf(k) === keyOf(t)).map((k) => k.id) : [];
+}
+const under = (path, rows) => rows.some((r) => path === r || path.startsWith(`${r}.`));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function listCards(L, irScreen) {
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   const tpls = L.nodes.filter((e) => e.origin === 'html' && e.loop === e.id && live(e) && e.node != null);
   const on = new Set(tpls.map((e) => e.id));
@@ -255,20 +271,27 @@ function listCards(L) {
     const depth = rows.length ? Math.max(...rows.map((c) => String(c.i).split('.').length)) : 1;
     const nums = [Array(depth).fill('1').join('.'), ...rows.map((c) => String(c.i))].map((x) => `[${esc(x)}]`);
     const shown = nums.length > 6 ? [...nums.slice(0, 3), '…', nums[nums.length - 1]] : nums;
-    const effect = !yes ? `${esc(e.id)} stays on the first; the others have IDs of their own.`
+    // the rows' own IDs (separate items: a dropped list); data-rows / data-own let the page script word the preview
+    const rp = rowPaths(e, yes, irScreen);
+    const own = [...new Set(L.nodes.filter((x) => live(x) && x.node != null && under(x.node, rp)).map((x) => x.id))];
+    const effect = !yes ? `${esc(e.id)} stays on the first; the others have ${own.length ? `${plural(own.length, 'ID')} of their own` : 'IDs of their own'}.`
       : nums.length === 1 ? `${esc(e.id)} is a list with one row so far, numbered [1].` : `All ${nums.length} share ${esc(e.id)}, numbered ${shown.join(' ')}.`;
-    return `<div class="list l${i % 4}${yes ? '' : ' off'}" data-tpl="${esc(e.id)}"><h4><span class="sw l${i % 4}"></span>${yes ? `${nums.length} × ` : ''}${what(e)}</h4><p>Is this a list generated from data?</p>
+    return `<div class="list l${i % 4}${yes ? '' : ' off'}" data-tpl="${esc(e.id)}" data-rows="${esc(rp.join(' '))}" data-own="${esc(own.join(' '))}"><h4><span class="sw l${i % 4}"></span>${yes ? `${nums.length} × ` : ''}${what(e)}</h4><p>Is this a list generated from data?</p>
 <label class="switch"><input type="checkbox" class="is-list" data-tpl="${esc(e.id)}"${yes ? ' checked' : ''}> <span class="yes">Yes, a list</span><span class="no">No, separate items</span></label>
 <p class="effect">${effect}</p>${marked.has(e.id) ? `<p class="small">Marked as a list by you. <button type="button" class="unmark" data-tpl="${esc(e.id)}">Unmark</button></p>` : ''}</div>`;
   };
-  return { tpls, html: [...tpls.map((e, i) => one(e, i, true)), ...dropped.map((id, j) => one(byId.get(id), tpls.length + j, false))].join('\n') };
+  // loops entries no card shows (a template gone from the ledger, a mark not applied): the page sends them back as they are
+  const shown = new Set([...on, ...dropped]);
+  const keep = { dropped: ((L.loops && L.loops.dropped) || []).filter((id) => !shown.has(id)), added: [...marked].filter((id) => !shown.has(id)) };
+  return { tpls, keep, html: [...tpls.map((e, i) => one(e, i, true)), ...dropped.map((id, j) => one(byId.get(id), tpls.length + j, false))].join('\n') };
 }
 
 function screenBlock(L, rep, irScreen, shot, cands, nq, handFile) {
   const code = L.screen;
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
-  const nIds = L.nodes.filter(live).reduce((n, e) => n + 1 + (e.copies || []).filter(live).length, 0);
-  const lists = listCards(L);
+  // the IDs on a node of the screen (as the preview's ids table counts them)
+  const nIds = L.nodes.filter(live).reduce((n, e) => n + (e.node != null ? 1 : 0) + (e.copies || []).filter((c) => live(c) && c.node != null).length, 0);
+  const lists = listCards(L, irScreen);
   const S = shot || shotSource({ code, raw: irScreen ? String(irScreen.id ?? irScreen.name) : code, ledger: L, irScreen });
   // the picture at 1x (Figma shot or ds image), else the sketch; the boxes sit on it at the same 1x coordinates
   let pic, w = S.w, h = S.h;
@@ -277,22 +300,23 @@ function screenBlock(L, rep, irScreen, shot, cands, nq, handFile) {
   const tplIdx = new Map(lists.tpls.map((e, i) => [e.id, i]));
   const candSet = new Set(cands.map((c) => c.id));
   const meta = new Map();
-  for (const e of L.nodes) { if (!live(e)) continue; meta.set(e.id, { e, copy: false }); for (const c of e.copies || []) if (live(c)) meta.set(`${e.id} [${c.i}]`, { e, copy: true }); }
+  for (const e of L.nodes) { if (!live(e)) continue; meta.set(e.id, { e, node: e.node }); for (const c of e.copies || []) if (live(c)) meta.set(`${e.id} [${c.i}]`, { e, node: c.node }); }
   const lab = (k) => (k.startsWith(`${code}-`) ? k.slice(code.length + 1) : k);
   const hl = Object.entries(S.boxes || {}).filter(([, r]) => boxOk(r)).sort((a, b) => b[1][2] * b[1][3] - a[1][2] * a[1][3]).map(([k, r]) => {
     const m = meta.get(k), e = m && m.e;
     const root = e && e.loop === e.id && tplIdx.has(e.id);
     const cls = `hl${root ? ` lroot l${tplIdx.get(e.id) % 4}` : ''}${candSet.has(k) ? ' cand' : ''}`;
-    return `<div class="${cls}" data-id="${esc(k)}" data-loop="${esc(e && e.loop ? e.loop : '')}" title="${esc(k)}${e ? ` · ${esc(e.kind)}${e.name ? ` · ${esc(e.name)}` : ''}` : ''}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px"><b class="lab">${esc(lab(k))}</b></div>`;
+    return `<div class="${cls}" data-id="${esc(k)}" data-loop="${esc(e && e.loop ? e.loop : '')}"${m && m.node != null ? ` data-node="${esc(m.node)}"` : ''} title="${esc(k)}${e ? ` · ${esc(e.kind)}${e.name ? ` · ${esc(e.name)}` : ''}` : ''}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px"><b class="lab">${esc(lab(k))}</b></div>`;
   });
   // nodes that wait for an answer have no ID: their box carries the node path (Show on image of a match question)
   if (S.source !== 'figma-scan' && irScreen) for (const p of L.pending || []) {
     const n = findIr(irScreen.tree, p.node);
     if (n && boxOk(n.rA)) hl.push(`<div class="hl pend" data-node="${esc(p.node)}" title="waits for an answer · ${esc(p.kind)}${p.name ? ` · ${esc(p.name)}` : ''}" style="left:${n.rA[0]}px;top:${n.rA[1]}px;width:${n.rA[2]}px;height:${n.rA[3]}px"></div>`);
   }
-  // the copies a figmaPick question is about: one box each, from the scan (no ID tells them apart)
+  // the copies a figmaPick question is about: one box each, from the scan (no ID tells them apart); scan boxes sit only
+  // on the picture of that scan (figma-scan), elsewhere Show on image says there is no box
   const sb = scanBoxOf(handFile);
-  for (const x of (rep && rep.hand && rep.hand.questions) || []) x.fids.forEach((f, i) => {
+  if (S.source === 'figma-scan') for (const x of (rep && rep.hand && rep.hand.questions) || []) x.fids.forEach((f, i) => {
     const r = sb.get(f);
     if (r) hl.push(`<div class="hl fid" data-fid="${esc(f)}" title="copy ${i + 1} of ${esc(x.id)}${x.vi ? ` [${esc(x.vi)}]` : ''}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px"></div>`);
   });
@@ -307,8 +331,8 @@ function screenBlock(L, rep, irScreen, shot, cands, nq, handFile) {
   const waitRows = (L.pending || []).map((p) => `<tr><td>(no ID yet)</td><td>${what(p)}</td><td><code>${esc(p.node)}</code></td><td></td><td>waits for an answer</td></tr>`).join('');
   const hc = rep && rep.hand;
   const na = (rep && rep.loopsNotApplied) || 0;
-  return `<section class="scr" data-screen="${esc(code)}">
-<h2>${esc(code)} <span class="muted small">· ${nIds} IDs · ${nq ? `${nq} to decide` : 'nothing to decide'}</span><span class="acts"><button type="button" class="preview">Preview</button><button type="button" class="save primary">Submit ${esc(code)}</button></span></h2>
+  return `<section class="scr" data-screen="${esc(code)}" data-nids="${nIds}" data-keep-dropped="${esc(lists.keep.dropped.join(' '))}" data-keep-added="${esc(lists.keep.added.join(' '))}">
+<h2>${esc(code)} <span class="muted small count">· ${nIds} IDs · ${nq ? `${nq} to decide` : 'nothing to decide'}</span><span class="acts"><button type="button" class="preview">Preview</button><button type="button" class="save primary">Submit ${esc(code)}</button></span></h2>
 <div class="cols"><div class="shotwrap"><div class="shot"${w ? ` style="width:${w}px;height:${h}px"` : ''}>${pic}${hl.join('')}</div></div>
 <div class="side">${lists.html || '<p class="muted">No repeated part found on this screen.</p>'}
 ${na ? `<p class="small err">${na} saved list answer(s) could not be applied (the node is gone or cannot be a list).</p>` : ''}
@@ -347,40 +371,131 @@ select,input{font:inherit;max-width:100%}code{font:12px ui-monospace,monospace;o
 .effect{font:12px ui-monospace,monospace;background:color-mix(in srgb,var(--fg) 6%,transparent);padding:4px 6px;border-radius:4px;overflow-wrap:anywhere}
 .marks{list-style:none;margin:4px 0;padding:0}.marks li{display:inline-block;border:1px solid var(--line);border-radius:12px;padding:1px 4px 1px 8px;margin:2px}
 details.more{margin-top:10px}details.more summary{cursor:pointer;color:var(--muted)}.tw{overflow-x:auto}table{border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+.shot.picking .hl{cursor:not-allowed}.shot.picking .hl:not(.cand){pointer-events:none}.shot.picking .hl.cand{cursor:pointer;outline:1px dashed var(--accent)}.shot.picking .hl.cand:hover{outline:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}.hl.marked{outline:2px dashed var(--accent)}
+button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}#unsaved{flex-basis:100%;margin:0;color:var(--warn)}.list.unmarked{opacity:.7}
 svg .frame{fill:var(--bg);stroke:var(--line)}svg .sec-rect{fill:none;stroke:var(--accent);stroke-width:2}svg .sec-label{fill:var(--accent);font:600 14px sans-serif}svg .loop-rect{fill-opacity:.25}svg .l0{fill:var(--l0)}svg .l1{fill:var(--l1)}svg .l2{fill:var(--l2)}svg .l3{fill:var(--l3)}`;
 
-// The page script (Task 5 of plan 7 adds the preview of every change, picking on the picture and the unsaved answers).
-const JS = `(function(){var msg=document.getElementById('msg');
+// The page script (spec ID review page §6.3-6.5). Every change of a screen (an answer, a list switch, a mark, a
+// section code) asks /ids/check for that screen about 300 ms later and writes the result on the page: p.effect of each
+// list card, the box labels and tooltips (ID · kind · name), the list tint, and the count in the screen header. Submit
+// asks /ids/check first and confirms when official IDs would be retired. Submit of one screen (or of the components)
+// keeps the unsaved answers of the others in sessionStorage 'vd-ids-unsaved' and puts them back after the reload.
+const JS = `(function(){var msg=document.getElementById('msg'),KEY='vd-ids-unsaved',served=/^https?:$/.test(location.protocol);
 function say(t,e){msg.textContent=t;msg.className=e?'err':'';}
 function all(r,s){return [].slice.call(r.querySelectorAll(s));}
-all(document,'div.q button.ans').forEach(function(b){b.onclick=function(){var q=b.closest('div.q'),on=b.classList.contains('on');all(q,'button.ans').forEach(function(x){x.classList.remove('on');x.setAttribute('aria-pressed','false');});if(!on){b.classList.add('on');b.setAttribute('aria-pressed','true');}q.classList.toggle('answered',!on);};});
-all(document,'div.list button.unmark').forEach(function(b){b.onclick=function(){var u=b.closest('div.list').classList.toggle('unmarked');b.textContent=u?'Undo':'Unmark';};});
-all(document,'select.addsel').forEach(function(s){s.onchange=function(){if(!s.value)return;var ul=s.closest('section').querySelector('ul.marks'),li=document.createElement('li');li.dataset.id=s.value;li.textContent=s.value+' ';var x=document.createElement('button');x.type='button';x.className='unmark';x.textContent='Unmark';x.onclick=function(){li.remove();};li.appendChild(x);ul.appendChild(li);s.value='';};});
-all(document,'button.labels').forEach(function(b){b.onclick=function(){var on=b.closest('section').querySelector('div.shot').classList.toggle('labels');b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'Hide ID labels':'Show ID labels';};});
-all(document,'button.show').forEach(function(b){b.onclick=function(){var sc=all(document,'section.scr').filter(function(x){return x.dataset.screen===b.dataset.screen;})[0];if(!sc)return;all(document,'div.hl.focus').forEach(function(h){h.classList.remove('focus');});
-var h=all(sc,'div.hl').filter(function(x){return (b.dataset.id&&x.dataset.id===b.dataset.id)||(b.dataset.node&&x.dataset.node===b.dataset.node)||(b.dataset.fid&&x.dataset.fid===b.dataset.fid);})[0];(h||sc).scrollIntoView({block:'center'});if(h)h.classList.add('focus');};});
-function screenAnswers(sc){var code=sc.dataset.screen,a={sections:{},matches:{},deleted:[],figmaDeleted:[],copiesSkipped:[],copyRows:[],figmaPick:{},loops:{dropped:[],added:[]}};
+function words(s){return (s||'').split(' ').filter(Boolean);}
+function plural(n,w){return n+' '+w+(n===1?'':'s');}
+function scrOf(code){return all(document,'section.scr').filter(function(x){return x.dataset.screen===code;})[0]||null;}
+function qsOf(code){return all(document,'#todo div.q').filter(function(q){return code==null?!q.dataset.screen:q.dataset.screen===code;});}
+function base(id){return String(id).replace(/ \\[[^\\]]*\\]$/,'');}
+function cmpI(a,b){var x=a.split('.').map(Number),y=b.split('.').map(Number);for(var i=0;i<Math.max(x.length,y.length);i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)-(y[i]||0);return 0;}
+function serverDown(e,saved){say('The server did not reply ('+e.message+').'+(saved?'':' Nothing saved.')+' Start it again: '+document.body.dataset.cmd,1);}
+// ---- answers on the page ----
+function setAns(q,b){all(q,'button.ans').forEach(function(x){x.classList.remove('on');x.setAttribute('aria-pressed','false');});if(b){b.classList.add('on');b.setAttribute('aria-pressed','true');}q.classList.toggle('answered',!!b);}
+function isOn(c){return c.querySelector('input.is-list').checked&&!c.classList.contains('unmarked');}
+function screenAnswers(sc){var code=sc.dataset.screen,a={sections:{},matches:{},deleted:[],figmaDeleted:[],copiesSkipped:[],copyRows:[],figmaPick:{},loops:{dropped:words(sc.dataset.keepDropped),added:words(sc.dataset.keepAdded)}};
 function add(id){if(a.loops.added.indexOf(id)<0)a.loops.added.push(id);}
 all(sc,'input.sec').forEach(function(i){var v=i.value.trim().toUpperCase();if(v!==i.dataset.from)a.sections[i.dataset.from]=v;});
-all(sc,'div.list').forEach(function(c){var on=c.querySelector('input.is-list').checked;if(c.querySelector('button.unmark')){if(on&&!c.classList.contains('unmarked'))add(c.dataset.tpl);}else if(!on)a.loops.dropped.push(c.dataset.tpl);});
+all(sc,'div.list').forEach(function(c){var on=c.querySelector('input.is-list').checked;if(c.querySelector('button.unmark')){if(on&&!c.classList.contains('unmarked'))add(c.dataset.tpl);}else if(!on&&a.loops.dropped.indexOf(c.dataset.tpl)<0)a.loops.dropped.push(c.dataset.tpl);});
 all(sc,'ul.marks li').forEach(function(l){add(l.dataset.id);});
-all(document,'#todo div.q').forEach(function(q){if(q.dataset.screen!==code)return;var b=q.querySelector('button.ans.on');if(!b)return;var k=q.dataset.key,v=b.dataset.value,kind=q.dataset.kind;
+qsOf(code).forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;var k=q.dataset.key,v=b.dataset.value,kind=q.dataset.kind;
 if(kind==='match')a.matches[k]=v;else if(kind==='gone')a.deleted.push(k);else if(kind==='figmaGone')a.figmaDeleted.push(k);
 else if(kind==='hand'||kind==='handCopy'){if(v==='skip')a.deleted.push(k);else if(v==='tpl'){add(q.dataset.of);a.copyRows.push(k);}}
 else if(kind==='rowAdded'){if(v==='skip')a.copiesSkipped.push(k);}else if(kind==='pick')a.figmaPick[k]=v;});
 return a;}
-function cmpAnswers(){var c={matches:{},deleted:[]};all(document,'#todo div.q').forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;if(q.dataset.kind==='cmatch')c.matches[q.dataset.key]=b.dataset.value;else if(q.dataset.kind==='cgone')c.deleted.push(q.dataset.key);});return c;}
+function cmpAnswers(){var c={matches:{},deleted:[]};qsOf(null).forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;if(q.dataset.kind==='cmatch')c.matches[q.dataset.key]=b.dataset.value;else if(q.dataset.kind==='cgone')c.deleted.push(q.dataset.key);});return c;}
+// scope: a section.scr (that screen), 'cmp' (the components), null (everything)
 function collect(scope){var body={screens:{}};if(scope==='cmp'){body.components=cmpAnswers();return body;}
 (scope?[scope]:all(document,'section.scr')).forEach(function(sc){body.screens[sc.dataset.screen]=screenAnswers(sc);});if(!scope)body.components=cmpAnswers();return body;}
 function post(path,body){return fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});});}
-function line(c){var o=[];Object.keys(c.screens).forEach(function(k){var x=c.screens[k];o.push(k+': '+x.official+' official, '+x.pending+' waiting');});return o.join('; ');}
-function doCheck(scope){say('Counting...');post('./ids/check',collect(scope)).then(function(x){if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}say('After Submit: '+line(x.j)+'. Nothing saved yet.');},function(e){say('The server did not reply ('+e.message+'). Start it again: '+document.body.dataset.cmd,1);});}
-function doSave(b,scope){b.disabled=true;say('Saving...');post('./ids/save',collect(scope)).then(function(x){b.disabled=false;if(!x.ok){say('Not saved: '+(x.j.error||'error'),1);return;}
-say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){b.disabled=false;say('The server did not reply ('+e.message+'). Nothing saved. Start it again: '+document.body.dataset.cmd,1);});}
-document.getElementById('preview-all').onclick=function(){doCheck(null);};
+// ---- the picture: tint of the lists, labels and tooltips from the preview ----
+function nowOf(h){return h.dataset.now!=null?h.dataset.now:h.dataset.id;}
+function tint(sc){var on={};all(sc,'div.list').forEach(function(c){var m=/(?:^| )l(\\d)(?: |$)/.exec(c.className);if(m&&isOn(c))on[c.dataset.tpl]=m[1];});
+all(sc,'div.hl[data-id]').forEach(function(h){var k=on[base(nowOf(h)||'')];h.classList.remove('lroot','l0','l1','l2','l3');if(k!=null)h.classList.add('lroot','l'+k);});}
+function labelOf(sc,id){var c=sc.dataset.screen+'-';return id.indexOf(c)===0?id.slice(c.length):id;}
+function applyPreview(sc,p){if(!p)return;var ids=p.ids||{};
+all(sc,'div.hl[data-node]:not(.pend):not(.fid)').forEach(function(h){if(h.dataset.tail==null){var t=h.title||'',i=t.indexOf(' · ');h.dataset.tail=i<0?'':t.slice(i);}
+var now=ids[h.dataset.node]||'';h.dataset.now=now;h.title=(now||'no ID')+h.dataset.tail;var b=h.querySelector('b.lab');if(b)b.textContent=now?labelOf(sc,now):'no ID';});
+var vals=Object.keys(ids).map(function(k){return ids[k];}),inFig=p.retiredInFigma||[];
+all(sc,'div.list').forEach(function(c){var T=c.dataset.tpl,own=words(c.dataset.own),t;
+if(isOn(c)){var rows=[],has=false;vals.forEach(function(v){if(v===T)has=true;else if(v.indexOf(T+' [')===0)rows.push(v.slice(T.length+2,-1));});rows.sort(cmpI);
+var depth=rows.length?Math.max.apply(null,rows.map(function(r){return r.split('.').length;})):1,first=[];for(var i=0;i<depth;i++)first.push('1');
+var nums=[first.join('.')].concat(rows).map(function(x){return '['+x+']';}),shown=nums.length>6?nums.slice(0,3).concat(['…',nums[nums.length-1]]):nums;
+t=!has&&!rows.length?T+' is not on the screen after Submit.':nums.length===1?T+' is a list with one row so far, numbered [1].':'All '+nums.length+' share '+T+', numbered '+shown.join(' ')+'.';
+var live={};vals.forEach(function(v){live[base(v)]=1;});var gone=own.filter(function(id){return !live[id];});
+if(gone.length){var m=gone.filter(function(id){return inFig.indexOf(id)>=0;}).length;t+=' '+plural(gone.length,'ID')+' of the rows will be retired'+(m?' ('+m+' already in Figma; the next ids batch renames those layers)':'')+'.';}}
+else{var rp=words(c.dataset.rows),set={};Object.keys(ids).forEach(function(k){if(rp.some(function(r){return k===r||k.indexOf(r+'.')===0;}))set[base(ids[k])]=1;});
+var got=Object.keys(set),nw=got.filter(function(id){return own.indexOf(id)<0;}).length,n=got.length;
+t=!rp.length||!n?T+' stays on the first; the others have IDs of their own.':nw===n?T+' stays on the first; the others get '+plural(n,'new ID')+'.':!nw?T+' stays on the first; the others have '+plural(n,'ID')+' of their own.':T+' stays on the first; the others have '+plural(n,'ID')+' of their own ('+nw+' new).';}
+c.querySelector('p.effect').textContent=t;});
+sc.dataset.nids=Object.keys(ids).length;sc.dataset.after=' · after Submit: '+p.new+' new, '+p.retired+' retired';tint(sc);count(sc);}
+// the screen header: IDs on its nodes, questions not answered yet, and what the last preview said
+function count(sc){var s=sc.querySelector('h2 span.count');if(!s)return;var k=qsOf(sc.dataset.screen).filter(function(q){return !q.classList.contains('answered');}).length;
+s.textContent='· '+sc.dataset.nids+' IDs · '+(k?k+' to decide':'nothing to decide')+(sc.dataset.after||'');}
+// ---- preview ----
+// saving: once a Submit is under way no preview is asked or shown (its answers may no longer be open questions)
+var timers={},seq={},saving=false;
+function preview(sc,quiet){var code=sc.dataset.screen,n=seq[code]=(seq[code]||0)+1,body={screens:{}};if(saving)return;body.screens[code]=screenAnswers(sc);
+return post('./ids/check',body).then(function(x){if(seq[code]!==n||saving)return;if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}applyPreview(sc,x.j.preview&&x.j.preview[code]);if(!quiet)say('After Submit: '+line(x.j,[code])+'. Nothing saved yet.');},function(e){serverDown(e,true);});}
+function changed(code){var sc=code&&scrOf(code);if(!sc)return;count(sc);if(!served||saving)return;clearTimeout(timers[code]);timers[code]=setTimeout(function(){preview(sc,true);},300);}
+function line(c,codes){return (codes||Object.keys(c.screens)).map(function(k){var x=c.screens[k];return k+': '+x.official+' official, '+x.pending+' waiting';}).join('; ');}
+function checkAll(){say('Counting...');post('./ids/check',collect(null)).then(function(x){if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}
+all(document,'section.scr').forEach(function(sc){applyPreview(sc,x.j.preview&&x.j.preview[sc.dataset.screen]);});say('After Submit: '+line(x.j)+'. Nothing saved yet.');},function(e){serverDown(e,true);});}
+// ---- unsaved answers kept across the reload after a Submit ----
+function stateOf(sc){var st={q:{},lists:{},unmarked:[],marks:[],sec:{}},code=sc?sc.dataset.screen:null,any=false;
+qsOf(code).forEach(function(q){var b=q.querySelector('button.ans.on');if(b){st.q[q.dataset.kind+'|'+q.dataset.key]=b.dataset.value;any=true;}});
+if(sc){all(sc,'input.is-list').forEach(function(i){if(i.checked!==i.defaultChecked){st.lists[i.dataset.tpl]=i.checked;any=true;}});
+all(sc,'div.list.unmarked').forEach(function(c){st.unmarked.push(c.dataset.tpl);any=true;});
+all(sc,'ul.marks li').forEach(function(l){st.marks.push(l.dataset.id);any=true;});
+all(sc,'input.sec').forEach(function(i){if(i.value!==i.defaultValue){st.sec[i.dataset.from]=i.value;any=true;}});}
+return any?st:null;}
+function keepUnsaved(scope){var st={};if(scope!==null){all(document,'section.scr').forEach(function(sc){if(sc===scope)return;var x=stateOf(sc);if(x)st[sc.dataset.screen]=x;});if(scope!=='cmp'){var c=stateOf(null);if(c)st['']=c;}}
+try{if(Object.keys(st).length)sessionStorage.setItem(KEY,JSON.stringify(st));else sessionStorage.removeItem(KEY);}catch(e){}}
+function restore(){var raw=null,st=null;try{raw=sessionStorage.getItem(KEY);sessionStorage.removeItem(KEY);}catch(e){return;}if(!raw)return;try{st=JSON.parse(raw);}catch(e){return;}if(!st||typeof st!=='object')return;
+var names=[];Object.keys(st).forEach(function(code){var x=st[code]||{},sc=code?scrOf(code):null,done=false;if(code&&!sc)return;
+qsOf(code||null).forEach(function(q){var v=(x.q||{})[q.dataset.kind+'|'+q.dataset.key];if(v==null)return;var b=all(q,'button.ans').filter(function(y){return y.dataset.value===v;})[0];if(b){setAns(q,b);done=true;}});
+if(sc){all(sc,'input.is-list').forEach(function(i){var v=(x.lists||{})[i.dataset.tpl];if(typeof v==='boolean'){i.checked=v;i.closest('div.list').classList.toggle('off',!v);done=true;}});
+(x.unmarked||[]).forEach(function(t){all(sc,'div.list').forEach(function(c){if(c.dataset.tpl===t&&c.querySelector('button.unmark')){unmarkList(c,true);done=true;}});});
+(x.marks||[]).forEach(function(id){if(all(sc,'div.hl.cand,select.addsel option').some(function(o){return (o.dataset.id||o.value)===id;})){mark(sc,id);done=true;}});
+all(sc,'input.sec').forEach(function(i){var v=(x.sec||{})[i.dataset.from];if(typeof v==='string'&&!i.readOnly){i.value=v;done=true;}});tint(sc);changed(code);}
+if(done)names.push(code||'components');});
+var u=document.getElementById('unsaved');if(names.length){u.textContent='Unsaved answers on '+names.join(', ')+'.';u.hidden=false;}}
+// ---- save ----
+function doSave(b,scope){var body=collect(scope),codes=Object.keys(body.screens);b.disabled=true;
+function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){b.disabled=false;if(!x.ok){saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
+say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){b.disabled=false;saving=false;serverDown(e,false);});}
+if(!codes.length){go();return;}
+say('Checking...');post('./ids/check',body).then(function(x){if(!x.ok){b.disabled=false;say('Not saved: '+(x.j.error||'error'),1);return;}var n=0,m=0;
+codes.forEach(function(c){var p=x.j.preview&&x.j.preview[c];if(p){n+=p.retired;m+=(p.retiredInFigma||[]).length;}});
+if(n>0&&!confirm((n===1?'1 ID will be':n+' IDs will be')+' retired ('+m+' already in Figma). Submit?')){b.disabled=false;say('Not submitted. Nothing saved.');return;}go();},function(e){b.disabled=false;serverDown(e,false);});}
+// ---- marks: pick on the image, the picker, Unmark ----
+function mark(sc,id){if(all(sc,'ul.marks li').some(function(l){return l.dataset.id===id;}))return;var ul=sc.querySelector('ul.marks'),li=document.createElement('li');li.dataset.id=id;li.textContent=id+' ';
+var x=document.createElement('button');x.type='button';x.className='unmark';x.textContent='Unmark';x.onclick=function(){li.remove();marked(sc,id,false);changed(sc.dataset.screen);};li.appendChild(x);ul.appendChild(li);marked(sc,id,true);changed(sc.dataset.screen);}
+function marked(sc,id,on){all(sc,'div.hl.cand').forEach(function(h){if(h.dataset.id===id)h.classList.toggle('marked',on);});all(sc,'select.addsel option').forEach(function(o){if(o.value===id)o.disabled=on;});}
+function setPick(sc,on){var sh=sc.querySelector('div.shot'),b=sc.querySelector('button.pick-on-image');if(!sh)return;sh.classList.toggle('picking',on);if(b)b.setAttribute('aria-pressed',on?'true':'false');
+if(on){(sc.querySelector('div.shotwrap')||sh).scrollIntoView({block:'nearest'});say('Click the repeated part on the picture of '+sc.dataset.screen+'. Esc stops.');}}
+function unmarkList(c,silent){var u=c.classList.toggle('unmarked'),b=c.querySelector('button.unmark');b.textContent=u?'Undo':'Unmark';c.classList.toggle('off',u||!c.querySelector('input.is-list').checked);if(!silent){tint(c.closest('section.scr'));changed(c.closest('section.scr').dataset.screen);}}
+// ---- wiring ----
+all(document,'div.q button.ans').forEach(function(b){b.onclick=function(){var q=b.closest('div.q');setAns(q,b.classList.contains('on')?null:b);changed(q.dataset.screen);};});
+all(document,'section.scr').forEach(function(sc){var code=sc.dataset.screen,sh=sc.querySelector('div.shot');
+all(sc,'input.is-list').forEach(function(i){i.onchange=function(){var c=i.closest('div.list');c.classList.toggle('off',!isOn(c));tint(sc);changed(code);};});
+all(sc,'div.list button.unmark').forEach(function(b){b.onclick=function(){unmarkList(b.closest('div.list'));};});
+all(sc,'input.sec').forEach(function(i){i.oninput=function(){changed(code);};});
+var s=sc.querySelector('select.addsel');if(s)s.onchange=function(){if(s.value)mark(sc,s.value);s.value='';};
+var pk=sc.querySelector('button.pick-on-image');if(pk)pk.onclick=function(){setPick(sc,!(sh&&sh.classList.contains('picking')));};
+if(sh)sh.addEventListener('click',function(e){if(!sh.classList.contains('picking'))return;var h=e.target.closest&&e.target.closest('div.hl');if(!h||!h.classList.contains('cand')||!h.dataset.id)return;mark(sc,h.dataset.id);setPick(sc,false);say('Marked '+h.dataset.id+' as a list.');});
+var lb=sc.querySelector('button.labels');if(lb)lb.onclick=function(){var on=sh.classList.toggle('labels');lb.setAttribute('aria-pressed',on?'true':'false');lb.textContent=on?'Hide ID labels':'Show ID labels';};
+sc.querySelector('button.preview').onclick=function(){say('Counting...');preview(sc,false);};
+sc.querySelector('button.save').onclick=function(){doSave(this,sc);};});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')all(document,'div.shot.picking').forEach(function(sh){setPick(sh.closest('section.scr'),false);say('');});});
+all(document,'button.show').forEach(function(b){b.onclick=function(){var sc=scrOf(b.dataset.screen);if(!sc)return;all(document,'div.hl.focus').forEach(function(h){h.classList.remove('focus');});
+var hs=all(sc,'div.hl'),h=b.dataset.fid?hs.filter(function(x){return x.dataset.fid===b.dataset.fid;})[0]:b.dataset.node?(hs.filter(function(x){return x.classList.contains('pend')&&x.dataset.node===b.dataset.node;})[0]||hs.filter(function(x){return x.dataset.node===b.dataset.node;})[0]):hs.filter(function(x){return x.dataset.id===b.dataset.id;})[0];
+if(h){h.classList.add('focus');h.scrollIntoView({block:'center',inline:'nearest'});say('');}else{sc.scrollIntoView({block:'start'});say('Not on the picture of '+sc.dataset.screen+': there is no box for it.');}};});
+document.getElementById('preview-all').onclick=checkAll;
 document.getElementById('save').onclick=function(){doSave(this,null);};
 all(document,'button.save-cmp').forEach(function(b){b.onclick=function(){doSave(b,'cmp');};});
-all(document,'section.scr').forEach(function(sc){sc.querySelector('button.preview').onclick=function(){doCheck(sc);};sc.querySelector('button.save').onclick=function(){doSave(this,sc);};});})();`;
+all(document,'section.scr').forEach(function(sc){sc.dataset.nids=sc.dataset.nids||'0';});
+restore();})();`;
 
 export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, cmd, title = 'Review the IDs' }) {
   const rep = (report && report.screens) || {};
@@ -397,7 +512,7 @@ export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>${esc(title)}</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}">
-<header id="bar"><h1>${esc(title)}</h1><span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div></header>
+<header id="bar"><h1>${esc(title)}</h1><span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><p id="unsaved" class="small" hidden></p></header>
 <p class="small">Answer what needs your decision, check the lists of each screen on its picture, then <b>Submit</b>: every proposed ID of a submitted screen becomes official, and only official IDs go to Figma. A screen you do not submit stays as it is. <b>Preview</b> shows the result without saving; a list can be switched back at any time, also after Submit.</p>
 <section id="todo"><h2>Needs your decision (${nq})</h2>
 ${groups.length ? groups.join('\n') : '<p class="none">Nothing to decide.</p>'}

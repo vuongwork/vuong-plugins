@@ -50,7 +50,7 @@ test('page: nothing to decide; one block per screen with list cards, candidates 
     assert.match(html, /<section id="todo">[\s\S]*Needs your decision[\s\S]*<p class="none">Nothing to decide\.<\/p>/);
     for (const k of KINDS) assert.doesNotMatch(html, new RegExp(`data-kind="${k}"`), k);
     assert.equal((html.match(/<section class="scr"/g) || []).length, 1);
-    assert.match(html, /<section class="scr" data-screen="ABC1002">/);
+    assert.match(html, /<section class="scr" data-screen="ABC1002"[^>]*>/);
     assert.match(html, /<button type="button" id="preview-all">Preview all<\/button>/);
     assert.match(html, /<button type="button" id="save"[^>]*>Submit all<\/button>/);
     assert.match(html, /<button type="button" class="preview"[^>]*>Preview<\/button>/);
@@ -129,7 +129,14 @@ test('page: every kind of question appears when the data has it, with its answer
     // HE-02 that the pick question is about, one above the other
     const handFiles = { ABC1002: { screen: 'ABC1002', bare: [], nodes: [['', '', '1:2', null, [0, 0, 1, 1]], ['ABC1002-HE-L01', '', '1:3', null, [0, 0, 1, 1]],
       ['ABC1002-HE-02', '', '1:7', null, [10, 300, 50, 20]], ['ABC1002-HE-02', '', '1:8', null, [10, 100, 50, 20]]] } };
-    const html = idsPage({ ledger: { screens: { ABC1002: A }, components: comps }, report: rep, irScreens: IR.screens, hand: handFiles, cmd: 'c' });
+    const scan = { ABC1002: { file: '/x/shot-ABC1002.png', w: 300, h: 920, source: 'figma-scan', boxes: {} } };
+    const html = idsPage({ ledger: { screens: { ABC1002: A }, components: comps }, report: rep, irScreens: IR.screens, hand: handFiles, shots: scan, cmd: 'c' });
+    // the scan boxes sit only on the picture of that scan: none on the sketch or on a shot with IR boxes
+    for (const source of [null, 'figma', 'html']) {
+      const other = idsPage({ ledger: { screens: { ABC1002: A }, components: comps }, report: rep, irScreens: IR.screens, hand: handFiles, shots: { ABC1002: { ...scan.ABC1002, source, file: source ? '/x/a.png' : null } }, cmd: 'c' });
+      assert.doesNotMatch(other, /class="hl fid"/, String(source));
+      assert.match(other, /<button type="button" class="show" data-screen="ABC1002" data-fid="1:7">/, 'the Show button stays (it says there is no box)');
+    }
     const all = qs(html);
     const kinds = all.map((q) => q.attrs.match(/data-kind="([^"]+)"/)[1]);
     for (const k of KINDS) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
@@ -194,7 +201,7 @@ test('page: every kind of question appears when the data has it, with its answer
     assert.match(nf, /ABC1002-PA-01/);
     assert.doesNotMatch(nf.slice(0, nf.indexOf('</table>')), /<input|<select|<button/);
     // the screen header counts the questions of the screen
-    assert.match(html, /<section class="scr" data-screen="ABC1002">\s*<h2>ABC1002 <span[^>]*>· \d+ IDs · 7 to decide<\/span>/);
+    assert.match(html, /<section class="scr" data-screen="ABC1002"[^>]*>\s*<h2>ABC1002 <span[^>]*>· \d+ IDs · 7 to decide<\/span>/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -566,4 +573,241 @@ test('server: a copy made by hand answered "It is a row of a list" becomes row [
     for (const e of [copy, sub]) assert.equal(A3.nodes.filter((x) => x.id === e.id).map((x) => x.status).join(), 'deleted');
     assert.ok(!A3.nodes.some((e) => e.origin === 'figma' && e.status !== 'deleted'));
   } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+// ---- Task 5 of plan 7: the page script ----
+const approveAll = async (s) => {
+  const { approve, writeLedger } = await import('../core/ids-ledger.mjs');
+  const L = readLedger(s.ids);
+  writeLedger(s.ids, { screens: Object.fromEntries(Object.entries(L.screens).map(([k, v]) => [k, approve(v)])) });
+};
+// a deleted entry the loops state still names (no card shows it): the page must send it back
+const deletedEntry = (id) => ({ id, kind: 'frame', status: 'deleted', parent: 'ABC1002-TA', loop: null, optional: false, fp: '', origin: 'html', node: null, figma: null, cmp: null, name: 'tab', copies: [] });
+
+test('page: a dropped list counts its rows\' IDs; loops entries no card shows are kept on the section; boxes carry their node path', async () => {
+  const s = await setup();
+  try {
+    const { runIdsOn } = await import('../core/ids.mjs');
+    const A = applyIdsAnswers(readLedger(s.ids), { screens: { ABC1002: { loops: { dropped: ['ABC1002-TA-L01'], added: [] } } } });
+    const led = runIdsOn({ ir: IR, components: null, old: A.ledger }).ledger;
+    const L = led.screens.ABC1002;
+    L.nodes.push(deletedEntry('ABC1002-TA-L09'), deletedEntry('ABC1002-TA-L08'));
+    L.loops = { dropped: ['ABC1002-TA-L01', 'ABC1002-TA-L09'], added: ['ABC1002-TA-L08'] };
+    const html = idsPage({ ledger: led, report: null, irScreens: IR.screens, cmd: 'c' });
+    const card = html.match(/<div class="list[^"]*" data-tpl="ABC1002-TA-L01"[^>]*>[\s\S]*?<p class="effect">[^<]*<\/p>/)[0];
+    assert.match(card, /class="list l\d off"/);
+    assert.match(card, /data-rows="n\.3\.1 n\.3\.2"/);
+    const own = card.match(/data-own="([^"]*)"/)[1].split(' ').sort();
+    assert.deepEqual(own, ['ABC1002-TA-02', 'ABC1002-TA-03', 'ABC1002-TA-L02', 'ABC1002-TA-L03']);
+    assert.match(card, /<p class="effect">ABC1002-TA-L01 stays on the first; the others have 4 IDs of their own\.<\/p>/);
+    // an active list: its rows are its copies, it has no IDs of its own
+    assert.match(html, /data-tpl="ABC1002-LI-L01" data-rows="n\.2\.1 n\.2\.2" data-own=""/);
+    assert.match(html, /<section class="scr" data-screen="ABC1002" data-nids="\d+" data-keep-dropped="ABC1002-TA-L09" data-keep-added="ABC1002-TA-L08">/);
+    assert.match(html, /<div class="hl[^"]*" data-id="ABC1002-TA-L01" data-loop="[^"]*" data-node="n\.3\.0"/);
+    assert.match(html, /<div class="hl[^"]*" data-id="ABC1002-LI-L01 \[2\]" data-loop="ABC1002-LI-L01" data-node="n\.2\.1"/);
+    noTechIds(html);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+async function openPage(browser, url, viewport = { width: 1280, height: 800 }) {
+  const errors = [], dialogs = [];
+  const page = await browser.newPage({ viewport });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url + 'ids');
+  return { page, errors, dialogs };
+}
+const saveAndReload = async (page, button) => {
+  const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
+  await button.click();
+  const resp = await saved;
+  const j = await resp.json();
+  assert.equal(resp.status(), 200, JSON.stringify(j));
+  await page.waitForFunction(() => /Reloading/.test(document.getElementById('msg').textContent));
+  await page.waitForEvent('load');
+  return j;
+};
+
+test('browser: a list switch previews what its IDs become; Submit with the lists as saved changes no byte; pick on the image; labels; 400 px', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup();
+  await approveAll(s);
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url);
+    page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+    const sec = page.locator('section.scr[data-screen="ABC1002"]');
+    const card = sec.locator('div.list[data-tpl="ABC1002-TA-L01"]');
+    const effect = () => card.locator('p.effect').textContent();
+    assert.equal(await effect(), 'All 3 share ABC1002-TA-L01, numbered [1] [2] [3].');
+    const head0 = await sec.locator('h2 span.count').textContent();
+    // switch the list off: after ~300 ms the preview says how many new IDs the rows get; boxes follow the preview
+    await card.locator('input.is-list').uncheck();
+    assert.equal(await sec.locator('div.hl.lroot[data-id="ABC1002-TA-L01 [2]"]').count(), 0, 'the rows are not tinted as a list any more');
+    await page.waitForFunction(() => /stays on the first/.test(document.querySelector('div.list[data-tpl="ABC1002-TA-L01"] p.effect').textContent));
+    assert.equal(await effect(), 'ABC1002-TA-L01 stays on the first; the others get 4 new IDs.');
+    assert.match(await sec.locator('div.hl[data-node="n.3.1"] b.lab').textContent(), /^TA-L0\d$/);
+    assert.match(await sec.locator('div.hl[data-node="n.3.1"]').getAttribute('title'), /^ABC1002-TA-L0\d · layout · tab$/);
+    assert.match(await sec.locator('h2 span.count').textContent(), /4 new/);
+    // labels: shown on every box, then hidden again
+    const labels = sec.locator('button.labels');
+    await labels.click();
+    assert.equal(await labels.getAttribute('aria-pressed'), 'true');
+    assert.ok(await sec.locator('div.hl[data-id="ABC1002-HE"] b.lab').isVisible());
+    assert.equal(await sec.locator('div.hl[data-id="ABC1002-HE"] b.lab').textContent(), 'HE');
+    await labels.click();
+    assert.equal(await sec.locator('div.hl[data-id="ABC1002-HE"] b.lab').isVisible(), false);
+    // switch it on again: back to "share"
+    await card.locator('input.is-list').check();
+    await page.waitForFunction(() => /share/.test(document.querySelector('div.list[data-tpl="ABC1002-TA-L01"] p.effect').textContent));
+    assert.equal(await effect(), 'All 3 share ABC1002-TA-L01, numbered [1] [2] [3].');
+    await page.waitForFunction(() => document.querySelector('div.hl[data-node="n.3.1"] b.lab').textContent === 'TA-L01 [2]');
+    assert.equal(await sec.locator('h2 span.count').textContent(), head0.replace(/\s+$/, '') + ' · after Submit: 0 new, 0 retired');
+    assert.equal(await sec.locator('div.hl.lroot[data-id="ABC1002-TA-L01 [2]"]').count(), 1);
+    // pick on the image: a section root does nothing, a candidate gets a mark with Unmark; Esc ends the mode
+    await sec.locator('button.pick-on-image').click();
+    assert.equal(await sec.locator('div.shot.picking').count(), 1);
+    await sec.locator('div.hl[data-id="ABC1002-HE"]').dispatchEvent('click');
+    await sec.locator('div.hl[data-id="ABC1002-TO-01"]').dispatchEvent('click');
+    assert.equal(await sec.locator('ul.marks li').count(), 0);
+    await sec.locator('div.hl[data-id="ABC1002-PA-L02"]').click();
+    assert.equal(await sec.locator('ul.marks li[data-id="ABC1002-PA-L02"] button.unmark').count(), 1);
+    assert.equal(await sec.locator('select.addsel option[value="ABC1002-PA-L02"]').evaluate((o) => o.disabled), true);
+    await sec.locator('ul.marks button.unmark').click();
+    assert.equal(await sec.locator('ul.marks li').count(), 0);
+    assert.equal(await sec.locator('select.addsel option[value="ABC1002-PA-L02"]').evaluate((o) => o.disabled), false);
+    await sec.locator('button.pick-on-image').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await sec.locator('div.shot.picking').count(), 0);
+    await sec.locator('div.hl[data-id="ABC1002-PA-L02"]').click();
+    assert.equal(await sec.locator('ul.marks li').count(), 0, 'out of the mode a click marks nothing');
+    // Submit with every list as saved: the ledger does not change by one byte
+    const f = join(s.ids, 'ABC1002.json');
+    const before = readFileSync(f, 'utf8');
+    const j = await saveAndReload(page, sec.locator('button.save'));
+    assert.equal(j.rerun, false);
+    assert.equal(readFileSync(f, 'utf8'), before);
+    // 400 px: no horizontal scroll
+    await page.setViewportSize({ width: 400, height: 800 });
+    await page.reload();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 400);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+// two screens, both official; then one text node of each changes class: one match question per screen
+async function setup2b() {
+  const d = mkdtempSync(join(tmpdir(), 'vd-idspage-'));
+  const out = join(d, 'out'), ids = join(d, 'ids');
+  mkdirSync(out);
+  const ir = JSON.parse(JSON.stringify(IR));
+  ir.screens.push(second());
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(ir));
+  const quiet = { log() {}, err() {} };
+  assert.equal(await idsMain(['--out', out, '--ids', ids], quiet), 0);
+  const s = { d, out, ids };
+  await approveAll(s);
+  const find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean));
+  find(ir.screens[0].tree, 'n.1.0').cls = 'zzz';
+  find(ir.screens[1].tree, 'n.0.0').cls = 'zzz';
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(ir));
+  assert.equal(await idsMain(['--out', out, '--ids', ids], quiet), 0);
+  return s;
+}
+
+test('browser: Show on image; Submit one screen keeps the unsaved answers of the other across the reload', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup2b();
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url, { width: 1280, height: 600 });
+    page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+    const qa = page.locator('#todo div.q[data-screen="ABC1002"][data-kind="match"]');
+    const qx = page.locator('#todo div.q[data-screen="XYZ01"][data-kind="match"]');
+    assert.equal(await qa.count(), 1);
+    assert.equal(await qx.count(), 1);
+    // Show on image: the screen scrolls into view and the node's box is focused
+    await qa.locator('button.show').click();
+    const foc = page.locator('section.scr[data-screen="ABC1002"] div.hl.focus');
+    assert.equal(await foc.count(), 1);
+    assert.equal(await foc.getAttribute('data-node'), await qa.getAttribute('data-key'));
+    const bb = await foc.boundingBox();
+    assert.ok(bb && bb.y >= 0 && bb.y + bb.height <= 600, JSON.stringify(bb));
+    // no box for it on the picture: Show says so and focuses nothing
+    await page.evaluate((k) => document.querySelectorAll('div.hl').forEach((h) => { if (h.dataset.node === k) h.remove(); }), await qa.getAttribute('data-key'));
+    await qa.locator('button.show').click();
+    assert.equal(await page.locator('div.hl.focus').count(), 0);
+    assert.match(await page.textContent('#msg'), /^Not on the picture of ABC1002/);
+    await page.reload();
+    // answer both questions; Submit ABC1002 only
+    await qx.locator('button.ans[data-value="new"]').click();
+    await qa.locator('button.ans[data-value="new"]').click();
+    const fa = join(s.ids, 'ABC1002.json'), fx = join(s.ids, 'XYZ01.json');
+    const x0 = readFileSync(fx, 'utf8');
+    await saveAndReload(page, page.locator('section.scr[data-screen="ABC1002"] button.save'));
+    await page.waitForFunction(() => !document.getElementById('unsaved').hidden);
+    assert.equal(JSON.parse(readFileSync(fa, 'utf8')).pending.length, 0, 'the match answer is in the ledger');
+    assert.equal(readFileSync(fx, 'utf8'), x0, 'the other screen is untouched');
+    assert.equal(await page.locator('#todo div.q[data-screen="ABC1002"]').count(), 0, 'the answered question is gone');
+    assert.equal(await page.locator('#unsaved').textContent(), 'Unsaved answers on XYZ01.');
+    const qx2 = page.locator('#todo div.q[data-screen="XYZ01"][data-kind="match"]');
+    assert.equal(await qx2.locator('button.ans.on').getAttribute('data-value'), 'new');
+    assert.match(await qx2.getAttribute('class'), /answered/);
+    // the restored answer is a real one: Submit XYZ01 saves it
+    await saveAndReload(page, page.locator('section.scr[data-screen="XYZ01"] button.save'));
+    assert.equal(JSON.parse(readFileSync(fx, 'utf8')).pending.length, 0);
+    assert.equal(await page.locator('#unsaved').isHidden(), true);
+    assert.equal(await page.locator('#todo div.q').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: a list turned on again retires official IDs that are in Figma: the confirmation gives the numbers; Cancel writes nothing', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const { writeLedger } = await import('../core/ids-ledger.mjs');
+  const browser = await launchBrowser();
+  const s = await setup();
+  await approveAll(s);
+  const srv = await serve(s);
+  try {
+    // the list was split and submitted; the batch wrote every ID onto Figma
+    assert.equal((await post(srv.url, 'ids/save', { screens: { ABC1002: { loops: { dropped: ['ABC1002-TA-L01'], added: [] } } } })).status, 200);
+    assert.equal((await post(srv.url, 'ids/save', { screens: { ABC1002: {} } })).status, 200);
+    const led = readLedger(s.ids);
+    const L = led.screens.ABC1002;
+    let k = 1;
+    for (const e of L.nodes) if (e.status === 'official' && e.node) e.figma = `1:${k++}`;
+    // a loops entry no card shows (its template entry is deleted): kept by every Submit
+    L.nodes.push(deletedEntry('ABC1002-TA-L09'));
+    L.loops = { dropped: [...L.loops.dropped, 'ABC1002-TA-L09'], added: [] };
+    writeLedger(s.ids, { screens: { ABC1002: L } });
+    const { page, errors, dialogs } = await openPage(browser, srv.url);
+    const sec = page.locator('section.scr[data-screen="ABC1002"]');
+    const card = sec.locator('div.list[data-tpl="ABC1002-TA-L01"]');
+    assert.equal(await card.locator('p.effect').textContent(), 'ABC1002-TA-L01 stays on the first; the others have 4 IDs of their own.');
+    await card.locator('input.is-list').check();
+    await page.waitForFunction(() => /share/.test(document.querySelector('div.list[data-tpl="ABC1002-TA-L01"] p.effect').textContent));
+    assert.equal(await card.locator('p.effect').textContent(), 'All 3 share ABC1002-TA-L01, numbered [1] [2] [3]. 4 IDs of the rows will be retired (4 already in Figma; the next ids batch renames those layers).');
+    const f = join(s.ids, 'ABC1002.json');
+    const before = readFileSync(f, 'utf8'), bak = readFileSync(`${f}.bak`, 'utf8');
+    page.once('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+    await sec.locator('button.save').click();
+    await page.waitForFunction(() => /Not submitted/.test(document.getElementById('msg').textContent));
+    assert.deepEqual(dialogs, ['4 IDs will be retired (4 already in Figma). Submit?']);
+    assert.equal(readFileSync(f, 'utf8'), before, 'Cancel writes nothing');
+    assert.equal(readFileSync(`${f}.bak`, 'utf8'), bak);
+    // OK saves: the rows' own IDs are retired, the entry no card shows is still in the state
+    page.once('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+    const j = await saveAndReload(page, sec.locator('button.save'));
+    assert.equal(j.rerun, true);
+    const A = JSON.parse(readFileSync(f, 'utf8'));
+    assert.deepEqual(A.loops.dropped, ['ABC1002-TA-L09']);
+    for (const id of ['ABC1002-TA-L02', 'ABC1002-TA-L03', 'ABC1002-TA-02', 'ABC1002-TA-03']) assert.equal(A.nodes.find((e) => e.id === id).status, 'deleted', id);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });

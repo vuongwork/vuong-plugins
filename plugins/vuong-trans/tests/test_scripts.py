@@ -718,8 +718,8 @@ class TranslateTests(Tmp):
     def test_shared_terms_are_those_of_several_chunks_not_in_the_glossary(self):
         from shared_terms import shared_terms
         w = self.p('w'); os.makedirs(w)
-        chunks = [['デリバリーマネージャーが確認', 'テックリード', '品質保証の体制'],
-                  ['デリバリーマネージャー・テックリード', '品質保証'],
+        chunks = [['デリバリーマネージャーが確認', 'テックリード', '品質保証の体制', 'コード生成'],
+                  ['デリバリーマネージャー・テックリード', '品質保証', 'AIでコード生成する'],
                   ['品質保証を強化', 'ガイドライン'], ['ガイドライン']]
         for i, c in enumerate(chunks, 1):
             json.dump(c, open(os.path.join(w, f'chunk_{i}.json'), 'w', encoding='utf-8'), ensure_ascii=False)
@@ -728,6 +728,7 @@ class TranslateTests(Tmp):
         self.assertEqual(got.get('デリバリーマネージャー'), 2)       # ・ splits the two roles
         self.assertEqual(got.get('テックリード'), 2)
         self.assertEqual(got.get('品質保証'), 3)                     # kanji: 3+ chunks
+        self.assertEqual(got.get('コード生成'), 2)                   # katakana + kanji: 2+ chunks
         self.assertNotIn('ガイドライン', got)                         # already in the glossary
         self.assertNotIn('デリバリーマネージャー・テックリード', got)
 

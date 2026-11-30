@@ -9,7 +9,8 @@
 //   source, in this order:
 //   - 'figma': <figmaOut>/figma/shot-<raw>.png exists and the screen is not edited by hand (state.json screens[raw].edited
 //     is not true and the ledger has no node added by hand, as export.mjs decides): boxes from the IR;
-//   - 'figma-scan': edited by hand, the shot exists and hand-<code>.json is not older than the shot: boxes of the scan;
+//   - 'figma-scan': edited by hand, the shot exists and hand-<code>.json is not older than the shot: boxes of the scan
+//     (rows with no ID skipped);
 //   - 'html': <dsDir>/screen-<raw>.png (written by ds.mjs): boxes from the IR;
 //   - null: no picture (file null): boxes from the IR (for the sketch).
 //   Boxes { [ID | 'ID [i]']: [x, y, w, h] } are at 1x, from the screen's top left. Figma shots are scale 2; the page draws
@@ -47,7 +48,8 @@ function scanBoxes(ledger, hand) {
   const boxes = {}, ok = {};
   for (const row of (hand && hand.nodes) || []) {
     const [vid, vi, fid, , box] = row;
-    if (!boxOk(box)) continue;
+    // a node with no ID on it (added by hand): no key; the page draws it by its Figma id (div.hl.fid)
+    if (!vid || !boxOk(box)) continue;
     const key = vi !== '' && vi != null ? `${vid} [${vi}]` : vid;
     // two nodes with one key (a copy made by hand): the one whose Figma id the ledger knows
     const known = figmaOf.has(key) && figmaOf.get(key) === fid;

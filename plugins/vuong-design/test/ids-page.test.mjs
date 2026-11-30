@@ -181,6 +181,11 @@ test('page: every kind of question appears when the data has it, with its answer
       assert.match(html, new RegExp(`<div class="hl fid" data-fid="${f}"`));
     }
     assert.match(html, /<div class="hl fid" data-fid="1:8" [^>]*style="left:10px;top:100px;width:50px;height:20px"/);
+    // the nodes added or copied by hand have a box of their own on the scan's picture: Show on image of their card finds it
+    for (const [k, f] of [['hand', '1:2'], ['handCopy', '1:3']]) {
+      assert.match(all.find((q) => q.attrs.includes(`data-kind="${k}"`)).html, new RegExp(`class="show" data-screen="ABC1002" data-id="[^"]+" data-fid="${f}"`));
+      assert.match(html, new RegExp(`<div class="hl fid" data-fid="${f}" title="[^"]*added by hand"`), k);
+    }
     // components: their own group with Submit components
     assert.ok(get('cmatch', 'card'));
     assert.ok(get('cmatch', 'C-btn-t.1'));
@@ -193,6 +198,7 @@ test('page: every kind of question appears when the data has it, with its answer
     assert.match(html, /<input type="checkbox" class="is-list" data-tpl="ABC1002-PA-L02" checked/);
     const sel = html.match(/<select class="addsel"[\s\S]*?<\/select>/)[0];
     assert.doesNotMatch(sel, /value="ABC1002-PA-L02"/);
+    assert.doesNotMatch(sel, /value="ABC1002-LI-L01"/, 'a dropped list is turned back on by its switch, not marked');
     // Details: the section with an official ID is read only; not in Figma yet, no control
     const more = html.match(/<details class="more">[\s\S]*?<\/details>/)[0];
     assert.match(more, /<input[^>]*class="sec"[^>]*data-from="HE"[^>]*readonly/);
@@ -548,7 +554,14 @@ test('server: a copy made by hand answered "It is a row of a list" becomes row [
     const { readHandFiles } = await import('../core/ids.mjs');
     const html = idsPage({ ledger: readLedger(s.ids), report: JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')), irScreens: IR.screens, hand: readHandFiles(fo), cmd: 'c' });
     assert.match(html, new RegExp(`data-kind="handCopy" data-key="${copy.id}" data-of="ABC1002-PA-L02"`));
-    assert.doesNotMatch(html, new RegExp(`data-kind="handCopy" data-key="${sub.id}"`), 'a text cannot be a list: no row answer for it');
+    assert.doesNotMatch(html, new RegExp(`data-key="${sub.id}"`), 'the text inside the copy has no card of its own');
+    const cc = qs(html).find((q) => q.attrs.includes(`data-key="${copy.id}"`));
+    assert.match(cc.attrs, new RegExp(`data-below="${sub.id}"`), 'the copy\'s answer covers the node inside it');
+    assert.match(cc.html, /It holds 1 node copied with it \(text[^)]*\); the answer covers them too\./);
+    // on the scan's picture the copy has a box (its Figma id), the rows with no ID none
+    const onScan = idsPage({ ledger: readLedger(s.ids), report: JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')), irScreens: IR.screens, hand: readHandFiles(fo), shots: { ABC1002: { file: '/x.png', w: 300, h: 300, source: 'figma-scan', boxes: {} } }, cmd: 'c' });
+    assert.match(onScan, /<div class="hl fid" data-fid="1:20" [^>]*style="left:0px;top:20px;width:100px;height:20px"/);
+    noTechIds(onScan);
     const srv = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids, '--figma', fo], figmaOut: fo });
     try {
       const r = await post(srv.url, 'ids/save', { screens: { ABC1002: { loops: { dropped: [], added: ['ABC1002-PA-L02'] }, copyRows: [copy.id] } } });
@@ -797,7 +810,7 @@ test('browser: a list turned on again retires official IDs that are in Figma: th
     page.once('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
     await sec.locator('button.save').click();
     await page.waitForFunction(() => /Not submitted/.test(document.getElementById('msg').textContent));
-    assert.deepEqual(dialogs, ['4 IDs will be retired (4 already in Figma). Submit?']);
+    assert.deepEqual(dialogs, ['4 official IDs will be retired (4 already in Figma). Submit?']);
     assert.equal(readFileSync(f, 'utf8'), before, 'Cancel writes nothing');
     assert.equal(readFileSync(`${f}.bak`, 'utf8'), bak);
     // OK saves: the rows' own IDs are retired, the entry no card shows is still in the state
@@ -907,4 +920,61 @@ test('browser: Submit of one screen brings back the list switches and marks of a
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: on the scan\'s picture Show on image finds a copy made by hand; "Keep, no ID" on it (proposed) saves without a confirm and covers the node inside; Submit stays off until the reload', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const { writeLedger } = await import('../core/ids-ledger.mjs');
+  const { utimesSync } = await import('node:fs');
+  const browser = await launchBrowser();
+  const s = await setup();
+  const fo = join(s.d, 'fig');
+  mkdirSync(join(fo, 'figma'), { recursive: true });
+  let srv = null;
+  try {
+    const L0 = readLedger(s.ids);
+    const A0 = L0.screens.ABC1002;
+    A0.nodes.find((e) => e.id === 'ABC1002-PA-L02').figma = '1:10';
+    A0.nodes.find((e) => e.id === 'ABC1002-PA-01').figma = '1:11';
+    writeLedger(s.ids, { screens: { ABC1002: A0 } });
+    // the Figma shot (a real 1x1 PNG), then the scan, not older than the shot: the page shows the scan's boxes
+    writeFileSync(join(fo, 'figma', 'state.json'), JSON.stringify({ screens: { ABC1002: { root: '1:0', status: 'built', edited: true } } }));
+    writeFileSync(join(fo, 'figma', 'shot-ABC1002.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+    const b = [0, 0, 10, 10];
+    const hf = join(fo, 'figma', 'hand-ABC1002.json');
+    writeFileSync(hf, JSON.stringify({ screen: 'ABC1002', nodes: [
+      ['ABC1002-PA-L01', '', '1:5', 'ABC1002-PA', b, '', 'FRAME', 0],
+      ['ABC1002-PA-L02', '', '1:10', 'ABC1002-PA-L01', [0, 0, 100, 20], '1:5', 'FRAME', 1], ['ABC1002-PA-01', '', '1:11', 'ABC1002-PA-L02', b, '1:10', 'TEXT', 2],
+      ['ABC1002-PA-L02', '', '1:20', 'ABC1002-PA-L01', [0, 200, 100, 20], '1:5', 'FRAME', 3], ['ABC1002-PA-01', '', '1:21', 'ABC1002-PA-L02', [0, 200, 10, 10], '1:20', 'TEXT', 4]], bare: [] }));
+    const t = new Date(Date.now() + 5000); utimesSync(hf, t, t);
+    assert.equal(await idsMain(['--out', s.out, '--ids', s.ids, '--figma', fo], { log() {}, err() {} }), 0);
+    const A1 = readLedger(s.ids).screens.ABC1002;
+    const copy = A1.nodes.find((e) => e.origin === 'figma' && e.figma === '1:20'), sub = A1.nodes.find((e) => e.origin === 'figma' && e.figma === '1:21');
+    srv = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids, '--figma', fo], figmaOut: fo });
+    const { page, errors, dialogs } = await openPage(browser, srv.url);
+    page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+    assert.match(await page.locator('section.scr[data-screen="ABC1002"] div.shot img').getAttribute('src'), /ids\/shot\/ABC1002\.png$/);
+    const q = page.locator(`#todo div.q[data-key="${copy.id}"]`);
+    assert.equal(await q.count(), 1);
+    assert.equal(await page.locator(`#todo div.q[data-key="${sub.id}"]`).count(), 0, 'the node inside the copy has no card of its own');
+    await q.locator('button.show').click();
+    const foc = page.locator('section.scr[data-screen="ABC1002"] div.hl.focus');
+    assert.equal(await foc.count(), 1);
+    assert.equal(await foc.getAttribute('data-fid'), '1:20');
+    assert.doesNotMatch(await page.textContent('#msg'), /Not on the picture/);
+    // "Keep, no ID": a proposed ID is retired, no official one: Submit asks nothing
+    await q.locator('button.ans[data-value="skip"]').click();
+    const sec = page.locator('section.scr[data-screen="ABC1002"]');
+    const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
+    await sec.locator('button.save').click();
+    assert.equal((await saved).status(), 200);
+    await page.waitForFunction(() => /Reloading/.test(document.getElementById('msg').textContent));
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#save,button.save,button.save-cmp')].map((x) => x.disabled)).then((v) => [...new Set(v)]), [true], 'every Submit stays off until the reload');
+    await page.waitForEvent('load');
+    assert.deepEqual(dialogs, []);
+    const A2 = readLedger(s.ids).screens.ABC1002;
+    for (const e of [copy, sub]) assert.equal(A2.nodes.find((x) => x.id === e.id).status, 'deleted', e.id);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); if (srv) await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });

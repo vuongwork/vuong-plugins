@@ -23,7 +23,7 @@
 // lacks, a screen kept as edited by hand while the HTML changed; shown on the page as "not in Figma yet", never as
 // deleted in Figma).
 //
-// previewIds({ ir, components, ledger, hand, body }) -> per screen { kept, new, retired, pending, retiredInFigma, ids }:
+// previewIds({ ir, components, ledger, hand, body }) -> per screen { kept, new, retired, retiredOfficial, pending, retiredInFigma, ids }:
 // what the review page's answers would do, in memory (answer.mjs POST /ids/check); runIdsOn is the ids step on a ledger object.
 //
 // Exit: 0 done; 1 the ledger cannot be written (a screen code that is invalid or twice the same after cleaning:
@@ -189,7 +189,8 @@ export function runIdsOn({ ir, components, old, hand = null }) {
 // ledger when a list answer changed, then approve({}) of the submitted screens (counts only: that cannot retire an ID). Compared with `ledger` (as on disk):
 // (the new IDs are approved in the result like Submit would, but Submit's own ids re-run leaves them proposed until the next Submit)
 //   { [screen code]: { kept: official IDs still official, new: IDs the ledger did not have, retired: IDs that become
-//     deleted, pending: open match questions, retiredInFigma: [retired IDs that have a Figma node],
+//     deleted, retiredOfficial: those of them that were official (the page confirms only these), pending: open match
+//     questions, retiredInFigma: [retired official IDs that have a Figma node],
 //     ids: { [node path]: 'ID' | 'ID [i]' } } }
 // Throws IdError for a bad answer. No file is read or written (ledger, ir, components and hand come from the caller).
 export function previewIds({ ir, components, ledger, hand = null, body }) {
@@ -203,11 +204,11 @@ export function previewIds({ ir, components, ledger, hand = null, body }) {
   const out = {};
   for (const [code, L] of Object.entries(next.screens)) {
     const was = new Map((ledger.screens[code] ? ledger.screens[code].nodes : []).map((e) => [e.id, e]));
-    const x = { kept: 0, new: 0, retired: 0, pending: (L.pending || []).length, retiredInFigma: [], ids: {} };
+    const x = { kept: 0, new: 0, retired: 0, retiredOfficial: 0, pending: (L.pending || []).length, retiredInFigma: [], ids: {} };
     for (const e of L.nodes) {
       const o = was.get(e.id);
       if (!o) { if (e.status !== 'deleted') x.new++; } else if (o.status === 'official' && e.status === 'official') x.kept++;
-      else if (o.status !== 'deleted' && e.status === 'deleted') { x.retired++; if (o.status === 'official' && o.figma) x.retiredInFigma.push(e.id); }
+      else if (o.status !== 'deleted' && e.status === 'deleted') { x.retired++; if (o.status === 'official') { x.retiredOfficial++; if (o.figma) x.retiredInFigma.push(e.id); } }
       if (e.status === 'deleted') continue;
       if (e.node) x.ids[e.node] = e.id;
       for (const c of e.copies || []) if (c.node && c.status !== 'deleted') x.ids[c.node] = `${e.id} [${c.i}]`;

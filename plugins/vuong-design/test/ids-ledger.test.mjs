@@ -364,6 +364,19 @@ test('approve: loops is the state (drop, undrop, unmark); loopsDropped/loopsAdde
   assert.throws(() => approve(L0, { loops: { dropped: [], added: [] }, loopsDropped: ['ABC1002-LI-L01'] }), IdError);
   assert.throws(() => approve(L0, { loops: { dropped: ['ABC1002-ZZ-99'], added: [] } }), /no ID/);
   assert.throws(() => approve(L0, { loops: { dropped: [], added: ['ABC1002-ZZ-99'] } }), /no ID/);
+  // one ID dropped and marked at once: refused (the next Submit would turn the list back on unasked)
+  assert.throws(() => approve(L0, { loops: { dropped: ['ABC1002-LI-L01'], added: ['ABC1002-LI-L01'] } }), (e) => e instanceof IdError && /both dropped and marked/.test(e.message));
+});
+
+test('listCandidates: the template of a dropped list is not offered (its switch turns it back on)', () => {
+  const D = JSON.parse(JSON.stringify(L0));
+  const t = D.nodes.find((e) => e.id === 'ABC1002-LI-L01');
+  // as the ids step leaves a dropped list: the template is a single node, its rows separate items
+  t.loop = null; t.copies = [];
+  for (const e of D.nodes) if (e.loop === 'ABC1002-LI-L01') e.loop = null;
+  assert.ok(listCandidates(D).some((x) => x.id === 'ABC1002-LI-L01'), 'a plain node like this one is a candidate');
+  D.loops = { dropped: ['ABC1002-LI-L01'], added: [] };
+  assert.ok(!listCandidates(D).some((x) => x.id === 'ABC1002-LI-L01'));
 });
 
 test('listCandidates: html nodes that can be marked as a list template', () => {

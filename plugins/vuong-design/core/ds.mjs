@@ -19,8 +19,9 @@
 // report.html), plus tokens.json (DTCG), tokens.css, token-map.json (per screen and node: property -> token path, see
 // tokenMap in tokens.mjs), normalisation.json ({ entries, counts, unparsed, stale, rules }),
 // questions.json (normalize questions, then the §8.4 project confirmations), vd-rules.draft.json (rulesTemplate of the
-// open questions), coverage.json, spec-norm-<id>.json (the target spec of each screen, compact JSON) and
-// design-system.html. tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
+// open questions), coverage.json, spec-norm-<id>.json (the target spec of each screen, compact JSON),
+// screen-<id>.png (the picture of each screen at width A, for the ID review page; the screen-*.png of screens no longer
+// in the run are deleted) and design-system.html. tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
 // coverage.json are deterministic (no clock; the order of screens does not matter).
 // screens[i].darkMode (coverage, §8.4) = the page CSS has a prefers-color-scheme media query: the HTML file's text and
 // the local stylesheets it links (<link rel="stylesheet" href> relative to the file; remote ones are not read).

@@ -395,7 +395,7 @@ export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), 
     const srv = await startAnswerServer({ dir, rulesPath: join(dir, 'vd-rules.json'), idsDir, idsArgs, idsCmd, figmaOut, idsProject, port: port0, log });
     const url = `${srv.url}ids`;
     log(`the IDs of the ledger in ${idsDir} are made official on Submit`);
-    log(`open ${url} : check the sections and the lists, answer the questions, Check, then Submit; Ctrl+C to stop`);
+    log(`open ${url} : check the sections and the lists, answer the questions, Preview, then Submit; Ctrl+C to stop`);
     if (!o['no-open']) open(url);
     return { code: 0, ...srv, url };
   }

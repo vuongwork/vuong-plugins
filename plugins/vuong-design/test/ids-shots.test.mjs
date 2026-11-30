@@ -57,6 +57,17 @@ test('figma-scan: edited by hand with a scan not older than the shot -> scan box
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+test('figma-scan: a node with no ID in the scan (added by hand) gives no box keyed by an empty ID', () => {
+  const hand = { ...handScan, nodes: [...handScan.nodes, ['', '', '1:9', null, [5, 5, 20, 20], '', 'FRAME', 2]] };
+  const s = setup({ edited: true, hand, handAge: 5 });
+  try {
+    const r = run(s, { hand });
+    assert.equal(r.source, 'figma-scan');
+    assert.ok(!('' in r.boxes), JSON.stringify(Object.keys(r.boxes)));
+    assert.deepEqual(Object.keys(r.boxes).sort(), ['ABC1002-LI-L01', 'ABC1002-LI-L01 [2]']);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 test('a node added by hand in the ledger counts as edited (as export.mjs)', () => {
   const s = setup({ hand: handScan, handAge: 5 });
   try {

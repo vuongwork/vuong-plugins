@@ -274,9 +274,19 @@ test('preview: dropping a list shows its new IDs, undropping shows the retired o
     const L1f = { ...L1, screens: { ...L1.screens, ABC1002: { ...L1.screens.ABC1002, nodes: L1.screens.ABC1002.nodes.map((e) => (e.id === figmaId.id ? { ...e, figma: '1:2' } : e)) } } };
     const un = prev(L1f, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
     assert.equal(un.retired, realNew);
+    assert.equal(un.retiredOfficial, realNew, 'the rows\' own IDs are official: the page confirms them');
     assert.deepEqual(un.retiredInFigma, [figmaId.id]);
     const L1p = { ...L1f, screens: { ...L1f.screens, ABC1002: { ...L1f.screens.ABC1002, nodes: L1f.screens.ABC1002.nodes.map((e) => (e.id === figmaId.id ? { ...e, status: 'proposed' } : e)) } } };
-    assert.deepEqual(prev(L1p, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002.retiredInFigma, [], 'only official IDs count as in Figma');
+    const unP = prev(L1p, { screens: { ABC1002: { loops: { dropped: [], added: [] } } } }).ABC1002;
+    assert.deepEqual(unP.retiredInFigma, [], 'only official IDs count as in Figma');
+    assert.equal(unP.retired, realNew);
+    assert.equal(unP.retiredOfficial, realNew - 1, 'a proposed ID retired is not counted as official');
+    // a node added by hand (proposed) answered "Keep, no ID": retired, but no official ID
+    const hand = { id: 'ABC1002-LI-90', kind: 'frame', status: 'proposed', parent: 'ABC1002-LI', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma: '1:99', cmp: null, name: 'x', copies: [] };
+    const L1h = { ...L1, screens: { ...L1.screens, ABC1002: { ...L1.screens.ABC1002, nodes: [...L1.screens.ABC1002.nodes, hand] } } };
+    const sk = prev(L1h, { screens: { ABC1002: { deleted: [hand.id] } } }).ABC1002;
+    assert.equal(sk.retired, 1);
+    assert.equal(sk.retiredOfficial, 0);
     assert.equal(un.new, 0);
     // toggling twice (drop, then undrop on the state the preview made) is zero
     // drop (state { dropped: [tpl] }) then undrop, each through the ids step: the rows come back as copies, IDs retired

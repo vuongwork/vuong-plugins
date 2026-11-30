@@ -26,15 +26,17 @@
 //     button.ans[data-value] and button.show[data-screen][data-id | data-fid | data-node] (screens only). Kinds and
 //     values: match (old ID | 'new'; key = node path), gone / figmaGone / cgone ('retire'), hand ('keep' | 'skip'),
 //     handCopy ('keep' | 'skip' | 'tpl' -> loops.added gets data-of, copyRows gets the key; only when the original
-//     data-of is a list candidate, else the copy is asked as hand), rowAdded ('keep' | 'skip'; key 'ID [i]'),
+//     data-of is a list candidate, else the copy is asked as hand), rowAdded ('keep' | 'skip'; key 'ID [i]'); the nodes
+//     inside a copy made by hand get no card of their own: the copy's card names them and carries their IDs in
+//     data-below ('skip' sends them to deleted too; 'tpl' retires them through copyRows),
 //     pick (Figma node id; each answer and its own button.show carry data-fid; copies named by place from the scan),
 //     cmatch (C-ID | 'new'). None: p.none "Nothing to decide."
 //   - section.scr[data-screen][data-nids][data-keep-dropped][data-keep-added] per screen (nids = IDs on a node, as the
 //     preview counts them; keep-* = loops entries no card shows, sent back unchanged): h2 (code, span.count: IDs,
 //     questions), button.preview, button.save; div.shot (img of /ids/shot/<code>.png at 1x, else svg.sketch) with
 //     div.hl[data-id][data-loop][data-node] per box (lroot l<k>: a list row, cand: a list candidate, b.lab: label),
-//     div.hl.pend[data-node] for nodes that wait, div.hl.fid[data-fid] for the copies of a pick question (only on a
-//     figma-scan picture); div.list[data-tpl][data-rows][data-own] per list (rows: node paths of the rows after the
+//     div.hl.pend[data-node] for nodes that wait, div.hl.fid[data-fid] for the copies of a pick question and for the
+//     nodes and list rows added or copied by hand (only on a figma-scan picture, from the scan: the box of their Figma id); div.list[data-tpl][data-rows][data-own] per list (rows: node paths of the rows after the
 //     first; own: the rows' separate IDs; input.is-list checked = a list; a dropped list unchecked; p.effect;
 //     button.unmark when marked by hand);
 //     button.pick-on-image, select.addsel (candidates only), ul.marks, button.labels; details.more: input.sec
@@ -185,17 +187,33 @@ function screenQuestions(L, rep, handFile, cands) {
   for (const row of (handFile && handFile.nodes) || []) if (Array.isArray(row) && row[0] && (row[1] === '' || row[1] == null)) vidOf.set(row[2], row[0]);
   // "It is a row of a list" only when the original can be marked as a list (a list candidate)
   const candSet = new Set(cands.map((c) => c.id));
+  const asked = (e) => !!e && e.origin === 'figma' && e.status === 'proposed' && !fg.has(e.id);
+  const ofOf = (e) => { const o = vidOf.get(e.figma); return o && o !== e.id && byId.has(o) && live(byId.get(o)) && byId.get(o).origin === 'html' && byId.get(o).node != null ? o : null; };
+  // the topmost node added by hand above e (itself when its parent was not added by hand); the nodes inside a copy made
+  // by hand are named on the copy's card, whose answer covers them
+  const top = (e) => { let x = e; for (let n = 0; n < 1000 && asked(byId.get(x.parent)); n++) x = byId.get(x.parent); return x; };
+  const inside = new Map();
   for (const e of L.nodes) {
-    if (e.origin !== 'figma' || e.status !== 'proposed' || fg.has(e.id)) continue;
-    const o = vidOf.get(e.figma), of = o && o !== e.id && byId.has(o) && live(byId.get(o)) && byId.get(o).origin === 'html' && byId.get(o).node != null ? o : null;
+    if (!asked(e)) continue;
+    const t = top(e);
+    if (t !== e && ofOf(t)) { if (!inside.has(t.id)) inside.set(t.id, []); inside.get(t.id).push(e); }
+  }
+  const folded = new Set([...inside.values()].flat().map((e) => e.id));
+  for (const e of L.nodes) {
+    if (!asked(e) || folded.has(e.id)) continue;
+    const of = ofOf(e);
     const from = of ? ` (copied by hand from ${desc(of)})` : '';
     const inCopy = e.inCopy ? ` Added in list item ${esc(e.inCopy)} only.` : '';
+    const kids = inside.get(e.id) || [];
+    const names = kids.slice(0, 5).map(what).join(', ') + (kids.length > 5 ? ', …' : '');
+    const holds = kids.length ? ` It holds ${kids.length === 1 ? '1 node' : `${kids.length} nodes`} copied with it (${names}); the answer covers them too.` : '';
+    const below = kids.length ? ` data-below="${esc(kids.map((k) => k.id).join(' '))}"` : '';
     const show = showBtn(code, `data-id="${esc(e.id)}" data-fid="${esc(e.figma)}"`);
-    if (of && candSet.has(of)) out.push(card({ screen: code, kind: 'handCopy', key: esc(e.id), extra: ` data-of="${esc(of)}"`, title: 'Copied by hand in Figma',
-      body: `${what(e)} appears twice (copied by hand from ${desc(of)}).${inCopy}`, note: `It is a row of a list: ${esc(of)} becomes a list and the copy one of its rows.`,
+    if (of && candSet.has(of)) out.push(card({ screen: code, kind: 'handCopy', key: esc(e.id), extra: ` data-of="${esc(of)}"${below}`, title: 'Copied by hand in Figma',
+      body: `${what(e)} appears twice (copied by hand from ${desc(of)}).${inCopy}${holds}`, note: `It is a row of a list: ${esc(of)} becomes a list and the copy one of its rows.`,
       answers: [ans('keep', `Keep, new ID (<code>${esc(e.id)}</code>)`), ans('skip', 'Keep, no ID'), ans('tpl', 'It is a row of a list')], show }));
-    else out.push(card({ screen: code, kind: 'hand', key: esc(e.id), title: 'Added by hand in Figma',
-      body: `Added by hand in Figma: ${what(e)}${from}.${inCopy}`, note: 'Kept, its ID becomes official on Submit and the ids batch writes it onto the node; with no ID it is not asked again.',
+    else out.push(card({ screen: code, kind: 'hand', key: esc(e.id), extra: below, title: 'Added by hand in Figma',
+      body: `Added by hand in Figma: ${what(e)}${from}.${inCopy}${holds}`, note: 'Kept, its ID becomes official on Submit and the ids batch writes it onto the node; with no ID it is not asked again.',
       answers: [ans('keep', `Keep, give it an ID (<code>${esc(e.id)}</code>)`), ans('skip', 'Keep, no ID')], show }));
   }
   // list rows added by hand (the template's ID with a new index), written only after Submit
@@ -316,10 +334,17 @@ function screenBlock(L, rep, irScreen, shot, cands, nq, handFile) {
   // the copies a figmaPick question is about: one box each, from the scan (no ID tells them apart); scan boxes sit only
   // on the picture of that scan (figma-scan), elsewhere Show on image says there is no box
   const sb = scanBoxOf(handFile);
-  if (S.source === 'figma-scan') for (const x of (rep && rep.hand && rep.hand.questions) || []) x.fids.forEach((f, i) => {
-    const r = sb.get(f);
-    if (r) hl.push(`<div class="hl fid" data-fid="${esc(f)}" title="copy ${i + 1} of ${esc(x.id)}${x.vi ? ` [${esc(x.vi)}]` : ''}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px"></div>`);
-  });
+  const fidBox = (f, title) => { const r = sb.get(f); if (r) hl.push(`<div class="hl fid" data-fid="${esc(f)}" title="${title}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px"></div>`); };
+  if (S.source === 'figma-scan') {
+    for (const x of (rep && rep.hand && rep.hand.questions) || []) x.fids.forEach((f, i) => fidBox(f, `copy ${i + 1} of ${esc(x.id)}${x.vi ? ` [${esc(x.vi)}]` : ''}`));
+    // nodes and list rows added or copied by hand: the scan has no ID on them (or the original's), so their box is
+    // found by their Figma id (Show on image of the hand / handCopy / rowAdded cards)
+    for (const e of L.nodes) {
+      if (!live(e)) continue;
+      if (e.origin === 'figma' && e.status === 'proposed' && e.figma) fidBox(e.figma, `${esc(e.id)} · ${esc(e.kind)}${e.name ? ` · ${esc(e.name)}` : ''} · added by hand`);
+      for (const c of e.copies || []) if (c.origin === 'figma' && c.status === 'proposed' && c.figma) fidBox(c.figma, `${esc(e.id)} [${esc(c.i)}] · row added by hand`);
+    }
+  }
   const secRows = Object.entries(L.sections).map(([c, s]) => {
     const locked = L.nodes.some((e) => inSection(L, e.id, c) && e.status !== 'proposed');
     const n = L.nodes.filter((e) => inSection(L, e.id, c)).length;
@@ -400,7 +425,7 @@ all(sc,'div.list').forEach(function(c){var on=c.querySelector('input.is-list').c
 all(sc,'ul.marks li').forEach(function(l){add(l.dataset.id);});
 qsOf(code).forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;var k=q.dataset.key,v=b.dataset.value,kind=q.dataset.kind;
 if(kind==='match')a.matches[k]=v;else if(kind==='gone')a.deleted.push(k);else if(kind==='figmaGone')a.figmaDeleted.push(k);
-else if(kind==='hand'||kind==='handCopy'){if(v==='skip')a.deleted.push(k);else if(v==='tpl'){add(q.dataset.of);a.copyRows.push(k);}}
+else if(kind==='hand'||kind==='handCopy'){if(v==='skip'){a.deleted.push(k);words(q.dataset.below).forEach(function(x){a.deleted.push(x);});}else if(v==='tpl'){add(q.dataset.of);a.copyRows.push(k);}}
 else if(kind==='rowAdded'){if(v==='skip')a.copiesSkipped.push(k);}else if(kind==='pick')a.figmaPick[k]=v;});
 return a;}
 function cmpAnswers(){var c={matches:{},deleted:[]};qsOf(null).forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;if(q.dataset.kind==='cmatch')c.matches[q.dataset.key]=b.dataset.value;else if(q.dataset.kind==='cgone')c.deleted.push(q.dataset.key);});return c;}
@@ -463,16 +488,16 @@ var u=document.getElementById('unsaved');if(names.length){u.textContent='Unsaved
 // ---- save ----
 // every Submit button is off while a save (and its check) runs
 function lockSave(on){all(document,'#save,button.save,button.save-cmp').forEach(function(x){x.disabled=on;});}
-function retireText(n,m,nc){var t=[];if(n>0)t.push((n===1?'1 ID will be':n+' IDs will be')+' retired ('+m+' already in Figma).');if(nc>0)t.push((nc===1?'1 component ID will be':nc+' component IDs will be')+' retired.');return t.join(' ')+' Submit?';}
+function retireText(n,m,nc){var t=[];if(n>0)t.push((n===1?'1 official ID will be':n+' official IDs will be')+' retired ('+m+' already in Figma).');if(nc>0)t.push((nc===1?'1 component ID will be':nc+' component IDs will be')+' retired.');return t.join(' ')+' Submit?';}
 function doSave(b,scope){var body=collect(scope),codes=Object.keys(body.screens);lockSave(true);
 // official component IDs answered "Retire its ID" (the preview has no component part)
 var nc=body.components?qsOf(null).filter(function(q){return q.dataset.kind==='cgone'&&q.dataset.official==='1'&&q.querySelector('button.ans.on');}).length:0;
-function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){lockSave(false);if(!x.ok){saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
+function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){if(!x.ok){lockSave(false);saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
 say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){lockSave(false);saving=false;serverDown(e,false);});}
 function ask(n,m){if(n>0||nc>0){if(!confirm(retireText(n,m,nc))){lockSave(false);say('Not submitted. Nothing saved.');return;}}go();}
 if(!codes.length){ask(0,0);return;}
 say('Checking...');post('./ids/check',body).then(function(x){if(!x.ok){lockSave(false);say('Not saved: '+(x.j.error||'error'),1);return;}var n=0,m=0;
-codes.forEach(function(c){var p=x.j.preview&&x.j.preview[c];if(p){n+=p.retired;m+=(p.retiredInFigma||[]).length;}});
+codes.forEach(function(c){var p=x.j.preview&&x.j.preview[c];if(p){n+=p.retiredOfficial||0;m+=(p.retiredInFigma||[]).length;}});
 ask(n,m);},function(e){lockSave(false);serverDown(e,false);});}
 // ---- marks: pick on the image, the picker, Unmark ----
 function mark(sc,id){if(all(sc,'ul.marks li').some(function(l){return l.dataset.id===id;}))return;var ul=sc.querySelector('ul.marks'),li=document.createElement('li');li.dataset.id=id;li.textContent=id+' ';
@@ -495,7 +520,7 @@ sc.querySelector('button.preview').onclick=function(){say('Counting...');preview
 sc.querySelector('button.save').onclick=function(){doSave(this,sc);};});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')all(document,'div.shot.picking').forEach(function(sh){setPick(sh.closest('section.scr'),false);say('');});});
 all(document,'button.show').forEach(function(b){b.onclick=function(){var sc=scrOf(b.dataset.screen);if(!sc)return;all(document,'div.hl.focus').forEach(function(h){h.classList.remove('focus');});
-var hs=all(sc,'div.hl'),h=b.dataset.fid?hs.filter(function(x){return x.dataset.fid===b.dataset.fid;})[0]:b.dataset.node?(hs.filter(function(x){return x.classList.contains('pend')&&x.dataset.node===b.dataset.node;})[0]||hs.filter(function(x){return x.dataset.node===b.dataset.node;})[0]):hs.filter(function(x){return x.dataset.id===b.dataset.id;})[0];
+var hs=all(sc,'div.hl'),h=(b.dataset.fid&&hs.filter(function(x){return x.dataset.fid===b.dataset.fid;})[0])||(b.dataset.node?(hs.filter(function(x){return x.classList.contains('pend')&&x.dataset.node===b.dataset.node;})[0]||hs.filter(function(x){return x.dataset.node===b.dataset.node;})[0]):b.dataset.id?hs.filter(function(x){return x.dataset.id===b.dataset.id;})[0]:null);
 if(h){h.classList.add('focus');h.scrollIntoView({block:'center',inline:'nearest'});say('');}else{sc.scrollIntoView({block:'start'});say('Not on the picture of '+sc.dataset.screen+': there is no box for it.');}};});
 document.getElementById('preview-all').onclick=checkAll;
 document.getElementById('save').onclick=function(){doSave(this,null);};

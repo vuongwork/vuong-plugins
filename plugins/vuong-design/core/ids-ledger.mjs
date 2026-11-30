@@ -36,6 +36,7 @@
 // compared as numbers), trailing newline. writeLedger skips a file whose bytes would not change.
 //
 // approve: a section can change code only while every ID in it is 'proposed' (any official or deleted ID blocks it).
+// approve: a `loops` state with one ID both in dropped and in added is refused (IdError).
 //
 // Matching (spec 7). Top down: the kids of a matched parent are matched only with the unclaimed old kids of the old
 // entry (same parent ID, origin html, not deleted). Fingerprint parts (ids-infer): tag, class, text|@icon, kid count,
@@ -424,6 +425,9 @@ export function approve(ledger, answers = {}) {
       for (const id of answers.loops[k] || []) if (!byId.has(id)) throw new IdError(`no ID ${id}`);
       next[k] = [...new Set(answers.loops[k] || [])];
     }
+    // a template cannot be dropped and marked at once (the next state would turn the list back on unasked)
+    const both = next.dropped.filter((id) => next.added.includes(id));
+    if (both.length) throw new IdError(`loops: ${both.join(', ')} both dropped and marked as a list`);
     // templates that were dropped and no longer are: the ids step retires the IDs their rows got as separate items
     const un = new Set([...(L.loops.undropped || []), ...L.loops.dropped.filter((id) => !next.dropped.includes(id))]);
     next.undropped = [...un].filter((id) => !next.dropped.includes(id));
@@ -457,11 +461,12 @@ export function approve(ledger, answers = {}) {
 }
 
 // nodes that can be marked as a list template (the review page): html nodes of the screen that are not the screen or a
-// section root, not text or icon, not inside a list already (a template or below one), not marked yet. -> [{ id, kind, name }]
+// section root, not text or icon, not inside a list already (a template or below one), not marked yet, not the template
+// of a list dropped by the user (its switch turns it back on). -> [{ id, kind, name }]
 export function listCandidates(L) {
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   const roots = new Set([L.screen, ...Object.keys(L.sections || {}).map((c) => `${L.screen}-${c}`)]);
-  const marked = new Set((L.loops && L.loops.added) || []);
+  const marked = new Set([...((L.loops && L.loops.added) || []), ...((L.loops && L.loops.dropped) || [])]);
   const inList = (e) => { for (let x = e, n = 0; x && n < 1000; x = byId.get(x.parent), n++) if (x.loop === x.id) return true; return false; };
   return L.nodes
     .filter((e) => e.origin === 'html' && e.node != null && e.status !== 'deleted' && !roots.has(e.id) && e.kind !== 'text' && e.kind !== 'icon' && !marked.has(e.id) && !inList(e))

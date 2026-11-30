@@ -136,10 +136,28 @@ export function pageContext(html) {
 // idsDir (--ids): the ID ledger folder, served as the ID review page at /ids; idsArgs: the argv of the ids step that runs
 // again after the user changed the lists (ids.mjs); idsProject: the project (components false = no components in the preview, as in ids.mjs); figmaOut: the figma.mjs out folder whose hand-<screen>.json files
 // the /ids/check preview reads (once at start, again after each /ids/save), else the --figma value of idsArgs;
-// GET /ids/shot/<screen code>.png serves the screen picture of ids-shots.mjs (the Figma shot, else the ds image)
+// GET /ids/shot/<screen code>.png serves the screen picture of ids-shots.mjs (the Figma shot, else the ds image); GET /ids
+// gives the page that picture (shots), the list candidates of each screen (ids-ledger listCandidates) and the hand files
 export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, figmaOut = null, idsProject = null, port = 0, host = '127.0.0.1', log = () => {} }) {
   let handCache = null;
   const fOut = figmaOut || (idsArgs && idsArgs.includes('--figma') ? idsArgs[idsArgs.indexOf('--figma') + 1] : null);
+  // the ledger, the IR screens and the picture of each ledger screen (ids-shots.mjs), as the ID page and /ids/shot use them
+  const idsScreens = async () => {
+    const { readLedger } = await import('./ids-ledger.mjs');
+    const { screenCode } = await import('./ids-format.mjs');
+    const { shotSource } = await import('./ids-shots.mjs');
+    const { readHandFiles } = await import('./ids.mjs');
+    const ledger = readLedger(idsDir);
+    const ip = join(dir, 'ir.json');
+    const screens = existsSync(ip) ? JSON.parse(readFileSync(ip, 'utf8').replace(/^\uFEFF/, '')).screens || [] : [];
+    if (!handCache) handCache = { v: fOut ? readHandFiles(fOut) : null };
+    const hand = handCache.v;
+    const shotOf = (code) => {
+      const irScreen = screens.find((x) => { try { return screenCode(x.id ?? x.name) === code; } catch { return false; } }) || null;
+      return shotSource({ code, raw: irScreen ? String(irScreen.id ?? irScreen.name) : code, dsDir: dir, figmaOut: fOut, ledger: ledger.screens[code], irScreen, hand: hand ? hand[code] || null : null });
+    };
+    return { ledger, screens, shotOf, hand };
+  };
   const cmpArgs = () => ['--ds', dir, ...(componentsPath && existsSync(componentsPath) ? ['--components', componentsPath] : []), ...(existsSync(rulesPath) ? ['--rules', rulesPath] : [])];
   // R108: the chooser reads the ds run as cmp does; the draft (with its advice) is made fresh from the screens
   const chooser = async () => {
@@ -182,9 +200,13 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     if (idsDir && req.method === 'GET' && (path === '/ids' || path === '/ids.html')) {
       (async () => {
         const { idsPage } = await import('./ids-page.mjs');
-        const { readLedger } = await import('./ids-ledger.mjs');
-        const rp = join(dir, 'ids-report.json'), ip = join(dir, 'ir.json');
-        return idsPage({ ledger: readLedger(idsDir), report: existsSync(rp) ? JSON.parse(readFileSync(rp, 'utf8')) : null, irScreens: existsSync(ip) ? JSON.parse(readFileSync(ip, 'utf8')).screens || [] : [], cmd: idsCmd || `node core/answer.mjs --ids --out ${dir}` });
+        const { listCandidates } = await import('./ids-ledger.mjs');
+        const rp = join(dir, 'ids-report.json');
+        const { ledger, screens, shotOf, hand } = await idsScreens();
+        const codes = Object.keys(ledger.screens);
+        return idsPage({ ledger, report: existsSync(rp) ? JSON.parse(readFileSync(rp, 'utf8')) : null, irScreens: screens,
+          shots: Object.fromEntries(codes.map((c) => [c, shotOf(c)])), candidates: Object.fromEntries(codes.map((c) => [c, listCandidates(ledger.screens[c])])),
+          hand, cmd: idsCmd || `node core/answer.mjs --ids --out ${dir}` });
       })().then((html) => reply(res, 200, html, 'text/html; charset=utf-8'), (e) => reply(res, 500, { error: e.message }));
       return undefined;
     }
@@ -192,18 +214,10 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     const shotM = idsDir && req.method === 'GET' ? /^\/ids\/shot\/([^/]+)\.png$/.exec(path) : null;
     if (shotM) {
       (async () => {
-        const { readLedger } = await import('./ids-ledger.mjs');
-        const { screenCode } = await import('./ids-format.mjs');
-        const { shotSource } = await import('./ids-shots.mjs');
-        const { readHandFiles } = await import('./ids.mjs');
-        const L = readLedger(idsDir).screens;
-        const code = Object.keys(L).find((k) => k === shotM[1]);
+        const { ledger, shotOf } = await idsScreens();
+        const code = Object.keys(ledger.screens).find((k) => k === shotM[1]);
         if (!code) return null;
-        const ip = join(dir, 'ir.json');
-        const screens = existsSync(ip) ? JSON.parse(readFileSync(ip, 'utf8').replace(/^\uFEFF/, '')).screens || [] : [];
-        const irScreen = screens.find((x) => { try { return screenCode(x.id ?? x.name) === code; } catch { return false; } }) || null;
-        if (!handCache) handCache = { v: fOut ? readHandFiles(fOut) : null };
-        const r = shotSource({ code, raw: irScreen ? String(irScreen.id ?? irScreen.name) : code, dsDir: dir, figmaOut: fOut, ledger: L[code], irScreen, hand: handCache.v ? handCache.v[code] || null : null });
+        const r = shotOf(code);
         return r.file ? readFileSync(r.file) : null;
       })().then((buf) => {
         if (!buf) return reply(res, 404, { error: 'no picture for this screen' });

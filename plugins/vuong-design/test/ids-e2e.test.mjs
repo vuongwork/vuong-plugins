@@ -240,7 +240,7 @@ test('repro 2: a node added to the HTML of a screen kept as edited by hand is "n
   assert.deepEqual([r2.report.s3.gone, r2.report.s3.figmaGone, r2.report.s3.notInFigma], [[], undefined, [sub.id]]);
   const html = idsPage({ ledger: readLedger(h.ids), report: { screens: r2.report }, irScreens: h.src.map((x) => x.screen), cmd: 'c' });
   assert.match(html.slice(html.indexOf('<h3>Not in Figma yet</h3>')), new RegExp(sub.id));
-  assert.doesNotMatch(html, /<h3>Deleted in Figma<\/h3>/);
+  assert.doesNotMatch(html, /data-kind="figmaGone"/);
   const e = await exportRun(h);
   assert.equal(e.code, 0, e.lines.join('\n'));
   assert.equal(rj(h.F, 'export', 'design-data.json').screens[0].nodes.find((n) => n.id === sub.id).figma, null);

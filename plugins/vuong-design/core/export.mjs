@@ -61,6 +61,7 @@ import { fileURLToPath } from 'node:url';
 import { readProject, projectDefaults } from './project-file.mjs';
 import { readLedger } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
+import { handNodes } from './ids-hand.mjs';
 import { decode, pngSize } from './figma-check.mjs';
 import { classifyScan, handCounts } from './figma-ids.mjs';
 import { idsJobs } from './figma.mjs';
@@ -93,7 +94,7 @@ export function tokensOf(tok) {
 // ---- source of a screen ----
 const CHANGES = ['added', 'copies', 'deleted', 'moved', 'unwritten'];
 const live = (e) => e.status !== 'deleted';
-export const handNodes = (L) => L.nodes.some((e) => live(e) && (e.origin === 'figma' || (e.copies || []).some((c) => c.origin === 'figma' && c.status !== 'deleted')));
+export { handNodes };
 // a node whose ledger parent is not the ID of its HTML parent: moved in Figma (applyHand set the Figma parent)
 function movedInFigma(L) {
   const idOf = new Map();

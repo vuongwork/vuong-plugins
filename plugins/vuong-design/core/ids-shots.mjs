@@ -16,7 +16,7 @@
 //   the picture at w x h, so boxes need no conversion. file = the PNG path (names built here, never from user text).
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { handNodes } from './export.mjs';
+import { handNodes } from './ids-hand.mjs';
 
 export const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
 

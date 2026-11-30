@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main as idsMain } from '../core/ids.mjs';
-import { readLedger } from '../core/ids-ledger.mjs';
+import { readLedger, listCandidates } from '../core/ids-ledger.mjs';
 import { startAnswerServer, main as answerMain } from '../core/answer.mjs';
 import { idsPage, applyIdsAnswers } from '../core/ids-page.mjs';
 import { readProject } from '../core/project-file.mjs';
@@ -23,65 +23,160 @@ async function setup() {
 const post = (url, path, body) => fetch(new URL(path, url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const serve = (s) => startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids] });
 
-test('page: one block per screen with sections, loop groups, an SVG sketch, the file lock', async () => {
+// the HTML of every element with class "q" in the decisions box: [{ attrs, html }]
+const qs = (html) => {
+  const out = [];
+  const re = /<div class="q"([^>]*)>([\s\S]*?)<\/div><!--q-->/g;
+  for (let m; (m = re.exec(html));) out.push({ attrs: m[1], html: m[2] });
+  return out;
+};
+const outsideMore = (html) => html.replace(/<details class="more">[\s\S]*?<\/details>/g, '');
+const KINDS = ['match', 'gone', 'figmaGone', 'hand', 'handCopy', 'rowAdded', 'pick', 'cmatch', 'cgone'];
+
+test('page: nothing to decide; one block per screen with list cards, candidates only in the picker, Details, the file lock', async () => {
   const s = await setup();
   try {
     const L = readLedger(s.ids);
     const html = idsPage({ ledger: L, report: s.report, irScreens: IR.screens, cmd: 'node core/answer.mjs --ids --out X' });
+    assert.match(html, /<section id="todo">[\s\S]*Needs your decision[\s\S]*<p class="none">Nothing to decide\.<\/p>/);
+    for (const k of KINDS) assert.doesNotMatch(html, new RegExp(`data-kind="${k}"`), k);
     assert.equal((html.match(/<section class="scr"/g) || []).length, 1);
-    assert.match(html, /data-screen="ABC1002"/);
-    for (const c of ['HE', 'LI', 'PA', 'TA', 'TO']) assert.match(html, new RegExp(`<input[^>]*class="sec"[^>]*data-from="${c}"(?![^>]*readonly)`));
-    for (const t of ['ABC1002-LI-L01', 'ABC1002-LI-L02', 'ABC1002-TA-L01']) assert.match(html, new RegExp(`class="drop"[^>]*data-id="${t}"`));
-    assert.doesNotMatch(html, /class="drop"[^>]*data-id="ABC1002-PA-L02"/);
-    assert.match(html, /<option value="ABC1002-PA-L02">/);
-    assert.match(html, /<svg[^>]*viewBox="0 0 /);
-    assert.match(html, /<rect[^>]*class="sec-rect"/);
-    assert.match(html, /<rect[^>]*class="loop-rect l\d"/);
-    assert.match(html, /keeps the ID of the template/);
+    assert.match(html, /<section class="scr" data-screen="ABC1002">/);
+    assert.match(html, /<button type="button" id="preview-all">Preview all<\/button>/);
+    assert.match(html, /<button type="button" id="save"[^>]*>Submit all<\/button>/);
+    assert.match(html, /<button type="button" class="preview"[^>]*>Preview<\/button>/);
+    assert.match(html, /<button type="button" class="save[^"]*"[^>]*>Submit ABC1002<\/button>/);
+    assert.match(html, /<button type="button" class="labels"[^>]*>Show ID labels<\/button>/);
+    assert.match(html, /<button type="button" class="pick-on-image"[^>]*>Another repeated part\? Click it on the image<\/button>/);
+    // list cards: one per template, checked; the effect line says what the IDs become
+    const tpls = [...html.matchAll(/<div class="list[^"]*" data-tpl="([^"]+)"/g)].map((m) => m[1]).sort();
+    assert.deepEqual(tpls, ['ABC1002-LI-L01', 'ABC1002-LI-L02', 'ABC1002-TA-L01']);
+    for (const t of tpls) assert.match(html, new RegExp(`<input type="checkbox" class="is-list" data-tpl="${t}" checked`));
+    assert.match(html, /<p class="effect">All 3 share ABC1002-TA-L01, numbered \[1\] \[2\] \[3\]\.<\/p>/);
+    assert.doesNotMatch(html, /button class="unmark"|class="unmark"/);
+    // the picker lists exactly the candidates (no section root, text or icon, nothing inside a list)
+    const sel = html.match(/<select class="addsel"[\s\S]*?<\/select>/)[0];
+    const opts = [...sel.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(opts, listCandidates(L.screens.ABC1002).map((c) => c.id));
+    assert.ok(opts.includes('ABC1002-PA-L02'));
+    for (const no of ['ABC1002', 'ABC1002-HE', 'ABC1002-HE-01', 'ABC1002-TO-01', 'ABC1002-LI-L02']) assert.ok(!opts.includes(no), no);
+    // no picture: the sketch, with one box per ID that has one
+    assert.match(html, /<div class="shot"[^>]*>\s*<svg class="sketch"/);
+    assert.doesNotMatch(html, /<img /);
+    assert.match(html, /<div class="hl[^"]*" data-id="ABC1002-TA-L01 \[2\]" data-loop="ABC1002-TA-L01"/);
+    // Details: sections (editable while proposed), node paths; node paths nowhere else
+    const more = html.match(/<details class="more">[\s\S]*?<\/details>/g);
+    assert.equal(more.length, 1);
+    for (const c of ['HE', 'LI', 'PA', 'TA', 'TO']) assert.match(more[0], new RegExp(`<input[^>]*class="sec"[^>]*data-from="${c}"(?![^>]*readonly)`));
+    assert.match(more[0], /\bn\.\d/);
+    assert.doesNotMatch(outsideMore(html), /\bn\.\d/);
     assert.match(html, /Opened as a file/);
-    assert.doesNotMatch(html, /^<script src|https?:\/\/(?!127)/m);
+    assert.doesNotMatch(html, /<script src|https?:\/\/(?!127)/);
+    assert.match(html, /@media \(max-width: ?720px\)/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('page: a section with an official ID is read only; open match questions, gone IDs, hand-made nodes, component questions are listed', async () => {
+test('page: the picture when the shot source is set, the sketch when null; one div.hl per ID with a box', async () => {
   const s = await setup();
   try {
     const L = readLedger(s.ids);
-    const A = L.screens.ABC1002;
-    const off = JSON.parse(JSON.stringify(A));
-    off.nodes.find((e) => e.id === 'ABC1002-HE-01').status = 'official';
-    off.nodes.push({ id: 'ABC1002-TO-09', kind: 'frame', status: 'proposed', parent: 'ABC1002-TO', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma: '1:2', cmp: null, name: 'hand made <b>', copies: [] });
-    off.pending = [{ node: 'n.9', kind: 'text', layout: false, section: 'n.1', parent: 'n.1', loop: null, optional: false, fp: '', name: 'Q"1', cmp: null, hint: 'header', copies: [], candidates: ['ABC1002-HE-01', 'ABC1002-TO-01'] }];
-    const comps = { v: 1, components: [{ id: 'C-btn', key: 'btn', kind: 'button', screen: 'ABC1002', node: null, fp: 'f', next: 2, status: 'proposed', pending: [{ node: 'C-btn-t.1', parent: 'x', kind: 'text', fp: 'f', name: 'lbl', candidates: ['C-btn-01'] }], nodes: [] }], pending: [{ key: 'card', kind: 'card', screen: 'ABC1002', node: 'n.7', fp: 'g', nodes: [], candidates: ['C-old'] }] };
-    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02'] } } };
-    const html = idsPage({ ledger: { screens: { ABC1002: off }, components: comps }, report: rep, irScreens: IR.screens, cmd: 'c' });
-    assert.match(html, /<input[^>]*class="sec"[^>]*data-from="HE"[^>]*readonly/);
-    assert.match(html, /<input[^>]*class="sec"[^>]*data-from="TO"(?![^>]*readonly)/);
-    assert.match(html, /class="match"[^>]*data-node="n\.9"/);
-    assert.match(html, /<option value="ABC1002-TO-01">/);
-    assert.match(html, /<option value="new">/);
-    assert.match(html, /class="gone"[^>]*data-id="ABC1002-TO-02"/);
-    assert.match(html, /ABC1002-TO-09/);
+    const boxes = { ABC1002: [0, 0, 1280, 800], 'ABC1002-HE': [0, 40, 1280, 60], 'ABC1002-TA-L01': [10, 120, 90, 30], 'ABC1002-TA-L01 [2]': [100, 120, 90, 30] };
+    const shot = (source) => ({ ABC1002: { file: source ? '/x/screen-ABC1002.png' : null, w: 1280, h: 800, source, boxes } });
+    const html = idsPage({ ledger: L, report: s.report, irScreens: IR.screens, shots: shot('html'), cmd: 'c' });
+    assert.match(html, /<img src="\.\/ids\/shot\/ABC1002\.png" width="1280" height="800"/);
+    assert.doesNotMatch(html, /<svg class="sketch"/);
+    assert.doesNotMatch(html, /\/x\/screen-ABC1002\.png/, 'no file path on the page');
+    const hl = [...html.matchAll(/<div class="hl[^"]*" data-id="([^"]+)"/g)].map((m) => m[1]).sort();
+    assert.deepEqual(hl, Object.keys(boxes).sort());
+    assert.match(html, /<div class="hl[^"]*" data-id="ABC1002-TA-L01 \[2\]" data-loop="ABC1002-TA-L01"[^>]*style="left:100px;top:120px;width:90px;height:30px"/);
+    const sk = idsPage({ ledger: L, report: s.report, irScreens: IR.screens, shots: shot(null), cmd: 'c' });
+    assert.match(sk, /<svg class="sketch"/);
+    assert.doesNotMatch(sk, /<img /);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('page: every kind of question appears when the data has it, with its answer buttons and Show on image', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const A = JSON.parse(JSON.stringify(L.screens.ABC1002));
+    A.nodes.find((e) => e.id === 'ABC1002-HE-01').status = 'official';
+    const hand = (id, figma, name) => ({ id, kind: 'frame', status: 'proposed', parent: 'ABC1002-TO', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma, cmp: null, name, copies: [] });
+    A.nodes.push(hand('ABC1002-TO-09', '1:2', 'hand made <b>'), hand('ABC1002-TO-10', '1:3', 'Tab 1'));
+    A.nodes.find((e) => e.id === 'ABC1002-TA-L01').copies.push({ i: '4', node: null, figma: '1:5', origin: 'figma', status: 'proposed' });
+    A.pending = [{ node: 'n.9', kind: 'text', layout: false, section: 'n.1', parent: 'n.1', loop: null, optional: false, fp: '', name: 'Q"1', cmp: null, hint: 'header', copies: [], candidates: ['ABC1002-HE-02', 'ABC1002-TO-01'] }];
+    // a list dropped earlier, a node marked as a list by hand
+    A.loops = { dropped: ['ABC1002-LI-L01'], added: ['ABC1002-PA-L02'] };
+    const li = A.nodes.find((e) => e.id === 'ABC1002-LI-L01'); li.loop = null; li.copies = [];
+    const pa = A.nodes.find((e) => e.id === 'ABC1002-PA-L02'); pa.loop = 'ABC1002-PA-L02';
+    const comps = { v: 1, components: [
+      { id: 'C-btn', key: 'btn', kind: 'button', screen: 'ABC1002', node: null, fp: 'f', next: 2, status: 'proposed', pending: [{ node: 'C-btn-t.1', parent: 'x', kind: 'text', fp: 'f', name: 'lbl', candidates: ['C-btn-01'] }], nodes: [] },
+      { id: 'C-old', key: 'old', kind: 'card', screen: 'ABC1002', node: null, fp: 'o', next: 1, status: 'official', pending: [], nodes: [] },
+      { id: 'C-gone', key: 'gone', kind: 'card', screen: 'ABC1002', node: null, fp: 'g', next: 1, status: 'official', pending: [], nodes: [] }],
+    pending: [{ key: 'card', kind: 'card', screen: 'ABC1002', node: 'n.7', fp: 'g', nodes: [], candidates: ['C-old'] }] };
+    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01'], figmaGone: ['ABC1002-HE-01'], notInFigma: ['ABC1002-PA-01'],
+      hand: { added: 1, copies: 1, deleted: 1, moved: 0, unwritten: 0, unclear: 1, questions: [{ id: 'ABC1002-HE-02', vi: '', fids: ['1:7', '1:8'] }] } } } };
+    // the scan: TO-10 is a copy of TA-01 (same vid), TO-09 was added (no vid)
+    const handFiles = { ABC1002: { screen: 'ABC1002', bare: [], nodes: [['', '', '1:2', 0, [0, 0, 1, 1]], ['ABC1002-TA-01', '', '1:3', 0, [0, 0, 1, 1]]] } };
+    const html = idsPage({ ledger: { screens: { ABC1002: A }, components: comps }, report: rep, irScreens: IR.screens, hand: handFiles, cmd: 'c' });
+    const all = qs(html);
+    const kinds = all.map((q) => q.attrs.match(/data-kind="([^"]+)"/)[1]);
+    for (const k of KINDS) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
+    const get = (kind, key) => { const q = all.find((x) => x.attrs.includes(`data-kind="${kind}"`) && (key === undefined || x.attrs.includes(`data-key="${key}"`))); assert.ok(q, `${kind} ${key}`); return q; };
+    assert.match(html, /<section id="todo">[\s\S]*Needs your decision \(\d+\)/);
+    assert.doesNotMatch(html, /<p class="none">/);
+    for (const q of all) {
+      const n = (q.html.match(/<button type="button" class="ans"/g) || []).length;
+      const kind = q.attrs.match(/data-kind="([^"]+)"/)[1];
+      if (['gone', 'figmaGone', 'cgone'].includes(kind)) { assert.equal(n, 1, kind); assert.match(q.html, /class="ans" data-value="retire">Retire its ID</); } else assert.ok(n >= 2, `${kind}: ${n} answers`);
+      if (!kind.startsWith('c')) assert.match(q.html, /<button type="button" class="show" data-screen="ABC1002" data-(id|fid|node)="/, kind);
+      if (!kind.startsWith('c')) assert.match(q.attrs, /data-screen="ABC1002"/);
+    }
+    // matches: one button per old ID, then "No, it is new"; the node path is not in the source outside Details
+    const m = get('match');
+    assert.match(m.html, /data-value="ABC1002-HE-02"/);
+    assert.match(m.html, /data-value="new">No, it is new</);
+    assert.match(m.html, /Q&quot;1/);
+    assert.doesNotMatch(outsideMore(html), /\bn\.\d/);
+    // gone from the HTML vs deleted in Figma
+    assert.match(get('gone', 'ABC1002-TO-02').html, /is gone from the HTML/);
+    assert.match(get('figmaGone', 'ABC1002-HE-01').html, /was deleted in Figma but is still in the HTML/);
+    assert.ok(!all.some((q) => q.attrs.includes('data-kind="gone"') && q.attrs.includes('data-key="ABC1002-HE-01"')));
+    // by hand: an added node, a copy (with the original), a list row, two copies that carry one ID
+    const h = get('hand', 'ABC1002-TO-09');
+    assert.match(h.html, /Added by hand in Figma/);
+    assert.match(h.html, /hand made &lt;b&gt;/);
     assert.doesNotMatch(html, /hand made <b>/);
-    assert.match(html, /class="cmatch"[^>]*data-key="card"/);
-    assert.match(html, /class="cmatch"[^>]*data-key="C-btn-t\.1"/);
-  } finally { rmSync(s.d, { recursive: true, force: true }); }
-});
-
-test('page: IDs deleted in Figma are listed apart from the ones gone from the HTML; IDs not in Figma yet have no control', async () => {
-  const s = await setup();
-  try {
-    const L = readLedger(s.ids);
-    const A = L.screens.ABC1002;
-    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01'], figmaGone: ['ABC1002-HE-01'], notInFigma: ['ABC1002-PA-01'], hand: { added: 0, copies: 0, deleted: 1, moved: 0, unwritten: 0, unclear: 0 } } } };
-    const html = idsPage({ ledger: { screens: { ABC1002: A }, components: L.components }, report: rep, irScreens: IR.screens, cmd: 'c' });
-    const part = (title) => { const i = html.indexOf(`<h3>${title}</h3>`); assert.ok(i >= 0, title); const j = html.indexOf('<h3>', i + 4); return html.slice(i, j < 0 ? undefined : j); };
-    const gone = part('Gone from the HTML'), fig = part('Deleted in Figma'), nf = part('Not in Figma yet');
-    assert.match(gone, /class="gone"[^>]*data-id="ABC1002-TO-02"/);
-    assert.doesNotMatch(gone, /ABC1002-HE-01/, 'an ID deleted in Figma is not under "Gone from the HTML"');
-    assert.match(fig, /class="fgone"[^>]*data-id="ABC1002-HE-01"/);
+    const hc = get('handCopy', 'ABC1002-TO-10');
+    assert.match(hc.attrs, /data-of="ABC1002-TA-01"/);
+    assert.match(hc.html, /appears twice/);
+    assert.match(hc.html, /data-value="tpl">It is a row of a list</);
+    const ra = get('rowAdded', 'ABC1002-TA-L01 [4]');
+    assert.match(ra.html, /data-value="keep">Keep as row \[4\]</);
+    const pk = get('pick', 'ABC1002-HE-02');
+    assert.match(pk.html, /data-value="1:7"/);
+    assert.match(pk.html, /data-value="1:8"/);
+    // components: their own group with Submit components
+    assert.ok(get('cmatch', 'card'));
+    assert.ok(get('cmatch', 'C-btn-t.1'));
+    assert.ok(get('cgone', 'C-gone'));
+    assert.ok(!all.some((q) => q.attrs.includes('data-kind="cgone"') && q.attrs.includes('data-key="C-old"')), 'a candidate of an open question is not asked as gone');
+    assert.match(html, /<button type="button" class="save-cmp[^"]*">Submit components<\/button>/);
+    // list cards: the dropped one unchecked, the marked one with Unmark; neither in the picker
+    assert.match(html, /<input type="checkbox" class="is-list" data-tpl="ABC1002-LI-L01"(?! checked)/);
+    assert.match(html, /<div class="list[^"]*" data-tpl="ABC1002-PA-L02"[\s\S]*?<button type="button" class="unmark"/);
+    assert.match(html, /<input type="checkbox" class="is-list" data-tpl="ABC1002-PA-L02" checked/);
+    const sel = html.match(/<select class="addsel"[\s\S]*?<\/select>/)[0];
+    assert.doesNotMatch(sel, /value="ABC1002-PA-L02"/);
+    // Details: the section with an official ID is read only; not in Figma yet, no control
+    const more = html.match(/<details class="more">[\s\S]*?<\/details>/)[0];
+    assert.match(more, /<input[^>]*class="sec"[^>]*data-from="HE"[^>]*readonly/);
+    assert.match(more, /<input[^>]*class="sec"[^>]*data-from="TO"(?![^>]*readonly)/);
+    const nf = more.slice(more.indexOf('<h3>Not in Figma yet</h3>'));
     assert.match(nf, /ABC1002-PA-01/);
-    assert.doesNotMatch(nf, /<input|<select/, 'nothing to answer for a node not built yet');
+    assert.doesNotMatch(nf.slice(0, nf.indexOf('</table>')), /<input|<select|<button/);
+    // the screen header counts the questions of the screen
+    assert.match(html, /<section class="scr" data-screen="ABC1002">\s*<h2>ABC1002 <span[^>]*>· \d+ IDs · 7 to decide<\/span>/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -266,7 +361,7 @@ test('only the submitted screens become official; the others stay byte-identical
 });
 
 const skipBrowser = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
-test('browser: no page errors; Check shows counts; drop a list, answer a match, Submit one screen; the ledger follows', { skip: skipBrowser }, async () => {
+test('browser: no page errors; Preview all shows counts; drop a list, answer a match, Submit one screen; the ledger follows', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
   const browser = await launchBrowser();
   const s = await setup2();
@@ -279,22 +374,21 @@ test('browser: no page errors; Check shows counts; drop a list, answer a match, 
     await page.goto(srv.url + 'ids');
     assert.equal(await page.locator('#vd-file-lock').count(), 0);
     assert.equal(await page.locator('section[data-screen]').count(), 2);
-    // Check (all screens): counts in the message, nothing written
+    // Preview all (all screens): counts in the message, nothing written
     const fa = join(s.ids, 'ABC1002.json'), fx = join(s.ids, 'XYZ01.json');
     const a0 = readFileSync(fa, 'utf8'), x0 = readFileSync(fx, 'utf8');
-    await page.click('#check');
+    await page.click('#preview-all');
     await page.waitForFunction(() => /After Submit/.test(document.getElementById('msg').textContent));
     assert.match(await page.textContent('#msg'), /ABC1002: \d+ official, \d+ waiting; XYZ01: \d+ official/);
     assert.equal(readFileSync(fa, 'utf8'), a0);
     // answer on ABC1002: drop a list, answer the match question, mark a single node
     const sec = page.locator('section[data-screen="ABC1002"]');
-    await sec.locator('input.drop[data-id="ABC1002-TA-L01"]').check();
-    const sel = sec.locator('select.match');
-    assert.equal(await sel.count(), 1);
-    await sel.selectOption('new');
+    await sec.locator('input.is-list[data-tpl="ABC1002-TA-L01"]').uncheck();
+    const q = page.locator('#todo div.q[data-screen="ABC1002"][data-kind="match"]');
+    assert.equal(await q.count(), 1);
+    await q.locator('button.ans[data-value="new"]').click();
     await sec.locator('select.addsel').selectOption('ABC1002-PA-L02');
-    await sec.locator('button.addbtn').click();
-    assert.equal(await sec.locator('ul.added li').count(), 1);
+    assert.equal(await sec.locator('ul.marks li').count(), 1);
     const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
     await sec.locator('button.save').click();
     const resp = await saved;
@@ -351,6 +445,10 @@ test('server: GET /ids/shot/<code>.png serves the picture of a ledger screen onl
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('content-type'), 'image/png');
     assert.deepEqual(Buffer.from(await ok.arrayBuffer()), png);
+    // the page shows that picture, with the candidates of the ledger in the picker
+    const page = await (await fetch(new URL('ids', srv.url))).text();
+    assert.match(page, /<img src="\.\/ids\/shot\/ABC1002\.png" width="1280" height="800"/);
+    assert.match(page, /<option value="ABC1002-PA-L02">/);
     for (const p of ['ids/shot/..%2Fx.png', 'ids/shot/NOPE.png', 'ids/shot/ABC1002.PNG', 'ids/shot/%2e%2e%2f%2e%2e%2fx.png']) assert.equal((await fetch(new URL(p, srv.url))).status, 404, p);
     // a ledger screen without any picture: 404
     rmSync(join(fo, 'figma', 'shot-ABC1002.png'));

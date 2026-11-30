@@ -469,10 +469,10 @@ test('a row added by hand to a list (same structure as its items): the template 
   assert.equal(ledgerBytes(h), b0, 'a second ids run: the same list item 4, no item 5');
   assert.ok(!(await plan(h)).st.order.some((k) => k.startsWith('ids-')), 'no ids batch before approval');
   assert.equal(pd(r4, 'vid'), '');
-  // the page lists it with a skip box; Submit makes it official, then the ids batch writes it
+  // the page asks about it (keep as a row, or no ID); Submit makes it official, then the ids batch writes it
   const { idsPage } = await import('../core/ids-page.mjs');
   const html = idsPage({ ledger: readLedger(h.ids), report: { screens: r.report }, cmd: 'x' });
-  assert.ok(html.includes(`data-id="${tpl.id} [4]"`) && html.includes('class="cskip"'), 'listed on the page');
+  assert.ok(html.includes(`data-kind="rowAdded" data-key="${tpl.id} [4]"`), 'asked on the page');
   idsAgain(h, { approveAll: true });
   const { st } = await plan(h);
   assert.deepEqual(rj(h.F, st.batches['ids-01'].data).jobs[0].entries.map((x) => [x[0], x[1], x[2]]).sort(), [[r4.id, tpl.id, '4'], [t4.id, tplText.id, '4']].sort());
@@ -796,7 +796,7 @@ test('two copies of a node and the ledger knows neither: asked on the page (figm
   assert.equal(r.ledger.screens.s3.nodes.filter((e) => e.origin === 'figma').length, 0, 'no ID moves silently');
   assert.equal(r.ledger.screens.s3.nodes.find((e) => e.id === btn.id).figma, vidNodes(h.fig, btn.id)[0].id, 'figma id fixed from the scan');
   const { idsPage } = await import('../core/ids-page.mjs');
-  assert.ok(idsPage({ ledger: readLedger(h.ids), report: { screens: r.report }, cmd: 'x' }).includes(`class="fpick" data-key="${t.id}"`));
+  assert.ok(idsPage({ ledger: readLedger(h.ids), report: { screens: r.report }, cmd: 'x' }).includes(`data-kind="pick" data-key="${t.id}"`));
   idsAgain(h, { approveAll: true, answers: { s3: { figmaPick: { [t.id]: a.id } } } });
   const r2 = idsAgain(h);
   assert.deepEqual(r2.ledger.screens.s3.nodes.filter((e) => e.origin === 'figma').map((e) => e.figma), [b.id]);

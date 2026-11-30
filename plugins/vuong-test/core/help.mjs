@@ -52,7 +52,8 @@ const GROUPS = [
   ]],
   ["Biến môi trường", [
     ["E2E_HEADED=1  E2E_SLOWMO=<ms>", "Mở browser để xem (slow-mo chỉ khi muốn xem)"],
-    ["E2E_MERGE=1  /  API_MERGE=1", "Chạy lại một phần case, giữ kết quả các case khác"],
+    ["run.mjs <scope> --failed  /  --cases ID,ID", "Chỉ chạy lại case chưa pass (kèm Pre) / các case đã chọn, giữ kết quả các case khác"],
+    ["E2E_MERGE=1  /  API_MERGE=1", "Giữ kết quả cũ khi chạy lại (vẫn chạy mọi case)"],
     ["VUONG_TEST_GUARD=off  /  VUONG_TEST_GUARD_EXTRA=<regex>", "Tắt hook chặn lệnh nguy hiểm / thêm mẫu chặn riêng của project"],
   ]],
   ["Bảo trì plugin", [

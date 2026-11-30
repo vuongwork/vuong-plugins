@@ -29,6 +29,13 @@ export function writeBlockReason(detected, environments, expect) {
 }
 
 /** shorten a stored body */
+/** VT_CASES=ID,ID (set by `core/run.mjs --failed / --cases`): only these cases run, the others are skipped and
+ *  their earlier results kept (merge). null = run every case. */
+export function onlyCases() {
+  const v = process.env.VT_CASES;
+  return v ? new Set(v.split(/[,\s]+/).filter(Boolean)) : null;
+}
+
 export const clip = (t, n = 2000) => (t == null ? undefined : t.length > n ? `${t.slice(0, n)}… (${t.length} chars)` : t);
 /** hide secrets in a JSON/form body before it is stored in results */
 export const redact = (t) =>

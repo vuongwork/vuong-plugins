@@ -47,8 +47,9 @@ selectors from `W/page-map-e2e-<g>.md`, not from the page's HTML / JS. Request b
    code; read code only for what a failing dry run shows the spec does not say. Write each file
    with the Write tool in as few large Writes as you can. Make `test.config.json` `stacks[]` run your files (`node $PLUGIN/core/run.mjs <scope> --dry`), dry-run
    with `node $PLUGIN/core/run.mjs <scope> --only <your stacks>` (it starts / stops the server; an E2E group: `--only e2e
-   --files W/e2e-<g>.mjs`, out `W/e2e-<g>/`, and leave test.config.json to the main session), fix, rerun only the failing cases with
-   `--merge`, and run `lint-tests.mjs` until it passes. Do not write your own run script, never start a server
+   --files W/e2e-<g>.mjs`, out `W/e2e-<g>/`, and leave test.config.json to the main session), fix, then rerun only the cases that did not pass: the same
+   command + `--failed` (run.mjs prints it; the kits skip the passed cases, results merged) — never the whole file
+   again for a few failures — and run `lint-tests.mjs` until it passes. Do not write your own run script, never start a server
    yourself or move to another port: run.mjs queues parallel runs or gives each its own port (Bash timeout 600000). When the prompt names
    existing tests: first `review-tests.mjs` → `W/existing-tests.md`, fill Case / Matches Expected (Decision only
    from answers.md `T<n>` rows) with one Write of `W/_fill-existing.md` (`| # | Case | Matches Expected? | Verdict |`, one row

@@ -1,7 +1,7 @@
 // plan 6 Task 9: export: design-data.json (checked against schemas/design-data.v1) and numbered screen images.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { designData, checkRefs, labelsFor, placeLabels, numberedShot, screenSource, tokensOf, main as exportMain } from '../core/export.mjs';
@@ -158,6 +158,8 @@ test('labelsFor: content nodes only (no layout node, no screen or section root),
   assert.deepEqual(labels.map((l) => l.text).sort(), want.sort());
   assert.ok(!labels.some((l) => /-L\d/.test(l.text)));
   const li = labels.find((l) => l.text === 'LI-02');
+  byId(s, 'ABC1002-HE-01').box = { x: 0, y: 0, w: 0, h: 0 };
+  assert.ok(!labelsFor(L, s).some((l) => l.text === 'HE-01'), 'an empty box gets no label');
   assert.deepEqual([li.box, li.section], [byId(s, 'ABC1002-LI-02').box, 'LI']);
 });
 
@@ -230,8 +232,15 @@ test('numberedShot: labels drawn on the 2x shot; no split when they fit; a 1920 
     const t0 = Date.now();
     const b = await numberedShot(browser, big, many, { width: 1920, sections: secs });
     assert.equal(b.split, true);
-    assert.deepEqual(b.parts.map((x) => x.section), ['HE', 'LI']);
-    for (const part of b.parts) assert.ok(pngWH(part.png)[0] > 0);
+    assert.deepEqual([...new Set(b.parts.map((x) => x.section))], ['HE', 'LI']);
+    for (const part of b.parts) { assert.ok(pngWH(part.png)[0] > 0); assert.equal(part.ok, true, `${part.section} ${part.tile}: labels fit`); }
+    assert.ok(b.parts.filter((x) => x.section === 'LI').length > 1, 'the full-width section is cut in tiles');
+    assert.ok(b.parts.every((x) => (b.parts.filter((y) => y.section === x.section).length > 1 ? x.tile >= 1 : x.tile === null)));
+    // 300 labels on one node: no tile helps; the part says so
+    const pile = Array.from({ length: 300 }, (_, k) => ({ text: `HE-${k + 1}`, box: { x: 20, y: 20, w: 40, h: 10 }, section: 'HE' }));
+    const c = await numberedShot(browser, png, pile, { width: 390, sections: [{ code: 'HE', box: { x: 0, y: 0, w: 390, h: 600 } }] });
+    assert.equal(c.split, true);
+    assert.deepEqual(c.parts.map((x) => [x.section, x.ok]), [['HE', false]]);
     assert.deepEqual(pngWH(b.png), [3840, 8526]);
     assert.ok(Date.now() - t0 < 60000);
   } finally { await browser.close(); }
@@ -263,10 +272,10 @@ const runCode = (code, fig) => new AsyncFunction('figma', code)(fig);
 const rj = (...p) => JSON.parse(readFileSync(join(...p), 'utf8'));
 const NS = 'vuongdesign';
 
-async function built({ approveAll = true } = {}) {
+async function built({ approveAll = true, screens = SCREENS } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'vd-export-')), ds = join(d, 'ds');
   mkdirSync(ds);
-  const src = SCREENS();
+  const src = screens();
   writeFileSync(join(ds, 'ir.json'), JSON.stringify({ file: 'f.html', root: '.sc', widen: null, screens: src.map((s) => ({ id: s.screen.id, name: 'Fake screen', W: [320, 420], svgDefs: {}, tree: s.screen.tree })) }));
   for (const s of src) writeFileSync(join(ds, `spec-norm-${s.screen.id}.json`), JSON.stringify(s.spec));
   writeFileSync(join(ds, 'tokens.json'), JSON.stringify({ primitive: { color: { c01: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } } } } }));
@@ -410,4 +419,46 @@ test('export writes the numbered screen image from shot-<screen>.png', { skip: P
   assert.ok(existsSync(join(h.F, 'export', 's3.png')));
   assert.deepEqual(pngWH(readFileSync(join(h.F, 'export', 's3.png'))), [640, 400]);
   assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['design-data.json', 's3.png']);
+});
+
+test('export: design-data.json is written before the images (a failing image step keeps it); crowded section images are reported on stdout and in imagesCrowded; a shot without a scan since is warned', async () => {
+  const h = await built();
+  await plan(h);
+  await sendAll(h);
+  writeFileSync(join(h.F, 'shot-s3.png'), Buffer.from('not drawn by the fake'));
+  const fakeBrowser = async () => ({ close: async () => {} });
+  const crowded = async (b, png) => ({ png, split: true, ok: false, items: [], parts: [{ section: 'HE', tile: null, png, ok: true }, { section: 'LI', tile: 1, png, ok: true }, { section: 'LI', tile: 2, png, ok: false }] });
+  const { code, lines } = await exportRun(h, { launchBrowser: fakeBrowser, numberedShot: crowded });
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(lines.length <= 15);
+  assert.ok(lines.some((l) => /warning: labels still overlap in 1 image \(s3\.LI\.2\.png/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /warning: 1 screen not scanned since the shot or the build \(s3\)/.test(l)), lines.join('\n'));
+  const d = rj(h.F, 'export', 'design-data.json');
+  assert.deepEqual(checkSchema(SCHEMA, d), []);
+  assert.deepEqual([d.screens[0].image, d.screens[0].images, d.screens[0].imagesCrowded], ['s3.png', ['s3.HE.png', 's3.LI.1.png', 's3.LI.2.png'], ['s3.LI.2.png']]);
+  for (const f of ['s3.png', ...d.screens[0].images]) assert.ok(existsSync(join(h.F, 'export', f)), f);
+  // the image step fails (not a setup error): design-data.json of this run is there
+  rmSync(join(h.F, 'export'), { recursive: true });
+  await assert.rejects(exportRun(h, { launchBrowser: fakeBrowser, numberedShot: async () => { throw new Error('canvas lost'); } }), /canvas lost/);
+  const d2 = rj(h.F, 'export', 'design-data.json');
+  assert.deepEqual(checkSchema(SCHEMA, d2), []);
+  assert.equal(d2.screens[0].image, undefined);
+});
+
+test('export: screens A and A-2 keep their own images; the previous export\'s images are removed, none named with a screen prefix', { skip: PW_SKIP }, async () => {
+  const two = () => [scr('A', F('head', { bg: BG }, T('Title'))), scr('A-2', F('head', { bg: BG }, T('Other')))];
+  const h = await built({ screens: two });
+  await plan(h);
+  await sendAll(h);
+  const browser = await launchBrowser();
+  try { for (const s of ['A', 'A-2']) writeFileSync(join(h.F, `shot-${s}.png`), await blankPng(browser, 640, 400)); } finally { await browser.close(); }
+  mkdirSync(join(h.F, 'export'), { recursive: true });
+  writeFileSync(join(h.F, 'export', 'A.HE.png'), 'old');
+  for (let k = 0; k < 2; k++) {
+    const { code, lines } = await exportRun(h, { launchBrowser });
+    assert.equal(code, 0, lines.join('\n'));
+    const d = rj(h.F, 'export', 'design-data.json');
+    assert.deepEqual(d.screens.map((s) => s.image), ['A.png', 'A-2.png']);
+    assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['A-2.png', 'A.png', 'design-data.json'], 'both images, the old section image gone');
+  }
 });

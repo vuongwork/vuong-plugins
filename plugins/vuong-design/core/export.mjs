@@ -9,7 +9,13 @@
 // the top-left of every content node (no layout node, no screen or section root), only at the template of a list (copies
 // carry the template's ID). Labels are >= 12 px high when the image is shown 900 px wide and never overlap: a label that
 // has to move from its node gets a leader line. A screen where they do not all fit near their node gets one more image
-// per section (<screen>-<section>.png, the section cut out and labelled again). No Figma call: the images are drawn by
+// per section (<screen>.<section>.png, the section cut out and labelled again; '.' is in no screen or section code, so
+// no file name meets another screen's). A section still crowded is cut in halves side by side (narrower: bigger labels
+// relative to the screen) down to 240 screen px: <screen>.<section>.<k>.png. Images whose labels still overlap are
+// listed on stdout and in the screen's imagesCrowded (the whole-screen image of a split screen is an overview: its
+// labels may overlap). Every *.png of the previous export is removed first; design-data.json is written before the
+// images and again with their paths. A warning names the screens with a shot but no scan since (pending scan job, or
+// no scan of the current build). No Figma call: the images are drawn by
 // the local Chromium (browser.mjs, VD_PLAYWRIGHT_FROM); without Playwright design-data.json is written and the images
 // are skipped (one stdout line).
 //
@@ -40,7 +46,7 @@
 //   ay, moved }], ok, lh, fs }   in png pixels (png = the screen at pngW / width); ok = every label placed without overlap
 //   within `reach` label heights of its node.
 // numberedShot(browser, png, labels, { docWidth = 900, width, sections: [{ code, box }] }) -> { png, split, parts:
-//   [{ section, png }], items }
+//   [{ section, tile (1.. or null), png, ok, crop }], items, ok }
 // main(argv, { log, now, launchBrowser }) -> exit code (0 written, 1 refused / data check failed, 2 usage).
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -189,7 +195,7 @@ export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new 
       .filter(([c]) => { const r = byId.get(`${code}-${c}`); return r && r.status === 'official'; })
       .map(([c, v]) => ({ code: c, name: v.name ?? '', root: `${code}-${c}` }));
     const scr = { code, name: String(s.name ?? raw), source };
-    if (images[code]) { if (images[code].image) scr.image = images[code].image; if (images[code].images && images[code].images.length) scr.images = images[code].images; }
+    if (images[code]) { if (images[code].image) scr.image = images[code].image; if (images[code].images && images[code].images.length) scr.images = images[code].images; if (images[code].crowded && images[code].crowded.length) scr.imagesCrowded = images[code].crowded; }
     if (rootBox) scr.size = { w: rootBox.w, h: rootBox.h };
     Object.assign(scr, { sections, nodes, loops });
     screens.push(scr);
@@ -243,12 +249,15 @@ export function labelsFor(L, screen) {
   const out = [];
   for (const e of L.nodes) {
     if (e.status !== 'official' || e.kind === 'layout' || e.kind === 'screen' || roots.has(e.id) || !box.has(e.id)) continue;
+    const b = box.get(e.id);
+    if (!b || (!b.x && !b.y && !b.w && !b.h)) continue; // no box (a node the readback and the HTML lack)
     const text = String(e.id).startsWith(`${L.screen}-`) ? e.id.slice(L.screen.length + 1) : e.id;
     out.push({ text, box: box.get(e.id), section: text.split('-')[0] });
   }
   return out;
 }
 
+const MIN_TILE = 240; // screen px: a section image is not cut narrower than this
 const CW = 0.62; // monospace advance per font px (the label text is squeezed to the box if the font is wider)
 export function placeLabels(labels, { width, pngW, pngH, docWidth = 900, reach = 4 }) {
   const s = pngW / (width || pngW / 2);
@@ -316,6 +325,19 @@ export async function numberedShot(browser, png, labels, { docWidth = 900, width
     const p = placeLabels(labels, { width: W, pngW, pngH, docWidth });
     const full = await draw(null, p);
     const parts = [];
+    // a crop [x0, y0, x1, y1] (png px) with its labels; still crowded -> cut in two halves side by side (narrower: the
+    // labels are drawn smaller relative to the screen at the document width), down to MIN_TILE screen px wide
+    const tile = async (code, xs, x0, y0, x1, y1, out) => {
+      const shifted = xs.map((l) => ({ ...l, box: { ...l.box, x: l.box.x - x0 / s, y: l.box.y - y0 / s } }));
+      const q = placeLabels(shifted, { width: (x1 - x0) / s, pngW: x1 - x0, pngH: y1 - y0, docWidth });
+      if (!q.ok && (x1 - x0) / s >= 2 * MIN_TILE) {
+        const mid = Math.round((x0 + x1) / 2);
+        const left = xs.filter((l) => l.box.x * s < mid), right = xs.filter((l) => l.box.x * s >= mid);
+        if (left.length && right.length) { await tile(code, left, x0, y0, mid, y1, out); await tile(code, right, mid, y0, x1, y1, out); return; }
+      }
+      q.items = q.items.map((it) => ({ ...it, x: it.x + x0, y: it.y + y0, ax: it.ax + x0, ay: it.ay + y0 }));
+      out.push({ section: code, png: await draw([x0, y0, x1 - x0, y1 - y0], q), ok: q.ok, crop: [x0, y0, x1 - x0, y1 - y0] });
+    };
     if (!p.ok) {
       for (const sec of sections) {
         const mine = labels.filter((l) => l.section === sec.code);
@@ -324,10 +346,9 @@ export async function numberedShot(browser, png, labels, { docWidth = 900, width
         const x0 = Math.max(0, Math.floor(sec.box.x * s) - m), y0 = Math.max(0, Math.floor(sec.box.y * s) - m);
         const x1 = Math.min(pngW, Math.ceil((sec.box.x + sec.box.w) * s) + m), y1 = Math.min(pngH, Math.ceil((sec.box.y + sec.box.h) * s) + m);
         if (x1 - x0 < 1 || y1 - y0 < 1) continue;
-        const shifted = mine.map((l) => ({ ...l, box: { ...l.box, x: l.box.x - x0 / s, y: l.box.y - y0 / s } }));
-        const q = placeLabels(shifted, { width: (x1 - x0) / s, pngW: x1 - x0, pngH: y1 - y0, docWidth });
-        q.items = q.items.map((it) => ({ ...it, x: it.x + x0, y: it.y + y0, ax: it.ax + x0, ay: it.ay + y0 }));
-        parts.push({ section: sec.code, png: await draw([x0, y0, x1 - x0, y1 - y0], q), ok: q.ok });
+        const out = [];
+        await tile(sec.code, mine, x0, y0, x1, y1, out);
+        out.forEach((x, k) => { x.tile = out.length > 1 ? k + 1 : null; parts.push(x); });
       }
     }
     return { png: full, split: !p.ok, parts, items: p.items, ok: p.ok };
@@ -467,9 +488,19 @@ export async function main(argv, deps = {}) {
     const bad = [...checkSchema(loadSchema('design-data'), data), ...checkRefs(data)];
     if (bad.length) { log(`export: design-data.json not written: ${bad.length} problem${bad.length === 1 ? '' : 's'}: ${bad.slice(0, 4).join('; ')}${bad.length > 4 ? '; ...' : ''}`); return 1; }
 
-    // the numbered images
+    // design-data.json first (an image step that fails later never loses it), again with the image paths
     mkdirSync(exp, { recursive: true });
+    const file = join(exp, 'design-data.json');
+    let text = dataText(data);
+    writeFileSync(file, text);
+    // the images of the previous export go (a screen code may contain '-': no prefix matching)
+    for (const f of readdirSync(exp)) if (f.endsWith('.png')) rmSync(join(exp, f));
     const lines = [];
+    // a shot taken after the last scan of a screen (or no scan of its build): the image may show hand edits the data lacks
+    const pendScan = new Set(Object.values(st.scanJobs || {}).filter((j) => j.status === 'pending').flatMap((j) => j.screens || []));
+    const unscanned = [...rawOf].filter(([c, raw]) => existsSync(join(F, `shot-${safe(raw)}.png`)) && st.ids && st.ids[c] && (pendScan.has(c) || !(hands[c] && handOk(c)))).map(([c]) => c);
+    if (unscanned.length) lines.push(`warning: ${plural(unscanned.length, 'screen')} not scanned since the shot or the build (${list(unscanned)}): hand edits may be missing from the data; run figma.mjs scan and ingest-scan`);
+    const shotFn = deps.numberedShot || numberedShot;
     if (o['no-images']) lines.push('images: not drawn (--no-images)');
     else {
       let browser = null;
@@ -478,32 +509,39 @@ export async function main(argv, deps = {}) {
         lines.push(`images: skipped (${e.message}; set VD_PLAYWRIGHT_FROM to draw them); design-data.json written without image paths`);
       }
       if (browser) {
-        const images = {}, noShot = [], split = [];
+        const images = {}, noShot = [], split = [], crowded = [];
         let n = 0, ms = 0;
         try {
           for (const s of data.screens) {
             const raw = rawOf.get(s.code), shot = join(F, `shot-${safe(raw)}.png`);
             const roots = st.shots && st.shots.roots;
             if (!existsSync(shot) || (roots && roots[raw] !== undefined && roots[raw] !== st.screens[raw].root)) { noShot.push(s.code); continue; }
-            for (const f of readdirSync(exp)) if (f === `${safe(s.code)}.png` || (f.startsWith(`${safe(s.code)}-`) && f.endsWith('.png'))) rmSync(join(exp, f));
             const t0 = Date.now();
             const L = ledger.screens[s.code];
             const secs = s.sections.map((x) => ({ code: x.code, box: (s.nodes.find((k) => k.id === x.root) || {}).box }));
-            const r = await numberedShot(browser, readFileSync(shot), labelsFor(L, s), { width: s.size ? s.size.w : undefined, sections: secs });
-            const img = `${safe(s.code)}.png`;
+            const r = await shotFn(browser, readFileSync(shot), labelsFor(L, s), { width: s.size ? s.size.w : undefined, sections: secs });
+            // '.' never occurs in a screen or section code: <screen>.<section>[.<k>].png cannot meet another screen's file
+            const img = `${s.code}.png`;
             writeFileSync(join(exp, img), r.png);
-            images[s.code] = { image: img, images: [] };
-            for (const p of r.parts) { const f = `${safe(s.code)}-${safe(p.section)}.png`; writeFileSync(join(exp, f), p.png); images[s.code].images.push(f); }
+            images[s.code] = { image: img, images: [], crowded: [] };
+            for (const p of r.parts) {
+              const f = `${s.code}.${p.section}${p.tile ? `.${p.tile}` : ''}.png`;
+              writeFileSync(join(exp, f), p.png);
+              images[s.code].images.push(f);
+              if (!p.ok) { images[s.code].crowded.push(f); crowded.push(f); }
+            }
+            if (r.split && !r.parts.length) { images[s.code].crowded.push(img); crowded.push(img); }
             if (r.split) split.push(s.code);
             n++; ms += Date.now() - t0;
           }
         } finally { await browser.close(); }
         data = designData({ ...base, images });
-        lines.push(`images: ${n} written${n ? ` (${Math.round(ms / n)} ms per screen)` : ''}${split.length ? `; labels too crowded, one more image per section: ${list(split)}` : ''}${noShot.length ? `; no current screenshot for ${list(noShot)} (figma.mjs shots or serve --shots)` : ''}`);
+        lines.push(`images: ${n} written${n ? ` (${Math.round(ms / n)} ms per screen)` : ''}${split.length ? `; labels too crowded, more images per section: ${list(split)}` : ''}${noShot.length ? `; no current screenshot for ${list(noShot)} (figma.mjs shots or serve --shots)` : ''}`);
+        if (crowded.length) lines.push(`warning: labels still overlap in ${plural(crowded.length, 'image')} (${list(crowded)}; imagesCrowded in design-data.json)`);
+        text = dataText(data);
+        writeFileSync(file, text);
       }
     }
-    const file = join(exp, 'design-data.json'), text = dataText(data);
-    writeFileSync(file, text);
     const nodes = data.screens.reduce((a, s) => a + s.nodes.length, 0), loops = data.screens.reduce((a, s) => a + s.loops.length, 0);
     const scanN = data.screens.filter((s) => s.source === 'scan').map((s) => s.code);
     log(`export: ${plural(data.screens.length, 'screen')} (${scanN.length ? `${scanN.length} from the scan of hand edits: ${list(scanN)}` : 'all from the build'}), ${nodes} IDs, ${plural(loops, 'list')}, ${plural(data.components.length, 'component')}`);

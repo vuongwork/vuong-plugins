@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuong-plugins/schemas/spec-data.v1.schema.json",
+  "title": "vuong-design spec-data v1",
+  "description": "Written by the documents plugin: screens, sections and items (number, name, item type, existing ID, message ID). Version 1 only defines the shape; vuong-design does not read it yet. Compatibility: this schema is closed so the writer validates its own output. Additive optional fields are allowed within v1 by editing the schema and the exporter together; readers must ignore unknown fields and must not validate input with this closed schema; a change in the meaning of a field bumps schemaVersion.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "screens"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "project": {
+      "type": "string"
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/screen"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9-]*$"
+    },
+    "nullableId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z][A-Za-z0-9-]*$"
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "no",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "no": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "code",
+        "name",
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      }
+    },
+    "screen": {
+      "type": "object",
+      "required": [
+        "code",
+        "name",
+        "sections"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/section"
+          }
+        }
+      }
+    }
+  },
+  "$comment": "Compatibility: this schema is closed so the writer validates its own output. Additive optional fields are allowed within v1 by editing the schema and the exporter together; readers must ignore unknown fields and must not validate input with this closed schema; a change in the meaning of a field bumps schemaVersion."
+}

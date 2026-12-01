@@ -19,29 +19,114 @@
 //               stops here until cmp ran; with "components" in the project and no such file yet, the classes are
 //               chosen on the page answer.mjs --components (R108), which saves the file and runs cmp;
 //               "components": false skips the step and plans with --no-components.
-//   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report), send
-//               (every batch done; serve --send pending --shots through the Figma bridge), shots (shot-<id>.png of
-//               every done screen), check (<figma out>/report.json newer than the state and the shots), approve
-//               (the check passes: approve.mjs --project --figma, then check again).
+//   ids         (plan 6) the ID ledger (project "ids", default <project folder>/ids) is what ids.mjs would write now:
+//               ids.mjs runs in memory (runIds; next.mjs takes 94-172 ms per call on 20 screens, about 40 ms more with a Figma out folder: handWaiting reads the state again) on ir.json, components.json and the hand files
+//               of the Figma scan; a ledger file it would change -> ids.mjs (also after a scan found hand edits). Then
+//               IDs waiting for the user (proposed, unclear, gone from the HTML, components; export.mjs idsWaiting)
+//               and hand edits of the last scan with no answer in the ledger (export.mjs handWaiting, the check export
+//               refuses on, e.g. a node added by hand and deleted in Figma: ids.mjs changes no file)
+//               -> answer.mjs --ids ("answer what waits on the ID page (...), then Submit": also right when only
+//               deletions wait). No ir.json -> ds again.
+//   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report and the
+//               "themes" pages, each theme a --theme <mode>=<page> of plan, and planned with the project's ID folder:
+//               plan --ids), send (every screen / vars / component batch done; serve
+//               --send pending --shots through the Figma bridge), ids (no ids batch planned and not sent, no official
+//               ID left to write: a new file needs plan again once the screens are built, since their Figma node ids
+//               come with the build; then serve --send pending --scan; a change that is only deletions, e.g. an ID
+//               retired, is "only deletions, plan records it; nothing to send": plan again, no batch), shots (shot-<id>.png of every done screen),
+//               scan (no scan file planned and not ingested, every screen with IDs in Figma has a scan of its current
+//               build: serve --scan; the scan rides in the shots call otherwise), check (<figma out>/report.json newer
+//               than the batch data and results (not those of ids batches or scans), the ds run (report.json, ir.json,
+//               spec-norm-*.json, normalisation.json) and the shots), approve (the check passes: approve.mjs --project --figma, then check
+//               again). plan 8: <figma out>/figma/rebuild.json (the rebuild chosen on that page; gates.mjs readRebuild, the
+//               reading approve.mjs and plan share): pending -> plan --force <screens> [--force cmp:<name>] then send
+//               (plan marks it used once its --force covers it; screens / components that no longer exist are named
+//               and left out; a partial --force keeps it unused, the whole list is printed again). Task 6b: a pending
+//               rebuild comes before the check even when the check is out of date (the Submit that chose it may also
+//               have saved keeps into the allowlist) or report.json cannot be read (named: "report.json unreadable:
+//               <why>"): rebuild, send, then check. 'older' (a file without "report": older
+//               than the last check; with it: none of its screens fails in a later check) -> not acted on, the line
+//               says "choose again on the approve page" (when every screen passes, the done approve step names it: "not
+//               acted on"); an unreadable file is named. Fix-in-Figma only: shots / scan /
+//               check as before),
+//               export (only offered when export.mjs would not refuse; done when design-data.json is newer
+//               than the state, the ledger, the hand files and the shots).
 //
 // nextSteps(project) -> { steps: [{ id, done, note }], next: { id, why, cmd } | null } (pure but for file reads).
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readProject } from './project-file.mjs';
+import { readProject, projectDefaults } from './project-file.mjs';
 import { costLine, costSummary, projectRuns } from './runs.mjs';
-import { cmpState, isOpenQuestion, statesDecision, rulesDsKey, allowlistSameForDs } from './gates.mjs';
+import { cmpState, isOpenQuestion, statesDecision, rulesDsKey, allowlistSameForDs, readRebuild } from './gates.mjs';
+import { runIds, readHandFiles } from './ids.mjs';
+import { readLedger, screenText, componentsText } from './ids-ledger.mjs';
+import { screenCode } from './ids-format.mjs';
+import { idsJobs } from './figma.mjs';
+import { exportContext, idsWaiting, handWaiting, scanState, blocker } from './export.mjs';
+import { planIdsBatches } from './figma-ids.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const mtime = (p) => (p && existsSync(p) ? statSync(p).mtimeMs : 0);
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
 const q = (s) => (/[\s"]/.test(s) ? `"${String(s).replace(/"/g, '\\"')}"` : s);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const filesIn = (dir, re) => (existsSync(dir) ? readdirSync(dir).filter((f) => re.test(f)).map((f) => join(dir, f)) : []);
+
+// The ids step: what ids.mjs would write now against the ledger on disk. -> { state: 'noIr' | 'error' | 'new' |
+// 'stale' | 'wait' | 'done', note, changed?, hand?, wait? }
+// The official IDs not written to Figma yet (figma-ids step): the screens whose ids job differs from what state.json
+// recorded, as plan would batch them (figma.mjs planIds). A screen whose IDs alone are over one call is skipped by plan
+// (a warning) and never recorded, so it is returned in `big`, not in `todo` (asking to plan again would never end).
+// recordOnly = the screens of todo with nothing to send (every node written already: an ID retired; plan records them
+// without a batch, figma.mjs planIds).
+// Throws when the ledger or the batch results cannot be read. -> { todo: [screen], big: [screen], recordOnly: [screen] }
+export function idsTodo(st, FD, dir, ledger) {
+  const { jobs } = idsJobs(st, FD, dir, ledger);
+  const wrote = st.ids || {};
+  const open = jobs.filter((j) => !wrote[j.screen] || wrote[j.screen].hash !== j.hash || (j.unw && wrote[j.screen].unw !== j.unw));
+  const skipped = [];
+  planIdsBatches(open.filter((j) => j.entries.length), { skipped });
+  const big = skipped.map((x) => x.screen);
+  return { todo: open.map((j) => j.screen).filter((x) => !big.includes(x)), big, recordOnly: open.filter((j) => !j.entries.length).map((j) => j.screen) };
+}
+
+function idsState(p, idsDir) {
+  const ir = readJson(join(p.out, 'ir.json'));
+  if (!ir) return { state: 'noIr', note: `${join(p.out, 'ir.json')} missing (a ds output of an older plugin)` };
+  const cp = join(p.out, 'components.json');
+  const components = p.components === false ? null : readJson(cp);
+  let hand = null, r, ledger;
+  try {
+    hand = p.figma && p.figma.out ? readHandFiles(p.figma.out) : null;
+    ledger = readLedger(idsDir);
+    r = runIds({ ir, components, dir: idsDir, hand });
+  } catch (e) { return { state: 'error', note: e.message }; }
+  if (!existsSync(idsDir) || !filesIn(idsDir, /\.json$/).length) return { state: 'new', note: 'not run yet' };
+  const same = (f, text) => { try { return readFileSync(f, 'utf8') === text; } catch { return false; } };
+  const changed = Object.values(r.ledger.screens).filter((L) => !same(join(idsDir, `${L.screen}.json`), screenText(L))).map((L) => L.screen);
+  if (!same(join(idsDir, '_components.json'), componentsText(r.components))) changed.push('_components');
+  const handN = Object.values(r.report).reduce((n, x) => n + (x.hand ? x.hand.added + x.hand.copies + x.hand.deleted + x.hand.moved : 0), 0);
+  if (changed.length) return { state: 'stale', changed, hand: handN, note: `${plural(changed.length, 'ledger file', 'ledger files')} out of date (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ', ...' : ''})` };
+  const codes = (ir.screens || []).map((x) => screenCode(x.id ?? x.name));
+  const wait = idsWaiting(ledger, codes);
+  if (wait.length) return { state: 'wait', wait, note: `IDs wait for approval: ${wait.slice(0, 3).join(', ')}${wait.length > 3 ? ', ...' : ''}` };
+  // hand edits found by the last scan with no answer yet (the same check export refuses on)
+  if (hand) {
+    let handOk = () => true;
+    if (existsSync(join(p.figma.out, 'figma', 'state.json'))) { try { handOk = exportContext(p.figma.out, idsDir, p.out).handOk; } catch { /* unreadable state: count every hand file */ } }
+    const hw = handWaiting({ ledger, hands: hand, handOk });
+    if (hw.length) return { state: 'wait', wait: hw, note: `hand edits found by the last scan wait for an answer: ${hw.slice(0, 3).join(', ')}${hw.length > 3 ? ', ...' : ''}` };
+  }
+  const official = codes.reduce((n, c) => n + ((ledger.screens[c] && ledger.screens[c].nodes) || []).filter((e) => e.status === 'official').length, 0);
+  return { state: 'done', note: `${official} official IDs, ${plural(codes.length, 'screen', 'screens')} (${idsDir})` };
+}
 
 // an open finding the gate cannot allowlist (pipeline.gate: an unexplained norm root outside a real-Figma check, or
 // any norm root from the record check or the norm layout)
-const fixedOnly = (s) => (s.gate.open.roots || []).filter((r) => r.layer === 'norm' && !(s.report && s.report.figmaReal && !r.recordCheck && !r.on));
+// a Figma check entry with no readback (notBuilt: never sent, failed, or kept as edited by hand) has no gate
+const fixedOnly = (s) => ((s.gate && s.gate.open && s.gate.open.roots) || []).filter((r) => r.layer === 'norm' && !(s.report && s.report.figmaReal && !r.recordCheck && !r.on));
 
 function gateState(rep) {
   const failing = rep.screens.filter((s) => !s.summary.pass);
@@ -125,42 +210,157 @@ export function nextSteps(p) {
       tool('answer.mjs', `${proj} --states`), `${sNote}. The command opens the component preview at its states form: look at the cells tagged "proposed", then Approve or Do not draw them; then run cmp again`)) return { steps, next };
   }
 
+  // plan 6: the ID ledger
+  const idsDir = projectDefaults(p, {}, ['ids']).ids;
+  const ist = idsState(p, idsDir);
+  const idsCmd = tool('ids.mjs', proj);
+  if (ist.state === 'noIr') { step('ids', false, ist.note, dsCmd, `run ds again: it writes ir.json, the tree the IDs are given on`); return { steps, next }; }
+  if (ist.state === 'error') { step('ids', false, ist.note, idsCmd, `the ids step cannot run: ${ist.note}`); return { steps, next }; }
+  if (ist.state === 'new') { step('ids', false, ist.note, idsCmd, 'give every node a stable ID (0.15-0.17 s for 20 screens); the IDs are then reviewed on a page'); return { steps, next }; }
+  if (ist.state === 'stale') {
+    step('ids', false, ist.note, idsCmd, ist.hand ? `run ids again: the last Figma scan found ${plural(ist.hand, 'node', 'nodes')} added, copied, deleted or moved by hand; the review page follows`
+      : `run ids again: the HTML, the components or the ledger changed since (${ist.changed.slice(0, 3).join(', ')}${ist.changed.length > 3 ? ', ...' : ''}); the IDs already given are kept`);
+    return { steps, next };
+  }
+  if (!step('ids', ist.state === 'done', ist.note, tool('answer.mjs', `${proj} --ids`),
+    `answer what waits on the ID page (${ist.state === 'wait' ? ist.wait.slice(0, 3).join(', ') : ''}${ist.state === 'wait' && ist.wait.length > 3 ? ', ...' : ''}), then Submit (proposed IDs become official, retired ones are never given again; only official IDs go to Figma)`)) return { steps, next };
+
   if (!p.figma || !p.figma.out) return { steps, next };
   const F = p.figma.out;
   const FD = join(F, 'figma'); // figma.mjs writes everything into <out>/figma/
   const fig = (args) => tool('figma.mjs', args);
   const st = readJson(join(FD, 'state.json'));
-  const planCmd = fig(`plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${p.components === false ? ' --no-components' : ''}`);
+  const idsArg = ` --ids ${q(idsDir)}`;
+  const themes = Object.entries(p.themes || {});
+  // every plan command next.mjs prints (plain, a rebuild, --force) carries the same page, ID folder, components and themes
+  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
+  const planCmd = fig(planArgs);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run
   if (mtime(repPath) > mtime(join(FD, 'state.json'))) { step('figma-plan', false, 'the design system changed since the plan', planCmd, 'plan again (only changed screens are sent again)'); return { steps, next }; }
+  const planned = st.themes || {};
+  const themeNew = [...new Set([...themes.filter(([n, f]) => planned[n] !== f || mtime(f) > mtime(join(FD, 'state.json'))).map(([n]) => n),
+    ...Object.keys(planned).filter((n) => !(p.themes || {})[n])])];
+  if (themeNew.length) { step('figma-plan', false, `theme ${themeNew.join(', ')} changed since the plan`, planCmd, 'plan again (the variables batch goes again with the theme colours)'); return { steps, next }; }
+  // the ids batches are planned from the ledger folder the plan recorded (plan --ids): another folder = plan again
+  if (!st.idsDir || resolve(FD, st.idsDir) !== resolve(idsDir)) { step('figma-plan', false, `planned without the project's ID ledger folder ${idsDir}`, planCmd, 'plan again with the ID ledger folder (nothing built is sent again)'); return { steps, next }; }
   step('figma-plan', true, 'planned');
   const batches = Object.values(st.batches || {});
-  const pending = batches.filter((b) => b.status !== 'done').length;
+  const pending = batches.filter((b) => b.status !== 'done' && b.kind !== 'ids').length;
   const fileArg = st.figmaFile ? '' : p.figma.file ? ` --file ${q(p.figma.file)}` : ' --file <Figma file name>';
   const sendCmd = fig(`serve --out ${q(F)}${fileArg} --send pending --shots`);
   const bridge = 'open the Figma file in Figma Desktop and run Plugins > Development > vuong-design bridge (once per machine: Import plugin from manifest... with the path serve prints)';
   if (!step('figma-send', !pending, pending ? `${plural(pending, 'batch', 'batches')} not sent` : 'every batch built', sendCmd, `${bridge}; then send the batches`)) return { steps, next };
+  // plan 6: the official IDs written to Figma by an ids batch (export.mjs blocker: the same reading as export)
+  let ctx;
+  try { ctx = exportContext(F, idsDir, p.out); } catch (e) { step('figma-ids', false, e.message, planCmd, `cannot read the Figma state or the ID ledger: ${e.message}`); return { steps, next }; }
+  const st2 = ctx.st;
+  const openIds = st2.order.filter((k) => st2.batches[k] && st2.batches[k].kind === 'ids' && st2.batches[k].status !== 'done');
+  const idsSend = fig(`serve --out ${q(F)}${fileArg} --send pending --scan`);
+  if (openIds.length) { step('figma-ids', false, `ids batch ${openIds.join(', ')} not sent`, idsSend, `${bridge}; then send the ids batch (the scan of hand edits follows in the same run)`); return { steps, next }; }
+  let todo = [], bigIds = [], recordOnly = [];
+  if (ctx.ledger) {
+    try { ({ todo, big: bigIds, recordOnly } = idsTodo(st2, FD, ctx.dir, ctx.ledger)); } catch (e) {
+      step('figma-ids', false, `cannot list the IDs to write: ${e.message}`, tool('ids.mjs', proj), `the ID ledger or a batch result cannot be read (${e.message}): run ids again, or plan again if a result file is broken`);
+      return { steps, next };
+    }
+  }
+  const written = Object.keys(st2.ids || {}).filter((k) => k !== '_components').length;
+  const bigNote = bigIds.length ? `; ${bigIds.slice(0, 3).join(', ')}${bigIds.length > 3 ? ', ...' : ''} not written: their IDs alone are over one call (plan warns; tell the plugin maintainers)` : '';
+  // only deletions (an ID retired, every other node written): plan records it, no batch is sent
+  const onlyRec = todo.length && todo.every((x) => recordOnly.includes(x));
+  const todoList = `${todo.slice(0, 3).join(', ')}${todo.length > 3 ? ', ...' : ''}`;
+  if (!step('figma-ids', !todo.length, (!todo.length ? `IDs written (${plural(written, 'screen', 'screens')})` : onlyRec ? `official IDs of ${plural(todo.length, 'screen', 'screens')} changed (${todoList}): only deletions, plan records it; nothing to send`
+    : `official IDs of ${plural(todo.length, 'screen', 'screens')} not written to Figma (${todoList})`) + bigNote,
+    planCmd, onlyRec ? 'plan again: it records the change; nothing is sent to Figma' : 'plan again: the screens are built, so their official IDs can go in an ids batch now (the Figma node ids come with the build); then send it')) return { steps, next };
   const done = Object.entries(st.screens || {}).filter(([, s]) => s.status === 'done').map(([id]) => id);
   const missing = done.filter((id) => !existsSync(join(FD, `shot-${id}.png`)));
   if (!step('figma-shots', !missing.length, missing.length ? `${plural(missing.length, 'screenshot', 'screenshots')} missing` : 'taken',
     fig(`serve --out ${q(F)} --shots`), `${bridge}; then take the screenshots`)) return { steps, next };
+  // the scan of hand edits rides in the shots call; on its own: serve --scan
+  const sc = scanState(ctx);
+  // a screen whose scan alone is over one call is reported tooBig by every scan (no hand file; figma.mjs records it in
+  // state.json scanTooBig with the root scanned): asking for its scan again would never end. Only for the frame built
+  // now: a screen rebuilt since is scanned again. Export refuses it only when it was edited by hand
+  const tooBig = new Set();
+  for (const [c, root] of Object.entries(st2.scanTooBig || {})) { const raw = ctx.rawOf.get(c); if (raw && st2.screens[raw] && st2.screens[raw].root === root) tooBig.add(c); }
+  sc.unscanned = sc.unscanned.filter((c) => !tooBig.has(c));
+  const big = tooBig.size ? `; ${[...tooBig].slice(0, 3).join(', ')}${tooBig.size > 3 ? ', ...' : ''} too big to scan in one call (not scanned)` : '';
+  const scanNote = sc.pending.length ? `a scan of ${plural(sc.pending.length, 'screen', 'screens')} planned but not ingested (${sc.pending.slice(0, 3).join(', ')}${sc.pending.length > 3 ? ', ...' : ''})`
+    : sc.unscanned.length ? `${plural(sc.unscanned.length, 'screen', 'screens')} with IDs in Figma not scanned since the build (${sc.unscanned.slice(0, 3).join(', ')}${sc.unscanned.length > 3 ? ', ...' : ''})` : '';
+  if (!step('figma-scan', !scanNote, (scanNote || (written ? 'scanned' : 'nothing to scan yet (no IDs in Figma)')) + big, fig(`serve --out ${q(F)} --scan`),
+    `${scanNote}: ${bridge}; then scan the screens for nodes added, copied, deleted or moved by hand (no screen is rebuilt)`)) return { steps, next };
   const shots = done.map((id) => mtime(join(FD, `shot-${id}.png`)));
   const chk = join(FD, 'report.json');
   const checkCmd = fig(`check --out ${q(F)}${p.allowlist ? ` --allowlist ${q(p.allowlist)}` : ''}`);
-  const fresh = existsSync(chk) && mtime(chk) >= Math.max(mtime(join(FD, 'state.json')), ...shots, p.allowlist ? mtime(p.allowlist) : 0);
+  // what check reads: the screen / component / vars batches (their data and ingested results) and the shots. Not
+  // state.json: an ids batch or a scan ingest rewrites it without changing anything check reads (plan 6)
+  // and the ds run it checks against (report.json, ir.json, spec-norm-*.json, normalisation.json: checkInputs): a ds run
+  // and a plan that keeps every screen write no batch file
+  const checkIn = [...filesIn(FD, /^(.+\.data\.json|result-.+\.json)$/).filter((f) => !/[\\/](ids-|result-ids-|result-scan-)[^\\/]*$/.test(f)),
+    repPath, join(p.out, 'ir.json'), join(p.out, 'normalisation.json'), ...filesIn(p.out, /^spec-norm-.+\.json$/)];
+  const fresh = existsSync(chk) && mtime(chk) >= Math.max(0, ...checkIn.map(mtime), ...shots, p.allowlist ? mtime(p.allowlist) : 0);
+  // plan 8: the rebuild chosen on the approve page (rebuild.json, read as approve.mjs and plan read it): a choice is never
+  // dropped silently. Only screens / components the plan still knows (plan throws on an unknown --force); the rest is
+  // named and ignored
+  const rb = readRebuild(FD);
+  let rbList = [], goneNote = '';
+  if (rb.state === 'pending') {
+    const cj = readJson(join(p.out, 'components.json'));
+    const cnames = p.components === false || !cj ? [] : (cj.components || []).map((c) => c.name);
+    const sc = rb.screens.filter((s) => st.screens && st.screens[s]), cc = rb.components.filter((c) => cnames.includes(c));
+    const gone = [...rb.screens.filter((s) => !sc.includes(s)), ...rb.components.filter((c) => !cc.includes(c)).map((c) => `cmp:${c}`)];
+    goneNote = gone.length ? `; rebuild.json also names ${gone.join(', ')}: no such screen or component any more (ignored)` : '';
+    rbList = [...sc, ...cc.map((c) => `cmp:${c}`)];
+  }
+  const rbStep = () => step('figma-approve', false, `rebuild chosen on the approve page: ${rbList.join(', ')}`, fig(`${planArgs} --force ${rbList.join(' --force ')}`),
+    `rebuild ${rbList.join(', ')} from the HTML as chosen (their hand edits are lost, and the ID page asks about the official IDs of nodes added by hand on them after the next scan); then send${goneNote}${rb.reportError ? `; ${rb.reportError}` : ''}`);
+  const olderText = () => `the rebuild chosen on ${rb.at ? new Date(rb.at).toISOString().slice(0, 10) : 'an earlier day'} for ${[...rb.screens, ...rb.components.map((c) => `cmp:${c}`)].join(', ') || 'nothing'} ${rb.json.report === undefined ? 'is older than the last check' : 'was made on an earlier check (none of its screens fails in the last one)'}`;
+  // Task 6b: a Submit that keeps a finding and rebuilds another saves the allowlist, so the check is out of date; the
+  // rebuild comes first (a check now would only measure screens about to be rebuilt), then send and check
+  // fix round 1: so does a report.json that cannot be read (the check step cannot read its verdict)
+  if ((!fresh || rb.reportError) && rbList.length) {
+    steps.push({ id: 'figma-check', done: false, note: `${existsSync(chk) ? 'out of date' : 'not checked yet'} (check after the rebuild chosen on the approve page)` });
+    rbStep();
+    return { steps, next };
+  }
   if (!step('figma-check', fresh, fresh ? 'checked' : existsSync(chk) ? 'out of date' : 'not checked yet', checkCmd, 'check the real Figma screens node by node')) return { steps, next };
   const fr = readJson(chk);
   const fg = gateState(fr);
   if (fg.failing) {
     // R101: screens edited by hand in Figma: keep the edit (approve) or rebuild them (the edit is lost)
     const ed = fr.screens.filter((x) => x.summary && x.summary.edited === 'open').map((x) => x.summary.screen);
-    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${fig(`plan --ds ${q(p.out)} --out ${q(F)} --force ${ed.join(' --force ')}`)} then send (the edit is lost)` : '';
-    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length ? ` (${ed.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
-      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote);
+    // no readback (summary.notBuilt): kept by the runtime as edited by hand (not checked, so nothing to approve), or
+    // never built (pending, failed): send again
+    const nbBy = (f) => fr.screens.filter((x) => x.summary && x.summary.notBuilt && f(x.summary.notBuilt)).map((x) => x.summary.screen);
+    const kept = nbBy((v) => v === 'skippedEdited'), nb = nbBy((v) => v !== 'skippedEdited');
+    const force = (ids) => fig(`${planArgs} --force ${ids.join(' --force ')}`);
+    const nbNote = (kept.length ? `; ${kept.join(', ')} edited by hand in Figma and kept unchecked: leave it as it is, or rebuild from the HTML with ${force(kept)} then send (the edit is lost)` : '') +
+      (nb.length ? `; ${nb.join(', ')} not built in Figma (no readback): send again with ${sendCmd}` : '');
+    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${force(ed)} then send (the edit is lost)` : '';
+    let rbNote = goneNote;
+    if (rb.state === 'bad') rbNote = `; ${rb.file} cannot be read (${rb.error}): choose again on the approve page`;
+    else if (rb.state === 'older') rbNote = `; ${olderText()}: choose again on the approve page`;
+    else if (rbList.length) { rbStep(); return { steps, next }; }
+    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length + kept.length ? ` (${ed.length + kept.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
+      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote + nbNote + rbNote);
     return { steps, next };
   }
-  step('figma-approve', true, `${fg.total}/${plural(fg.total, 'screen', 'screens')} pass on Figma`);
+  // fix round 1: an older choice is named even when every screen passes (not acted on: nothing fails any more)
+  step('figma-approve', true, `${fg.total}/${plural(fg.total, 'screen', 'screens')} pass on Figma${rb.state === 'older' ? `; ${olderText()}: not acted on` : ''}`);
+
+  // plan 6: export, only offered when export.mjs would not refuse
+  let block = null;
+  if (!ctx.ledger) block = { why: `no ID ledger at ${idsDir}` };
+  else {
+    try { block = blocker({ ...ctx, cmd: (t, extra = '') => tool(t, `${proj}${extra ? ` ${extra}` : ''}`) }); } catch (e) { block = { why: e.message }; }
+  }
+  if (block) { step('export', false, `not ready: ${block.why}`, null, `export would refuse: ${block.why}`); return { steps, next }; }
+  const dd = join(FD, 'export', 'design-data.json');
+  const inputs2 = [join(FD, 'state.json'), ...filesIn(idsDir, /\.json$/), ...filesIn(FD, /^(hand-.+\.json|shot-.+\.png)$/)];
+  const fresh2 = existsSync(dd) && mtime(dd) >= Math.max(...inputs2.map(mtime));
+  step('export', fresh2, fresh2 ? `${dd} (${new Date(mtime(dd)).toLocaleString()})` : existsSync(dd) ? 'out of date' : 'not exported yet',
+    tool('export.mjs', proj), 'write design-data.json and the numbered screen images (the images need Playwright)');
   return { steps, next };
 }
 
@@ -173,14 +373,18 @@ export function main(argv, { log = (s) => process.stdout.write(`${s}\n`), cwd = 
   let p;
   try { p = readProject(resolve(cwd, o.project)); } catch (e) { log(e.message); return 2; }
   const { steps, next } = nextSteps(p);
-  for (const s of steps) log(`${s.done ? '[x]' : '[ ]'} ${s.id}: ${s.note}`);
+  // stdout <= 15 lines: the steps done before the last two are named on one line
+  const done = steps.filter((s) => s.done);
+  const head = done.length > 3 ? done.slice(0, -2) : [];
+  if (head.length) log(`[x] ${head.map((s) => s.id).join(', ')}`);
+  for (const s of steps) if (!head.includes(s)) log(`${s.done ? '[x]' : '[ ]'} ${s.id}: ${s.note}`);
   // what the steps cost so far, from the runs logs (runs.mjs); nothing when nothing was logged
   const cost = costLine(costSummary(projectRuns(p)));
   if (cost) log(`${cost}\n  per step: node ${q(join(HERE, 'runs.mjs'))} --project ${q(p.path)}`);
   if (!next) { log('\nall done'); return 0; }
   log(`\nnext (${next.id}): ${next.why}`);
   if (next.cmd) log(`  ${next.cmd}`);
-  if (next.cmd && /ds\.mjs|figma\.mjs check/.test(next.cmd) && !process.env.VD_PLAYWRIGHT_FROM) log('  (Playwright: set VD_PLAYWRIGHT_FROM to a folder with node_modules/playwright, unless the project has it)');
+  if (next.cmd && /ds\.mjs|figma\.mjs"? check|export\.mjs/.test(next.cmd) && !process.env.VD_PLAYWRIGHT_FROM) log('  (Playwright: set VD_PLAYWRIGHT_FROM to a folder with node_modules/playwright, unless the project has it)');
   return 0;
 }
 

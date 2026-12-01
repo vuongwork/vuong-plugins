@@ -19,8 +19,9 @@
 // report.html), plus tokens.json (DTCG), tokens.css, token-map.json (per screen and node: property -> token path, see
 // tokenMap in tokens.mjs), normalisation.json ({ entries, counts, unparsed, stale, rules }),
 // questions.json (normalize questions, then the §8.4 project confirmations), vd-rules.draft.json (rulesTemplate of the
-// open questions), coverage.json, spec-norm-<id>.json (the target spec of each screen, compact JSON) and
-// design-system.html. tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
+// open questions), coverage.json, spec-norm-<id>.json (the target spec of each screen, compact JSON),
+// screen-<id>.png (the picture of each screen at width A, for the ID review page; the screen-*.png of screens no longer
+// in the run are deleted) and design-system.html. tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
 // coverage.json are deterministic (no clock; the order of screens does not matter).
 // screens[i].darkMode (coverage, §8.4) = the page CSS has a prefers-color-scheme media query: the HTML file's text and
 // the local stylesheets it links (<link rel="stylesheet" href> relative to the file; remote ones are not read).
@@ -28,7 +29,7 @@
 // change of the target spec no report entry explains, fails its screen and is never allowlistable) and no mutation
 // was missed; 1 otherwise; 2 usage / setup error (bad rules or names file, an answer that is not an option). Open
 // questions never make the run fail ("run everything, review later"); the last line gives their number.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as layoutMain, UsageError } from './layout.mjs';
@@ -154,6 +155,15 @@ export const DS_EXT = {
       .sort((a, b) => b.screens.length - a.screens.length || nat(a.answer, b.answer));
     for (const q of questions) { const x = impact.get(q.key); if (x) q.breaks = { screens: [...x.screens].sort(nat), findings: x.findings }; }
     for (const e of res.screens) writeFileSync(join(dir, `spec-norm-${safe(e.report.id)}.json`), specJson(e.target ? e.target.spec : e.modelled.spec));
+    // the picture of each screen at width A (the ID review page draws it); files of screens that are gone are removed
+    const shots = new Set();
+    for (const e of res.screens) {
+      const png = e.screen.png && e.screen.png[0];
+      if (!png) continue;
+      const f = `screen-${safe(e.report.id)}.png`;
+      writeFileSync(join(dir, f), png); shots.add(f);
+    }
+    for (const f of readdirSync(dir)) if (/^screen-.+\.png$/.test(f) && !shots.has(f)) rmSync(join(dir, f), { force: true });
     writeFileSync(join(dir, 'tokens.json'), json(built.tokens));
     writeFileSync(join(dir, 'tokens.css'), built.css);
     writeFileSync(join(dir, 'token-map.json'), json(tokenMap(ds.inv, built.tokens, norm.entries, state.names)));

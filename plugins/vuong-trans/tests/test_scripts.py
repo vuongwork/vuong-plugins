@@ -496,10 +496,12 @@ class RendererTests(Tmp):
         tmp = self.p('tmp'); os.makedirs(tmp)
         env = dict(os.environ, VTRANS_RENDERER='libreoffice', TMPDIR=tmp, TEMP=tmp, TMP=tmp)
         r = subprocess.run([sys.executable, os.path.join(SK, 'fit_render.py'), self.p('out.pptx'), '--source',
-                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2'],
+                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2',
+                            '--keep-render', self.p('kept')],
                            capture_output=True, text=True, encoding='utf-8', env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('libreoffice:', r.stdout)                 # the render pass really ran
+        self.assertIn('deck.pdf', os.listdir(self.p('kept')))   # kept for `translate.py view`
         r = subprocess.run([sys.executable, os.path.join(SK, 'check_render.py'), self.p('fixed.pptx')],
                            capture_output=True, text=True, encoding='utf-8', env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -628,6 +630,35 @@ class RunlogTests(Tmp):
         self.assertEqual((got['turns'], got['output'], got['cache_read']), (1, 50, 1000))
 
 
+    def test_transcript_is_the_session_that_spawned_the_agents(self):
+        """A subagent that drove the run is found in <session>/subagents/, not its parent (which only read its report)
+        nor a translator (which only ran commands on the work dir); its own replies are all sidechain and count."""
+        import runlog, time
+        cfg = self.p('cfg'); w = self.p('data', 'projects', 'P', 'runs', 'r1'); os.makedirs(w)
+        sess = os.path.join(cfg, 'projects', 'proj', 's1'); os.makedirs(os.path.join(sess, 'subagents'))
+        u = {'input_tokens': 1, 'cache_creation_input_tokens': 10, 'cache_read_input_tokens': 100, 'output_tokens': 5}
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        def reply(mid, block, side):
+            return json.dumps({'type': 'assistant', 'timestamp': now, 'isSidechain': side,
+                               'message': {'id': mid, 'usage': u, 'content': [block]}}, ensure_ascii=False)
+        write = lambda path, lines: open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+        write(os.path.join(cfg, 'projects', 'proj', 's1.jsonl'),
+              [reply('p1', {'type': 'text', 'text': f'report: output in {w}'}, False),
+               reply('p2', {'type': 'tool_use', 'name': 'Agent', 'input': {'prompt': 'translate the deck'}}, False)])
+        driver = os.path.join(sess, 'subagents', 'agent-d.jsonl')
+        write(driver, [reply('d1', {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'ls {w}'}}, True),
+                       reply('d2', {'type': 'tool_use', 'name': 'Agent',
+                                    'input': {'prompt': f'Read and follow {w}/agents/text_1.md'}}, True)])
+        write(os.path.join(sess, 'subagents', 'agent-t.jsonl'),
+              [reply('t1', {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'cat {w}/chunk_1.json'}}, True)])
+        old = os.environ.get('CLAUDE_CONFIG_DIR'); os.environ['CLAUDE_CONFIG_DIR'] = cfg
+        try:
+            self.assertEqual(runlog.transcript_for(w, time.time() - 60), driver)
+        finally:
+            os.environ.pop('CLAUDE_CONFIG_DIR') if old is None else os.environ.__setitem__('CLAUDE_CONFIG_DIR', old)
+        self.assertEqual(runlog.session_usage(driver, time.time() - 60, time.time() + 60)['turns'], 2)
+
+
 class OverlayTests(Tmp):
     def test_check_sheet_is_smaller_than_output(self):
         from PIL import Image
@@ -666,6 +697,139 @@ class TranslateTests(Tmp):
         head = open(os.path.join(plugin_dir, 'agents', f'{name}.md'), encoding='utf-8').read().split('---')[1]
         self.assertIn(f'name: {name}\n', head)
         self.assertIn('tools: Read, Write, Bash\n', head)
+
+    @unittest.skipIf(os.name == 'nt', 'LibreOffice on Windows does not use /tmp for its pipe')
+    def test_confirm_stops_at_once_when_libreoffice_cannot_start(self):
+        import render, translate, types
+        from unittest import mock
+        with mock.patch.object(render.os, 'access', return_value=True):
+            self.assertIsNone(render.LibreOffice.blocked())
+        with mock.patch.object(render.os, 'access', return_value=False):
+            self.assertIn('/tmp', render.LibreOffice.blocked())
+        w = self.p('w'); os.makedirs(w)
+        json.dump({'out': self.p('o.pptx'), 'src': self.p('s.pptx')}, open(os.path.join(w, 'output.json'), 'w'))
+        with mock.patch.object(render, 'find', return_value=render.LibreOffice()), \
+                mock.patch.object(render.os, 'access', return_value=False), \
+                mock.patch.object(translate, 'run') as ran, self.assertRaises(SystemExit) as e:
+            translate.confirm(types.SimpleNamespace(work=w, src=self.p('s.pptx'), target='vi', project='p'))
+        self.assertIn('outside the sandbox', str(e.exception))
+        ran.assert_not_called()
+
+    def test_shared_terms_are_those_of_several_chunks_not_in_the_glossary(self):
+        from shared_terms import shared_terms
+        w = self.p('w'); os.makedirs(w)
+        chunks = [['デリバリーマネージャーが確認', 'テックリード', '品質保証の体制', 'コード生成'],
+                  ['デリバリーマネージャー・テックリード', '品質保証', 'AIでコード生成する'],
+                  ['品質保証を強化', 'ガイドライン'], ['ガイドライン']]
+        for i, c in enumerate(chunks, 1):
+            json.dump(c, open(os.path.join(w, f'chunk_{i}.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        open(os.path.join(w, 'glossary.md'), 'w', encoding='utf-8').write('| ガイドライン | Hướng dẫn |\n')
+        got = dict(shared_terms(w))
+        self.assertEqual(got.get('デリバリーマネージャー'), 2)       # ・ splits the two roles
+        self.assertEqual(got.get('テックリード'), 2)
+        self.assertEqual(got.get('品質保証'), 3)                     # kanji: 3+ chunks
+        self.assertEqual(got.get('コード生成'), 2)                   # katakana + kanji: 2+ chunks
+        self.assertNotIn('ガイドライン', got)                         # already in the glossary
+        self.assertNotIn('デリバリーマネージャー・テックリード', got)
+
+    def test_view_cuts_slides_from_the_kept_render(self):
+        """A slide the render pass changed comes from its own last render, any other from the deck render."""
+        import render, translate, types
+        from PIL import Image
+        if not render.poppler_tool('pdftoppm'):
+            try:
+                import pymupdf  # noqa: F401
+            except ImportError:
+                self.skipTest('needs pdftoppm or PyMuPDF')
+        d = self.p('w', 'render'); os.makedirs(d)
+        pages = [Image.new('RGB', (400, 300), c) for c in ('white', (0, 0, 200))]
+        pages[0].save(os.path.join(d, 'deck.pdf'), save_all=True, append_images=pages[1:])
+        Image.new('RGB', (400, 300), (0, 160, 0)).save(os.path.join(d, 'slide_1.pdf'))
+        a = types.SimpleNamespace(work=self.p('w'), src='x.pptx', target='vi', project='p', slides='1,2')
+        translate.view(a)
+        sheet = Image.open(os.path.join(d, 'sheet.png')).convert('RGB')
+        w, h = sheet.size
+        near = lambda got, want: max(abs(x - y) for x, y in zip(got, want)) <= 8   # PDF -> PNG colour rounding
+        self.assertTrue(near(sheet.getpixel((w // 4, h // 2)), (0, 160, 0)))        # slide 1: its own render
+        self.assertTrue(near(sheet.getpixel((3 * w // 4, h // 2)), (0, 0, 200)))    # slide 2: page 2 of the deck render
+
+    def _deck_with_overlay(self):
+        """Work dir as the agents leave it: one translated string, one picture with its overlay rendered."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from PIL import Image
+        Image.new('RGB', (400, 300), 'white').save(self.p('pic.png'))
+        prs = Presentation()
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        s.shapes.add_textbox(Inches(1), Inches(4), Inches(4), Inches(1)).text_frame.text = '入荷検品'
+        s.shapes.add_picture(self.p('pic.png'), Inches(1), Inches(1), width=Inches(3))
+        prs.save(self.p('deck.pptx'))
+        w = self.p('w'); img = os.path.join(w, 'img')
+        os.makedirs(w)
+        json.dump(['入荷検品'], open(os.path.join(w, 'chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'入荷検品': 'Kiểm hàng nhập'}, open(os.path.join(w, 'vi_chunk_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        self.assertEqual(run(f'{SK}/extract_images.py', self.p('deck.pptx'), '--out', img).returncode, 0)
+        json.dump(['s001_1'], open(os.path.join(img, 'todo.json'), 'w'))
+        open(os.path.join(img, 'vi_s001_1.json'), 'w').write('[]')
+        os.makedirs(os.path.join(img, 'out'))
+        Image.new('RGB', (400, 300), (0, 0, 200)).save(os.path.join(img, 'out', 's001_1.png'))
+        old = os.path.getmtime(os.path.join(SK, 'overlay.py')) - 10      # overlay newer than regions and script
+        os.utime(os.path.join(img, 'vi_s001_1.json'), (old, old))
+        return w
+
+    def _blips(self, path):
+        import hashlib
+        from pptx import Presentation
+        sl = Presentation(path).slides[0]
+        return [hashlib.sha1(sl.part.rels[b].target_part.blob).hexdigest()
+                for b in sl._element.xpath('.//a:blip/@r:embed')]
+
+    def test_text_first_then_images_gives_the_same_deck(self):
+        import render, translate, types
+        from unittest import mock
+        w = self._deck_with_overlay()
+        a = lambda **k: types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p',
+                                              annotate_vi=False, **k)
+        with mock.patch.object(render, 'find', return_value=None):
+            translate.finish(a(out=self.p('A.pptx'), text_first=False))
+            translate.finish(a(out=self.p('B.pptx'), text_first=True))
+            self.assertEqual(translate.output_state(w)['images'], 'pending')
+            self.assertNotEqual(self._blips(self.p('A.pptx')), self._blips(self.p('B.pptx')))
+            translate.images(a())
+        self.assertEqual(translate.output_state(w)['images'], 'in')
+        self.assertEqual(self._blips(self.p('A.pptx')), self._blips(self.p('B.pptx')))
+
+    def test_running_confirm_swaps_the_pictures_images_marked_ready(self):
+        import render, translate, types
+        from unittest import mock
+        w = self._deck_with_overlay()
+        a = types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p', annotate_vi=False,
+                                  out=self.p('B.pptx'), text_first=True)
+        with mock.patch.object(render, 'find', return_value=None):
+            translate.finish(a)
+        before = self._blips(self.p('B.pptx'))
+
+        def fit_render(script, *args, **k):                  # `images` runs while the render is on
+            translate.images(a)
+            shutil.copy(self.p('B.pptx'), args[args.index('--out') + 1])
+            return '1 slide(s) with new issues'
+        with mock.patch.object(render, 'find', return_value=None), mock.patch.object(translate, 'run', fit_render):
+            translate.confirm(a)
+        o = translate.output_state(w)
+        self.assertEqual((o['images'], o['confirming']), ('in', False))
+        self.assertNotEqual(self._blips(self.p('B.pptx')), before)
+
+    def test_text_first_refuses_vector_pictures_to_overlay(self):
+        import translate, types
+        w = self._deck_with_overlay()
+        meta_p = os.path.join(w, 'img', 'meta.json')
+        meta = json.load(open(meta_p)); meta[0]['vector'] = True; json.dump(meta, open(meta_p, 'w'))
+        with self.assertRaises(SystemExit) as e:
+            translate.finish(types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p',
+                                                   annotate_vi=False, out=self.p('B.pptx'), text_first=True))
+        self.assertIn('vector', str(e.exception))
+        self.assertFalse(os.path.exists(self.p('B.pptx')))
 
     def test_groups_and_no_overwrite(self):
         import translate, types

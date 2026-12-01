@@ -9,7 +9,8 @@
 //
 // Playwright is resolved from the project (cwd or opts.from), so the plugin itself has no dependencies.
 // Env: E2E_HEADED=1 (show browser), E2E_SLOWMO=<ms> (only to watch), E2E_MERGE=1 (rerun of a subset:
-// replace those cases in e2e-results.json, keep the rest), E2E_TIMEOUT=<ms> (action / wait timeout; default
+// replace those cases in e2e-results.json, keep the rest), VT_CASES=ID,ID (run only those, merged; set by
+// core/run.mjs --failed / --cases), E2E_TIMEOUT=<ms> (action / wait timeout; default
 // 5000 when BASE_URL is localhost, else 30000; opts.timeout too).
 //
 // Options (all optional):
@@ -28,7 +29,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { loadEnvironments, writeBlockReason as envBlock, clip, redact, makeVerify } from "./env.mjs";
+import { loadEnvironments, writeBlockReason as envBlock, clip, redact, makeVerify, onlyCases } from "./env.mjs";
 export { redact };
 
 export class Blocked extends Error {}
@@ -113,6 +114,7 @@ export async function createRun(opts = {}) {
   let page = await ctx.newPage();
   if (opts.setup) await opts.setup({ page, ctx });
   const tests = [];
+  const only = onlyCases(); // VT_CASES (run.mjs --failed / --cases): run only these, keep the other results
   const file = opts.file || path.basename(process.argv[1] || "e2e");
 
   const expect = (cond, msg) => {
@@ -175,6 +177,7 @@ export async function createRun(opts = {}) {
     },
     /** tcOpts.writes: true = this case may send non-GET requests (only in a writable environment). */
     async tc(id, title, fn, tcOpts = {}) {
+      if (only && !only.has(id)) return { ids: [id], name: `[${id}] ${title}`, status: "notrun" }; // VT_CASES: not this time
       const t0 = Date.now();
       const shots = [];
       const shot = async (suffix) => {
@@ -230,7 +233,7 @@ export async function createRun(opts = {}) {
       // shots are relative to `out`; collect.mjs resolves them against the results file location
       let all = tests.map((t) => ({ ...t, shots: t.shots.map((s) => path.join(out, s)) }));
       // rerun of a subset (E2E_MERGE=1 or opts.merge): replace only the cases run now, keep the others
-      if ((opts.merge || process.env.E2E_MERGE) && existsSync(f)) {
+      if ((opts.merge || process.env.E2E_MERGE || only) && existsSync(f)) {
         const ran = new Set(all.flatMap((t) => t.ids));
         const kept = (JSON.parse(readFileSync(f, "utf8")).tests || []).filter((t) => !t.ids.some((id) => ran.has(id)));
         all = [...kept, ...all];

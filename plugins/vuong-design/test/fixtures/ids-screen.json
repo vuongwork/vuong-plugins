@@ -1,0 +1,821 @@
+{
+ "file": "fixture.html",
+ "root": ".",
+ "widen": false,
+ "screens": [
+  {
+   "id": "ABC1002",
+   "name": "Fake order list",
+   "W": 1280,
+   "H": 800,
+   "tree": {
+    "id": "n",
+    "kind": "frame",
+    "tag": "div",
+    "cls": "screen",
+    "rA": [
+     0,
+     920,
+     300,
+     20
+    ],
+    "paint": {},
+    "tok": {},
+    "kids": [
+     {
+      "id": "n.0",
+      "kind": "frame",
+      "tag": "div",
+      "cls": "wrap",
+      "rA": [
+       0,
+       80,
+       300,
+       20
+      ],
+      "paint": {},
+      "tok": {},
+      "kids": [
+       {
+        "id": "n.0.0",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "toolbar",
+        "rA": [
+         0,
+         60,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.0.0.0",
+          "kind": "icon",
+          "tag": "svg",
+          "cls": "icon",
+          "rA": [
+           0,
+           20,
+           20,
+           20
+          ],
+          "paint": {},
+          "icon": {
+           "ref": "ic-search"
+          },
+          "tok": {},
+          "kids": []
+         },
+         {
+          "id": "n.0.0.1",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "spacer",
+          "rA": [
+           0,
+           40,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "n.1",
+      "kind": "frame",
+      "tag": "div",
+      "cls": "header",
+      "rA": [
+       0,
+       160,
+       300,
+       20
+      ],
+      "paint": {},
+      "tok": {},
+      "kids": [
+       {
+        "id": "n.1.0",
+        "kind": "text",
+        "tag": "h1",
+        "cls": "",
+        "rA": [
+         0,
+         100,
+         100,
+         20
+        ],
+        "paint": {},
+        "runs": [
+         {
+          "t": "Order list"
+         }
+        ],
+        "tok": {},
+        "kids": []
+       },
+       {
+        "id": "n.1.1",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "btn",
+        "rA": [
+         0,
+         140,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.1.1.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "",
+          "rA": [
+           0,
+           120,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Add"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "n.2",
+      "kind": "frame",
+      "tag": "div",
+      "cls": "list",
+      "rA": [
+       0,
+       660,
+       300,
+       20
+      ],
+      "paint": {},
+      "tok": {},
+      "kids": [
+       {
+        "id": "n.2.0",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "table",
+        "rA": [
+         0,
+         300,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.2.0.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "ttl",
+          "rA": [
+           0,
+           180,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Group A"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         },
+         {
+          "id": "n.2.0.1",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           220,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.0.1.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             200,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group A row 1"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         },
+         {
+          "id": "n.2.0.2",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           280,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.0.2.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             240,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group A row 2"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           },
+           {
+            "id": "n.2.0.2.1",
+            "kind": "icon",
+            "tag": "svg",
+            "cls": "badge",
+            "rA": [
+             0,
+             260,
+             20,
+             20
+            ],
+            "paint": {},
+            "icon": {
+             "ref": "ic-flag"
+            },
+            "tok": {},
+            "kids": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "id": "n.2.1",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "table",
+        "rA": [
+         0,
+         380,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.2.1.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "ttl",
+          "rA": [
+           0,
+           320,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Group B"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         },
+         {
+          "id": "n.2.1.1",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           360,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.1.1.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             340,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group B row 1"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "id": "n.2.2",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "table",
+        "rA": [
+         0,
+         640,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.2.2.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "ttl",
+          "rA": [
+           0,
+           400,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Group C"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         },
+         {
+          "id": "n.2.2.1",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           440,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.2.1.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             420,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group C row 1"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         },
+         {
+          "id": "n.2.2.2",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           500,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.2.2.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             460,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group C row 2"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           },
+           {
+            "id": "n.2.2.2.1",
+            "kind": "icon",
+            "tag": "svg",
+            "cls": "badge",
+            "rA": [
+             0,
+             480,
+             20,
+             20
+            ],
+            "paint": {},
+            "icon": {
+             "ref": "ic-flag"
+            },
+            "tok": {},
+            "kids": []
+           }
+          ]
+         },
+         {
+          "id": "n.2.2.3",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           540,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.2.3.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             520,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group C row 3"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         },
+         {
+          "id": "n.2.2.4",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           580,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.2.4.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             560,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group C row 4"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         },
+         {
+          "id": "n.2.2.5",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "row",
+          "rA": [
+           0,
+           620,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.2.2.5.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "cell",
+            "rA": [
+             0,
+             600,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Group C row 5"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "n.3",
+      "kind": "frame",
+      "tag": "div",
+      "cls": "tabs",
+      "rA": [
+       0,
+       800,
+       300,
+       20
+      ],
+      "paint": {},
+      "tok": {},
+      "kids": [
+       {
+        "id": "n.3.0",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "tab",
+        "rA": [
+         0,
+         700,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.3.0.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "",
+          "rA": [
+           0,
+           680,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Tab 1"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         }
+        ]
+       },
+       {
+        "id": "n.3.1",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "tab",
+        "rA": [
+         0,
+         740,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.3.1.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "",
+          "rA": [
+           0,
+           720,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Tab 2"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         }
+        ]
+       },
+       {
+        "id": "n.3.2",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "tab",
+        "rA": [
+         0,
+         780,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.3.2.0",
+          "kind": "text",
+          "tag": "span",
+          "cls": "",
+          "rA": [
+           0,
+           760,
+           100,
+           20
+          ],
+          "paint": {},
+          "runs": [
+           {
+            "t": "Tab 3"
+           }
+          ],
+          "tok": {},
+          "kids": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "n.4",
+      "kind": "frame",
+      "tag": "div",
+      "cls": "panel",
+      "rA": [
+       0,
+       900,
+       300,
+       20
+      ],
+      "paint": {},
+      "tok": {},
+      "kids": [
+       {
+        "id": "n.4.0",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "items",
+        "rA": [
+         0,
+         860,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": [
+         {
+          "id": "n.4.0.0",
+          "kind": "frame",
+          "tag": "div",
+          "cls": "item",
+          "rA": [
+           0,
+           840,
+           300,
+           20
+          ],
+          "paint": {},
+          "tok": {},
+          "kids": [
+           {
+            "id": "n.4.0.0.0",
+            "kind": "text",
+            "tag": "span",
+            "cls": "",
+            "rA": [
+             0,
+             820,
+             100,
+             20
+            ],
+            "paint": {},
+            "runs": [
+             {
+              "t": "Only item"
+             }
+            ],
+            "tok": {},
+            "kids": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "id": "n.4.1",
+        "kind": "frame",
+        "tag": "div",
+        "cls": "items-empty",
+        "rA": [
+         0,
+         880,
+         300,
+         20
+        ],
+        "paint": {},
+        "tok": {},
+        "kids": []
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

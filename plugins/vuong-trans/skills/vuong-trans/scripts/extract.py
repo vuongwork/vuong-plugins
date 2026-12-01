@@ -5,7 +5,7 @@ pptx: one string per paragraph (runs joined) from text boxes, tables, groups and
 xlsx: shared strings (key includes phonetic <rPh> text, matching apply_xlsx.py), drawing paragraphs, sheet names.
 docx: one string per paragraph (docx_text.py); txt / md / csv: per line / Markdown text / cell (plain_text.py).
 
-Usage: extract.py FILE [FILE ...] --out WORKDIR --target {vi,en,ja} [--keep keep.txt] [--chunk 350]
+Usage: extract.py FILE [FILE ...] --out WORKDIR --target {vi,en,ja} [--keep keep.txt] [--chunk 175]
   --target  target language. Every string that still has non-target wording is extracted, whatever the
             source language (ja/vi/en, mixed decks). Without --target: legacy mode, Japanese strings only.
   --keep    terms kept as written (proper nouns, product names, approved terms); see langcheck.py.
@@ -178,7 +178,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('files', nargs='+')
     ap.add_argument('--out', required=True)
-    ap.add_argument('--chunk', type=int, default=350)
+    ap.add_argument('--chunk', type=int, default=175,
+                    help='strings per translator agent. One agent writes its whole chunk in one reply, so its time grows '
+                         'with the chunk: 340 strings took 180-210 s (63 %% of the output was thinking)')
     ap.add_argument('--target', choices=['vi', 'en', 'ja'])
     ap.add_argument('--keep')
     ap.add_argument('--project')

@@ -233,3 +233,61 @@ test('Planora with approved states: 4 btn states, chip / ck / fab / tog disabled
   assert.equal(btn.children.length, 16);
   t.diagnostic(`state variants: ${stateItems.length}; component batches ${cb.map((b) => b.bytes).join(' / ')} B; screen batches ${sb.map((b) => b.bytes).join(' / ')} B; ${nodes} nodes read back`);
 });
+
+// ---- R120 - R123 (real Figma 2026-11-30, a 17-screen project): HUG variants left FIXED, overlays short of their parent ----
+const vdId = (n) => n.getSharedPluginData('vuongdesign', 'id');
+const cmpData = (items) => items.filter((b) => b.key.startsWith('cmp-')).flatMap((b) => b.data.screens);
+
+test('R120 / R121 / R123: every variant is left with the sizing it was encoded with, the last of a set too; fin reports it', async () => {
+  const items = planAll(dsData().d, {});
+  const fig = makeFakeFigma();
+  const res = await buildAll(items, fig);
+  const enc = new Map(cmpData(items).map((sc) => [sc.screen, sc.T]));
+  const fins = res.flatMap((r) => (r.screens || []).filter((s) => s.screen.startsWith('cmp:')));
+  assert.ok(fins.length >= 5 && fins.every((s) => Array.isArray(s.fin)), JSON.stringify(fins.map((s) => [s.screen, s.fin])));
+  const cp = page(fig, 'Components');
+  let hug = 0;
+  for (const s of fins) {
+    const T = enc.get(s.screen), sz = T.s || 'XX', n = all(cp).find((x) => x.type === 'COMPONENT' && x.id === s.root);
+    assert.ok(n, s.screen);
+    for (const [i, k] of ['layoutSizingHorizontal', 'layoutSizingVertical'].entries()) if (sz[i] === 'H') {
+      hug++;
+      assert.equal(n[k], 'HUG', `${s.screen} ${k}`);
+      assert.equal(s.fin[i], 'HUG', `${s.screen} fin ${i}`);
+    }
+  }
+  assert.ok(hug >= 5, `hug axes ${hug}`);
+});
+
+test('R122: a state overlay takes the size its variant root has in Figma, not the browser\'s, when Figma lays the root out wider', async () => {
+  const items = planAll(dsData().d, {});
+  const fig = makeFakeFigma();
+  // real Figma measures the texts of a hug root a little wider than Chrome (btn: 128.22 in the browser, 129 in Figma)
+  const grown = new Map(), mk = fig.createComponentFromNode.bind(fig);
+  fig.createComponentFromNode = (n) => { const c = mk(n); c.width += 0.78; grown.set(c, c.width); return c; };
+  await buildAll(items, fig);
+  // the layers stretched on both axes (pressed / disabled overlays, the focus ring 2 px outside; the loading spinner is
+  // centred, not stretched): each keeps the browser's insets (encoded parent width - its own) in the grown root
+  const st = new Map();
+  for (const sc of cmpData(items)) (function w(e, p) { if (p && Array.isArray(e.a) && e.a[2] === 'LR' && e.a[3] === 'TB' && e.t !== 'T') st.set(e.o, p.w - e.w); (e.k || []).forEach((k) => w(k, e)); })(sc.T);
+  const ov = all(page(fig, 'Components')).filter((n) => st.has(vdId(n)));
+  assert.ok(ov.length >= 3, `overlays ${ov.length}`);
+  for (const n of ov) assert.ok(Math.abs(n.width - (grown.get(n.parent) - st.get(vdId(n)))) < 0.01, `${vdId(n)}: ${n.width} in ${grown.get(n.parent)}`);
+});
+
+test('cmpCheckOne R122 / R123: an overlay short of its read-back parent and a variant left FIXED on a HUG axis are size failures', () => {
+  const T = { o: 'n', w: 128.22, h: 32, s: 'HX', l: { d: 'H', p: [0, 13, 0, 13] }, k: [{ o: 'n.0', t: 'T', tx: 'Export CSV', w: 83, h: 22, s: 'HH' },
+    { o: 'n.~pressed', w: 128.22, h: 32, a: [0, 0, 'LR', 'TB'] }] };
+  const D = { screens: [{ screen: 'cmp:btn/state=pressed', T, cm: { n: 'btn' } }] };
+  const N = (ov) => ({ n: { A: [0, 0, 129, 32] }, 'n.0': { A: [13, 5, 83, 22] }, 'n.~pressed': { A: [0, 0, ov, 32] } });
+  const key = 'btn/state=pressed';
+  // stretched to the root as Figma laid it out: no failure; at the browser's width inside a wider root: a failure
+  assert.deepEqual(cmpCheckOne({ N: N(129) }, D, key).sizes, []);
+  assert.deepEqual(cmpCheckOne({ N: N(128.22) }, D, key).sizes.map((x) => [x.o, !!x.stretch]), [['n.~pressed', true]]);
+  // fin: HUG width still hugging passes; left FIXED (the width check's resize) fails; FIXED height off its size fails
+  assert.deepEqual(cmpCheckOne({ N: N(129), fin: ['HUG', 'FIXED', 129, 32] }, D, key).sizes, []);
+  assert.deepEqual(cmpCheckOne({ N: N(129), fin: ['FIXED', 'FIXED', 128.22, 32] }, D, key).sizes.map((x) => x.o), ['n']);
+  assert.deepEqual(cmpCheckOne({ N: N(129), fin: ['HUG', 'FIXED', 129, 40] }, D, key).sizes.map((x) => x.o), ['n']);
+  // a result from before R123 (no fin) is checked as before
+  assert.deepEqual(cmpCheckOne({ N: N(129) }, D, key).sizes, []);
+});

@@ -20,8 +20,10 @@ const skip = process.env.VD_PLAYWRIGHT_FROM
 const available = ['Inter', 'Georgia'];
 const fm = { available, substitute: (f) => (available.includes(String(f).trim().replace(/^["']|["']$/g, '')) ? f : 'Georgia') };
 
+// the screen image test needs a browser only, not the Georgia family
+const skipPw = process.env.VD_PLAYWRIGHT_FROM ? false : skip;
 let browser;
-before(async () => { if (!skip) { const { launchBrowser } = await import('../core/browser.mjs'); browser = await launchBrowser(); } });
+before(async () => { if (!skipPw) { const { launchBrowser } = await import('../core/browser.mjs'); browser = await launchBrowser(); } });
 after(async () => { if (browser) await browser.close(); });
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'vd-ds-test-'));
@@ -120,6 +122,20 @@ test('CLI with a rules file answering project.lineHeightInt: the entries are ans
   // the rules file is never written; the draft no longer holds the answered question
   assert.deepEqual(readRules(join(FIX, 'rules-lh.json')).answers, { 'project.lineHeightInt': 'yes' });
   assert.equal('project.lineHeightInt' in readJson(out, 'vd-rules.draft.json').answers, false);
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+test('screen images: screen-<id>.png (a PNG at width A) per screen; a screen gone from the HTML loses its file on the next run', { skip: skipPw }, async () => {
+  const cwd = tmp(), out = join(cwd, 'ds');
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(await main(['--html', MINI, '--root', '.scr', '--no-webfonts', '--out', out], { fontMap: fm, browser, log: () => {}, cwd }) <= 1, true);
+  for (const s of ['s0', 's1']) assert.deepEqual(readFileSync(join(out, `screen-${s}.png`)).subarray(0, 8), PNG_SIG, s);
+  const one = join(cwd, 'one.html');
+  const src = readFileSync(MINI, 'utf8');
+  writeFileSync(one, src.slice(0, src.indexOf('<div class="scr">', src.indexOf('<div class="scr">') + 1)) + '</body>\n</html>\n');
+  await main(['--html', one, '--root', '.scr', '--no-webfonts', '--out', out], { fontMap: fm, browser, log: () => {}, cwd });
+  assert.ok(existsSync(join(out, 'screen-s0.png')));
+  assert.equal(existsSync(join(out, 'screen-s1.png')), false);
   rmSync(cwd, { recursive: true, force: true });
 });
 

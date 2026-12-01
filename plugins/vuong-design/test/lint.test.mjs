@@ -99,6 +99,13 @@ test('lint-hug: W19 centred wrapped text that hugs, W20 space-evenly spacers; no
   for (const f of r.findings) assert.equal(f.screen, 'A2', `${f.code} ${f.sel}`);
 });
 
+test('lint-glyph: W21 symbol glyph in text, W22 one class defined twice; nothing on arrows, a middle dot or a drawn dot', { skip }, async () => {
+  const r = await lint('lint-glyph.html');
+  assert.deepEqual(codes(r), ['W21', 'W22']);
+  for (const f of r.findings) assert.equal(f.screen, 'A2', `${f.code} ${f.sel}`);
+  assert.match(r.findings.find((f) => f.code === 'W22').msg, /\.sw .*width, height/);
+});
+
 test('lint-spill: E9 on an unbreakable text wider than its box (Chrome lets it spill, Figma breaks it), nothing on text that fits or wraps', { skip }, async () => {
   const r = await lint('lint-spill.html');
   assert.deepEqual(codes(r), ['E9']);
@@ -171,6 +178,6 @@ test('main: --json prints the full result', { skip }, async () => {
 test('templates/starter.html: 0 errors, 0 warnings, every token group fully on var()', { skip }, async () => {
   const r = await lintFile(join(FIX, '..', '..', 'templates', 'starter.html'), { browser });
   assert.deepEqual(r.findings, []);
-  assert.deepEqual(r.screens.map((s) => s.id), ['S1', 'S2', 'S3', 'S4', 'S5']);
+  assert.deepEqual(r.screens.map((s) => s.id), ['S1', 'S2', 'S3', 'S4', 'S5', 'S6']);
   for (const g of ['color', 'space', 'radius', 'fontSize']) assert.equal(r.tokens[g].ratio, 1, g);
 });

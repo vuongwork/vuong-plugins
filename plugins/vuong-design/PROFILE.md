@@ -117,6 +117,8 @@ The list of properties for W5 mirrors `unsupported()` in `core/capture.mjs` (R46
 | W18 | warn | icon or image inside running text |
 | W19 | warn | wrapped text centred (or start/end-aligned) across a column flex, so it hugs and widens with the screen |
 | W20 | warn | two or more empty growing spacers in one flex container (space-evenly imitation) |
+| W21 | warn | symbol glyph in text (geometric shapes, dingbats, misc symbols, emoji: ● ▲ ✓ …): browser and Figma use different fallback fonts |
+| W22 | warn | one class set twice to different values by plain `.class` rules outside @media (the later rule wins everywhere) |
 
 ## Checking
 

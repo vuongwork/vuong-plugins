@@ -292,7 +292,7 @@ test('R100: installPlugin copies the plugin once to a fixed folder, stamps ui.ht
   const lx = installLines(p, 'linux');
   assert.match(lx[0], /Ctrl\+L/);
   assert.equal(lx[1].trim(), p.manifest);
-  assert.match(lx[2], /Windows and macOS only.*courier/);
+  assert.match(lx[2], /figma-linux imports development plugins.*courier/);
   assert.equal(installLines(p, 'darwin').length, 2);
   assert.equal(installPlugin({ dir }).state, 'same');
   assert.deepEqual(installLines({ state: 'same' }), []);

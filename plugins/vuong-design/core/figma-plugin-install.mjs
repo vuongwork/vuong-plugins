@@ -43,11 +43,11 @@ export function installPlugin({ dir = pluginDir() } = {}) {
 
 // How to type a path into the open dialog of each system (the folder starts with a dot, so it is hidden in the dialog):
 // Windows has a file name box; macOS opens a path box with Cmd+Shift+G; GTK (Linux) with Ctrl+L. Figma ships Figma
-// Desktop for Windows and macOS only: on Linux the bridge needs an unofficial desktop build that can import development
+// Desktop for Windows and macOS only: on Linux the bridge needs an unofficial desktop build (figma-linux works) that can import development
 // plugins, else the courier (use_figma) sends the batches.
 export const pasteHow = (platform = process.platform) => platform === 'darwin' ? 'press Cmd+Shift+G in the file dialog and paste this path'
   : platform === 'win32' ? 'paste this path into the "File name" box' : 'press Ctrl+L in the file dialog and paste this path';
-const LINUX_NOTE = 'Figma Desktop is made for Windows and macOS only: on Linux this needs a desktop build that can import development plugins; without one, send the batches with the courier (README "Figma CLI")';
+const LINUX_NOTE = 'Linux: Figma ships no desktop app, but the community build figma-linux imports development plugins and runs the bridge (tested 2026-11-30); without a desktop build, send the batches with the courier (README "Figma CLI")';
 
 // the lines serve prints: the path stays on a line of its own, so it can be copied as it is
 export function installLines(r, platform = process.platform) {

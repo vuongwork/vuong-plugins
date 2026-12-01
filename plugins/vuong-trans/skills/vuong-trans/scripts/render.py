@@ -6,7 +6,8 @@ on a real render. Which ones exist is decided on every run, never assumed:
                  customer opens.
   - libreoffice  LibreOffice — Windows, macOS, Linux; found on PATH or in its default install folders.
 Order: $VTRANS_RENDERER (comma list, e.g. "libreoffice,powerpoint"; "none" = never render), default powerpoint first.
-Adding one = a class with `name`, `available()` and `to_pdf(src, out_dir)` in RENDERERS.
+Adding one = a class with `name`, `available()`, `blocked()` (why it cannot start here, else None) and
+`to_pdf(src, out_dir)` in RENDERERS.
 
 Words of a PDF: poppler's pdftotext when found, else PyMuPDF (imported, or the PDF venv of setup_env.py pdf).
 """
@@ -51,6 +52,14 @@ class LibreOffice:
     def available(self):
         return self.exe() is not None
 
+    @staticmethod
+    def blocked():
+        """Why LibreOffice cannot start here, else None. Outside Windows it opens its pipe in /tmp or /var/tmp (fixed,
+        $TMPDIR is not used); a Claude Code sandbox makes both read-only and soffice stops with 'no valid pipe path'."""
+        if WIN or any(os.access(d, os.W_OK) for d in ('/tmp', '/var/tmp')):
+            return None
+        return 'LibreOffice cannot start here: /tmp and /var/tmp are read-only (sandbox), it needs one for its pipe'
+
     def to_pdf(self, src, out):
         subprocess.run([self.exe(), f'-env:UserInstallation={_lo_profile()}', '--headless', '--norestore',
                         '--convert-to', 'pdf', '--outdir', out, src], check=True, capture_output=True, timeout=600)
@@ -59,6 +68,10 @@ class LibreOffice:
 
 class PowerPoint:
     name = 'powerpoint'
+
+    @staticmethod
+    def blocked():
+        return None
 
     def available(self):
         if WIN:
@@ -157,11 +170,15 @@ def _lo_profile():
     return pathlib.Path(_lo_base[0] + str(threading.get_ident())).as_uri()
 
 
-def pptx_pages(pptx, renderer):
-    """Words of every slide of `pptx` on a real render by `renderer`; the PDF is removed once read."""
+def pptx_pages(pptx, renderer, keep=None):
+    """Words of every slide of `pptx` on a real render by `renderer`; the PDF is removed once read (copied to the path
+    `keep` first when given: the slides can then be looked at without rendering again)."""
     d = tmpdir('render')
     try:
-        return pdf_pages(renderer.to_pdf(pptx, d))
+        pdf = renderer.to_pdf(pptx, d)
+        if keep:
+            shutil.copyfile(pdf, keep)
+        return pdf_pages(pdf)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

@@ -89,7 +89,7 @@ test('R101: small Figma-model approvals carry data-size=small for the bulk tick;
   assert.deepEqual(['n.1', 'n.2', 'n.3', 'n.4', 'n.5'].map(size), ['small', 'small', undefined, 'large', undefined]);
   assert.match(html, /class="approve large"[^>]*data-node="n\.4"/);
   assert.match(html, /Large: 12 px, over 8 px/);
-  assert.match(html, /<button type="button" id="ap-small">Tick small Figma-model mismatches \(up to 4 px\)<\/button>/);
+  assert.match(html, /<button type="button" id="ap-small">Tick small Figma-model differences \(up to 4 px\)<\/button>/);
   assert.match(html, /dataset\.size==='small'/);
 });
 
@@ -262,20 +262,20 @@ test('a crop caused by a data finding on the node (or around it) cannot be appro
   assert.match(html, /3 image mismatches, 1 data finding\. 1 item below can be approved if the pictures look fine\. Fix the data findings in the HTML\./);
 });
 
-test('the header has an "items to approve" pill that toggles show-only; 0 is plain text', () => {
+test('the header has a Review button that toggles show-only; nothing left is plain text', () => {
   const c = (w) => it('crop', 'n.3', { ratio: 0.2, diff: 10, peak: 48, width: w }, { approvable: true, width: w });
   const html = renderReportHtml({ screens: [view([c('A'), c('B'), it('crop', 'n.4', { ratio: 0.1, diff: 5, peak: 20 }, { approvable: true })])] });
-  assert.match(html, /<button type="button" class="stat todo" id="ap-jump" aria-pressed="false"[^>]*><b>2<\/b> items to approve<\/button>/);
+  assert.match(html, /<button type="button" class="review" id="ap-jump" aria-pressed="false"[^>]*>Review <b>2<\/b> items →<\/button>/);
   assert.match(html, /jump\.addEventListener\('click'/);
-  assert.match(renderReportHtml({ screens: [view([])] }), /<span class="stat"><b>0<\/b> items to approve<\/span>/);
+  assert.match(renderReportHtml({ screens: [view([])] }), /<span class="review none">Nothing left to review<\/span>/);
 });
 
 test('header numbers over 0 are filter buttons; 0 stays text; screens and groups carry their kinds', () => {
   const c = it('crop', 'n.3', { ratio: 0.2, diff: 10, peak: 48 }, { approvable: true });
   const html = renderReportHtml({ screens: [view([c])] });
   assert.match(html, /<button type="button" class="stat filter bad" data-filter="fail"[^>]*><b>0\/1<\/b> screens pass/);
-  assert.match(html, /<button type="button" class="stat filter warn" data-filter="crop"[^>]*><b>1<\/b> image mismatches/);
-  assert.match(html, /<span class="stat"><b>0<\/b> items needing approval/); // summary: needsApproval 0
+  assert.match(html, /<button type="button" class="stat filter warn" data-filter="crop"[^>]*><b>1<\/b> image mismatch<\/button>/);
+  assert.match(html, /<span class="stat"><b>0<\/b> Figma-model differences/); // summary: needsApproval 0
   assert.match(html, /<section class="screen is-fail" id="[^"]+" data-kinds="crop">/);
   assert.match(html, /<details open data-group="crop">/);
   assert.match(html, /body\[data-filter="crop"\] section\.screen:not\(\[data-kinds~="crop"\]\)/);

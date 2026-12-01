@@ -44,9 +44,12 @@ test('items carry units: layout delta, model delta with tolerance, crop percenta
 test('verdict line under each screen heading', () => {
   assert.equal(verdictLine(view()), 'Matches.');
   const failing = view({ summary: { pass: false, unexplainedRoots: 1, crop: 2 }, items: [root(), crop(), crop({ width: 'B' })] });
-  assert.equal(verdictLine(failing), '1 layout error the plugin cannot explain (span.badge), 2 image mismatches. Nothing for you to approve.');
+  // counts are items on the page: the crop of n.3 at A and at B is one item
+  assert.equal(verdictLine(failing), '1 layout error the plugin cannot explain (span.badge), 1 image mismatch. Nothing for you to approve.');
   const appr = view({ summary: { pass: false, needsApproval: 2 }, items: [approval(), approval({ width: 'B' })] });
-  assert.match(verdictLine(appr), /^2 items need your approval \(Figma model limitation[^)]*\)\.$/);
+  assert.match(verdictLine(appr), /^1 Figma-model difference needs your approval\.$/);
+  const appr2 = view({ summary: { pass: false, needsApproval: 2 }, items: [approval(), approval({ id: 'n.9', x: { ...approval().x, id: 'n.9' } })] });
+  assert.match(verdictLine(appr2), /^2 Figma-model differences need your approval/);
   const html = renderReportHtml({ screens: [failing] });
   assert.match(html, /<p class="verdict[^"]*">1 layout error the plugin cannot explain/);
 });
@@ -70,8 +73,8 @@ test('identical findings across screens are grouped; counts and verdicts are unc
   assert.match(html, /Repeated across screens/);
   assert.equal((html.match(/class="item[^"]*" data-kind="approval"/g) || []).length, 2, 'one full item in f.html, one in g.html');
   assert.equal((html.match(/class="item repeat"/g) || []).length, 1, 's1 gets a one-line reference');
-  assert.match(html, /<b>3<\/b> items needing approval/);
-  assert.equal((html.match(/1 item needs your approval/g) || []).length, 3);
+  assert.match(html, /<b>3<\/b> Figma-model differences/);
+  assert.equal((html.match(/1 Figma-model difference needs your approval/g) || []).length, 3);
 });
 
 test('a fixed, collapsible "How to read this report" section near the top', () => {

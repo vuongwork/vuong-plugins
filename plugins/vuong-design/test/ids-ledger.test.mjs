@@ -398,3 +398,32 @@ test('approve: loops.undropped records templates that left the dropped list; loo
   assert.deepEqual(approve(b, { loops: { dropped: ['ABC1002-LI-L01', 'ABC1002-LI-L02'], added: [] } }).loops.undropped, undefined, 'dropped again');
   assert.throws(() => approve(L0, { loops: { dropped: 'ABC1002-LI-L01', added: [] } }), IdError);
 });
+
+test('an <img> rewritten as an inline <svg> (same parent, class and place) keeps its ID; an svg of another class does not', () => {
+  const IMG = { id: '', kind: 'image', tag: 'img', cls: 'map-img', kids: [] };
+  const SVG = (cls) => ({ id: '', kind: 'icon', tag: 'svg', cls, icon: { svg: '<svg viewBox="0 0 10 10"></svg>' }, kids: [] });
+  const scr = (pic) => ({ id: 'MAP01', tree: renumber(F('screen', [F('map', [T('h2', 'ttl', 'Map'), pic])])) });
+  const L1 = assign(proposeScreen(scr(IMG), null), null).ledger;
+  const old = byNode(L1, 'n.0.1').id;
+  const r = assign(proposeScreen(scr(SVG('map-img')), null), L1);
+  assert.deepEqual([r.uncertain, r.gone], [[], []]);
+  assert.equal(byNode(r.ledger, 'n.0.1').id, old);
+  const r2 = assign(proposeScreen(scr(SVG('logo')), null), L1);
+  assert.notEqual(byNode(r2.ledger, 'n.0.1').id, old);
+});
+
+test('an official ID and a proposed one both fit a node: the official one wins, no question', () => {
+  const IMG = { id: '', kind: 'image', tag: 'img', cls: 'map-img', kids: [] };
+  const SVG = { id: '', kind: 'icon', tag: 'svg', cls: 'map-img', icon: { svg: '<svg viewBox="0 0 10 10"></svg>' }, kids: [] };
+  const scr = (pic) => ({ id: 'MAP01', tree: renumber(F('screen', [F('map', [T('h2', 'ttl', 'Map'), pic])])) });
+  const L1 = assign(proposeScreen(scr(IMG), null), null).ledger;
+  for (const e of L1.nodes) e.status = 'official';
+  const old = byNode(L1, 'n.0.1').id;
+  // as an earlier run left it: the old ID free, a proposed ID of the same element (svg) with no node
+  const L2 = clone(L1);
+  byNode(L2, 'n.0.1').node = null;
+  L2.nodes.push({ ...clone(byId(L1, old)), id: 'MAP01-MA-09', status: 'proposed', kind: 'icon', node: null, figma: null, fp: JSON.stringify(['div.map', 'svg', 'map-img', '@svg', 0, 0]) });
+  const r = assign(proposeScreen(scr(SVG), null), L2);
+  assert.deepEqual(r.uncertain, []);
+  assert.equal(byNode(r.ledger, 'n.0.1').id, old);
+});

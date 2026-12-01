@@ -68,7 +68,7 @@
 //     S4: no question and no change" (no reload). The numbers and the next step come from the
 //     /ids/save reply (open, next). A reply with no open count (open null: the server could not count, openError) says
 //     "Saved S5; could not count the open questions: <openError>", never "All answered".
-//   - #bar: button#preview-all, button#save, #msg, div#gate, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
+//   - #bar: button#retire-gone (Retire on every unanswered gone / cgone card; hidden when there is none), button#preview-all, button#save, #msg, div#gate, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
 //     components group has its own details.more.cmp for nodes added by hand); attributes keep them plain. Opened as
 //     a file the controls are locked (page-lock.mjs).
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
@@ -645,6 +645,10 @@ var sc=t.closest('section.scr');goTo(sc&&unans(qsOf(sc.dataset.screen))[0]);});
 document.addEventListener('keydown',function(e){var t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('span.left.todo')){e.preventDefault();t.click();}});
 window.addEventListener('resize',barH);if(window.ResizeObserver)new ResizeObserver(barH).observe(document.getElementById('bar'));barH();
 document.getElementById('preview-all').onclick=checkAll;
+var GONE=function(q){return q.dataset.kind==='gone'||q.dataset.kind==='cgone';},rg=document.getElementById('retire-gone');
+var QA=function(){return all(document,'div.q');};if(!QA().some(GONE))rg.hidden=true;
+rg.onclick=function(){var n=0;QA().forEach(function(q){if(!GONE(q)||chosen(q))return;var r=q.querySelector('input[type=radio][value=retire]');if(!r)return;r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}));n++;});
+msg.textContent=n?n+' gone ID(s) set to Retire: check them, then Submit.':'No unanswered gone ID left.';};
 document.getElementById('save').onclick=function(){doSave(this,null);};
 all(document,'button.save-cmp').forEach(function(b){b.onclick=function(){doSave(b,'cmp');};});
 all(document,'section.scr').forEach(function(sc){sc.dataset.nids=sc.dataset.nids||'0';});
@@ -682,7 +686,7 @@ export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${BRAND_HEAD}<title>${esc(title)}</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}">
-<header id="bar">${brandTitle(esc(title))}<span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><div id="gate" role="alertdialog" aria-label="Questions not answered" hidden></div><p id="unsaved" class="small" hidden></p></header>
+<header id="bar">${brandTitle(esc(title))}<span class="acts"><button type="button" id="retire-gone" title="Choose Retire on every unanswered Gone from the HTML card (screens and components); nothing is saved until Submit">Retire all gone</button><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><div id="gate" role="alertdialog" aria-label="Questions not answered" hidden></div><p id="unsaved" class="small" hidden></p></header>
 <p class="small">Answer what needs your decision, check the lists of each screen on its picture, then <b>Submit</b>: every proposed ID of a submitted screen becomes official, and only official IDs go to Figma. A screen you do not submit stays as it is. <b>Preview</b> shows the result without saving; a list can be switched back at any time, also after Submit.</p>
 <section id="todo"><h2>Needs your decision (<span id="todo-n">${nq}</span>)</h2>
 ${groups.length ? groups.join('\n') : '<p class="none">Nothing to decide.</p>'}

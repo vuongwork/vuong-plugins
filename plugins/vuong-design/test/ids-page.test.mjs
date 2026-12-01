@@ -1381,3 +1381,34 @@ test('browser: a save whose open questions could not be counted says what was sa
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });
+
+test('browser: Retire all gone chooses Retire on the unanswered Gone from the HTML cards only; hidden when there is none', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const A = JSON.parse(JSON.stringify(L.screens.ABC1002));
+    A.nodes.push({ id: 'ABC1002-TO-09', kind: 'frame', status: 'official', parent: 'ABC1002-TO', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma: '1:2', cmp: null, name: 'by hand', copies: [] });
+    const rep = { screens: { ABC1002: { proposed: 0, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01', 'ABC1002-TO-09'], figmaGone: [], notInFigma: [] } } };
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    // served over http (a page opened as a file is locked)
+    let body = idsPage({ ledger: { screens: { ABC1002: A }, components: null }, report: rep, irScreens: IR.screens, cmd: 'c' });
+    await page.route('http://vd.test/**', (r) => r.fulfill({ contentType: 'text/html', body }));
+    await page.goto('http://vd.test/ids');
+    assert.equal(await page.isVisible('#retire-gone'), true);
+    const radio = (key, v) => page.locator(`div.q[data-key="${key}"] input[value="${v}"]`);
+    await radio('ABC1002-HE-01', 'wait').check(); // answered already: left as it is
+    await page.click('#retire-gone');
+    assert.equal(await radio('ABC1002-TO-02', 'retire').isChecked(), true);
+    assert.equal(await radio('ABC1002-HE-01', 'wait').isChecked(), true);
+    assert.equal(await radio('ABC1002-TO-09', 'retire').isChecked(), false, 'added by hand (handGone): not touched');
+    assert.match(await page.textContent('#msg'), /^1 gone ID\(s\) set to Retire/);
+    body = idsPage({ ledger: L, report: s.report, irScreens: IR.screens, cmd: 'c' });
+    await page.goto('http://vd.test/ids2');
+    assert.equal(await page.isVisible('#retire-gone'), false);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); rmSync(s.d, { recursive: true, force: true }); }
+});

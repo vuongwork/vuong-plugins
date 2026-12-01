@@ -101,6 +101,12 @@ export async function screenView(browser, file, entry, g, summary, over = {}) {
   const normCause = (kind, x) => [...new Set(causeRecs(kind, x).map((a) => `${a.node} ${a.prop} ${num(a.from)} → ${num(a.to)} (${a.code})`))];
   // R97: the entry ids behind it, for the per-answer summary (answerImpact)
   const normEntries = (kind, x) => [...new Set(causeRecs(kind, x).map((a) => a.entry))];
+  // a crop on a node that carries a data finding, or whose container or child does (a value the build cannot carry,
+  // e.g. text-shadow not drawn): the pixels differ because of that value, which always fails; approving the picture
+  // changes nothing, so the item names the value to fix in the HTML instead of offering an approve box
+  const near = (a, b) => a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+  const dataOn = (kind, x) => (kind === 'crop' ? [...new Set(report.data.filter((d) => near(String(d.id), String(x.id)))
+    .map((d) => `${d.prop || d.kind} ${d.actual || ''}`.trim()))] : []);
   const add = (kind, x, proxyName, allowedBy, linked = false) => {
     const i = x.width === 'A' ? 0 : 1, n = idx.get(x.id);
     const src = n ? (i ? n.rB : n.rA) : null;
@@ -109,9 +115,10 @@ export async function screenView(browser, file, entry, g, summary, over = {}) {
     const P = entry[pn][x.width];
     const box = P && P.boxes[x.id];
     const isFig = !!entry.figma && entry[pn] === entry.figma;
+    const dataCause = allowedBy ? [] : dataOn(kind, x);
     items.push({
       kind, id: x.id, width: x.width, node: describeNode(n), proxy: isFig ? (over.label || 'Figma') : pn === 'layout' ? 'layout proxy' : pn === 'normLayout' ? 'normalised layout proxy' : pn === 'norm' ? 'normalised proxy' : 'modelled proxy',
-      src, box, x, allowedBy, flags: flagsOf(x.id), approvable: !allowedBy && approvable(kind, x, linked), normCause: normCause(kind, x), normEntries: normEntries(kind, x),
+      src, box, x, allowedBy, flags: flagsOf(x.id), approvable: !allowedBy && !dataCause.length && approvable(kind, x, linked), dataCause, normCause: normCause(kind, x), normEntries: normEntries(kind, x),
       job: (src || box) && P && P.png ? { win: union(src, box), i, P } : null, // no image: the Figma screenshot is at A only
     });
   };
@@ -267,6 +274,10 @@ function approveBox(v, it, pic = true) {
       (size === 'large' ? `<div class="large-note">Large: ${esc(String(it.x.magnitude))} px, over ${APPROVE_LARGE_PX} px. ${look}; the bulk tick leaves it out.</div>` : '') +
       '<label><input type="checkbox" class="ap"> approve</label> <input type="text" class="reason" maxlength="500" placeholder="reason (optional): why this difference is fine"></div>';
   }
+  if (it.dataCause && it.dataCause.length) {
+    return `<div class="approve none blocked">Cannot be approved: the difference comes from ${it.dataCause.slice(0, 3).map((c) => `<code>${esc(c)}</code>`).join(', ')}` +
+      `${it.dataCause.length > 3 ? ` and ${it.dataCause.length - 3} more` : ''} (see the data findings). Change that in the HTML, then run the check again.</div>`;
+  }
   if (!it.allowedBy && it.kind === 'root') return '<div class="approve none">Cannot be approved: a layout error the plugin must explain (plugin bug).</div>';
   if (!it.allowedBy && it.x.root) return `<div class="approve none">Approved together with the layout error on <code>${esc(it.x.root)}</code>.</div>`;
   return '';
@@ -295,27 +306,60 @@ function normCauseBox(it) {
   return `<div class="normcause">Caused by a normalisation answer, not by the build: ${list}. If the right-hand picture looks wrong, change that answer (answer.mjs or vd-rules.json) and run ds again; approve only a change you want.</div>`;
 }
 
-function renderItem(v, it, g) {
+function renderItem(v, it, g, pair = null) {
   const ref = g.refs.get(it);
   if (ref) {
     return `<div class="item repeat" data-of="${itemAnchor(ref.v, ref.it)}"${it.approvable ? ` ${approveData(v, it)}` : ''}><code>${esc(it.id)}</code> ${esc(shortNode(it.node))} ${widthLabel(v, it.width)}: ` +
       `same finding as on <a href="#${itemAnchor(ref.v, ref.it)}">${esc(screenName(ref.v))}</a> (repeated across screens).</div>`;
   }
-  const others = g.also.get(it) || [];
+  // `pair`: the same finding on the same node at the other width, shown in this one item (one tick approves both)
+  const all = pair ? [it, pair] : [it];
+  const others = [...new Set(all.flatMap((x) => g.also.get(x) || []))];
   // R119: Figma is shot at width A only: an item at width B shows the pictures of the same node at the other width
   // (said so in the captions), else says there is none and why
-  const twin = it.srcImg ? null : (v.items || []).find((x) => x !== it && x.id === it.id && x.srcImg);
-  const P = it.srcImg ? it : twin;
-  const at = twin ? ` - picture at width ${esc(twin.width)}: this width has no picture` : '';
-  const imgs = P
-    ? `<div class="pair"><figure><img src="${P.srcImg}" alt="source page ${esc(P.id)} at ${esc(P.width)}"><figcaption>source page (${esc(P.width)}), node ${esc(boxText(P.src))}${at}</figcaption></figure>` +
-      `<figure><img src="${P.simImg}" alt="${esc(P.proxy)} ${esc(P.id)} at ${esc(P.width)}"><figcaption>rebuilt ${esc(P.proxy)} (${esc(P.width)}), node ${esc(boxText(P.box))}${at}</figcaption></figure></div>`
+  const withPic = all.filter((x) => x.srcImg);
+  const alt = withPic.length ? null : (v.items || []).find((x) => x !== it && x.id === it.id && x.srcImg);
+  const pics = withPic.length ? withPic : alt ? [alt] : [];
+  const at = alt ? ` - picture at width ${esc(alt.width)}: this width has no picture` : '';
+  const cap = (P, b) => `${widthLabel(v, P.width)}, node ${esc(boxText(b))}${at}`;
+  const imgs = pics.length
+    ? `<div class="pics"><div class="pics-head"><span>HTML page</span><span>Rebuilt: ${esc(pics[0].proxy)}</span><div class="view"><button type="button" class="v-both" aria-pressed="true">Side by side</button><button type="button" class="v-cmp" aria-pressed="false" title="One picture at a time in the same place: click again to switch between the HTML page and the rebuilt picture">Compare</button></div></div>` +
+      pics.map((P) => `<div class="pair"><figure><img src="${P.srcImg}" alt="source page ${esc(P.id)} at ${esc(P.width)}"><figcaption>${cap(P, P.src)}</figcaption></figure>` +
+        `<figure><img src="${P.simImg}" alt="${esc(P.proxy)} ${esc(P.id)} at ${esc(P.width)}"><figcaption>${cap(P, P.box)}</figcaption></figure></div>`).join('') + '</div>'
     : `<p class="muted">no picture of this node${it.width === 'B' && v.figma ? ' at width B (Figma is shot at width A only)' : ' (no box to crop)'}</p>`;
-  return `<div class="item${it.allowedBy ? ' allowed' : ''}" data-kind="${esc(it.kind)}" id="${itemAnchor(v, it)}"><div class="head"><code>${esc(it.id)}</code> <span class="node">${esc(it.node)}</span> · ${widthLabel(v, it.width)}</div>` +
-    `<div class="nums">${itemNumbers(v, it)}</div>` +
+  const widths = pair ? `at widths A and B (${[it, pair].map((x) => px(v.W[x.width === 'A' ? 0 : 1])).join(', ')})` : widthLabel(v, it.width);
+  // the other width's entry rides on this item's tick (APPROVE_JS picked(): [data-twin-of])
+  const twinEntry = pair && it.approvable && pair.approvable ? `<span class="twin" hidden data-twin-of="${itemAnchor(v, it)}" ${approveData(v, pair)}></span>` : '';
+  const state = it.allowedBy ? ' allowed' : it.dataCause && it.dataCause.length ? ' blocked' : it.approvable ? ' can' : '';
+  return `<div class="item${state}" data-kind="${esc(it.kind)}" id="${itemAnchor(v, it)}">` +
+    `<div class="head"><span class="node">${esc(it.node)}</span> <span class="at">${widths}</span> <code class="id">${esc(it.id)}</code></div>` +
+    all.map((x) => `<div class="nums">${itemNumbers(v, x)}</div>`).join('') +
     (others.length ? `<div class="repeat-note">Repeated across screens: the same finding is also on ${others.map((o) => `<a href="#${anchor(o)}">${esc(screenName(o))}</a>`).join(', ')}.</div>` : '') +
     (it.flags.length ? `<div class="flags">flags: ${esc(it.flags.join('; '))}</div>` : '') +
-    (it.allowedBy ? `<div class="ok">allowlisted: ${esc(it.allowedBy)}</div>` : '') + normCauseBox(it) + approveBox(v, it, !!P) + imgs + '</div>';
+    (it.allowedBy ? `<div class="ok">allowlisted: ${esc(it.allowedBy)}</div>` : '') + normCauseBox(it) + approveBox(v, it, pics.length > 0) + twinEntry + imgs + '</div>';
+}
+
+// approve boxes a screen shows (the two widths of a node share one; a repeat of another screen has none)
+const NO_GROUPS = { refs: new Map(), also: new Map() };
+function approveBoxes(v, g, kinds = () => true) {
+  return ['root', 'approval', 'crop', 'edited'].filter(kinds)
+    .reduce((a, k) => a + pairWidths(v.items.filter((i) => i.kind === k), g).filter(([i]) => i.approvable && !g.refs.get(i)).length, 0);
+}
+
+// the same finding on one node at both widths -> [item, its pair at the other width]; a repeat of another screen
+// stays a one-line reference, and only items with the same status pair up (both open and approvable alike, or both
+// allowlisted by the same entry)
+function pairWidths(its, g) {
+  const out = [], used = new Set();
+  for (const it of its) {
+    if (used.has(it)) continue;
+    const pair = g.refs.get(it) ? null : its.find((x) => x !== it && !used.has(x) && !g.refs.get(x) && x.id === it.id && x.width !== it.width &&
+      (x.allowedBy || '') === (it.allowedBy || '') && !!x.approvable === !!it.approvable && approveSize(x) === approveSize(it));
+    used.add(it);
+    if (pair) used.add(pair);
+    out.push([it, pair || null]);
+  }
+  return out;
 }
 
 // one plain sentence on what a screen needs (counts from the summary: the gate's open findings)
@@ -343,10 +387,12 @@ function verdictFail(v, s) {
   else if (s.unchecked) parts.push(`${plural(s.unchecked, 'node', 'nodes')} could not be checked`);
   const sk = (s.skipped || []).filter((k) => !String(k).startsWith('figma-')); // figma-*: readback limits, never failing
   if (sk.length) parts.push(`${plural(sk.length, 'layer', 'layers')} skipped`);
+  // other open findings the user may approve here (image mismatches not caused by a data finding)
+  const more = approveBoxes(v, NO_GROUPS, (k) => k !== 'approval');
   const approve = s.needsApproval
     ? `${s.needsApproval === 1 ? '1 item needs' : `${s.needsApproval} items need`} your approval (Figma model limitation).`
-    : 'Nothing for you to approve.';
-  return parts.length ? `${parts.join(', ')}. ${approve}` : approve;
+    : more ? `${more === 1 ? '1 item' : `${more} items`} below can be approved if the pictures look fine.` : 'Nothing for you to approve.';
+  return (parts.length ? `${parts.join(', ')}. ${approve}` : approve) + (nData ? ' Fix the data findings in the HTML.' : '');
 }
 
 function fontReason(f) {
@@ -362,8 +408,10 @@ function fontReason(f) {
 
 function renderScreen(v, g) {
   const s = v.summary;
-  const parts = [`<section class="screen" id="${anchor(v)}"><h2>${esc(screenName(v))} <span class="badge ${s.pass ? 'pass' : 'fail'}">${s.pass ? 'pass' : 'fail'}</span></h2>`];
-  parts.push(`<p class="verdict ${s.pass ? 'pass' : 'fail'}">${esc(verdictLine(v))}</p>`);
+  const kinds = [...new Set(v.items.map((i) => i.kind))].join(' ');
+  const parts = [`<section class="screen ${s.pass ? 'is-pass' : 'is-fail'}" id="${anchor(v)}" data-kinds="${esc(kinds)}"><div class="shead"><h2>${esc(screenName(v))} <span class="badge ${s.pass ? 'pass' : 'fail'}">${s.pass ? 'pass' : 'fail'}</span></h2>`];
+  parts.push(`<p class="verdict ${s.pass ? 'pass' : 'fail'}">${esc(verdictLine(v))}</p></div>`);
+  const bodyAt = parts.length;
   const stretch = v.W ? r2(v.W[1] - v.W[0]) : null;
   parts.push(`<p class="muted">Widths: A = ${px(v.W[0])}, B = ${px(v.W[1])} (stretched by ${px(stretch)} to test resizing${v.widen && v.widen.unsafe ? '; the stretch crosses a breakpoint, so B may use different CSS' : ''}). ` +
     `Checked ${s.checked} of ${plural(s.total, 'node', 'nodes')}. Figma spec size ${kb(s.specBytes)}${s.payloadOver50k ? ' (over the 50 KB limit)' : ''}. ` +
@@ -374,14 +422,17 @@ function renderScreen(v, g) {
   if (v.figma) parts.push(renderFigma(v));
   for (const kind of ['root', 'approval', 'crop']) {
     const its = v.items.filter((i) => i.kind === kind);
-    if (its.length) parts.push(`<details open><summary><h3>${KIND_TITLE[kind]} (${its.length})</h3></summary>${its.map((it) => renderItem(v, it, g)).join('')}</details>`);
+    if (!its.length) continue;
+    const rows = pairWidths(its, g);
+    const n = rows.length < its.length ? `${its.length} at ${plural(rows.length, 'node', 'nodes')}` : `${its.length}`;
+    parts.push(`<details open data-group="${kind}"><summary><h3>${KIND_TITLE[kind]} (${n})</h3></summary>${rows.map(([it, p]) => renderItem(v, it, g, p)).join('')}</details>`);
   }
   if (v.data.length) {
-    parts.push(`<h3>Data findings (${v.data.length})</h3><table><tr><th>node</th><th>kind</th><th>expected</th><th>actual</th></tr>` +
-      v.data.map((d) => `<tr><td><code>${esc(d.id)}</code> ${esc(d.node)}</td><td>${esc(d.kind)}${d.side ? ` ${esc(d.side)}` : ''}</td><td>${esc(d.expected)}</td><td>${esc(d.actual)}</td></tr>`).join('') + '</table>');
+    parts.push(`<details open class="grp"><summary><h3>Data findings (${v.data.length})</h3></summary><p class="muted">Always fail: change these in the HTML (they cannot be approved).</p><table><tr><th>node</th><th>kind</th><th>expected</th><th>actual</th></tr>` +
+      v.data.map((d) => `<tr><td>${esc(d.node)} <code class="id">${esc(d.id)}</code></td><td>${esc(d.kind)}${d.prop ? ` <code>${esc(d.prop)}</code>` : ''}${d.side ? ` ${esc(d.side)}` : ''}</td><td>${esc(d.expected)}</td><td>${esc(d.actual)}</td></tr>`).join('') + '</table></details>');
   }
   const n = v.norm;
-  parts.push('<h3>Normalisation</h3>');
+  const normAt = parts.length;
   parts.push(n.fontSubs.length
     ? `<table><tr><th>font in the page</th><th>measured with</th><th>why</th></tr>${n.fontSubs.map((f) => `<tr><td>${esc(f.from)}</td><td>${esc(f.to)}</td><td>${esc(fontReason(f))}</td></tr>`).join('')}</table>`
     : '<p>No font substitutions in capture.</p>');
@@ -389,14 +440,21 @@ function renderScreen(v, g) {
   parts.push(`<p>${n.lineHeight == null ? 'Line-height normalisation was not run.'
     : esc(`${plural(n.lineHeight, 'text element', 'text elements')} had line-height: normal; written as exact px because Figma has no 'normal'.`)}</p>`);
   if (n.original) {
-    parts.push(`<div class="pair"><figure><img src="${n.original}" alt="before normalisation"><figcaption>Before: original fonts and line heights (width A)</figcaption></figure>` +
+    parts.push('<details class="norm-pics"><summary>Before and after normalisation (whole screen, width A)</summary>' +
+      `<div class="pair"><figure><img src="${n.original}" alt="before normalisation"><figcaption>Before: original fonts and line heights (width A)</figcaption></figure>` +
       `<figure><img src="${n.measured}" alt="after normalisation"><figcaption>After: as measured (width A)</figcaption></figure></div>` +
-      '<p class="muted">Identical = normalisation changed nothing.</p>');
+      '<p class="muted">Identical = normalisation changed nothing.</p></details>');
   }
+  parts.splice(normAt, parts.length - normAt, `<details class="grp"><summary><h3>Normalisation</h3> <span class="muted small">fonts and line heights made measurable</span></summary>${parts.slice(normAt).join('\n')}</details>`);
   if (v.mutations) {
     const m = v.mutations;
-    parts.push(`<h3>Mutations: planted errors, each must be caught (all caught: ${m.allCaught === null || m.allCaught === undefined ? 'n/a' : m.allCaught ? 'yes' : 'no'})</h3><table><tr><th>planted error</th><th>target</th><th>caught</th><th>caught by</th></tr>` +
-      m.results.map((r) => `<tr><td>${esc(r.kind)}</td><td><code>${esc(r.target ?? '')}</code></td><td>${r.caught === null ? `skipped (not applicable: ${esc(r.skipped)})` : r.caught ? 'yes' : 'no'}</td><td>${esc((r.by || []).join(', '))}</td></tr>`).join('') + '</table>');
+    parts.push(`<details open class="grp"><summary><h3>Mutations: planted errors, each must be caught (all caught: ${m.allCaught === null || m.allCaught === undefined ? 'n/a' : m.allCaught ? 'yes' : 'no'})</h3></summary><table><tr><th>planted error</th><th>target</th><th>caught</th><th>caught by</th></tr>` +
+      m.results.map((r) => `<tr><td>${esc(r.kind)}</td><td><code>${esc(r.target ?? '')}</code></td><td>${r.caught === null ? `skipped (not applicable: ${esc(r.skipped)})` : r.caught ? 'yes' : 'no'}</td><td>${esc((r.by || []).join(', '))}</td></tr>`).join('') + '</table></details>');
+  }
+  // a screen that passes with nothing listed: its numbers and normalisation folded away
+  const miss = s.mutation && s.mutation.missed && s.mutation.missed.length;
+  if (s.pass && !v.items.length && !v.data.length && !v.unchecked.length && !miss) {
+    parts.splice(bodyAt, parts.length - bodyAt, `<details class="pass-more"><summary>Details: widths, normalisation</summary>${parts.slice(bodyAt).join('\n')}</details>`);
   }
   parts.push('</section>');
   return parts.join('\n');
@@ -436,52 +494,110 @@ export function renderFigma(v) {
 }
 
 const HOWTO = `<details class="howto"><summary><strong>How to read this report</strong></summary>
-<ul>
-<li>Each screen is measured at two widths: <b>width A</b> (its own width) and <b>width B</b> (stretched wider, to test how it resizes).</li>
-<li>A screen fails for three kinds of finding:
-<ul>
-<li><b>Unexplained layout error</b>: the rebuilt layout differs from the page and the plugin cannot say why. This is a plugin bug; nothing for you to approve.</li>
-<li><b>Needs approval</b>: the layout is right, but Figma cannot model it exactly (a Figma limitation, e.g. text-height rounding). You decide: copy its draft entry from <code>report.json</code> (<code>allowlistDraft</code>: it records the size of the difference and which node it is) into the allowlist and set <code>approved: true</code>. The entry stops counting if the difference grows or the node changes.</li>
-<li><b>Image mismatch (crop fail)</b>: the pixels of a node differ between the page and the rebuild.</li>
-</ul></li>
-<li>Images: the <b>left</b> one is the source page, the <b>right</b> one the rebuilt proxy; the <b>magenta</b> box marks the node.</li>
-<li><b>Normalisation</b>: before measuring, fonts are swapped for the ones Figma uses and 'normal' line heights are written as px, so differences are not caused by fonts.</li>
-<li><b>Mutations</b>: deliberately planted errors; each must show caught = yes. Skipped means the mutation does not apply to that screen.</li>
-<li>An item with a <b>yellow border</b> is allowlisted: approved earlier, so it no longer fails the screen.</li>
-<li><b>How to approve on this page</b>: open it with <code>node core/approve.mjs --out &lt;this folder&gt; --allowlist &lt;vd-allowlist.json&gt;</code>, tick <b>approve</b> on the items that are fine (a reason is optional), then press <b>Submit</b>. The entries go into the allowlist file, and the old file is kept as <code>.bak</code>. Run the check again with <code>--allowlist</code> to see the screens pass. A finding repeated on other screens is approved there too.</li>
-</ul></details>`;
+<dl>
+<dt>Width A / width B</dt><dd>the screen at its own width (A) and stretched wider (B), to test resizing</dd>
+<dt>Unexplained layout error</dt><dd>the rebuilt layout differs and the plugin cannot say why: a plugin bug, cannot be approved</dd>
+<dt>Needs approval</dt><dd>layout right, but Figma cannot model it exactly (e.g. text-height rounding): approve if fine</dd>
+<dt>Image mismatch (crop fail)</dt><dd>the pixels of a node differ between the page and the rebuild: approve if fine</dd>
+<dt>Data finding</dt><dd>a value the build cannot carry (e.g. text-shadow): always fails, change the HTML</dd>
+<dt>Pictures</dt><dd>HTML page left, rebuilt right; the <b>magenta</b> box marks the node; Compare shows them one at a time</dd>
+<dt>Left edge of an item</dt><dd><span class="key can"></span> can be approved · <span class="key blocked"></span> cannot (fix the HTML) · <span class="key picked"></span> ticked · <span class="key allowed"></span> <b>yellow</b>: approved before (allowlisted)</dd>
+<dt>Normalisation</dt><dd>fonts and 'normal' line heights fixed before measuring, so fonts cause no difference</dd>
+<dt>Mutations</dt><dd>planted errors; each must be caught = yes</dd>
+<dt>Approve</dt><dd>tick, Submit: entries go into the allowlist (<code>approved: true</code>, old file kept as <code>.bak</code>); run the check again with <code>--allowlist</code>. Page served by <code>node core/approve.mjs --out &lt;this folder&gt; --allowlist &lt;vd-allowlist.json&gt;</code>; an entry stops counting when the difference grows or the node changes</dd>
+</dl></details>`;
 
 const CSS = `
-:root{--bg:#fafafa;--fg:#1b1b1b;--muted:#666;--line:#ddd;--card:#fff;--pass:#1b7f3b;--fail:#b3261e;--allow:#7a5c00;--allowline:#d9b100}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#161616;--fg:#e8e8e8;--muted:#9a9a9a;--line:#333;--card:#1f1f1f;--pass:#5cc27a;--fail:#ff8a80;--allow:#e0c060;--allowline:#c9a400}}
-:root[data-theme="dark"]{--bg:#161616;--fg:#e8e8e8;--muted:#9a9a9a;--line:#333;--card:#1f1f1f;--pass:#5cc27a;--fail:#ff8a80;--allow:#e0c060;--allowline:#c9a400}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
-h1{font-size:20px;margin:0 0 4px}h2{font-size:17px;margin:0 0 6px}h3{font-size:15px;margin:14px 0 6px;display:inline}
-.muted{color:var(--muted)}code{font:12px ui-monospace,monospace}
-table{border-collapse:collapse;margin:6px 0;max-width:100%}th,td{border:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
+:root{--bg:#f5f6f8;--fg:#111827;--fg2:#374151;--muted:#6b7280;--line:#e5e7eb;--line2:#d1d5db;--card:#fff;--accent:#2563eb;--accent-soft:#eef3ff;--code:#f3f4f6;--pass:#15803d;--pass-soft:#ecfdf3;--fail:#b42318;--fail-soft:#fef3f2;--warn:#a15c07;--warn-soft:#fff7e8;--allow:#7a5c00;--allowline:#d9b100;--shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);--img:#fff;--on:#fff}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--pass:#4ade80;--pass-soft:#11261a;--fail:#ff8a80;--fail-soft:#2d1614;--warn:#f0b24a;--warn-soft:#2a2112;--allow:#e0c060;--allowline:#c9a400;--shadow:none;--img:#fff;--on:#0b1220}}
+:root[data-theme="dark"]{--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--pass:#4ade80;--pass-soft:#11261a;--fail:#ff8a80;--fail-soft:#2d1614;--warn:#f0b24a;--warn-soft:#2a2112;--allow:#e0c060;--allowline:#c9a400;--shadow:none;--img:#fff;--on:#0b1220}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1240px;padding:20px 24px 0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",system-ui,Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}h2{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h3{font-size:14px;font-weight:600;margin:20px 0 8px}
+a{color:var(--accent)}.muted{color:var(--muted)}.small{font-size:12px}
+code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;overflow-wrap:anywhere}
+.top .muted{margin:2px 0 10px}.stats{display:flex;flex-wrap:wrap;gap:8px}
+.stat{font-size:13px;color:var(--fg2);background:var(--card);border:1px solid var(--line);padding:4px 12px}.stat b{font-size:14px;color:var(--fg);margin-right:2px}
+.stat.ok{background:var(--pass-soft);border-color:transparent}.stat.ok b{color:var(--pass)}.stat.bad{background:var(--fail-soft);border-color:transparent}.stat.bad b{color:var(--fail)}.stat.warn{background:var(--warn-soft);border-color:transparent}.stat.warn b{color:var(--warn)}
+button.stat{font:inherit;font-size:13px;cursor:pointer}.stat.filter:hover{border-color:currentColor}.stat.filter[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:1px}
+body[data-filter="root"] section.screen:not([data-kinds~="root"]),body[data-filter="root"] .screen>details:not([data-group="root"]):not(.pass-more),body[data-filter="approval"] section.screen:not([data-kinds~="approval"]),body[data-filter="approval"] .screen>details:not([data-group="approval"]):not(.pass-more),body[data-filter="crop"] section.screen:not([data-kinds~="crop"]),body[data-filter="crop"] .screen>details:not([data-group="crop"]):not(.pass-more),body[data-filter="fail"] section.screen.is-pass{display:none}.stat.todo{background:var(--accent-soft);border-color:transparent;color:var(--accent)}.stat.todo b{color:var(--accent)}.stat.todo:hover{border-color:var(--accent)}.stat.todo[aria-pressed="true"]{background:var(--accent);color:var(--on)}.stat.todo[aria-pressed="true"] b{color:var(--on)}
+table{border-collapse:collapse;margin:8px 0;max-width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:7px 12px;text-align:left;vertical-align:top}
+th{font-size:12px;font-weight:600;color:var(--muted);background:var(--code);border-bottom-color:var(--line2)}
 .wrap{overflow-x:auto}
-.screen{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:16px 0}
-.badge{font-size:12px;padding:1px 6px;border-radius:4px;color:#fff}.badge.pass{background:var(--pass)}.badge.fail{background:var(--fail)}
-.verdict{margin:2px 0 6px;font-weight:600}.verdict.pass{color:var(--pass)}.verdict.fail{color:var(--fail)}
-tr.fail td:last-child{color:var(--fail);font-weight:600}tr.pass td:last-child{color:var(--pass);font-weight:600}
-.item{border-top:1px solid var(--line);padding:8px 0}.item.allowed{border:2px solid var(--allowline);border-radius:6px;padding:8px;margin:6px 0}.item .ok{color:var(--allow)}
-.item.repeat{font-size:13px;color:var(--muted)}.repeat-note{font-size:13px;font-style:italic}
-.head .node{color:var(--muted)}.nums,.flags{font-size:13px}.normcause{font-size:13px;margin:4px 0;padding:4px 8px;border-left:3px solid #c0392b}
+table.brief{width:100%;background:var(--card);border:1px solid var(--line);border-collapse:separate;border-spacing:0;overflow:hidden;box-shadow:var(--shadow);font-size:14px;margin:12px 0}
+table.brief th{padding:9px 16px}table.brief td{padding:10px 16px}table.brief tr:last-child td{border-bottom:0}table.brief td.num{font-weight:600}
+table.brief td:first-child a{font-weight:600;text-decoration:none}table.brief td:first-child a:hover{text-decoration:underline}
+.screen{background:var(--card);border:1px solid var(--line);padding:0 20px 18px;margin:20px 0;box-shadow:var(--shadow);overflow:hidden}
+.shead{margin:0 -20px 12px;padding:14px 20px 12px;border-bottom:1px solid var(--line)}.is-fail>.shead{background:var(--fail-soft);border-top:3px solid var(--fail)}.is-pass>.shead{background:var(--pass-soft);border-top:3px solid var(--pass)}
+.is-pass>.shead{margin-bottom:8px}.shead h2{font-size:18px}.shead .badge.fail{background:var(--fail);color:var(--on)}.shead .badge.pass{background:var(--pass);color:var(--on)}.shead .verdict{margin:4px 0 0}
+.screen>table,.screen>p{max-width:100%}
+.badge{font-size:12px;font-weight:600;padding:2px 10px;line-height:18px;display:inline-block}.badge.pass{background:var(--pass-soft);color:var(--pass)}.badge.fail{background:var(--fail-soft);color:var(--fail)}
+.verdict{margin:6px 0 4px;font-weight:500}.verdict.pass{color:var(--pass)}.verdict.fail{color:var(--fail)}
+.screen>p.muted{font-size:12.5px;margin:4px 0 0}
+details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"";display:inline-block;width:6px;height:6px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);margin:0 10px 2px 2px;transition:transform .15s}
+details[open]>summary::before{transform:rotate(45deg)}
+.screen>details:not(.pass-more){margin-top:18px;border:1px solid var(--line);background:var(--bg);padding:0 14px 4px}
+.screen>details:not(.pass-more)>summary{margin:0 -14px;padding:10px 14px;background:var(--code);border-bottom:1px solid var(--line)}.screen>details:not(.pass-more):not([open])>summary{border-bottom:0}
+.screen>details>summary h3{display:inline;margin:0;font-size:14px}
+.screen>details.grp>table{margin:10px 0;background:var(--card)}.screen>details.grp>p{margin:10px 0}.screen>details.grp .pair{margin-bottom:10px}
+details.pass-more{margin-top:8px}details.pass-more>summary,details.more>summary,details.norm-pics>summary{color:var(--muted);font-size:13px;border:0;padding:0}
+details.more{margin:4px 0 8px}details.norm-pics{margin:8px 0}
+.item{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line2);padding:14px 16px;margin:12px 0;display:grid;grid-template-columns:minmax(0,1fr);column-gap:28px;align-content:start}
+.item>*{grid-column:1}.item.blocked{border-left-color:var(--fail)}.item.can{border-left-color:var(--accent)}
+@media (min-width:1100px){.item:has(>.pics){grid-template-columns:minmax(0,1fr) auto}.item>.pics{grid-column:2;grid-row:1/span 20;margin-top:0}}
+.item.allowed{border-color:var(--allowline);border-left-color:var(--allowline);background:var(--warn-soft)}.item .ok{color:var(--allow);font-size:13px;margin:4px 0}
+.item.picked{border-left-color:var(--pass);background:linear-gradient(90deg,var(--pass-soft),var(--card) 50%)}
+.item.saved{border-color:var(--allowline);border-left-color:var(--allowline);background:var(--warn-soft)}
+.item.repeat{font-size:13px;color:var(--muted);padding:10px 16px;display:block}.repeat-note{font-size:13px;color:var(--muted);margin:4px 0}
+.head{font-size:14px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}.head .node{font-weight:600}.head .at{color:var(--muted);font-size:13px}
+code.id{background:none;padding:0;color:var(--muted);font-size:11px}
+.nums{font-size:13px;color:var(--fg2);margin-top:4px;font-variant-numeric:tabular-nums}.nums+.nums{margin-top:0}.flags{font-size:12px;color:var(--muted);margin-top:4px}
+.normcause{font-size:13px;margin:8px 0;padding:8px 12px;border-left:3px solid var(--warn);background:var(--warn-soft)}
 .pair{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
-figure{margin:0;max-width:100%}figure img{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--line);image-rendering:pixelated}
-figcaption{font-size:12px;color:var(--muted)}
-details>summary{cursor:pointer;margin-top:10px}
-.approve{margin:6px 0;font-size:13px}.approve label{font-weight:600;cursor:pointer}.approve input.reason{width:min(420px,100%);font:inherit;padding:2px 4px}
-.approve.large{border-left:4px solid var(--fail);padding-left:8px}.approve .large-note{color:var(--fail);font-weight:600}.approve.none{color:var(--muted)}.item.picked{outline:2px solid var(--pass);outline-offset:2px;border-radius:6px}.item.saved{border:2px solid var(--allowline);border-radius:6px;padding:8px}
-#approvebar{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:8px 12px;margin:16px -16px -16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-body.only-open .item:not(.todo),body.only-open details.nothing-left,body.only-open section.screen.nothing-left,body.only-open .screen>p.muted,body.only-open .screen>h3,body.only-open .screen>table,body.only-open .screen>.pair,body.only-open .screen>ul{display:none}.approve .saved-note{color:var(--allow)}#approvebar label.only{cursor:pointer}
-#approvebar button{font:inherit;padding:4px 10px;cursor:pointer}#ap-msg{flex-basis:100%;font-size:13px}#ap-msg.err{color:var(--fail)}
-.howto{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 12px;margin:10px 0}.howto ul{margin:6px 0;padding-left:20px}
+figure{margin:0;max-width:100%}figure img{display:block;max-width:100%;height:auto;background:var(--img);border:1px solid var(--line);image-rendering:pixelated}
+figcaption{font-size:12px;color:var(--muted);margin-top:4px}
+.approve{margin:10px 0;font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.approve label{display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;padding:5px 12px;border:1px solid var(--line2);background:var(--card)}
+.approve label:has(input:checked){background:var(--pass-soft);border-color:var(--pass);color:var(--pass)}.approve label input{margin:0;accent-color:var(--pass)}
+.approve input.reason{flex:1 1 260px;max-width:460px;font:inherit;padding:6px 10px;border:1px solid var(--line2);background:var(--card);color:var(--fg)}
+.approve input.reason:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+.approve.large{border-left:3px solid var(--fail);padding-left:10px}.approve .large-note{flex-basis:100%;color:var(--fail);font-weight:600}
+.approve.none{display:block;color:var(--muted)}.approve.blocked{color:var(--fg2);background:var(--fail-soft);border-left:3px solid var(--fail);padding:8px 12px}
+.approve .saved-note{color:var(--allow)}
+.pics{margin-top:12px}.pics-head,.pics .pair{display:grid;grid-template-columns:repeat(2,minmax(0,320px));gap:4px 20px;align-items:end}
+.pics-head span{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.pics-head .view{grid-column:1/-1;order:-1;margin-bottom:8px;display:flex}
+.pics .pair{margin:6px 0 12px;align-items:start}.pics figure img{width:auto;max-width:100%}
+.pics.one .pics-head,.pics.one .pair{grid-template-columns:minmax(0,320px)}.pics.one .pics-head span:nth-of-type(2),.pics.one .pair figure:nth-child(2){display:none}
+.pics.one.alt .pics-head span:nth-of-type(1),.pics.one.alt .pair figure:nth-child(1){display:none}.pics.one.alt .pics-head span:nth-of-type(2),.pics.one.alt .pair figure:nth-child(2){display:block}.pics.one figure img{cursor:pointer}
+.view button{font:inherit;font-size:12px;font-weight:600;padding:4px 12px;cursor:pointer;background:var(--card);color:var(--fg2);border:1px solid var(--line2)}
+.view button:first-child{}.view button:last-child{margin-left:-1px}
+.view button[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg);position:relative}
+#approvebar{position:sticky;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -4px 12px rgba(16,24,40,.06);padding:10px 24px;margin:16px -24px 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#approvebar strong{font-size:14px}#ap-count{color:var(--fg2);font-size:13px;margin-right:auto}#approvebar label.only{cursor:pointer;font-size:13px;color:var(--fg2);display:inline-flex;gap:6px;align-items:center}
+#approvebar button{font:inherit;font-size:13px;font-weight:600;padding:6px 14px;cursor:pointer;border:1px solid var(--line2);background:var(--card);color:var(--fg)}
+#approvebar button:hover{border-color:var(--muted)}#ap-submit{background:var(--accent)!important;border-color:var(--accent)!important;color:var(--on)!important}
+#approvebar button:disabled{opacity:.5;cursor:not-allowed}
+#ap-msg{flex-basis:100%;font-size:13px}#ap-msg:empty{display:none}#ap-msg.err{color:var(--fail)}
+body.only-open .screen>details.grp,body.only-open .item:not(.todo),body.only-open details.nothing-left,body.only-open section.screen.nothing-left,body.only-open .screen>p.muted,body.only-open .screen>h3,body.only-open .screen>table,body.only-open .screen>.pair,body.only-open .screen>ul{display:none}
+.howto{background:var(--card);border:1px solid var(--line);padding:10px 16px;margin:16px 0 0;box-shadow:var(--shadow)}.howto>summary{font-size:14px}.howto dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:10px 0 6px;font-size:13px}.howto dt{font-weight:600}.howto dd{margin:0;color:var(--fg2)}
+.key{display:inline-block;width:4px;height:14px;vertical-align:-2px;margin-right:4px}.key.can{background:var(--accent)}.key.blocked{background:var(--fail)}.key.picked{background:var(--pass)}.key.allowed{background:var(--allowline)}
+@media (max-width:700px){.howto dl{grid-template-columns:1fr;gap:2px}.howto dd{margin-bottom:6px}}
+@media (max-width:700px){body{padding:12px 16px 0}#approvebar{gap:8px}#approvebar label.only{order:5;flex-basis:100%;font-size:12px}.screen{padding:14px}#approvebar{margin:16px -16px 0;padding:10px 16px}.pics-head,.pics .pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px}}
 `;
+
+// pictures: "Side by side" (default) or "Compare": one picture at a time in the same place; each click on Compare (or
+// on the picture) switches between the HTML page and the rebuilt picture
+const PICS_JS = "(function(){\nfunction set(p,st){p.classList.toggle('one',st>0);p.classList.toggle('alt',st===2);p.dataset.st=st;\np.querySelector('.v-both').setAttribute('aria-pressed',st?'false':'true');var c=p.querySelector('.v-cmp');c.setAttribute('aria-pressed',st?'true':'false');\nc.textContent=st===1?'Compare: HTML page \\u21c4':st===2?'Compare: rebuilt \\u21c4':'Compare';}\ndocument.addEventListener('click',function(e){var t=e.target.closest('.pics .v-both,.pics .v-cmp,.pics.one img');if(!t)return;var p=t.closest('.pics'),st=+(p.dataset.st||0);\nset(p,t.classList.contains('v-both')?0:st===1?2:1);});})();";
+
+// header filters: body[data-filter] = fail | root | approval | crop (CSS hides the rest); one at a time
+const VIEW_JS = "(function(){var pills=[].slice.call(document.querySelectorAll('.stat.filter'));\npills.forEach(function(b){b.addEventListener('click',function(){var f=document.body.dataset.filter===b.dataset.filter?'':b.dataset.filter;\nif(f)document.body.dataset.filter=f;else delete document.body.dataset.filter;pills.forEach(function(x){x.setAttribute('aria-pressed',x.dataset.filter===f?'true':'false');});\nif(f){var first=[].filter.call(document.querySelectorAll('section.screen'),function(x){return x.offsetParent!==null;})[0];if(first)first.scrollIntoView({block:'start',behavior:'smooth'});}});});})();";
 
 // R90: the approve bar (shown when some open finding can be approved). Served by approve.mjs, Submit POSTs
 // { approve: [{ file, screen, kind, node, width, reason }] } to ./approve; ticks and reasons survive a reload until saved.
-const APPROVE_JS = "(function(){\nvar bar=document.getElementById('approvebar');if(!bar)return;\nvar served=/^https?:$/.test(location.protocol),KEY='vd-approve:'+location.pathname,VKEY='vd-approve-view:'+location.pathname,msg=document.getElementById('ap-msg');\nvar boxes=[].slice.call(document.querySelectorAll('.approve[data-anchor]'));\nvar only=document.getElementById('ap-only');\nfunction say(t,err){msg.textContent=t;msg.className=err?'err':'';}\nfunction load(){try{return JSON.parse(localStorage.getItem(KEY)||'{}');}catch(e){return {};}}\nfunction save(){var o={};boxes.forEach(function(b){var c=b.querySelector('.ap'),r=b.querySelector('.reason');if(!c.disabled&&(c.checked||r.value))o[b.dataset.anchor]={c:c.checked,r:r.value};});try{localStorage.setItem(KEY,JSON.stringify(o));}catch(e){}}\nfunction entry(el,reason){return {file:el.dataset.file,screen:el.dataset.screen,kind:el.dataset.akind,node:el.dataset.node,width:el.dataset.width,reason:reason};}\nfunction keyOf(e){return [e.file,e.screen,e.kind,e.node,e.width].join('|');}\nfunction picked(){var out=[];boxes.forEach(function(b){var c=b.querySelector('.ap');if(!c.checked||c.disabled)return;var r=b.querySelector('.reason').value.trim();out.push(entry(b,r));\n[].forEach.call(document.querySelectorAll('.item.repeat[data-akind][data-of=\"'+b.dataset.anchor+'\"]'),function(x){out.push(entry(x,r));});});return out;}\nfunction markSaved(b,note){var c=b.querySelector('.ap');c.checked=false;c.disabled=true;b.querySelector('.reason').disabled=true;b.parentNode.classList.add('saved');\nif(note&&!b.querySelector('.saved-note')){var s=document.createElement('span');s.className='saved-note';s.textContent=' saved in the allowlist (applies on the next run with --allowlist)';b.appendChild(s);}}\n// items with nothing left to do: allowlisted, saved, repeats, or no approve box (cannot be approved here)\nfunction filter(){var on=only.checked;document.body.classList.toggle('only-open',on);\n[].forEach.call(document.querySelectorAll('section.screen'),function(sec){var left=0;\n[].forEach.call(sec.querySelectorAll('details'),function(d){var its=d.querySelectorAll('.item');if(!its.length)return;var n=0;\n[].forEach.call(its,function(it){var box=it.querySelector('.approve[data-anchor]');var todo=!!box&&!box.querySelector('.ap').disabled;it.classList.toggle('todo',todo);if(todo)n++;});\nd.classList.toggle('nothing-left',!n);left+=n;});\nsec.classList.toggle('nothing-left',!left);});\ntry{localStorage.setItem(VKEY,on?'1':'0');}catch(e){}}\nfunction update(){var n=0;boxes.forEach(function(b){var c=b.querySelector('.ap'),on=c.checked&&!c.disabled;if(on)n++;b.parentNode.classList.toggle('picked',on);});\nvar open=boxes.filter(function(b){return !b.querySelector('.ap').disabled;}).length,all=picked().length;\ndocument.getElementById('ap-count').textContent=n+' of '+open+' ticked'+(all>n?' ('+all+' entries with the repeats on other screens)':'')+(open<boxes.length?'; '+(boxes.length-open)+' saved':'');save();filter();}\nvar st=load();boxes.forEach(function(b){var s=st[b.dataset.anchor];if(s){b.querySelector('.ap').checked=!!s.c;b.querySelector('.reason').value=s.r||'';}\nb.querySelector('.ap').addEventListener('change',update);b.querySelector('.reason').addEventListener('input',save);});\ntry{only.checked=localStorage.getItem(VKEY)==='1';}catch(e){}\nonly.addEventListener('change',filter);\ndocument.getElementById('ap-small').addEventListener('click',function(){var n=0,big=0;boxes.forEach(function(b){var c=b.querySelector('.ap');if(c.disabled)return;if(b.dataset.size==='small'&&!c.checked){c.checked=true;n++;}if(b.dataset.size==='large'&&!c.checked)big++;});update();say('Ticked '+n+' small Figma-model mismatches.'+(big?' '+big+' large ones (red) are left for you to look at.':''));});\ndocument.getElementById('ap-clear').addEventListener('click',function(){boxes.forEach(function(b){b.querySelector('.ap').checked=false;});update();});\ndocument.getElementById('ap-submit').addEventListener('click',function(){var list=picked();if(!list.length){say('Tick at least one item first.',1);return;}\nif(!served){say('This page was opened as a file, so it cannot save. Open it with: node core/approve.mjs --out <this folder> --allowlist <vd-allowlist.json>',1);return;}\nsay('Saving '+list.length+' entries...');\nfetch('./approve',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({approve:list})}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){\nif(!x.ok){say('Not saved: '+(x.j.error||'error'),1);return;}\nboxes.forEach(function(b){var c=b.querySelector('.ap');if(c.checked&&!c.disabled)markSaved(b,true);});\ntry{localStorage.removeItem(KEY);}catch(e){}update();\nsay('Saved '+x.j.saved+' entries into '+x.j.path+' ('+x.j.total+' in the file; backup '+x.j.backup+'). Run the check again with --allowlist '+x.j.path+' to update the report.');},function(e){say('Not saved: '+e.message,1);});});\nupdate();\n// served: entries already in the allowlist file (submitted before the report was made again) show as saved\nif(served)fetch('./allowlist').then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||!j.entries)return;var have={};j.entries.forEach(function(e){have[keyOf(e)]=1;});\nboxes.forEach(function(b){if(have[keyOf(entry(b))])markSaved(b,true);});update();},function(){});\n})();";
+const APPROVE_JS = "(function(){\nvar bar=document.getElementById('approvebar');if(!bar)return;\nvar served=/^https?:$/.test(location.protocol),KEY='vd-approve:'+location.pathname,VKEY='vd-approve-view:'+location.pathname,msg=document.getElementById('ap-msg');\nvar boxes=[].slice.call(document.querySelectorAll('.approve[data-anchor]'));\nvar only=document.getElementById('ap-only'),jump=document.getElementById('ap-jump');\nfunction say(t,err){msg.textContent=t;msg.className=err?'err':'';}\nfunction load(){try{return JSON.parse(localStorage.getItem(KEY)||'{}');}catch(e){return {};}}\nfunction save(){var o={};boxes.forEach(function(b){var c=b.querySelector('.ap'),r=b.querySelector('.reason');if(!c.disabled&&(c.checked||r.value))o[b.dataset.anchor]={c:c.checked,r:r.value};});try{localStorage.setItem(KEY,JSON.stringify(o));}catch(e){}}\nfunction entry(el,reason){return {file:el.dataset.file,screen:el.dataset.screen,kind:el.dataset.akind,node:el.dataset.node,width:el.dataset.width,reason:reason};}\nfunction keyOf(e){return [e.file,e.screen,e.kind,e.node,e.width].join('|');}\nfunction picked(){var out=[];boxes.forEach(function(b){var c=b.querySelector('.ap');if(!c.checked||c.disabled)return;var r=b.querySelector('.reason').value.trim();out.push(entry(b,r));\n[].forEach.call(document.querySelectorAll('.twin[data-twin-of='+JSON.stringify(b.dataset.anchor)+'],.item.repeat[data-akind][data-of=\"'+b.dataset.anchor+'\"]'),function(x){out.push(entry(x,r));});});return out;}\nfunction markSaved(b,note){var c=b.querySelector('.ap');c.checked=false;c.disabled=true;b.querySelector('.reason').disabled=true;b.parentNode.classList.add('saved');\nif(note&&!b.querySelector('.saved-note')){var s=document.createElement('span');s.className='saved-note';s.textContent=' saved in the allowlist (applies on the next run with --allowlist)';b.appendChild(s);}}\n// items with nothing left to do: allowlisted, saved, repeats, or no approve box (cannot be approved here)\nfunction filter(){var on=only.checked;document.body.classList.toggle('only-open',on);\n[].forEach.call(document.querySelectorAll('section.screen'),function(sec){var left=0;\n[].forEach.call(sec.querySelectorAll('details'),function(d){var its=d.querySelectorAll('.item');if(!its.length)return;var n=0;\n[].forEach.call(its,function(it){var box=it.querySelector('.approve[data-anchor]');var todo=!!box&&!box.querySelector('.ap').disabled;it.classList.toggle('todo',todo);if(todo)n++;});\nd.classList.toggle('nothing-left',!n);left+=n;});\nsec.classList.toggle('nothing-left',!left);});\nif(jump)jump.setAttribute('aria-pressed',on?'true':'false');\ntry{localStorage.setItem(VKEY,on?'1':'0');}catch(e){}}\nfunction update(){var n=0;boxes.forEach(function(b){var c=b.querySelector('.ap'),on=c.checked&&!c.disabled;if(on)n++;b.parentNode.classList.toggle('picked',on);});\nvar open=boxes.filter(function(b){return !b.querySelector('.ap').disabled;}).length,all=picked().length;\nif(jump)jump.querySelector('b').textContent=open;document.getElementById('ap-count').textContent=n+' of '+open+' ticked'+(all>n?' ('+all+' allowlist entries, counting the other width and repeats on other screens)':'')+(open<boxes.length?'; '+(boxes.length-open)+' saved':'');save();filter();}\nvar st=load();boxes.forEach(function(b){var s=st[b.dataset.anchor];if(s){b.querySelector('.ap').checked=!!s.c;b.querySelector('.reason').value=s.r||'';}\nb.querySelector('.ap').addEventListener('change',update);b.querySelector('.reason').addEventListener('input',save);});\ntry{only.checked=localStorage.getItem(VKEY)==='1';}catch(e){}\nonly.addEventListener('change',filter);\nif(jump)jump.addEventListener('click',function(){only.checked=!only.checked;filter();if(only.checked){var f=document.querySelector('.item.todo');if(f)f.scrollIntoView({block:'start',behavior:'smooth'});}});\nvar small=document.getElementById('ap-small'),nSmall=boxes.filter(function(b){return b.dataset.size==='small';}).length;if(!nSmall)small.hidden=true;else small.textContent+=': '+nSmall;\nsmall.addEventListener('click',function(){var n=0,big=0;boxes.forEach(function(b){var c=b.querySelector('.ap');if(c.disabled)return;if(b.dataset.size==='small'&&!c.checked){c.checked=true;n++;}if(b.dataset.size==='large'&&!c.checked)big++;});update();say('Ticked '+n+' small Figma-model mismatches.'+(big?' '+big+' large ones (red) are left for you to look at.':''));});\ndocument.getElementById('ap-clear').addEventListener('click',function(){boxes.forEach(function(b){b.querySelector('.ap').checked=false;});update();});\ndocument.getElementById('ap-submit').addEventListener('click',function(){var list=picked();if(!list.length){say('Tick at least one item first.',1);return;}\nif(!served){say('This page was opened as a file, so it cannot save. Open it with: node core/approve.mjs --out <this folder> --allowlist <vd-allowlist.json>',1);return;}\nsay('Saving '+list.length+' entries...');\nfetch('./approve',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({approve:list})}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(x){\nif(!x.ok){say('Not saved: '+(x.j.error||'error'),1);return;}\nboxes.forEach(function(b){var c=b.querySelector('.ap');if(c.checked&&!c.disabled)markSaved(b,true);});\ntry{localStorage.removeItem(KEY);}catch(e){}update();\nsay('Saved '+x.j.saved+' entries into '+x.j.path+' ('+x.j.total+' in the file; backup '+x.j.backup+'). Run the check again with --allowlist '+x.j.path+' to update the report.');},function(e){say('Not saved: '+e.message,1);});});\nupdate();\n// served: entries already in the allowlist file (submitted before the report was made again) show as saved\nif(served)fetch('./allowlist').then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||!j.entries)return;var have={};j.entries.forEach(function(e){have[keyOf(e)]=1;});\nboxes.forEach(function(b){if(have[keyOf(entry(b))])markSaved(b,true);});update();},function(){});\n})();";
 const APPROVE_BAR = `<div id="approvebar"><strong>Approve</strong> <span id="ap-count"></span>
 <label class="only"><input type="checkbox" id="ap-only"> show only items left to approve</label> <button type="button" id="ap-small">Tick small Figma-model mismatches (up to ${APPROVE_SMALL_PX} px)</button> <button type="button" id="ap-clear">Clear ticks</button> <button type="button" id="ap-submit"><b>Submit</b></button><span id="ap-msg"></span></div>
 <script>${APPROVE_JS.replace(/<\//g, '<\\/')}</script>
@@ -510,17 +626,38 @@ export function renderReportHtml({ title = 'vuong-design layout report', generat
       `<td>${counts(s.data) || 0}</td><td>${counts(s.flags)}</td><td>${kb(s.specBytes)}</td><td>${s.payloadOver50k ? 'yes' : 'no'}</td>` +
       `<td>${s.allowed}</td><td>${s.pass ? 'pass' : 'fail'}</td></tr>`;
   }).join('\n');
+  // the short table: what each screen needs; every number stays in the full table under "All numbers"
+  const brief = screens.map((v) => {
+    const s = v.summary, nData = Object.values(s.data || {}).reduce((a, b) => a + b, 0);
+    const what = [[s.unexplainedRoots, 'layout error', 'layout errors'], [s.needsApproval, 'item needing approval', 'items needing approval'],
+      [s.crop + (s.cropLinked || 0), 'image mismatch', 'image mismatches'], [nData, 'data finding', 'data findings'], [s.unchecked, 'unchecked node', 'unchecked nodes']]
+      .filter(([n]) => n).map(([n, a, b]) => plural(n, a, b)).join(', ');
+    const can = approveBoxes(v, groups);
+    return `<tr class="${s.pass ? 'pass' : 'fail'}"><td><a href="#${anchor(v)}">${esc(screenName(v))}</a></td><td><span class="badge ${s.pass ? 'pass' : 'fail'}">${s.pass ? 'pass' : 'fail'}</span></td>` +
+      `<td>${esc(what) || '<span class="muted">none</span>'}</td><td class="num">${can || '<span class="muted">-</span>'}</td></tr>`;
+  }).join('\n');
   const sum = (k) => screens.reduce((a, v) => a + v.summary[k], 0);
+  const toApprove = screens.reduce((a, v) => a + approveBoxes(v, groups), 0);
+  // a header number that is not 0 is a button: it shows only that part of the report (VIEW_JS), a second click shows all
+  const pill = (f, on, tone, text, title = 'Show only the screens and groups with these findings') => (on
+    ? `<button type="button" class="stat filter ${tone}" data-filter="${f}" aria-pressed="false" title="${esc(title)}">${text}</button>`
+    : `<span class="stat${f === 'fail' ? ' ok' : ''}">${text}</span>`);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Layout report</title><style>${CSS}</style></head><body>
-<h1>${esc(title)}</h1>
-<p class="muted">${esc(generated)} · ${passed}/${total} screens pass · unexplained layout errors (unexplained roots) ${sum('unexplainedRoots')} · items needing approval ${sum('needsApproval')} · image mismatches (crop fails) ${sum('crop')}</p>
-<p class="muted">${esc(Object.entries(args).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' '))}</p>
+<header class="top"><h1>${esc(title)}</h1><p class="muted small">${esc(generated)}</p>
+<div class="stats">${pill('fail', passed < total, passed === total ? 'ok' : 'bad', `<b>${passed}/${total}</b> screens pass`, 'Show only the screens that fail')}${pill('root', sum('unexplainedRoots'), 'bad', `<b>${sum('unexplainedRoots')}</b> unexplained layout errors (plugin bug)`)}${pill('approval', sum('needsApproval'), 'warn', `<b>${sum('needsApproval')}</b> items needing approval`)}${pill('crop', sum('crop'), 'warn', `<b>${sum('crop')}</b> image mismatches (crop fails)`)}${toApprove
+  ? `<button type="button" class="stat todo" id="ap-jump" aria-pressed="false" title="Show only the items left to approve (same as the box in the Approve bar)"><b>${toApprove}</b> items to approve</button>`
+  : '<span class="stat"><b>0</b> items to approve</span>'}</div></header>
 ${HOWTO}
+<div class="wrap"><table class="brief"><tr><th>screen</th><th>result</th><th>findings</th><th>you can approve</th></tr>
+${brief}</table></div>
+<details class="more"><summary>All numbers and run settings</summary>
+<p class="muted">${esc(Object.entries(args).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' '))}</p>
 <div class="wrap"><table><tr><th>screen</th><th>nodes checked</th><th>unexplained layout errors (plugin bug)</th><th>items needing approval (largest model delta, px)</th><th>image mismatches (crop fails)</th><th>data findings (by kind)</th><th>flags (by kind)</th><th>Figma spec size (KB)</th><th>spec over 50 KB</th><th>allowlisted items</th><th>result</th></tr>
-${rows}</table></div>
+${rows}</table></div></details>
 ${components ? `${renderComponents(components)}\n` : ''}${screens.map((v) => renderScreen(v, groups)).join('\n')}
+<script>${PICS_JS}${VIEW_JS}</script>
 ${screens.some((v) => v.items.some((i) => i.approvable)) ? APPROVE_BAR : ''}</body></html>
 `;
 }

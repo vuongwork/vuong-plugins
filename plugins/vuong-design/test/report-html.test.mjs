@@ -70,7 +70,7 @@ test('identical findings across screens are grouped; counts and verdicts are unc
   assert.match(html, /Repeated across screens/);
   assert.equal((html.match(/class="item[^"]*" data-kind="approval"/g) || []).length, 2, 'one full item in f.html, one in g.html');
   assert.equal((html.match(/class="item repeat"/g) || []).length, 1, 's1 gets a one-line reference');
-  assert.match(html, /needs approval 3|items needing approval 3/);
+  assert.match(html, /<b>3<\/b> items needing approval/);
   assert.equal((html.match(/1 item needs your approval/g) || []).length, 3);
 });
 

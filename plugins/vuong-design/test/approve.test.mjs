@@ -78,7 +78,7 @@ test('report.html: an approve box on every finding that can be approved, a note 
   assert.match(html, /Approved together with the layout error on <code>n\.5<\/code>/);
   assert.match(html, /<div id="approvebar">[\s\S]*id="ap-submit"/);
   assert.match(html, /<input type="checkbox" id="ap-only"> show only items left to approve/);
-  assert.equal((html.match(/<\/script>/g) || []).length, 2); // R109: the bar's script and the file lock
+  assert.equal((html.match(/<\/script>/g) || []).length, 3); // R109: the bar's script and the file lock, plus the pictures' Side by side / Compare
   assert.doesNotMatch(renderReportHtml({ screens: [view([items[1]])] }), /id="approvebar"/);
 });
 
@@ -224,10 +224,59 @@ test('R119 an item at width B with no picture shows the pictures of the same nod
   const lone = it('approval', 'n.9', big, { approvable: true, width: 'B' });
   const html = renderReportHtml({ screens: [{ ...view([a, b, lone]), figma: null }] });
   const blocks = html.split('<div class="item').slice(1);
-  const bBlock = blocks.find((x) => x.includes('n.7') && x.includes('width B'));
-  assert.ok(bBlock && bBlock.includes('picture at width A: this width has no picture'), bBlock);
+  // A and B of n.7 are one item; the pictures are the ones at A
+  const bBlock = blocks.find((x) => x.includes('n.7'));
+  assert.equal(blocks.filter((x) => x.includes('data-node="n.7"') || x.includes('>n.7<')).length, 1);
+  assert.match(bBlock, /at widths A and B \(300 px, 420 px\)/);
+  assert.match(bBlock, /<span>HTML page<\/span>[\s\S]*<figcaption>at width A \(300 px\), node at/);
   assert.match(bBlock, /Look at the pictures before you tick it/);
+  // B alone (its A twin allowlisted, so not paired): the pictures of A, said so
+  const alone = renderReportHtml({ screens: [{ ...view([{ ...a, approvable: false, allowedBy: 'approved' }, b]), figma: null }] });
+  assert.match(alone, /picture at width A: this width has no picture/);
   const lBlock = blocks.find((x) => x.includes('n.9'));
   assert.match(lBlock, /There is no picture of it: judge it by the numbers above/);
   assert.doesNotMatch(lBlock, /Look at the pictures/);
+});
+
+test('a finding at widths A and B is one item with one tick; the tick saves both entries', () => {
+  const c = (w) => it('crop', 'n.3', { ratio: 0.2, diff: 10, peak: 48, width: w }, { approvable: true, width: w });
+  const html = renderReportHtml({ screens: [view([c('A'), c('B')])] });
+  assert.equal((html.match(/<input type="checkbox" class="ap">/g) || []).length, 1);
+  assert.match(html, /Image mismatches \(crop fails\) \(2 at 1 node\)/);
+  assert.match(html, /<span class="twin" hidden data-twin-of="[^"]+" data-file="f\.html" data-screen="s0" data-akind="crop" data-node="n\.3" data-width="B"><\/span>/);
+  assert.match(html, /\.twin\[data-twin-of=/);
+  assert.match(html, /20% of pixels differ[^<]*at width A[\s\S]*20% of pixels differ[^<]*at width B/);
+});
+
+test('a crop caused by a data finding on the node (or around it) cannot be approved; the verdict says what to do', async () => {
+  const { screenView } = await import('../core/report-html.mjs');
+  const report = { id: 's0', flags: [], data: [{ id: 'n.1', kind: 'unsupported', prop: 'text-shadow', expected: 'x', actual: 'not drawn' }], unchecked: [], uncheckedReasons: {}, skipped: [], tol: null };
+  const entry = { screen: { id: 's0', W: [300, 420], tree: { id: 'n', kids: [] } }, report, layout: { A: { boxes: {} }, B: { boxes: {} } } };
+  const crop = (id) => ({ id, width: 'A', ratio: 0.3, diff: 40, peak: 50 });
+  const g = { open: { roots: [], approvals: [], crops: [crop('n.1'), crop('n.1.0'), crop('n.2')], cropsLinked: [] }, allowed: { roots: [], approvals: [], crops: [], cropsLinked: [] } };
+  const v = await screenView(null, 'f.html', entry, g, { ...summary, crop: 3, cropLinked: 0, unexplainedRoots: 0, data: { unsupported: 1 } });
+  assert.deepEqual(v.items.map((i) => [i.id, i.approvable]), [['n.1', false], ['n.1.0', false], ['n.2', true]]);
+  const html = renderReportHtml({ screens: [v] });
+  assert.match(html, /Cannot be approved: the difference comes from <code>text-shadow not drawn<\/code>/);
+  assert.equal((html.match(/<input type="checkbox" class="ap">/g) || []).length, 1);
+  assert.match(html, /3 image mismatches, 1 data finding\. 1 item below can be approved if the pictures look fine\. Fix the data findings in the HTML\./);
+});
+
+test('the header has an "items to approve" pill that toggles show-only; 0 is plain text', () => {
+  const c = (w) => it('crop', 'n.3', { ratio: 0.2, diff: 10, peak: 48, width: w }, { approvable: true, width: w });
+  const html = renderReportHtml({ screens: [view([c('A'), c('B'), it('crop', 'n.4', { ratio: 0.1, diff: 5, peak: 20 }, { approvable: true })])] });
+  assert.match(html, /<button type="button" class="stat todo" id="ap-jump" aria-pressed="false"[^>]*><b>2<\/b> items to approve<\/button>/);
+  assert.match(html, /jump\.addEventListener\('click'/);
+  assert.match(renderReportHtml({ screens: [view([])] }), /<span class="stat"><b>0<\/b> items to approve<\/span>/);
+});
+
+test('header numbers over 0 are filter buttons; 0 stays text; screens and groups carry their kinds', () => {
+  const c = it('crop', 'n.3', { ratio: 0.2, diff: 10, peak: 48 }, { approvable: true });
+  const html = renderReportHtml({ screens: [view([c])] });
+  assert.match(html, /<button type="button" class="stat filter bad" data-filter="fail"[^>]*><b>0\/1<\/b> screens pass/);
+  assert.match(html, /<button type="button" class="stat filter warn" data-filter="crop"[^>]*><b>1<\/b> image mismatches/);
+  assert.match(html, /<span class="stat"><b>0<\/b> items needing approval/); // summary: needsApproval 0
+  assert.match(html, /<section class="screen is-fail" id="[^"]+" data-kinds="crop">/);
+  assert.match(html, /<details open data-group="crop">/);
+  assert.match(html, /body\[data-filter="crop"\] section\.screen:not\(\[data-kinds~="crop"\]\)/);
 });

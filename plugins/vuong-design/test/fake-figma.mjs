@@ -212,6 +212,13 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       this._ok();
       if (throwIf('resize', this)) throw new Error('fake failure on resize');
       if (!(w >= 0.01 && h >= 0.01)) throw new Error('resize: size must be >= 0.01');
+      // a child with SCALE constraints (createNodeFromSvg makes its shapes so) scales with a frame without auto layout;
+      // a group's shapes follow their own constraints (real Figma 2026-12-01: an svg picture placed in a 100 x 100 frame
+      // grew x5.1 / x7.6 when the frame was then sized 510 x 759)
+      const fx = w / this.width, fy = h / this.height;
+      const sc = (k) => { if (k.type === 'GROUP') return (k._kids || []).forEach(sc); const c = k._c || {};
+        if (c.horizontal === 'SCALE') { k._x *= fx; k.width *= fx; } if (c.vertical === 'SCALE') { k._y *= fy; k.height *= fy; } };
+      if (!isAL(this) && this._kids && Number.isFinite(fx) && Number.isFinite(fy)) this._kids.forEach(sc);
       this.width = w; this.height = h;
       if (isAL(this)) { this._lsh = 'FIXED'; this._lsv = 'FIXED'; }
     }
@@ -643,7 +650,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       const vbw = +((/viewBox="[\d.-]+ [\d.-]+ ([\d.]+)/.exec(svg) || [])[1] || f.width);
       const sw = (tag) => { const m = /\sstroke-width="([\d.]+)"/.exec(tag || ''); return m ? +m[1] : null; };
       for (const pt of svg.match(/<path\b[^>]*>/g) || ['<path>']) {
-        const v = new Vector(); into.appendChild(v);
+        const v = new Vector(); into.appendChild(v); v._c = { horizontal: 'SCALE', vertical: 'SCALE' };
         v.strokeWeight = (sw(pt) ?? sw(g && g[0]) ?? 1) * f.width / vbw;
         v.fills = own(pt, 'fill') || (g && own(g[0], 'fill')) || []; v.strokes = own(pt, 'stroke') || (g && own(g[0], 'stroke')) || [];
       }

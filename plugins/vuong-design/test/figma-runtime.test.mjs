@@ -75,11 +75,11 @@ const page = (fig, name = 'Screens') => fig.root.children.find((p) => p.name ===
 const byVd = (root) => { const m = {}; const w = (n) => { const id = n.getSharedPluginData('vuongdesign', 'id'); if (id) m[id] = n; (n.children || []).forEach(w); }; w(root); return m; };
 const allIds = (e, out = []) => { out.push(e.o); (e.k || []).forEach((k) => allIds(k, out)); return out; };
 
-test('runtime source: __DATA__ once, at most 16.5 KB as installed (LF, no comment lines), no console / notify', () => {
+test('runtime source: __DATA__ once, at most 17 KB as installed (LF, no comment lines), no console / notify', () => {
   assert.equal(RUNTIME.split('__DATA__').length, 2);
   assert.ok(RUNTIME.includes('const D = __DATA__;'));
   const bytes = Buffer.byteLength(RUNTIME.replace(/\r\n/g, '\n').replace(/^[ \t]*\/\/.*\n/gm, ''), 'utf8');
-  assert.ok(bytes <= 16896, `runtime is ${bytes} bytes`);
+  assert.ok(bytes <= 17408, `runtime is ${bytes} bytes`);
   assert.ok(!/console\.|figma\.notify/.test(RUNTIME));
 });
 

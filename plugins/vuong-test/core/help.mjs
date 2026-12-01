@@ -62,7 +62,7 @@ const GROUPS = [
     ["hooks/guard-bash.mjs (tự bật)", "Chặn DROP/DELETE FROM, DB client, git reset --hard/clean/push -f, rm -r /, curl ghi"],
   ]],
   ["Thư viện nội bộ (không gọi trực tiếp)", [
-    ["core/parsers.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
+    ["core/parsers.mjs, core/cases-check.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, lint + độ phủ của cases.md (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
   ]],
 ];
 

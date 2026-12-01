@@ -8,6 +8,7 @@
 //   "widen": ".phone",               // element widened for width B (omit: [data-vd-widen] when the file has one)
 //   "name": "...", "viewport": 390, "widenBy": 120, "webFonts": true,
 //   "out": "build/vd-ds",            // ds.mjs output folder
+//   "ids": "ids",                    // the ID ledger folder (ids.mjs); default <project folder>/ids
 //   "rules": "vd-rules.json", "names": "vd-names.json", "allowlist": "vd-allowlist.json", "components": "vd-components.json",
 //   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens" },
 //   "themes": { "Dark": "screens-dark.html" }   // more pages of the same screens in another theme: each one's :root
@@ -17,6 +18,8 @@
 // "components": the vd-components.json declarations (cmp.mjs). Leave it in: without it next.mjs stops at the
 // components step until components.json is built. false = send the screens to Figma as plain layers, no components.
 //
+// "rules" / "allowlist" default to vd-rules.json / vd-allowlist.json next to the project file (once they exist).
+//
 // Paths are relative to the folder of the project file. Every key but version and html is optional; an unknown key is
 // an error (a typo would otherwise be ignored silently).
 //
@@ -25,14 +28,15 @@
 //   (`have`: option name -> value given). A rules / names / allowlist / components file that does not exist yet is
 //   left out (a new project has none), except for the commands that create it (answer: rules, approve: allowlist).
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export class ProjectError extends Error {}
 
 export const PROJECT_VERSION = 1;
-const STR = ['html', 'root', 'widen', 'name', 'out', 'rules', 'names', 'allowlist', 'components'];
-const PATHS = new Set(['html', 'out', 'rules', 'names', 'allowlist', 'components']);
+const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'allowlist', 'components'];
+const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components']);
 const NUM = ['viewport', 'widenBy'];
+const DEFAULT_FILES = { rules: 'vd-rules.json', allowlist: 'vd-allowlist.json' };
 const FIGMA = { out: 'path', file: 'string', page: 'string' };
 
 export function readProject(path) {
@@ -77,12 +81,15 @@ export function readProject(path) {
     }
   }
   if (!out.html) throw new ProjectError(`${abs}: "html" is required`);
+  // the files answer / approve create, when not named: next to the project file (DEFAULT_FILES). Set here only once
+  // the file exists, so every reader finds what the creating step wrote; projectDefaults gives the path to the creator.
+  for (const [k, f] of Object.entries(DEFAULT_FILES)) if (out[k] === undefined && existsSync(join(dir, f))) out[k] = join(dir, f);
   return out;
 }
 
 // option name (as the CLI spells it) -> project key
 const OPT = { html: 'html', root: 'root', widen: 'widen', name: 'name', out: 'out', rules: 'rules', names: 'names', allowlist: 'allowlist',
-  components: 'components', viewport: 'viewport', 'widen-by': 'widenBy', ds: 'out' };
+  components: 'components', ids: 'ids', viewport: 'viewport', 'widen-by': 'widenBy', ds: 'out' };
 const OPTIONAL_FILES = new Set(['rules', 'names', 'allowlist', 'components']);
 
 export function projectDefaults(project, have, wanted, { create = [] } = {}) {
@@ -91,7 +98,8 @@ export function projectDefaults(project, have, wanted, { create = [] } = {}) {
     if (have[opt] !== undefined) continue;
     if (opt === 'no-webfonts') { if (project.webFonts === false) d[opt] = true; continue; }
     const k = OPT[opt];
-    const v = k && project[k];
+    const v = k && (project[k] !== undefined ? project[k] : k === 'ids' ? join(project.dir, 'ids')
+      : DEFAULT_FILES[k] && create.includes(opt) ? join(project.dir, DEFAULT_FILES[k]) : undefined);
     if (v === undefined || v === false) continue;
     if (OPTIONAL_FILES.has(k) && !create.includes(opt) && !existsSync(v)) continue;
     d[opt] = typeof v === 'number' ? String(v) : v;

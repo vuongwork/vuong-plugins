@@ -6,6 +6,17 @@
 // cmpState(dsDir, declPath?, rulesPath?) -> { state: 'none' | 'stale' | 'fresh', why }: is <ds>/components.json
 //   (cmp.mjs) there and newer than the ds report, the declarations file and the rules file (states rules)? A ds run
 //   after cmp makes it stale: the component batches would be built from screens that no longer exist in that form.
+// readRebuild(figmaDir) -> { state, file, screens, components, at, json?, error?, reportError? } (plan 8: <figma out>/figma/rebuild.json, the
+//   rebuild chosen on the Figma approve page). state: 'none' (no file) | 'bad' (unreadable, error) | 'used' (figma.mjs plan
+//   set "used") | 'older' (no "used", and the choice no longer answers the last check: not acted on) | 'pending' (act
+//   on it). approve.mjs, next.mjs and plan all read the file through this one function. 'older' (Task 6b): approve.mjs
+//   records in "report" the report the choice was made on (reportStamp). While report.json is still that report the
+//   choice is pending; once a check wrote another one, it stays pending while a screen it names still fails there (a
+//   check run before the rebuild, e.g. after the keeps of the same Submit, measures the same unrebuilt screens) and is
+//   'older' when none does (rebuilt, sent and checked, or fixed by hand since); a choice of components only, when no
+//   screen fails. A file without "report" (before Task 6b) keeps the old rule: older when its mtime is before report.json's.
+//   A report.json that cannot be read never makes it older: pending, with reportError "report.json unreadable: <why>".
+// reportStamp(dir) -> the "generated" time of <dir>/report.json (its mtime when it has none), null when there is none.
 // statesDecision(dsDir, rulesPath) -> see below.
 // rulesDsKey(rulesPath) -> hash of the rules file without its `states` section (ds.mjs records it in report.json
 //   args.rulesKey): approving the states rules changes the file but not what ds read, so ds need not run again.
@@ -82,4 +93,30 @@ export function allowlistSameForDs(rep, allowlistPath) {
     return [['root', a.roots], ['approval', a.approvals], ['crop', a.crops], ['edited', a.edited]].every(([k, xs]) => (xs || []).every((x) =>
       ds.some((e) => e.file === s.summary.file && e.screen === s.summary.screen && e.kind === k && e.node === x.id && e.width === x.width && entryAllows(e, x))));
   });
+}
+
+export function readRebuild(dir) {
+  const file = join(dir, 'rebuild.json'), rep = join(dir, 'report.json');
+  if (!existsSync(file)) return { state: 'none', file, screens: [], components: [] };
+  let j;
+  try { j = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return { state: 'bad', file, screens: [], components: [], error: e.message }; }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return { state: 'bad', file, screens: [], components: [], error: 'not a JSON object' };
+  const list = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []);
+  const r = { file, screens: list(j.screens), components: list(j.components), at: typeof j.at === 'string' ? j.at : null, json: j };
+  if (j.used) return { ...r, state: 'used' };
+  if (!existsSync(rep)) return { ...r, state: 'pending' };
+  if (j.report === undefined) return { ...r, state: statSync(file).mtimeMs < statSync(rep).mtimeMs ? 'older' : 'pending' };
+  if (j.report === reportStamp(dir)) return { ...r, state: 'pending' };
+  let now;
+  try { now = JSON.parse(readFileSync(rep, 'utf8')); } catch (e) { return { ...r, state: 'pending', reportError: `report.json unreadable: ${e.message}` }; }
+  const failing = (now && Array.isArray(now.screens) ? now.screens : []).filter((s) => s && s.summary && !s.summary.pass).map((s) => s.summary.screen);
+  const still = r.screens.length ? r.screens.some((s) => failing.includes(s)) : failing.length > 0;
+  return { ...r, state: still ? 'pending' : 'older' };
+}
+
+export function reportStamp(dir) {
+  const rep = join(dir, 'report.json');
+  if (!existsSync(rep)) return null;
+  const j = readJson(rep);
+  return j && typeof j.generated === 'string' ? j.generated : statSync(rep).mtimeMs;
 }

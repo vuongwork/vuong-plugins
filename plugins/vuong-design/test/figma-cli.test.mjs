@@ -437,3 +437,65 @@ test('shots: clones of the built frames at 2x on _vd-shots, the Screens page unt
   assert.equal(snap(), before);
   rmSync(h.d, { recursive: true, force: true });
 });
+
+test('plan --force S then plan without --force: the rebuilt screen is kept, not "changed since sent" and sent again (hash0)', async () => {
+  const h = handDs();
+  await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} });
+  let res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r1.json', res['batch-01'])], { log: () => {} }), 0);
+  // the rebuild of s1 (as a Rebuild choice prints it): only s1 goes
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  let st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'pending');
+  assert.equal(st.screens.s0.status, 'done');
+  assert.equal(typeof st.screens.s1.hash0, 'string');
+  const k = st.screens.s1.batch;
+  res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r2.json', res[k])], { log: () => {} }), 0);
+  assert.equal(readJson(h.F, 'state.json').screens.s1.status, 'done');
+  // the next plan without --force: nothing changed, s1 is kept and not sent again
+  const q = quiet();
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: q.log }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'done', q.lines.join('\n'));
+  assert.equal(st.screens.s0.status, 'done');
+  assert.ok(!st.run.send.some((x) => x.startsWith('batch-')), JSON.stringify(st.run.send));
+  assert.ok(!q.lines.some((l) => /^changed since they were sent/.test(l)), q.lines.join('\n'));
+  // a second rebuild of the same screen (same data) is not skipped: force -> pending -> send -> plan -> kept
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'pending', 'plan --force again rebuilds s1');
+  assert.equal(st.screens.s0.status, 'done');
+  res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r3.json', res[st.screens.s1.batch])], { log: () => {} }), 0);
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'done', 'kept again after the second rebuild');
+  assert.ok(!st.run.send.some((x) => x.startsWith('batch-')), JSON.stringify(st.run.send));
+  // a state written before hash0 existed keeps today's behaviour: s1 forced last time is sent again
+  st.screens.s1.hash = 'old-forced-hash';
+  delete st.screens.s1.hash0;
+  writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} }), 0);
+  assert.equal(readJson(h.F, 'state.json').screens.s1.status, 'pending');
+  rmSync(h.d, { recursive: true, force: true });
+});
+
+test('plan --force S twice in a row (built in between): the second --force sends S again; the other screens stay kept', async () => {
+  const h = handDs();
+  await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} });
+  let res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r1.json', res['batch-01'])], { log: () => {} }), 0);
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  let st = readJson(h.F, 'state.json');
+  res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r2.json', res[st.screens.s1.batch])], { log: () => {} }), 0);
+  assert.equal(readJson(h.F, 'state.json').screens.s1.status, 'done');
+  // the same --force again, no plain plan in between: s1 is sent again
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'pending');
+  assert.equal(st.screens.s0.status, 'done');
+  assert.ok(st.run.send.includes(st.screens.s1.batch), JSON.stringify(st.run.send));
+  rmSync(h.d, { recursive: true, force: true });
+});

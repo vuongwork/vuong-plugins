@@ -449,7 +449,7 @@ Each cell is an `<iframe srcdoc>` that holds the proxy page (`proxy.mjs`) of one
 
 - `runtime-cmp` installs `core/figma-runtime-cmp.js` once, like the runtime (≤ 16 384 B as installed; 8.5 KB now).
 - A batch that uses components gets a loader that inserts it into the screen runtime and patches a few calls there (`CMP_PATCHES`; `isAL` also counts a component root as auto layout, so its state overlays and badges go absolute). The screen runtime itself is unchanged.
-- `cmp-NN` batches build, in this order: the icon components (`icon/<ref>`, one per value an INSTANCE_SWAP property can take), then the components, each after the components its templates hold. A component's variants never split between batches.
+- `cmp-NN` batches build, in this order: the icon components (`icon/<ref>`, one per value an INSTANCE_SWAP property can take), then the components, each after the components its templates hold. A component's variants stay in one batch while they fit one call (50 000 B). When they do not, they go in parts, in consecutive batches (`D.cs`): the first part forms the set and marks it as this build's, and each later part adds its variants to that set with the same properties. Send the parts in order. A later part sent without its first reports an error, and its variants stay single components until the next build. A single variant over the limit still stops the plan (`OversizeError`).
 
 **A component** is its template built as a screen frame, then turned into a component.
 
@@ -561,7 +561,7 @@ The mutation `baseline` in `report.json` is the raw report before the allowlist;
 
 ## Figma encoding
 
-`core/figma-encode.mjs` (plan 3 Task 4) turns each target spec (`spec-norm-<s>.json`) into compact data for the Figma builder: one-letter keys, Figma defaults left out, shared tables (`C` colours, `F` fonts, `I` icons, `V` variable names, `S` style names, `M` image sources), variable bindings as indices into `V` from `token-map.json`, and the spec id `o` on every node. The full format is in the file's header comment. `planBatches` packs screens in order into `use_figma` calls of at most 50 000 bytes (UTF-8, builder + data). Each batch carries only the table entries it uses. A screen too big to fit on its own throws `OversizeError` (screen, bytes); it is never cut.
+`core/figma-encode.mjs` (plan 3 Task 4) turns each target spec (`spec-norm-<s>.json`) into compact data for the Figma builder: one-letter keys, Figma defaults left out, shared tables (`C` colours, `F` fonts, `I` icons, `V` variable names, `S` style names, `M` image sources), variable bindings as indices into `V` from `token-map.json`, and the spec id `o` on every node. The full format is in the file's header comment. `planBatches` packs screens in order into `use_figma` calls of at most 50 000 bytes (UTF-8, builder + data). Each batch carries only the table entries it uses. A screen too big to fit on its own throws `OversizeError` (screen, bytes); it is never cut. With `split` (the component batches), a component's variants that do not fit one call go in parts instead (see `cmp-NN` above).
 
 Planora (18 screens, ds run with `vd-rules.json`, 2026-11-23; fixture `test/fixtures/figma-encode-planora.json.gz`):
 

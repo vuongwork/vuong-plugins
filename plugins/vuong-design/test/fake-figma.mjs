@@ -583,6 +583,9 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       const s = new Frame(); s.type = 'COMPONENT_SET'; s.fills = []; s._pd = {};
       parent.appendChild(s);
       for (const c of comps) s.appendChild(c);
+      // real Figma: a set holds only variant components
+      const ap = s.appendChild.bind(s);
+      s.appendChild = (c) => { if (c.type !== 'COMPONENT' || !/=/.test(c.name)) throw new Error('a component set holds only components named axis=value'); ap(c); };
       s.addComponentProperty = function (name, type, def) { return addProp(this, name, type, def); };
       Object.defineProperty(s, 'componentPropertyDefinitions', { get: () => ({ ...(DEFS.get(s) || {}) }) });
       return s;

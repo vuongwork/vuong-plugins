@@ -78,22 +78,28 @@ if(!top&&p)XZ(n,e,!!p.layoutMode&&p.layoutMode!='NONE',T)},
 // documentAccess dynamic-page
 XK=async(n,e,d)=>{const x=e.i!=U?e.i:e.mi;if(x!=U&&n.type=='INSTANCE'){const m=await n.getMainComponentAsync(),k=m?gd(m,'cmp'):'';if(k!=D.K[x])(d=d||{}).mc=k}return d},
 // component batch (D.cm): a built template root becomes a component (CV); once the last variant of a name is built
-// (a component's variants are consecutive and never split between batches), placed and read back (R121) (XLP: screen() names the root
+// (a component's variants are consecutive; too many for one call go in parts, D.cs), placed and read back (R121) (XLP: screen() names the root
 // after its screen key first, a name that breaks a set) they form a set and the set (or the component) gets its
 // properties (XD), before a later component uses it; after the loop (PO) the components of an
 // earlier build of the same names hand their instances to the new ones and go
-XR={},XE=[],XF2=new Set,XLP=[0],
+// D.cs[name] = { p, k }: a name split over batches (figma-encode.mjs planBatches). Part 0 forms the set and marks it
+// with a token of this build (set plugin data cmpb, root plugin data cs:<name>); a later part adds its variants to the
+// set with that token (XB) and gives them the properties the set has. Without the set (part 0 not sent, failed, or
+// kept as edited) a later part reports an error and its variants stay single components (the next build replaces them)
+XR={},XE=[],XF2=new Set,XLP=[0],XB={},
 CV=async(n,sc)=>{const c=sc.cm;XLP[0]=0;if(!c||!n)return n;const m=F.createComponentFromNode(n),k=D.K[c.k],L=D.screens,i=L.indexOf(sc);
 pd(m,'id',sc.T.o);pd(m,'screen',sc.screen);pd(m,'file',sc.file);pd(m,'cmp',k);
 for(const r of S.reg)if(r[1]==n)r[1]=m;for(const l of S.late)if(l[2]==n)l[2]=m;
 XM.set(k,m);XC.push([m,sc]);if(!L[i+1]||L[i+1].cm.n!=c.n)XLP[0]=c.n;return m},
 XD=async nm=>{const L=XC.filter(x=>x[1].cm.n==nm);let o=L[0][0];XF2.add(nm);
 for(const[m,sc]of L){const e=sc.T,s=e.s||'XX';m.name=sc.cm.v||nm;if(e.l)XA.forEach((f,i)=>{if(s[i]=='H')m['layoutSizing'+f]='HUG'})}
-try{if(L[0][1].cm.v){o=F.combineAsVariants(L.map(x=>x[0]),pg);o.name=nm;pd(o,'cmp',nm)}
+try{const c=(D.cs||{})[nm];
+if(c&&c.p){o=XB[nm]&&pg.findAll(n=>n.type=='COMPONENT_SET'&&gd(n,'cmp')==nm&&gd(n,'cmpb')==XB[nm])[0];if(!o)throw Error('the set '+nm+' of an earlier part of this build is missing: send the cmp batches in order');for(const[m]of L)o.appendChild(m)}
+else if(L[0][1].cm.v){o=F.combineAsVariants(L.map(x=>x[0]),pg);o.name=nm;pd(o,'cmp',nm);if(c){const t=Date.now()+'.'+Math.random().toString(36).slice(2);pd(o,'cmpb',t);pd(F.root,'cs:'+nm,t)}}
 const P=L[0][1].cm.p||{};
 // a layer can take several properties (an icon: visible and mainComponent): assigning the references replaces them all
 // (real Figma 2026-11-29), so each property adds its field to the ones already there (R104)
-for(const k in P){const[t,d]=P[k],q=o.addComponentProperty(k,t,t=='INSTANCE_SWAP'?(await XG(d)).id:d),f={TEXT:'characters',BOOLEAN:'visible',INSTANCE_SWAP:'mainComponent'}[t];
+for(const k in P){const[t,d]=P[k],q=(c&&c.p&&Object.keys(o.componentPropertyDefinitions).find(x=>x.split('#')[0]==k))||o.addComponentProperty(k,t,t=='INSTANCE_SWAP'?(await XG(d)).id:d),f={TEXT:'characters',BOOLEAN:'visible',INSTANCE_SWAP:'mainComponent'}[t];
 for(const[m,sc]of L){const b=(sc.cm.b||{})[k];if(b==U)continue;const id=b?sc.T.o+'.'+b:sc.T.o,x=b?m.findAll(y=>gd(y,'id')==id)[0]:m;if(!x)throw Error('no node '+id+' for property '+k);x.componentPropertyReferences={...x.componentPropertyReferences,[f]:q}}}
 XR[nm]=o.id}catch(z){XE.push({o:nm,msg:String(z&&z.message||z).slice(0,200)})}},
 PO=async()=>{if(!D.cm)return;
@@ -137,8 +143,12 @@ if(D.K||D.cm)await XN();
 // replaces them). A component edited by hand (sig, as a screen frame's) keeps its whole name (every variant, the set):
 // its variants are not built, each reports edited with the old root, its instances keep it; D.force 'cmp:<name>'
 // rebuilds it. A variant the kept name lacks is not built (an error).
-if(D.cm){const KN={},E=new Set,FO=D.force||[];for(const sc of D.screens)KN[D.K[sc.cm.k]]=sc.cm.n;const NS=new Set(Object.values(KN));
-const L=pg.findAll(n=>(n.type=='COMPONENT'||n.type=='COMPONENT_SET')&&gd(n,'cmp')).filter(n=>n.type=='COMPONENT'?KN[gd(n,'cmp')]!=U:NS.has(gd(n,'cmp')));
+// A split name: every part checks the variants of all its parts (k) for edits; the set of this build's part 0 (XB) and
+// its variants are not old
+if(D.cm){const KN={},E=new Set,FO=D.force||[],CS=D.cs||{};for(const sc of D.screens)KN[D.K[sc.cm.k]]=sc.cm.n;
+for(const nm in CS){for(const k of CS[nm].k)KN[k]=nm;if(CS[nm].p)XB[nm]=gd(F.root,'cs:'+nm);else pd(F.root,'cs:'+nm,'')}const NS=new Set(Object.values(KN));
+const XQ=n=>{const s=n.type=='COMPONENT_SET'?n:n.parent&&n.parent.type=='COMPONENT_SET'?n.parent:null,b=s&&XB[gd(s,'cmp')];return !!b&&gd(s,'cmpb')==b};
+const L=pg.findAll(n=>(n.type=='COMPONENT'||n.type=='COMPONENT_SET')&&gd(n,'cmp')).filter(n=>(n.type=='COMPONENT'?KN[gd(n,'cmp')]!=U:NS.has(gd(n,'cmp')))&&!XQ(n));
 for(const n of L){const g=gd(n,'sig'),nm=KN[gd(n,'cmp')];if(n.type=='COMPONENT'&&g&&g!=sig(n)&&g!=sig(n,1)&&!rok(n)&&FO.indexOf('cmp:'+nm)<0)E.add(nm)}
 for(const n of L)if(!E.has(n.type=='COMPONENT'?KN[gd(n,'cmp')]:gd(n,'cmp'))){XO.push(n);pd(n,'screen','')}
 D.screens=D.screens.filter(sc=>{const nm=sc.cm.n;if(!E.has(nm))return 1;const m=XM.get(D.K[sc.cm.k]);

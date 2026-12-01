@@ -259,7 +259,7 @@ export function planAll(dsData, { page = 'Screens', force = [], keep = new Set()
   const sf = force.filter((f) => !f.startsWith('cmp:')), cf = force.filter((f) => f.startsWith('cmp:'));
   const { encs, cmp } = encoded || encodeAll(dsData, { page, force: sf, cmpPage });
   const batches = planBatches(encs.filter((e) => !keep.has(e.screen)), { wrap: loaderCode, page, force: sf, first, prof, ...(cmp ? { extra: { cp: cmpPage } } : {}) });
-  const cmpBatches = cmp ? planBatches(cmp.items, { wrap: loaderCode, page: cmpPage, prof, extra: { cm: 1 }, unit: (x) => x.cm.n, ...(cf.length ? { force: cf } : {}) }) : [];
+  const cmpBatches = cmp ? planBatches(cmp.items, { wrap: loaderCode, page: cmpPage, prof, extra: { cm: 1 }, unit: (x) => x.cm.n, split: true, ...(cf.length ? { force: cf } : {}) }) : [];
   const rtc = cmp ? runtimeCmpInstallCode() : null;
   // the text style variants of every screen (kept ones too: the vars batches are sent whole)
   const vars = varsPayload(dsData.tokens, { variants: [...new Map(encs.flatMap((e) => e.variants || []).map((v) => [v[0], v])).values()], pages: [page, ...(cmp ? [cmpPage] : [])], modes });

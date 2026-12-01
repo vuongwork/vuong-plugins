@@ -36,11 +36,14 @@
 //               than the batch data and results (not those of ids batches or scans), the ds run (report.json, ir.json,
 //               spec-norm-*.json, normalisation.json) and the shots), approve (the check passes: approve.mjs --project --figma, then check
 //               again). plan 8: <figma out>/figma/rebuild.json (the rebuild chosen on that page; gates.mjs readRebuild, the
-//               reading approve.mjs and plan share): no "used" and newer than the figma report -> plan --force <screens>
-//               [--force cmp:<name>] then send (plan marks it used once its --force covers it; screens / components that
-//               no longer exist are named and left out; a partial --force keeps it unused, the whole list is printed
-//               again). Older than the last check -> not acted on, the line says "choose again on the approve page"; an
-//               unreadable file is named. Fix-in-Figma only: shots / scan / check as before),
+//               reading approve.mjs and plan share): pending -> plan --force <screens> [--force cmp:<name>] then send
+//               (plan marks it used once its --force covers it; screens / components that no longer exist are named
+//               and left out; a partial --force keeps it unused, the whole list is printed again). Task 6b: a pending
+//               rebuild comes before the check even when the check is out of date (the Submit that chose it may also
+//               have saved keeps into the allowlist): rebuild, send, then check. 'older' (a file without "report": older
+//               than the last check; with it: none of its screens fails in a later check) -> not acted on, the line
+//               says "choose again on the approve page"; an unreadable file is named. Fix-in-Figma only: shots / scan /
+//               check as before),
 //               export (only offered when export.mjs would not refuse; done when design-data.json is newer
 //               than the state, the ledger, the hand files and the shots).
 //
@@ -278,6 +281,28 @@ export function nextSteps(p) {
   const checkIn = [...filesIn(FD, /^(.+\.data\.json|result-.+\.json)$/).filter((f) => !/[\\/](ids-|result-ids-|result-scan-)[^\\/]*$/.test(f)),
     repPath, join(p.out, 'ir.json'), join(p.out, 'normalisation.json'), ...filesIn(p.out, /^spec-norm-.+\.json$/)];
   const fresh = existsSync(chk) && mtime(chk) >= Math.max(0, ...checkIn.map(mtime), ...shots, p.allowlist ? mtime(p.allowlist) : 0);
+  // plan 8: the rebuild chosen on the approve page (rebuild.json, read as approve.mjs and plan read it): a choice is never
+  // dropped silently. Only screens / components the plan still knows (plan throws on an unknown --force); the rest is
+  // named and ignored
+  const rb = readRebuild(FD);
+  let rbList = [], goneNote = '';
+  if (rb.state === 'pending') {
+    const cj = readJson(join(p.out, 'components.json'));
+    const cnames = p.components === false || !cj ? [] : (cj.components || []).map((c) => c.name);
+    const sc = rb.screens.filter((s) => st.screens && st.screens[s]), cc = rb.components.filter((c) => cnames.includes(c));
+    const gone = [...rb.screens.filter((s) => !sc.includes(s)), ...rb.components.filter((c) => !cc.includes(c)).map((c) => `cmp:${c}`)];
+    goneNote = gone.length ? `; rebuild.json also names ${gone.join(', ')}: no such screen or component any more (ignored)` : '';
+    rbList = [...sc, ...cc.map((c) => `cmp:${c}`)];
+  }
+  const rbStep = () => step('figma-approve', false, `rebuild chosen on the approve page: ${rbList.join(', ')}`, fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg}${p.components === false ? ' --no-components' : ''} --force ${rbList.join(' --force ')}`),
+    `rebuild ${rbList.join(', ')} from the HTML as chosen (their hand edits are lost, and the ID page asks about the official IDs of nodes added by hand on them after the next scan); then send${goneNote}`);
+  // Task 6b: a Submit that keeps a finding and rebuilds another saves the allowlist, so the check is out of date; the
+  // rebuild comes first (a check now would only measure screens about to be rebuilt), then send and check
+  if (!fresh && rbList.length) {
+    steps.push({ id: 'figma-check', done: false, note: `${existsSync(chk) ? 'out of date' : 'not checked yet'} (check after the rebuild chosen on the approve page)` });
+    rbStep();
+    return { steps, next };
+  }
   if (!step('figma-check', fresh, fresh ? 'checked' : existsSync(chk) ? 'out of date' : 'not checked yet', checkCmd, 'check the real Figma screens node by node')) return { steps, next };
   const fr = readJson(chk);
   const fg = gateState(fr);
@@ -285,26 +310,10 @@ export function nextSteps(p) {
     // R101: screens edited by hand in Figma: keep the edit (approve) or rebuild them (the edit is lost)
     const ed = fr.screens.filter((x) => x.summary && x.summary.edited === 'open').map((x) => x.summary.screen);
     const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg} --force ${ed.join(' --force ')}`)} then send (the edit is lost)` : '';
-    // plan 8: the rebuild chosen on the approve page (rebuild.json, read as approve.mjs and plan read it): a choice is never dropped silently
-    const rb = readRebuild(FD);
-    let rbNote = '';
+    let rbNote = goneNote;
     if (rb.state === 'bad') rbNote = `; ${rb.file} cannot be read (${rb.error}): choose again on the approve page`;
-    else if (rb.state === 'older') rbNote = `; the rebuild chosen on ${rb.at ? new Date(rb.at).toISOString().slice(0, 10) : 'an earlier day'} for ${[...rb.screens, ...rb.components.map((c) => `cmp:${c}`)].join(', ') || 'nothing'} is older than the last check: choose again on the approve page`;
-    else if (rb.state === 'pending') {
-      // only screens / components the plan still knows (plan throws on an unknown --force); the rest is named and ignored
-      const cj = readJson(join(p.out, 'components.json'));
-      const cnames = p.components === false || !cj ? [] : (cj.components || []).map((c) => c.name);
-      const sc = rb.screens.filter((s) => st.screens && st.screens[s]), cc = rb.components.filter((c) => cnames.includes(c));
-      const gone = [...rb.screens.filter((s) => !sc.includes(s)), ...rb.components.filter((c) => !cc.includes(c)).map((c) => `cmp:${c}`)];
-      const goneNote = gone.length ? `; rebuild.json also names ${gone.join(', ')}: no such screen or component any more (ignored)` : '';
-      if (sc.length || cc.length) {
-        const list = [...sc, ...cc.map((c) => `cmp:${c}`)];
-        step('figma-approve', false, `rebuild chosen on the approve page: ${list.join(', ')}`, fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg}${p.components === false ? ' --no-components' : ''} --force ${list.join(' --force ')}`),
-          `rebuild ${list.join(', ')} from the HTML as chosen (their hand edits are lost, and the ID page asks about the official IDs of nodes added by hand on them after the next scan); then send${goneNote}`);
-        return { steps, next };
-      }
-      rbNote = goneNote;
-    }
+    else if (rb.state === 'older') rbNote = `; the rebuild chosen on ${rb.at ? new Date(rb.at).toISOString().slice(0, 10) : 'an earlier day'} for ${[...rb.screens, ...rb.components.map((c) => `cmp:${c}`)].join(', ') || 'nothing'} ${rb.json.report === undefined ? 'is older than the last check' : 'was made on an earlier check (none of its screens fails in the last one)'}: choose again on the approve page`;
+    else if (rbList.length) { rbStep(); return { steps, next }; }
     step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length ? ` (${ed.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
       (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote + rbNote);
     return { steps, next };

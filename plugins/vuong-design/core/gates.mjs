@@ -8,8 +8,14 @@
 //   after cmp makes it stale: the component batches would be built from screens that no longer exist in that form.
 // readRebuild(figmaDir) -> { state, file, screens, components, at, json?, error? } (plan 8: <figma out>/figma/rebuild.json, the
 //   rebuild chosen on the Figma approve page). state: 'none' (no file) | 'bad' (unreadable, error) | 'used' (figma.mjs plan
-//   set "used") | 'older' (no "used" but older than report.json: a check ran after the choice, the choice is not acted
-//   on) | 'pending' (act on it). approve.mjs, next.mjs and plan all read the file through this one function.
+//   set "used") | 'older' (no "used", and the choice no longer answers the last check: not acted on) | 'pending' (act
+//   on it). approve.mjs, next.mjs and plan all read the file through this one function. 'older' (Task 6b): approve.mjs
+//   records in "report" the report the choice was made on (reportStamp). While report.json is still that report the
+//   choice is pending; once a check wrote another one, it stays pending while a screen it names still fails there (a
+//   check run before the rebuild, e.g. after the keeps of the same Submit, measures the same unrebuilt screens) and is
+//   'older' when none does (rebuilt, sent and checked, or fixed by hand since); a choice of components only, when no
+//   screen fails. A file without "report" (before Task 6b) keeps the old rule: older when its mtime is before report.json's.
+// reportStamp(dir) -> the "generated" time of <dir>/report.json (its mtime when it has none), null when there is none.
 // statesDecision(dsDir, rulesPath) -> see below.
 // rulesDsKey(rulesPath) -> hash of the rules file without its `states` section (ds.mjs records it in report.json
 //   args.rulesKey): approving the states rules changes the file but not what ds read, so ds need not run again.
@@ -97,5 +103,18 @@ export function readRebuild(dir) {
   const list = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []);
   const r = { file, screens: list(j.screens), components: list(j.components), at: typeof j.at === 'string' ? j.at : null, json: j };
   if (j.used) return { ...r, state: 'used' };
-  return { ...r, state: existsSync(rep) && statSync(file).mtimeMs < statSync(rep).mtimeMs ? 'older' : 'pending' };
+  if (!existsSync(rep)) return { ...r, state: 'pending' };
+  if (j.report === undefined) return { ...r, state: statSync(file).mtimeMs < statSync(rep).mtimeMs ? 'older' : 'pending' };
+  if (j.report === reportStamp(dir)) return { ...r, state: 'pending' };
+  const now = readJson(rep);
+  const failing = (now && Array.isArray(now.screens) ? now.screens : []).filter((s) => s && s.summary && !s.summary.pass).map((s) => s.summary.screen);
+  const still = r.screens.length ? r.screens.some((s) => failing.includes(s)) : failing.length > 0;
+  return { ...r, state: still ? 'pending' : 'older' };
+}
+
+export function reportStamp(dir) {
+  const rep = join(dir, 'report.json');
+  if (!existsSync(rep)) return null;
+  const j = readJson(rep);
+  return j && typeof j.generated === 'string' ? j.generated : statSync(rep).mtimeMs;
 }

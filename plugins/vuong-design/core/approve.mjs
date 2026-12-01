@@ -27,9 +27,12 @@
 //                     Submit = an approved entry of this report's stage in the allowlist, the entries GET /allowlist
 //                     lists, on a screen of the report). A finding kept in "approve" on a screen of the unused
 //                     rebuild.json (an earlier Submit chose to rebuild it) is refused too. A non-empty "rebuild" writes
-//                     <out>/rebuild.json = { v: 1, screens, components, at: ISO }, its lists joined with those of the
-//                     unused rebuild.json (written through .tmp after the allowlist; next.mjs turns it into figma.mjs
-//                     plan --force). Unused: no "used" key (figma.mjs plan sets it) and not older than report.json.
+//                     <out>/rebuild.json = { v: 1, screens, components, at: ISO, report }, its lists joined with those
+//                     of the unused rebuild.json (written through .tmp after the allowlist; next.mjs turns it into
+//                     figma.mjs plan --force, before the check the saved keeps make out of date). report = the report the
+//                     choice was made on (gates.mjs reportStamp: its "generated"). Unused = pending in gates.mjs
+//                     readRebuild: no "used" key (figma.mjs plan sets it) and not 'older' (a later check where none of
+//                     its screens fails any more).
 //                     "fix" (findings the user fixes in Figma) is a count, written nowhere. "dropKept" (the page's button
 //                     "Rebuild anyway: drop the kept entries for <S>", a real-Figma check only): screens of "rebuild"
 //                     whose keeps saved on earlier Submits are no conflict; those figma-stage entries (the ones GET
@@ -71,7 +74,7 @@ import { openBrowser } from './answer.mjs';
 import { readAllowlist } from './layout.mjs';
 import { readProject, projectDefaults } from './project-file.mjs';
 import { entryCovers, stageOf } from './pipeline.mjs';
-import { readRebuild } from './gates.mjs';
+import { readRebuild, reportStamp } from './gates.mjs';
 
 const REASON_MAX = 500;
 const BODY_MAX = 1 << 20;
@@ -162,7 +165,7 @@ export function dropKeptEntries({ file, report, screens }) {
   return { file: Array.isArray(file) ? kept : { ...file, allowlist: kept }, dropped };
 }
 
-// plan 8: rebuild.json not used yet (no "used": figma.mjs plan sets it) and not older than the report -> its lists
+// plan 8: rebuild.json not used yet (no "used": figma.mjs plan sets it) and not 'older' -> its lists
 // (gates.mjs readRebuild: the same reading as next.mjs and plan)
 function pendingRebuild(dir) {
   const r = readRebuild(dir);
@@ -259,7 +262,7 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
           const backup = saved || dropped.length ? saveFile(allowlistPath, out) : null;
           if (rb.rebuild) {
             try {
-              writeFileSync(`${rbPath}.tmp`, `${JSON.stringify({ v: 1, ...rb.rebuild, at: new Date().toISOString() }, null, 1)}\n`);
+              writeFileSync(`${rbPath}.tmp`, `${JSON.stringify({ v: 1, ...rb.rebuild, at: new Date().toISOString(), report: reportStamp(dir) }, null, 1)}\n`);
               renameSync(`${rbPath}.tmp`, rbPath);
             } catch (e) {
               try { unlinkSync(`${rbPath}.tmp`); } catch { /* not written */ }

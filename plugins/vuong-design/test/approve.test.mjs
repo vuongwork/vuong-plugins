@@ -1,7 +1,7 @@
 // R90: approve findings in report.html; Submit writes their allowlistDraft entries into the allowlist file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, utimesSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mergeApprovals, startApproveServer, main } from '../core/approve.mjs';
@@ -321,6 +321,8 @@ test('server (figma report): rebuild-only and fix-only submits are accepted; reb
     const j = JSON.parse(readFileSync(rb, 'utf8'));
     assert.deepEqual([j.v, j.screens, j.components], [1, ['S1'], []]);
     assert.ok(!Number.isNaN(Date.parse(j.at)));
+    // Task 6b: the report the choice was made on (its "generated"; this one has none: its mtime)
+    assert.equal(j.report, statSync(join(dir, 'report.json')).mtimeMs);
     assert.equal(readFileSync(path, 'utf8'), al0, 'allowlist unchanged');
     assert.ok(!existsSync(`${path}.bak`));
     assert.ok(!existsSync(`${rb}.tmp`));
@@ -446,7 +448,8 @@ test('mergeRebuild and the server: keeps and rebuilds of earlier Submits count; 
     assert.deepEqual((await (await fetch(`${srv.url}rebuild-info`)).json()).pending, []);
     assert.equal((await post(srv.url, { approve: [fitem('S2', 'n.2')] })).status, 200);
   } finally { await srv.close(); }
-  // a later rebuild joins the unused list; an older rebuild.json than the report (the check ran again) is not pending
+  // a later rebuild joins the unused list. Task 6b: a check run again (another report.json) where a screen of the list
+  // still fails keeps it pending; once none of them fails any more (rebuilt, sent, checked) it is not pending
   const two = await figServer();
   const rb2 = join(two.dir, 'rebuild.json');
   try {
@@ -455,7 +458,13 @@ test('mergeRebuild and the server: keeps and rebuilds of earlier Submits count; 
     assert.deepEqual(JSON.parse(readFileSync(rb2, 'utf8')).screens, ['S1', 'S2']);
     const old = new Date(Date.now() - 60000);
     utimesSync(rb2, old, old);
-    assert.equal((await post(two.srv.url, { approve: [fitem('S1', 'n.1')] })).status, 200, 'the check ran after the rebuild list');
+    const rep = FREP();
+    writeFileSync(join(two.dir, 'report.json'), JSON.stringify({ ...rep, generated: '2026-12-01T09:00:00.000Z', screens: [rep.screens[0], { ...rep.screens[1], summary: { ...rep.screens[1].summary, pass: true } }] }));
+    const still = await post(two.srv.url, { approve: [fitem('S1', 'n.1')] });
+    assert.equal(still.status, 400, 'S1 still fails in the later check: the choice is still pending');
+    assert.match(still.j.error, /S1: chosen to rebuild on an earlier Submit/);
+    writeFileSync(join(two.dir, 'report.json'), JSON.stringify({ ...rep, generated: '2026-12-01T10:00:00.000Z', screens: rep.screens.map((x) => ({ ...x, summary: { ...x.summary, pass: true } })) }));
+    assert.equal((await post(two.srv.url, { approve: [fitem('S1', 'n.1')] })).status, 200, 'the check ran after the rebuild and none of its screens fails');
   } finally { await two.srv.close(); }
 });
 

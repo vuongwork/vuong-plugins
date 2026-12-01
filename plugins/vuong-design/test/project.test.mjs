@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
 import { parseCli } from '../core/layout.mjs';
-import { main as approveMain } from '../core/approve.mjs';
+import { main as approveMain, startApproveServer } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
 import { nextSteps, idsTodo, main as nextMain } from '../core/next.mjs';
 import { rulesDsKey } from '../core/gates.mjs';
@@ -292,6 +292,55 @@ test('next (figma): a rebuild.json that cannot be read is reported, not a crash'
   assert.ok(n.why.includes(`${join(h.F, 'rebuild.json')} cannot be read`), n.why);
   assert.match(n.why, /choose again on the approve page/);
   assert.match(rebuildStage('[1]').next().why, /cannot be read \(not a JSON object\)/);
+});
+
+// Task 6b (real run): Keep on one screen and Rebuild on another in one Submit saves the allowlist (the check is out of
+// date) and writes rebuild.json; the rebuild comes first, and a check run anyway does not turn it into "choose again"
+test('next (figma): a rebuild chosen with a keep is planned before the check runs again, and a later check keeps it pending', async () => {
+  const h = rebuildStage();
+  const fpr = { tag: 'div', cls: 'card', kids: 2, sibs: 3 };
+  const ed = screen(false, { allowlistDraft: [{ file: 'ui.html', screen: 's0', node: 'n', width: 'A', kind: 'edited', fingerprint: fpr, reason: '', approved: false }] });
+  ed.summary.edited = 'open';
+  const crop = { file: 'ui.html', screen: 's1', node: 'n.1', width: 'A', kind: 'crop', ratio: 0.2, peak: 48, fingerprint: fpr, reason: '', approved: false };
+  const s1 = { ...screen(false, { allowlistDraft: [crop] }), summary: { file: 'ui.html', screen: 's1', pass: false } };
+  age(put(h.F, 'report.json', { generated: '2026-12-01T02:00:00.000Z', screens: [ed, s1] }), 3200);
+  const p = h.s.project();
+  const srv = await startApproveServer({ dir: h.F, allowlistPath: p.allowlist, project: p });
+  let reply;
+  try {
+    const r = await fetch(new URL('approve', srv.url), { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ approve: [{ file: 'ui.html', screen: 's1', kind: 'crop', node: 'n.1', width: 'A' }], rebuild: { screens: ['s0'], components: [] } }) });
+    reply = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(reply));
+  } finally { await srv.close(); }
+  assert.equal(reply.saved, 1);
+  // the allowlist is newer than report.json (the check is out of date), yet the rebuild comes first
+  let n = h.next();
+  assert.equal(n.id, 'figma-approve', `${n.id} ${n.why}`);
+  assert.match(n.cmd, /figma\.mjs"? plan .* --force s0$/);
+  assert.deepEqual(reply.next, n, 'the reply of the Submit names the same step');
+  const st = nextSteps(p).steps.find((x) => x.id === 'figma-check');
+  assert.equal(st.done, false);
+  assert.match(st.note, /out of date/);
+  // the check run anyway: report.json newer than rebuild.json, s1 now passes (kept), s0 still fails (not rebuilt)
+  age(put(h.F, 'report.json', { generated: '2026-12-01T05:00:00.000Z', screens: [ed, { ...s1, summary: { ...s1.summary, pass: true }, gate: { ...s1.gate, pass: true } }] }), Date.now() / 1000 + 100);
+  n = h.next();
+  assert.equal(n.id, 'figma-approve', `${n.id} ${n.why}`);
+  assert.match(n.cmd, / --force s0$/);
+  assert.doesNotMatch(n.why, /choose again/);
+});
+
+test('next (figma): a rebuild chosen on an earlier check whose screens no longer fail is older: choose again', () => {
+  // chosen on report R1 (the key "report"); the last check R2 is another report where s0 passes and only s1 fails
+  const h = rebuildStage({ ...RB, report: '2026-12-01T02:00:00.000Z' }, 3100);
+  const s1 = { ...screen(false, { allowlistDraft: [{ kind: 'crop', node: 'n.1', width: 'A' }] }), summary: { file: 'ui.html', screen: 's1', pass: false } };
+  age(put(h.F, 'report.json', { generated: '2026-12-01T05:00:00.000Z', screens: [screen(true), s1] }), 3200);
+  const n = h.next();
+  assert.match(n.cmd, /approve\.mjs.* --figma/);
+  assert.match(n.why, /the rebuild chosen on 2026-12-01 for s0 .*choose again on the approve page/);
+  // the same report it was chosen on (key equal to "generated"), even though older by mtime: pending
+  age(put(h.F, 'report.json', { generated: '2026-12-01T02:00:00.000Z', screens: [screen(false), s1] }), 3200);
+  assert.match(h.next().cmd, / --force s0$/);
 });
 
 test('next (R101): proposed states with no decision stop before Figma; approve or decline lets it go on, after cmp again', () => {

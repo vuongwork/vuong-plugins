@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Step 5 page: read the cases of a scope in the browser and approve them with one button.
 //
-//   node cases-page.mjs W/cases.md [--flows W/flows.md] [--data W/data-plan.md] [--port <n>] [--no-open]
+//   node cases-page.mjs W/cases.md [--flows W/flows.md] [--data W/data-plan.md] [--port <n>] [--no-open] [--keep]
 //
 // Serves on 127.0.0.1 only (port 0 = any free port, the default) and opens the page unless --no-open; runs until Ctrl+C.
+// After a successful Approve the server stops (exit 0) unless --keep, so a background run reports the approval.
 // flows.md / data-plan.md default to the files next to cases.md. Every GET re-reads the files, so after a change made
 // in chat a reload shows it.
 //   GET  /         -> the page: coverage by area (as cases-summary.mjs), gaps, assumption cases, lint errors, data the
@@ -60,19 +61,20 @@ export function gate(casesFile, flows) {
 
 /** cases.md text with the approval line set: replaces `- Approved by:`, or inserts it after the header lines. */
 export function setApproval(md, name, date) {
+  const eol = /\r\n/.test(md) ? "\r\n" : "\n";
   const line = `- Approved by: ${name}   ·   Date: ${date}`;
-  const lines = md.split("\n");
+  const lines = md.split(/\r?\n/);
   const at = lines.findIndex((l) => /^- Approved by:/.test(l));
   if (at >= 0) {
     lines[at] = line;
-    return lines.join("\n");
+    return lines.join(eol);
   }
   const table = lines.findIndex((l) => /^\s*\|/.test(l));
   const end = table < 0 ? lines.length : table;
   let last = lines.findIndex((l) => /^# /.test(l));
   for (let i = 0; i < end; i++) if (/^- /.test(lines[i])) last = i;
   lines.splice(last + 1, 0, line);
-  return lines.join("\n");
+  return lines.join(eol);
 }
 
 /** data-plan.md rows the user must act on: How to get = user-provides / cannot */
@@ -125,7 +127,7 @@ function page({ g, flows, data }) {
     : "";
 
   const caseRows = spec.cases
-    .map((c) => `<tr id="case-${esc(c.id)}" class="${isAssumption(c) ? "assume" : ""}" data-area="${esc((areaOf.get(c.id) || []).join(" "))}" data-layer="${esc(c.layer)}" data-priority="${esc(c.priority.toLowerCase())}" data-type="${esc(c.type.toLowerCase())}"><td>${cell(c.id)}</td><td>${cell(c.layer)}</td><td>${cell(c.flow)}</td><td>${cell(c.type)}</td><td>${cell(c.priority)}</td><td>${cell(c.pre.join(", "))}</td><td>${cell(c.steps)}</td><td>${cell(c.expected)}</td><td>${cell(c.source)}</td><td>${cell(c.data)}</td><td>${cell(c.writes)}</td></tr>`)
+    .map((c) => `<tr id="case-${esc(c.id)}" class="${isAssumption(c) ? "assume" : ""}" data-area="${esc((areaOf.get(c.id) || []).join("|"))}" data-layer="${esc(c.layer)}" data-priority="${esc(c.priority.toLowerCase())}" data-type="${esc(c.type.toLowerCase())}"><td>${cell(c.id)}</td><td>${cell(c.layer)}</td><td>${cell(c.flow)}</td><td>${cell(c.type)}</td><td>${cell(c.priority)}</td><td>${cell(c.pre.join(", "))}</td><td>${cell(c.steps)}</td><td>${cell(c.expected)}</td><td>${cell(c.source)}</td><td>${cell(c.data)}</td><td>${cell(c.writes)}</td></tr>`)
     .join("");
 
   const notCovered = spec.notCovered.length
@@ -138,22 +140,20 @@ function page({ g, flows, data }) {
 <label>Your name <input id="name" autocomplete="name"></label><button id="approve"${g.ok ? "" : " disabled"}>Approve</button>
 ${g.ok ? "" : `<div class="lock">Locked: ${g.reasons.map(esc).join(" · ")}</div>`}<div id="result"></div></div>`;
 
-  const script = approved
-    ? ""
-    : `<script>
+  const script = `<script>
 const q = (s) => document.querySelector(s);
-const box = q(".approve");
 function filter() {
   const f = { area: q("#f-area").value, layer: q("#f-layer").value, priority: q("#f-priority").value, type: q("#f-type").value };
   let n = 0;
   for (const tr of document.querySelectorAll("#cases tbody tr")) {
-    const show = (!f.area || tr.dataset.area.split(" ").includes(f.area)) && (!f.layer || tr.dataset.layer === f.layer) && (!f.priority || tr.dataset.priority === f.priority) && (!f.type || tr.dataset.type === f.type);
+    const show = (!f.area || tr.dataset.area.split("|").includes(f.area)) && (!f.layer || tr.dataset.layer === f.layer) && (!f.priority || tr.dataset.priority === f.priority) && (!f.type || tr.dataset.type === f.type);
     tr.hidden = !show;
     if (show) n++;
   }
   q("#shown").textContent = n;
 }
 document.querySelectorAll(".filters select").forEach((s) => s.addEventListener("change", filter));
+${approved ? "" : `const box = q(".approve");
 const btn = document.getElementById("approve");
 btn.addEventListener("click", async () => {
   const out = q("#result");
@@ -165,7 +165,7 @@ btn.addEventListener("click", async () => {
     const r = await fetch("approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, sha: box.dataset.sha }) });
     const j = await r.json();
     if (r.ok) {
-      out.innerHTML = '<p class="ok">Approved — cases.md saved (old copy: cases.md.bak).</p>' + (j.next ? '<b>Next</b><pre></pre>' : "");
+      out.innerHTML = '<p class="ok">Approved — cases.md saved (old copy: cases.md.bak). You can close this tab and go back to the chat.</p>' + (j.next ? '<b>Next</b><pre></pre>' : "");
       if (j.next) out.querySelector("pre").textContent = j.next;
       return;
     }
@@ -177,12 +177,13 @@ btn.addEventListener("click", async () => {
   }
   btn.disabled = false;
 });
-</script>`;
+`}</script>`;
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cases — ${esc(spec.scope)}</title><style>${STYLE}${EXTRA_CSS}</style></head><body>
 <h1>Cases <span class="muted">${esc(spec.scope)}</span></h1>
 <table class="meta"><tbody>
+<tr><td>Scope</td><td>${cell(spec.scopeLine || "—")}</td></tr>
 <tr><td>Environment</td><td>${esc(spec.environment || "—")}</td></tr>
 <tr><td>Writes data</td><td>${esc(spec.writesData || "—")}</td></tr>
 <tr><td>Flows</td><td>${cell(spec.flows || "—")}</td></tr>
@@ -221,14 +222,14 @@ function readBody(req, limit = 10_000) {
 }
 
 function approve(casesFile, flows, body, date) {
-  const name = String(body?.name ?? "").trim();
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
   const text = readFileSync(casesFile, "utf8");
   if (body?.sha !== sha256(text)) return [409, { reasons: ["cases.md changed since the page was loaded — reload the page"] }];
   const g = gate(casesFile, flows);
   if (isApproved(g.spec)) return [409, { reasons: [`already approved by ${g.spec.approvedBy} on ${g.spec.approvedDate}`] }];
   const reasons = [...g.reasons];
-  if (!name || name.length > 100 || /[|\r\n]/.test(name) || !isApproved({ approvedBy: name, approvedDate: date }))
-    reasons.push(`name "${name}" is not a name (empty, too long, has | or a line break, or reads like "pending")`);
+  if (!name || name.length > 100 || /[|·:\r\n]/.test(name) || !isApproved({ approvedBy: name, approvedDate: date }))
+    reasons.push(`name "${name}" is not a name (empty, not text, too long, has | · : or a line break, or reads like "pending")`);
   if (reasons.length) return [400, { reasons }];
   const tmp = `${casesFile}.tmp`;
   writeFileSync(tmp, setApproval(text, name, date));
@@ -238,14 +239,19 @@ function approve(casesFile, flows, body, date) {
     rmSync(tmp, { force: true });
     return [500, { reasons: [`not saved: ${e.message}`] }];
   }
-  copyFileSync(casesFile, `${casesFile}.bak`);
-  renameSync(tmp, casesFile);
+  try {
+    copyFileSync(casesFile, `${casesFile}.bak`);
+    renameSync(tmp, casesFile);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    return [500, { reasons: [`not saved (${e.code || e.message}) — is cases.md open or locked in another program?`] }];
+  }
   const r = spawnSync(process.execPath, [path.join(HERE, "next.mjs"), path.dirname(path.resolve(casesFile))], { encoding: "utf8" });
-  return [200, { ok: true, path: casesFile, backup: `${casesFile}.bak`, next: (r.stdout || "").trim() }];
+  return [200, { ok: true, name, path: casesFile, backup: `${casesFile}.bak`, next: (r.stdout || "").trim() }];
 }
 
 /** Start the page server. Resolves { url, close() }. */
-export function start(casesFile, { flows, data, port = 0, open = openBrowser, today = localDate } = {}) {
+export function start(casesFile, { flows, data, port = 0, open = openBrowser, today = localDate, onApproved = () => {} } = {}) {
   casesFile = path.resolve(casesFile);
   const dir = path.dirname(casesFile);
   flows = path.resolve(flows || path.join(dir, "flows.md"));
@@ -269,8 +275,12 @@ export function start(casesFile, { flows, data, port = 0, open = openBrowser, to
           return send(400, { reasons: ["body is not JSON"] });
         }
         const [code, out] = approve(casesFile, flows, body, today());
-        if (code === 200) console.log(`[vuong-test] approved by ${body.name.trim()} → ${casesFile} (old copy: cases.md.bak)`);
-        return send(code, out);
+        send(code, out);
+        if (code === 200) {
+          console.log(`[vuong-test] approved by ${out.name} → ${casesFile} (old copy: cases.md.bak)`);
+          onApproved(out);
+        }
+        return;
       }
       return send(404, { error: "not found" });
     } catch (e) {
@@ -296,12 +306,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     else if (argv[i] === "--data") opt.data = argv[++i];
     else if (argv[i] === "--port") opt.port = Number(argv[++i]);
     else if (argv[i] === "--no-open") opt.open = () => {};
+    else if (argv[i] === "--keep") opt.keep = true;
     else pos.push(argv[i]);
   }
   if (!pos[0] || !existsSync(pos[0])) {
-    console.error(`${pos[0] ? `not found: ${pos[0]}\n` : ""}usage: cases-page.mjs W/cases.md [--flows W/flows.md] [--data W/data-plan.md] [--port <n>] [--no-open]`);
+    console.error(`${pos[0] ? `not found: ${pos[0]}\n` : ""}usage: cases-page.mjs W/cases.md [--flows W/flows.md] [--data W/data-plan.md] [--port <n>] [--no-open] [--keep]`);
     process.exit(2);
   }
+  // after a save the server stops (unless --keep), so whoever started it in the background learns it at once
+  if (!opt.keep) opt.onApproved = () => setTimeout(() => process.exit(0), 300);
   start(pos[0], opt).then(
     (s) => console.log(`[vuong-test] open ${s.url} — read the cases, then type your name and press Approve; Ctrl+C to stop`),
     (e) => {

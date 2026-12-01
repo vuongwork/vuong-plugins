@@ -1362,12 +1362,44 @@ section("cases-page");
   const out = setApproval(noHeader, "Tester", "2026-12-01");
   check("cases-page: setApproval inserts a missing header line", /- Environment: local[^\n]*\n- Approved by: Tester   ·   Date: 2026-12-01\n/.test(out) && out.includes("| P-2 |"), out.slice(0, 300));
 
+  // review fixes
+  {
+    let approvedCalls = 0;
+    const g = mk("fix", clean);
+    writeFileSync(g, readFileSync(g, "utf8").replace("# Cases — demo\n", "# Cases — demo\n- Scope: demo scope · layers ut, e2e\n"));
+    const s2 = await start(g, { ...fixed, onApproved: () => approvedCalls++ });
+    let h = await (await fetch(s2.url)).text();
+    check("cases-page: Scope shown in the header table", /<td>Scope<\/td><td>[^<]*demo scope/.test(h), "");
+    const sh = /data-sha="([0-9a-f]+)"/.exec(h)?.[1];
+    let rr = await post(s2.url, { name: "Bob · Date: 1999-01-01", sha: sh });
+    check("cases-page: name with · → 400 (cannot fake the date)", rr.status === 400, rr.status);
+    rr = await post(s2.url, { name: 12345, sha: sh });
+    check("cases-page: name not a string → 400, nothing written", rr.status === 400 && !existsSync(`${g}.bak`), rr.status);
+    rr = await post(s2.url, { name: "Tester", sha: sh });
+    check("cases-page: onApproved called once after a save", rr.status === 200 && approvedCalls === 1, approvedCalls);
+    h = await (await fetch(s2.url)).text();
+    check("cases-page: filters still work on an approved page", /function filter/.test(h) && !/id="approve"/.test(h), "");
+    await s2.close();
+  }
+  check("cases-page: CRLF file stays CRLF", (() => {
+    const crlf = casesMd(clean, { approved: false }).replace(/\n/g, "\r\n");
+    const o = setApproval(crlf, "Tester", "2026-12-01");
+    return !/[^\r]\n/.test(o) && /Approved by: Tester   ·   Date: 2026-12-01\r\n/.test(o);
+  })());
+  check("cases-page: CRLF file without the line → inserted with CRLF", (() => {
+    const crlf = casesMd(clean, { approved: false }).replace(/- Approved by:.*\n/, "").replace(/\n/g, "\r\n");
+    return !/[^\r]\n/.test(setApproval(crlf, "Tester", "2026-12-01"));
+  })());
+
   // no flows.md → page says so, gaps not checked
   f = mk("noflows", clean);
   rmSync(path.join(path.dirname(f), "flows.md"));
   s = await start(f, fixed);
   html = await (await fetch(s.url)).text();
   check("cases-page: no flows.md → said on the page", /flows\.md not found/.test(html), "");
+  const areaOpt = /<select id="f-area">.*?<option>([^<]+)<\/option>/.exec(html)?.[1];
+  const areaAttr = /data-area="([^"]*)"/.exec(html)?.[1];
+  check("cases-page: area filter value is one whole token of data-area (Flow cells have spaces)", !!areaOpt && areaOpt.includes(" ") && areaAttr.split("|").includes(areaOpt) && /dataset\.area\.split\("\|"\)/.test(html), `${areaOpt} / ${areaAttr}`);
   await s.close();
 }
 

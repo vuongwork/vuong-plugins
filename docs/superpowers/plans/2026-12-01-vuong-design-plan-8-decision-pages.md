@@ -18,7 +18,7 @@
 - Trang không bao giờ tự chạy `figma.mjs plan --force` hay gửi Figma; chỉ ghi lựa chọn. Không làm mất sửa tay mà không cảnh báo trước.
 - Câu trả lời gửi về server giữ nguyên dạng body hiện có của `/ids/check`, `/ids/save` (header `ids-page.mjs`) và `/approve` (thêm khoá, không đổi khoá cũ). Trang duyệt của ds (`approve.mjs` không `--figma`) giữ ô tick như cũ.
 - Fixture, ví dụ chỉ dùng dữ liệu giả (`ABC1002`, `test/fixtures/ids-screen.json`, `templates/starter.html`). Bộ chạy thật `scratchpad/real1` chỉ để đọc, không sửa, không chép tên/nội dung vào repo.
-- Không ghi tên khách: trước mỗi commit `git diff --cached | grep -E 'WFS|KAP|SAG|3D-AMR|Dialog|SRL_Demo|planora'` phải rỗng (`Dialog` là chữ nhạy: dùng `dialog`/`gate` chữ thường trong mã mới).
+- Không ghi tên khách hay tên dự án thật: trước mỗi commit grep diff đã stage theo danh sách tên do người dùng giữ (không chép danh sách vào repo); phải rỗng.
 - Commit: `feat(vuong-design): ...` / `fix(vuong-design): ...`, thân kết thúc bằng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Không bao giờ `git add .superpowers/`. Commit trong worktree chạy ngoài sandbox (`.git/worktrees` chỉ đọc); Chromium cũng vậy.
 - Trước mỗi commit: `cd plugins/vuong-design && node --test test/*.test.mjs` (có `VD_PLAYWRIGHT_FROM`) ra 0 fail.
 - Mỗi task đổi hành vi thì sửa luôn khối chú thích đầu file (giao diện) của file đó. README / SKILL.md ở Task 7; `plugin.json` lên `0.7.0` ở Task 7.

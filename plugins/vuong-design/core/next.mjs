@@ -66,6 +66,7 @@ import { screenCode } from './ids-format.mjs';
 import { idsJobs } from './figma.mjs';
 import { exportContext, idsWaiting, handWaiting, scanState, blocker } from './export.mjs';
 import { planIdsBatches } from './figma-ids.mjs';
+import { findPlaywright } from './browser.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const mtime = (p) => (p && existsSync(p) ? statSync(p).mtimeMs : 0);
@@ -384,7 +385,9 @@ export function main(argv, { log = (s) => process.stdout.write(`${s}\n`), cwd = 
   if (!next) { log('\nall done'); return 0; }
   log(`\nnext (${next.id}): ${next.why}`);
   if (next.cmd) log(`  ${next.cmd}`);
-  if (next.cmd && /ds\.mjs|figma\.mjs"? check|export\.mjs/.test(next.cmd) && !process.env.VD_PLAYWRIGHT_FROM) log('  (Playwright: set VD_PLAYWRIGHT_FROM to a folder with node_modules/playwright, unless the project has it)');
+  if (next.cmd && /ds\.mjs|figma\.mjs"? check|export\.mjs/.test(next.cmd)) {
+    try { findPlaywright(); } catch { log('  (Playwright not found: run once on this machine `npx playwright install chromium`; do not add Playwright to the project)'); }
+  }
   return 0;
 }
 

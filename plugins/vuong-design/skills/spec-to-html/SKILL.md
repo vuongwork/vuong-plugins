@@ -1,6 +1,6 @@
 ---
 name: spec-to-html
-description: Use when a UI spec (screens, states, components) must become one static HTML file for the vuong-design pipeline (layout, ds, Figma). Writes HTML that follows the vd-html v1 profile, checks it with core/lint.mjs (at most 3 rounds, no model in the check), then runs layout.mjs. Not for turning existing outside HTML into the profile (that is a later normalize step).
+description: Use when a UI spec (screens, states, components) must become one static HTML file for the vuong-design pipeline (layout, ds, Figma). Writes HTML that follows the vd-html v1 profile, checks it with core/lint.mjs (at most 3 rounds, no model in the check), then runs layout.mjs. Not for turning existing outside HTML into the profile (that is a later normalize step). When a plan or design doc says to build the UI with vuong-design, invoke this skill at that step (the plan names the skill, it does not copy its steps) and do not write your own HTML build script outside it.
 ---
 
 # spec-to-html: spec -> one vd-html v1 file
@@ -12,6 +12,12 @@ Input: the spec path, and optionally the project's `tokens.css`. Output: one HTM
 
 Deciding tokens and the layout of each screen takes design judgement. Writing the HTML of a clear spec can be done by
 Sonnet, because lint checks the result mechanically. Do not read `lint.json` into context; read only lint's stdout.
+
+## Playwright
+
+`lint.mjs` and `layout.mjs` open a browser through Playwright and find it themselves (the project, npm's global
+folder, npm's npx cache). Never install Playwright into the user's project or plan a step for it. If a script says it is
+missing, the fix is `npx playwright install chromium`, once per machine; if that cannot run, ask the user.
 
 ## Steps
 

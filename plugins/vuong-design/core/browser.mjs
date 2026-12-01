@@ -1,8 +1,8 @@
 // Locates Playwright and an already-installed Chromium. Never installs or downloads anything.
 import { createRequire } from 'node:module';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export class SetupError extends Error {
   constructor(message, hint) {
@@ -13,8 +13,9 @@ export class SetupError extends Error {
 }
 
 const INSTALL_HINT =
-  'Install playwright-core in a directory (npm i playwright-core) and point VD_PLAYWRIGHT_FROM at it, ' +
-  'or run from a project whose node_modules contains playwright or playwright-core.';
+  'Run once on this machine: npx playwright install chromium. It installs the browser and leaves Playwright in ' +
+  "npm's npx cache, where this plugin finds it. Do not add Playwright to the user's project; if that command " +
+  'cannot run, ask the user. VD_PLAYWRIGHT_FROM can name another folder with node_modules/playwright.';
 
 function resolveFrom(dir) {
   const req = createRequire(join(dir, 'noop.js'));
@@ -24,18 +25,42 @@ function resolveFrom(dir) {
   return null;
 }
 
-// Order: $VD_PLAYWRIGHT_FROM, then the current project's node_modules.
+// npm's global node_modules, next to the running node (nvm, system installs, Windows).
+function globalDir() {
+  const bin = dirname(process.execPath);
+  return process.platform === 'win32' ? bin : join(bin, '..', 'lib');
+}
+
+// Folders under npm's npx cache, newest first: `npx playwright install chromium` leaves Playwright there.
+function npxDirs() {
+  const cache = process.env.npm_config_cache
+    || (process.platform === 'win32'
+      ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'npm-cache')
+      : join(homedir(), '.npm'));
+  const root = join(cache, '_npx');
+  try {
+    return readdirSync(root)
+      .map((n) => join(root, n))
+      .filter((d) => existsSync(join(d, 'node_modules', 'playwright')) || existsSync(join(d, 'node_modules', 'playwright-core')))
+      .map((d) => ({ d, t: statSync(d).mtimeMs }))
+      .sort((a, b) => b.t - a.t)
+      .map((x) => x.d);
+  } catch { return []; }
+}
+
+// Order: $VD_PLAYWRIGHT_FROM alone when set; else the current project, npm's global folder, npm's npx cache.
 export function findPlaywright() {
-  const candidates = [];
-  if (process.env.VD_PLAYWRIGHT_FROM) candidates.push(process.env.VD_PLAYWRIGHT_FROM);
-  else candidates.push(process.cwd());
-  // An explicit env var that fails must not silently fall back to cwd.
+  const explicit = process.env.VD_PLAYWRIGHT_FROM;
+  // An explicit env var that fails must not silently fall back to other places.
+  const candidates = explicit ? [explicit] : [process.cwd(), globalDir(), ...npxDirs()];
   for (const dir of candidates) {
     const found = resolveFrom(dir);
     if (found) return found;
   }
   throw new SetupError(
-    `Playwright not found (looked in ${candidates.join(', ')})`,
+    explicit
+      ? `Playwright not found in VD_PLAYWRIGHT_FROM (${explicit})`
+      : "Playwright not found (looked in the project, npm's global folder and npm's npx cache)",
     INSTALL_HINT,
   );
 }

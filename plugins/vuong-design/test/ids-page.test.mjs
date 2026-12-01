@@ -1263,7 +1263,7 @@ test('browser: after Submit the page says what is next or what is still open', {
     assert.equal(await as().locator('div.q').count(), 1);
     await as().locator('div.q input[value="wait"]').check();
     await as().locator('button.save').click();
-    await page.waitForFunction(() => /^Nothing saved: 1 question still open$/.test(document.getElementById('msg').textContent));
+    await page.waitForFunction(() => /^Nothing saved: 1 question still open\. Still open: XYZ01 \(2\)$/.test(document.getElementById('msg').textContent));
     assert.equal(await page.locator('#gate').isVisible(), false);
     // XYZ01: one card answered, the other "decide later": saved, and after the reload the page says one is still open
     const cards = xs().locator('div.q');
@@ -1280,10 +1280,47 @@ test('browser: after Submit the page says what is next or what is still open', {
     const loaded2 = page.waitForEvent('load');
     await xs().locator('button.save').click();
     await loaded2;
-    assert.match(await page.locator('#msg').textContent(), /^All answered\./);
+    assert.match(await page.locator('#msg').textContent(), /^XYZ01: all answered\. Still open: ABC1002 \(1\)/);
+    // answering ABC1002 too: all answered everywhere, then (no project) no next step
+    await as().locator('div.q input[type=radio]').first().check();
+    const loaded3 = page.waitForEvent('load');
+    await as().locator('button.save').click();
+    await loaded3;
+    assert.match(await page.locator('#msg').textContent(), /^All answered\.$/);
     // nothing left and nothing changed: nothing saved, said, no reload
     await xs().locator('button.save').click();
     await page.waitForFunction(() => /^Nothing saved:/.test(document.getElementById('msg').textContent));
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: Submit of one screen names the other screens that are still open, never "All answered."; a failed ids rerun is shown', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup3();
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url, { width: 1280, height: 800 });
+    page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+    const as = page.locator('section.scr[data-screen="ABC1002"]');
+    await as.locator('div.q input[type=radio]').first().check();
+    const loaded = page.waitForEvent('load');
+    await as.locator('button.save').click();
+    await loaded;
+    const t = await page.locator('#msg').textContent();
+    assert.match(t, /ABC1002: all answered\. Still open: XYZ01 \(2\)/);
+    assert.doesNotMatch(t, /All answered\./);
+    // a failed ids rerun (the reply is simulated) is shown, not "All answered."
+    await page.route('**/ids/save', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: ['x'], rerun: false, rerunError: 'boom', open: { screens: {}, components: 0 }, next: { id: 'a', why: 'w', cmd: 'c' } }) }));
+    await page.locator('section.scr[data-screen="XYZ01"] div.q input[value="new"]').first().check();
+    await page.locator('section.scr[data-screen="XYZ01"] div.q input[value="wait"]').last().check();
+    const loaded2 = page.waitForEvent('load');
+    await page.locator('section.scr[data-screen="XYZ01"] button.save').click();
+    await loaded2;
+    const t2 = await page.locator('#msg').textContent();
+    assert.match(t2, /The ids step failed: boom/);
+    assert.doesNotMatch(t2, /All answered\./);
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }

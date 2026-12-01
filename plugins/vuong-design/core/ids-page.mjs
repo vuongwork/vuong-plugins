@@ -61,7 +61,7 @@
 //   - openQuestions({ ledger, report, hand }) -> { screens: { [code]: [key] }, components: [key] }: the keys of every card the page
 //     shows for that ledger (made by the card builders, so /ids/save counts by the same rules).
 //   - After Submit the script keeps a message in sessionStorage 'vd-ids-after' and shows it in #msg after the reload: per screen
-//     "S5 still has 1 open question" (joined by "; "), "All answered. Next: <why>" + the command in a code element, or, when the
+//     "S5 still has 1 open question" (joined by "; "), "S5: all answered. Still open: S2 (1), components (2)" when the submitted scope is done but others are not (the numbers are of the whole ledger), "All answered. Next: <why>" + the command in a code element only when nothing is open anywhere (a failed ids rerun shows "The ids step failed: ..." instead), or, when the
 //     server saved nothing, "Nothing saved: N question(s) still open" (no reload). The numbers and the next step come from the
 //     /ids/save reply (open, next).
 //   - #bar: button#preview-all, button#save, #msg, div#gate, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
@@ -559,11 +559,14 @@ var bs=document.createElement('span');bs.className='acts';
 var any=document.createElement('button'),back=document.createElement('button');any.type=back.type='button';any.id='gate-anyway';any.textContent='Submit the answered ones anyway';back.id='gate-back';back.textContent='Go back';
 any.onclick=function(){closeGate();doSave(b,scope,true);};back.onclick=function(){closeGate();goTo(ms[0].q);};
 bs.appendChild(any);bs.appendChild(back);g.appendChild(bs);g.hidden=false;barH();say('');}
-function afterText(j,scope){var o=j.open||{screens:{},components:0},codes=scope===null?Object.keys(o.screens):scope==='cmp'?[]:[scope.dataset.screen],parts=[],n=0;
+function afterText(j,scope){var o=j.open||{screens:{},components:0},codes=scope===null?Object.keys(o.screens):scope==='cmp'?[]:[scope.dataset.screen],parts=[],others=[],n=0,all0=0;
 codes.forEach(function(c){var k=o.screens[c]||0;if(k){n+=k;parts.push(c+' still has '+plural(k,'open question'));}});
-if(scope===null||scope==='cmp'){var k=o.components||0;if(k){n+=k;parts.push('The components still have '+plural(k,'open question'));}}
-if(!j.saved.length)return {t:n?'Nothing saved: '+plural(n,'question')+' still open':'Nothing saved: no answer changed',n:n};
-if(n)return {t:parts.join('; '),n:n};
+Object.keys(o.screens).forEach(function(c){all0+=o.screens[c];if(codes.indexOf(c)<0)others.push(c+' ('+o.screens[c]+')');});
+var kc=o.components||0;all0+=kc;
+if(scope===null||scope==='cmp'){if(kc){n+=kc;parts.push('The components still have '+plural(kc,'open question'));}}else if(kc)others.push('components ('+kc+')');
+var rest=others.length?'Still open: '+others.join(', '):'',err=j.rerunError?'The ids step failed: '+j.rerunError:'';
+if(!j.saved.length)return {t:(n?'Nothing saved: '+plural(n,'question')+' still open':'Nothing saved: no answer changed')+(rest?'. '+rest:''),n:n};
+if(err||n||rest){var head=n?parts.join('; '):(scope===null?'Everything':scope==='cmp'?'Components':scope.dataset.screen)+': all answered';return {t:[err,n||!err?head:'',rest].filter(Boolean).join('. '),n:all0};}
 return {t:j.next?'All answered. Next: '+j.next.why:'All answered.',cmd:j.next?j.next.cmd:null,n:0};}
 function showAfter(m){msg.textContent=m.t;msg.className='';if(m.cmd){msg.appendChild(document.createElement('br'));var c=document.createElement('code');c.textContent=m.cmd;msg.appendChild(c);}}
 function doSave(b,scope,anyway){if(!anyway){var ms=missing(scope);if(ms.length){showGate(ms,scope,b);return;}}

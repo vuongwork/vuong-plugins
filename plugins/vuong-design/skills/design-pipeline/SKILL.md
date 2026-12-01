@@ -66,8 +66,11 @@ What each step needs from you:
   per screen the image with the lists tinted. Tell them what Submit does (every ID of that screen becomes official; only
   official IDs go to Figma; Submit per screen, Submit components or Submit all), that a list switch (rows share one ID,
   or each row has its own) can be changed back later, also after Submit, and that turning a split list back on retires
-  the rows' own IDs (the page says how many and asks to confirm). Never write or edit a ledger file yourself. After
-  Submit: stop the server.
+  the rows' own IDs (the page says how many and asks to confirm). Tell them every question is a card with radio choices
+  ("Not answered" until chosen; "Decide later: the ID waits" where an ID can wait), that Submit reports the questions
+  not answered (they can submit the answered ones anyway or go back), and that a node added by hand and later deleted
+  in Figma shows as "Deleted in Figma"; next.mjs stays at this step until those hand edits are answered. Never write or
+  edit a ledger file yourself. After Submit: stop the server.
 - Never run a `figma.mjs` step that next.mjs has not printed yet: its gates are the order.
 - **figma-plan**: run it, and give the user the estimate it prints (calls, KB).
 - **figma-send / figma-shots**: these write to the user's Figma file.
@@ -88,8 +91,13 @@ What each step needs from you:
   shots call; next.mjs asks for it only when a scan was planned and not ingested, or a screen with IDs has no scan of
   its current build. When the scan found hand edits, next.mjs goes back to **ids** (then the ID page, then figma-ids).
 - **figma-check**: needs Playwright, like ds.
-- **figma-approve** (`approve.mjs --project --figma`): the user approves what Figma draws differently, then check
-  runs again.
+- **figma-approve** (`approve.mjs --project --figma`): the user decides on every finding, then check runs again. Tell
+  them the three choices: Keep the Figma version (saved in the allowlist), Rebuild from the HTML (the whole screen is
+  built again, its hand edits are lost; the page names the official IDs of hand-added nodes lost) and I will fix it in
+  Figma (nothing saved; new shots, scan, check). Submit reports the findings not answered and refuses Rebuild and Keep
+  on one screen ("Rebuild anyway: drop the kept entries" resolves keeps saved earlier). When next.mjs prints
+  `figma.mjs plan … --force …` for a pending `rebuild.json`, run it as printed (then send); never write rebuild.json or
+  the allowlist yourself.
 - **export** (`export.mjs --project`): offered only when nothing blocks it. It writes
   `<figma out>/figma/export/design-data.json` (schema `schemas/design-data.v1.schema.json`) and one numbered image per
   screen (labels `<section>-<NN>`, Playwright needed; without it only the JSON). Give the user the path it prints and

@@ -115,6 +115,21 @@ test('figmaDom: frames, overlay strokes, radius units, icons; unknowns stay unde
   assert.deepEqual([empty.icon, empty.iconUnread], [undefined, undefined], 'an icon without vectors draws nothing: a real finding, not unread');
 });
 
+// a picture built as vectors (figma-svgimg.mjs, im.v): an inline svg reads as 'svg'; no vectors = nothing drawn
+test('figmaDom: an svg picture built as vectors reads as svg, its image unread; without vectors it is a finding', () => {
+  const e = { o: 'n.1', t: 'I', im: { m: 0, v: ['c', 0.5, 0.5] } };
+  const pic = (iconEmpty) => ({ o: 'n.1', e, fills: [], radius: [0, 0, 0, 0], strokes: null, es: '', iconEmpty });
+  const inl = { id: 'n.1', icon: { svg: '<svg/>' } };
+  const ok = figmaDom(pic(false), { opEff: 1, spec: inl });
+  assert.deepEqual([ok.icon, ok.img], ['svg', undefined]);
+  const gone = figmaDom(pic(true), { opEff: 1, spec: inl });
+  assert.deepEqual([gone.icon, gone.img], [undefined, null]);
+  const img = figmaDom(pic(false), { opEff: 1, spec: { id: 'n.1', src: 'data:image/svg+xml,...' } });
+  assert.deepEqual([img.icon, img.img], [undefined, undefined], 'an <img> of an svg: no icon; its source is not read back');
+  const png = figmaDom({ ...pic(false), e: { o: 'n.1', t: 'I', im: { m: 0 } } }, { opEff: 1, spec: { id: 'n.1' } });
+  assert.equal(png.img, null, 'a raster picture without an IMAGE fill: nothing drawn, as before');
+});
+
 test('figmaProxy: boxes and DOM per vd id, effective opacity, unread checks, fonts; a node not read back is absent', () => {
   const s = screenRes();
   s.fontMissing = [{ o: 'n.0.0', family: 'Be Vietnam Pro', style: 'SemiBold', used: 'Be Vietnam Pro Medium' }, { o: 'n.0.0', family: 'Georgia', style: 'Regular', used: 'Inter Regular' }];
@@ -145,6 +160,12 @@ test('figmaProxy: boxes and DOM per vd id, effective opacity, unread checks, fon
   assert.deepEqual(p3.unread.slice(4).sort(), ['image', 'stroke-style', 'svg']);
   assert.equal(figmaProxy(dec(screenRes()), Dof(), { ...SPEC, kids: [{ ...SPEC.kids[0], kids: [SPEC.kids[0].kids[0], { id: 'n.0.1', t: 'V' }] }, SPEC.kids[1]] }).unread.includes('icon'), false);
   assert.ok(p3.A.dom['n.0'].stroke[0].includes('dashed'));
+  // an inline svg built as vectors (im.v, figma-svgimg.mjs): its markup is unread like a V node's; not a failing skip
+  const D4 = Dof();
+  D4.screens[0].T.k[1].im = { m: 0, v: ['c', 0.5, 0.5] }; D4.M = ['<svg/>'];
+  const p4 = figmaProxy(dec(screenRes(), D4), D4, { ...SPEC, kids: [SPEC.kids[0], { ...SPEC.kids[1], icon: { svg: '<svg/>' } }] });
+  assert.ok(p4.unread.includes('svg'), JSON.stringify(p4.unread));
+  assert.equal(p4.A.dom['n.2'].icon, 'svg');
   // no readback at all: empty boxes (verify counts every node unchecked)
   assert.deepEqual(figmaProxy(null, null, SPEC).A.boxes, {});
 });

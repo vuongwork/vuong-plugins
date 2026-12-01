@@ -186,7 +186,7 @@ export function actualNodes(s, D) {
       n.radius = d.radius !== undefined ? d.radius : typeof e.rd === 'number' ? [e.rd, e.rd, e.rd, e.rd] : e.rd || [0, 0, 0, 0];
       n.radiusIntent = d.radius === undefined;
       n.es = d.es !== undefined ? d.es : ov || e.es == null ? '' : D.S[e.es] || '';
-      if (e.t === 'V' && !gl) n.iconEmpty = d.icon === 0;
+      if ((e.t === 'V' && !gl) || (e.im && e.im.v)) n.iconEmpty = d.icon === 0;
     }
     const b = e.bd;
     n.strokes = d.strokes !== undefined ? d.strokes : b && (ov || !b.o) && !T_ ? { c: [D.C[b.c]], w: fourOf(b.w) } : null;
@@ -249,7 +249,12 @@ export function figmaDom(n, ctx = {}) {
     if (n.main !== undefined) dom.icon = n.main.startsWith('icon/') ? n.main.slice(5) : `component:${n.main}`;
     else if (ic && ic.ref) dom.iconUnread = true; else dom.icon = 'svg';
   }
-  if (e.t === 'I' || e.im) { if (!(n.fills || []).includes('IMAGE')) dom.img = null; }
+  // a picture built as vectors (figma-svgimg.mjs, im.v): an inline svg source reads as 'svg' like a V node; no vectors
+  // at all = nothing drawn (icon / img null: a finding); its source and fit are not read back (img undefined: unread)
+  if (e.im && e.im.v) {
+    if (spec && spec.icon) dom.icon = n.iconEmpty ? undefined : 'svg';
+    if (n.iconEmpty) dom.img = null;
+  } else if (e.t === 'I' || e.im) { if (!(n.fills || []).includes('IMAGE')) dom.img = null; }
   return dom;
 }
 
@@ -272,7 +277,7 @@ export function figmaProxy(s, D, spec, opts = {}) {
       boxes.A[e.o] = n.A; boxes.B[e.o] = n.B;
       const ov = e.bd && e.bd.o ? act.get(`${e.o}#stroke`) || null : undefined;
       dom[e.o] = figmaDom(n, { opEff, spec: specIdx.get(e.o), overlay: ov });
-      if (e.t === 'V' && !(e.ic && e.ic.g != null) && dom[e.o].icon === 'svg') unread.add('svg');
+      if ((e.t === 'V' || (e.im && e.im.v)) && !(e.ic && e.ic.g != null) && dom[e.o].icon === 'svg') unread.add('svg');
       if (dom[e.o].iconUnread) unread.add('icon');
       if (n.main !== undefined && n.main !== n.mainIntent && e.t !== 'V') swapped.push({ id: e.o, kind: 'component', expected: n.mainIntent, actual: n.main });
       if ((e.t === 'I' || e.im) && dom[e.o].img === undefined) unread.add('image');

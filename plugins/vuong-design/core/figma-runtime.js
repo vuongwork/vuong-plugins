@@ -163,6 +163,7 @@ for(const k of['fills','strokes'])if(pv(n[k]))vg[k]=pv(n[k])}
 ck('op',ov||e.op==U?1:e.op,r2(n.opacity));
 for(const k in v)if(ov?/^(sc|b\d|r\d)$/.test(k):!(o2&&/^(sc|b\d)$/.test(k))&&!(T&&k=='c'))vw[VF[k]]=D.V[v[k]];
 for(const k in bv){const a=BA(bv,k);if(a&&a.id&&k!='fills'&&k!='strokes')vg[k]=VN.get(a.id)||a.id}
+if(e.im&&e.im.v&&!n.findAll(()=>1)[0])d.icon=0;
 if(e.ic&&e.ic.i!=U&&!ov){const x=n.findAll(()=>1);if(!x[0])d.icon=0;for(const[k,c]of[['vf','fills'],['vs','strokes']]){const p=x.map(y=>pv(y[c])).find(z=>z);if(p)vg[k]=p}}
 const sw=vw[SI[0]];if(sw&&SI.every(k=>vw[k]==sw)&&SI.some(k=>vg[k]==sw)&&SI.every(k=>!vg[k]||vg[k]==sw))SI.forEach(k=>vg[k]=sw);
 if(so(vw)!=so(vg))d.vars=vg;

@@ -72,7 +72,8 @@
 //  - size of FILL / HUG axes (flexible, Global Constraints), text boxes (follow the text), the screen root (the
 //    artboard width is a device size), synthetic frames (their size is inferred, not authored; R47 'anchor'
 //    wrappers included), min/max. R80: nor an axis whose abs constraint stretches with the parent (x: abs.c, y:
-//    abs.cy LR / TB / SCALE): a `left: 0; right: 0` overlay is as wide as its card at each width, not an authored size.
+//    abs.cy LR / TB / SCALE): a `left: 0; right: 0` overlay is as wide as its card at each width, not an authored size;
+//    the same for an icon (svg) axis: no icon width / height use, so no SRC_SQUASH question on it.
 //  - abs offsets (positions), background images and gradients, outline, text decoration: not tokenised in plan 2.
 //  - paints inside icon markup (icon.svg) and the svg root's `color` (only reaches shapes through currentColor in
 //    the markup): only the root fill / stroke the proxy and Figma set are listed; 'none' is skipped.
@@ -316,11 +317,12 @@ function screenUses(screen, spec) {
     }
 
     // ---- size: FIXED axes of frames and images ----
+    // R80: an axis pinned to stretch with its parent (abs LR / TB / SCALE) has no authored size
+    const stretch = (c) => c === 'LR' || c === 'TB' || c === 'SCALE';
+    const sx = !!(sn.abs && stretch(sn.abs.c)), sy = !!(sn.abs && stretch(sn.abs.cy));
     if ((sn.t === 'F' || sn.t === 'I') && !sn.syn && !isRoot && Array.isArray(sn.sz)) {
       // R96: leaf = a frame without children (a dot, a box, a badge with no child): its size is a component detail
       const im = sn.t === 'I' ? { sizes, img: true } : { leaf: !(sn.kids && sn.kids.length) || undefined };
-      // R80: an axis pinned to stretch with its parent (abs LR / TB / SCALE) has no authored size
-      const stretch = (c) => c === 'LR' || c === 'TB' || c === 'SCALE';
       if (sn.sz[0] === 'FIXED' && !(sn.abs && stretch(sn.abs.c))) addLen('size', 'width', sn.w, tok.width, im);
       if (sn.sz[1] === 'FIXED' && !(sn.abs && stretch(sn.abs.cy))) addLen('size', 'height', sn.h, tok.height, im);
     }
@@ -332,8 +334,10 @@ function screenUses(screen, spec) {
       // R74: on an axis the spec did not keep FIXED, the flex item's natural size (it may only shrink)
       const fl = ir && ir.flex;
       const natural = (ax) => (sz[ax === 'x' ? 0 : 1] !== 'FIXED' && fl && fl.ax === ax && fl.g === 0 && fl.s > 0 && typeof fl.n === 'number' && fl.n > 0 ? fl.n : undefined);
-      addLen('icon', 'width', sn.w, tok.width, { sizes, fixed: sz[0] === 'FIXED', box, natural: natural('x') });
-      addLen('icon', 'height', sn.h, tok.height, { sizes, fixed: sz[1] === 'FIXED', box, natural: natural('y') });
+      // R80 too: an svg stretched with its parent (a map `width: 100%` in an absolute `left: 0; right: 0` box) is drawn at
+      // its box at each width, never squashed from a declared size
+      if (!sx) addLen('icon', 'width', sn.w, tok.width, { sizes, fixed: sz[0] === 'FIXED', box, natural: natural('x') });
+      if (!sy) addLen('icon', 'height', sn.h, tok.height, { sizes, fixed: sz[1] === 'FIXED', box, natural: natural('y') });
       const ic = sn.icon || {};
       if (ic.svg !== undefined || ic.ref !== undefined || ic.fill !== undefined || ic.stroke !== undefined) {
         if (ic.fill && ic.fill !== 'none' && !svgFillUnused(ic, screen)) addColor('fill', ic.fill, tok.fill);

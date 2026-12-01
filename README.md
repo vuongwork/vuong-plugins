@@ -22,5 +22,5 @@ Update with `/plugin marketplace update vuong-plugins`.
 
 <p align="center">
   Made by <b>Vuong Pham</b> · <a href="https://github.com/vuongwork">@vuongwork</a><br>
-  Licensed under <a href="LICENSE">Apache-2.0</a>
+  Licensed under <a href="LICENSE">PolyForm Internal Use 1.0.0</a>
 </p>

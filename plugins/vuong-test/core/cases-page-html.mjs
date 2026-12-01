@@ -23,7 +23,7 @@ function dataToSupply(file) {
 }
 
 const CSS = `${PAGE_TOKENS}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 main{max-width:1100px;margin:0 auto;padding:28px 20px}
 h1{font-size:22px;line-height:1.25}h2{font-size:17px;margin:32px 0 12px}
@@ -53,9 +53,10 @@ a{color:inherit;text-underline-offset:2px}
 .chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on)}
 .list{overflow:visible}
 .lhead,.case{display:grid;grid-template-columns:150px minmax(0,1.15fr) minmax(0,1fr) 210px;gap:0 16px;padding:8px 14px}
-.lhead{position:sticky;top:0;z-index:2;background:var(--accent);color:var(--on);font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:9px 14px}
+.casebar{position:sticky;top:0;z-index:3;background:var(--bg);padding:4px 0 10px}.casebar h2{margin:8px 0 10px}.casebar .chips{margin:0}
+.lhead{position:sticky;top:var(--bar-h,0px);z-index:2;background:var(--accent);color:var(--on);font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:9px 14px}
 .case{border-top:1px solid var(--line);font-size:14px;line-height:1.45}.case:first-of-type{border-top:0}
-.case.assume{box-shadow:inset 4px 0 0 var(--warn);background:var(--warn-soft)}.case.blocked{box-shadow:inset 4px 0 0 var(--muted)}.case:target{outline:2px solid var(--accent);outline-offset:-2px}
+.case.assume{box-shadow:inset 4px 0 0 var(--warn);background:var(--warn-soft)}.case.blocked{box-shadow:inset 4px 0 0 var(--muted)}.case:target{outline:2px solid var(--accent);outline-offset:-2px}.case{scroll-margin-top:calc(var(--bar-h,0px) + 44px)}
 .case .id{font-weight:700;display:block}.case .tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
 .case .tag{font-size:11px;line-height:16px;color:var(--fg2);background:var(--accent-soft);padding:0 6px}
 .case .tag.high{background:var(--fail-soft);color:var(--fail)}.case .tag.assume{background:var(--warn);color:var(--on)}.case .tag.blocked{background:var(--muted);color:var(--on)}
@@ -189,6 +190,10 @@ document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", ()
   else pick[b.dataset.f] = pick[b.dataset.f] === b.dataset.v ? "" : b.dataset.v;
   filter();
 }));
+const bar = q(".casebar");
+const barH = () => document.documentElement.style.setProperty("--bar-h", bar.offsetHeight + "px");
+barH();
+addEventListener("resize", barH);
 const toast = (t) => { const el = q(".toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2200); };
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); }
@@ -256,8 +261,8 @@ ${action}
 ${stats}
 <h2>Coverage</h2>${coverage}
 ${supplyHtml}
-<h2>Cases <span class="muted">(<span id="shown">${spec.cases.length}</span> shown)</span></h2>
-${chips}
+<div class="casebar"><h2>Cases <span class="muted">(<span id="shown">${spec.cases.length}</span> shown)</span></h2>
+${chips}</div>
 <div class="card list"><div class="lhead"><span>Case</span><span>Steps</span><span>Expected</span><span>Source · Data</span></div>${cards}</div>
 <div class="toast" role="status"></div>
 ${notCovered}

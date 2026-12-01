@@ -36,6 +36,8 @@ import { parseColor, oklchOf } from './color.mjs';
 import { rulesTemplate } from './rules-file.mjs';
 import { useKey } from './tokens.mjs';
 import { fileLock } from './page-lock.mjs';
+import { PAGE_TOKENS } from './page-tokens.mjs';
+import { BRAND_HEAD, BRAND_FOOT, BRAND_CSS, brandTitle } from './brand.mjs';
 
 const VD = 'vuong-design';
 const FALLBACK_SAMPLE = 'Aa Bb 123 Tiếng Việt';
@@ -512,9 +514,9 @@ function fontLinks(ix) {
 }
 
 const CSS = `
-:root{--bg:#f5f6f8;--fg:#111827;--fg2:#374151;--muted:#6b7280;--line:#e5e7eb;--line2:#d1d5db;--card:#fff;--accent:#2563eb;--accent-soft:#eef3ff;--code:#f3f4f6;--ok:#15803d;--ok-soft:#ecfdf3;--miss:#b42318;--ans:#a15c07;--ans-soft:#fff7e8;--shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);--navbg:rgba(245,246,248,.92);--on:#fff}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--ok:#4ade80;--ok-soft:#11261a;--miss:#ff8a80;--ans:#f0b24a;--ans-soft:#2a2112;--shadow:none;--navbg:rgba(15,17,21,.92);--on:#0b1220}}
-:root[data-theme="dark"]{--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--ok:#4ade80;--ok-soft:#11261a;--miss:#ff8a80;--ans:#f0b24a;--ans-soft:#2a2112;--shadow:none;--navbg:rgba(15,17,21,.92);--on:#0b1220}
+${PAGE_TOKENS}
+:root{--ok:var(--pass);--ok-soft:var(--pass-soft);--miss:var(--fail);--ans:var(--warn);--ans-soft:var(--warn-soft);--navbg:color-mix(in srgb,var(--bg) 92%,transparent)}
+${BRAND_CSS}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:1240px;padding:20px 24px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",system-ui,Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}h2{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0 0 12px}h2 .muted{font-weight:400}
@@ -670,10 +672,10 @@ export function renderDsReport({ tokens = {}, entries = [], questions = [], cove
     '<button type="button" role="tab" data-tab="ref">Reference <span class="muted small">tokens, changes, coverage</span></button></nav>' : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Design system</title>
+${BRAND_HEAD}<title>Design system</title>
 ${fontLinks(ix)}
 <style>${CSS}</style></head><body>
-<header class="top"><h1>${esc(title)}</h1><span class="muted small">${esc(generated)}</span></header>
+<header class="top">${brandTitle(esc(title))}<span class="muted small">${esc(generated)}</span></header>
 <p class="verdict">${esc(dsVerdict({ tokens, entries, questions, coverage }))}</p>
 <div id="navbar">${tabs}<nav class="toc">${toc}</nav></div>
 ${HOWTO}
@@ -685,6 +687,7 @@ ${renderType(ix, samples || {})}
 ${renderShadows(ix)}
 ${renderChanges(entries, counts, crops)}
 ${renderCoverage(coverage)}
+${BRAND_FOOT}
 ${answerBar(questions, answer) || `<script>${NAV_JS}</script>`}
 </body></html>
 `;

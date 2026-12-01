@@ -14,6 +14,8 @@
 //   counts what the choice builds, "Submit" (POST ./components/save) saves it and builds the components.
 import { findComponents, KINDS, SHAPES } from './components.mjs';
 import { fileLock } from './page-lock.mjs';
+import { PAGE_TOKENS } from './page-tokens.mjs';
+import { BRAND_HEAD, BRAND_FOOT, BRAND_CSS, brandTitle } from './brand.mjs';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -64,8 +66,9 @@ export function countsOf(found) {
   };
 }
 
-const CSS = `:root{--bg:#fff;--fg:#1b1b1f;--muted:#5f6368;--line:#dadce0;--keep:#e6f4ea;--accent:#0b57d0;--err:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#1b1b1f;--fg:#e3e3e3;--muted:#9aa0a6;--line:#3c4043;--keep:#1e3a2a;--accent:#a8c7fa;--err:#f2b8b5}}
+const CSS = `${PAGE_TOKENS}
+:root{--keep:var(--pass-soft);--err:var(--fail)}
+${BRAND_CSS}
 *{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 h1{font-size:20px;margin:0 0 6px}.muted{color:var(--muted)}.small{font-size:12px}
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:720px}th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
@@ -107,9 +110,9 @@ export function chooserPage({ draft, current = null, target, cmd, title = 'Choos
       `<td class="why">${a.keep ? '<b>keep</b>' : 'leave out'}: ${esc(a.why)}</td><td class="uses small">${esc((draft.notes && draft.notes[`cls:${c}`]) || '')}</td></tr>`;
   }).join('\n');
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Choose the components</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${BRAND_HEAD}<title>Choose the components</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}">
-<h1>${esc(title)}</h1>
+${brandTitle(esc(title))}
 <p>Tick the classes that become Figma components; the others are built as plain layers. ${rec} of ${cls.length} classes are recommended and ticked${cur ? ' (this page shows your saved choice)' : ''}. <b>Check</b> counts what your choice builds; <b>Submit</b> saves it into <code>${esc(target)}</code> and builds the components. <a href="components.html">Component preview</a></p>
 <p class="small muted">Recommended: a control, or a painted block used on 2 screens or more. Left out: no paint of its own, always inside another component, used on 1 screen only, or more than 3 different structures. "shapes" (a class with several structures): variants = one component set with a shape axis, split = one component each, container = layers.</p>
 <div id="bar"><span id="count"></span><button type="button" id="rec">Tick the recommended</button><button type="button" id="none">Untick all</button><button type="button" id="check">Check: count the components</button><button type="button" id="save" class="primary">Submit: save and build</button><div id="msg" role="status"></div></div>
@@ -118,6 +121,7 @@ ${rows}
 </table></div>
 ${fileLock(cmd)}
 <script>${JS}</script>
+${BRAND_FOOT}
 </body></html>
 `;
 }

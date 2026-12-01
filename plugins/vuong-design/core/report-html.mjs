@@ -46,6 +46,8 @@
 //   dropRebuild?: [S] }; the reply's next step is shown.
 //   Choices survive a reload in localStorage 'vd-approve:<path>' ({ [anchor]: { v, r } }) until a Submit saves them.
 import { fileLock } from './page-lock.mjs';
+import { PAGE_TOKENS } from './page-tokens.mjs';
+import { BRAND_HEAD, BRAND_FOOT, BRAND_CSS, brandTitle } from './brand.mjs';
 
 // Crop jobs: imgs = PNG buffers (device scale 2, clipped to the screen root); window in CSS px relative to the root.
 const DSF = 2;
@@ -576,9 +578,8 @@ const HOWTO = `<details class="howto"><summary><strong>How to read this report</
 </dl></details>`;
 
 const CSS = `
-:root{--bg:#f5f6f8;--fg:#111827;--fg2:#374151;--muted:#6b7280;--line:#e5e7eb;--line2:#d1d5db;--card:#fff;--accent:#2563eb;--accent-soft:#eef3ff;--code:#f3f4f6;--pass:#15803d;--pass-soft:#ecfdf3;--fail:#b42318;--fail-soft:#fef3f2;--warn:#a15c07;--warn-soft:#fff7e8;--allow:#7a5c00;--allowline:#d9b100;--shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);--img:#fff;--on:#fff}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--pass:#4ade80;--pass-soft:#11261a;--fail:#ff8a80;--fail-soft:#2d1614;--warn:#f0b24a;--warn-soft:#2a2112;--allow:#e0c060;--allowline:#c9a400;--shadow:none;--img:#fff;--on:#0b1220}}
-:root[data-theme="dark"]{--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--pass:#4ade80;--pass-soft:#11261a;--fail:#ff8a80;--fail-soft:#2d1614;--warn:#f0b24a;--warn-soft:#2a2112;--allow:#e0c060;--allowline:#c9a400;--shadow:none;--img:#fff;--on:#0b1220}
+${PAGE_TOKENS}
+${BRAND_CSS}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:1240px;padding:20px 24px 0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",system-ui,Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}h2{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -1018,8 +1019,8 @@ export function renderReportHtml({ title = 'vuong-design layout report', generat
     : `<span class="stat${f === 'fail' ? ' ok' : ''}">${text}</span>`);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,"><title>Layout report</title><style>${CSS}</style></head><body>
-<header class="top"><h1>${esc(title)}</h1><p class="muted small">${esc(generated)}</p>
+${BRAND_HEAD}<title>Layout report</title><style>${CSS}</style></head><body>
+<header class="top">${brandTitle(esc(title))}<p class="muted small">${esc(generated)}</p>
 <div class="stats"><span class="stats-label">Findings:</span>${pill('fail', passed < total, passed === total ? 'ok' : 'bad', `<b>${passed}/${total}</b> screens pass`, 'Show only the screens that fail')}${pill('root', nRoot, 'bad', `<b>${nRoot}</b> layout ${nRoot === 1 ? 'error' : 'errors'}`, 'Unexplained layout errors (a plugin bug): show only these')}${pill('approval', nAppr, 'warn', `<b>${nAppr}</b> Figma-model ${nAppr === 1 ? 'difference' : 'differences'}`)}${pill('crop', nCrop, 'warn', `<b>${nCrop}</b> image ${nCrop === 1 ? 'mismatch' : 'mismatches'}`)}${toApprove
   ? `<button type="button" class="review" id="ap-jump" aria-pressed="false" title="${groups.figma ? 'Show only the findings left to decide (same as the box in the Decide bar)' : 'Show only the items left to approve (same as the box in the Approve bar)'}">${groups.figma ? `Decide <b>${toApprove}</b> ${toApprove === 1 ? 'finding' : 'findings'}` : `Review <b>${toApprove}</b> ${toApprove === 1 ? 'item' : 'items'}`} →</button>`
   : '<span class="review none">Nothing left to review</span>'}</div></header>
@@ -1032,6 +1033,7 @@ ${brief}</table></div>
 ${rows}</table></div></details>
 ${components ? `${renderComponents(components)}\n` : ''}${screens.map((v) => renderScreen(v, groups)).join('\n')}
 <script>${PICS_JS}${VIEW_JS}</script>
+${BRAND_FOOT}
 ${screens.some((v) => v.items.some((i) => i.approvable)) ? (groups.figma ? APPROVE_BAR_FIGMA + `<script>${FIG_JUMP_JS}</script>` : APPROVE_BAR) : ''}</body></html>
 `;
 }

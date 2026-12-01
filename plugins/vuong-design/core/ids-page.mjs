@@ -77,6 +77,8 @@ import { approve, approveComponents, writeLedger, screenText, componentsText, li
 import { IdError, screenCode } from './ids-format.mjs';
 import { fileLock } from './page-lock.mjs';
 import { screenSize, shotSource } from './ids-shots.mjs';
+import { PAGE_TOKENS } from './page-tokens.mjs';
+import { BRAND_HEAD, BRAND_FOOT, BRAND_CSS, brandTitle } from './brand.mjs';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -420,8 +422,10 @@ ${hc ? `<p class="small">Last Figma scan: ${hc.added} added, ${hc.copies} copies
 </section>`;
 }
 
-const CSS = `:root{--bg:#fff;--fg:#1b1b1f;--muted:#5f6368;--line:#dadce0;--accent:#0b57d0;--on-accent:#fff;--err:#b3261e;--warn:#e37400;--warn-bg:#e3740014;--ok:#1e8e3e;--l0:#1e8e3e;--l1:#e37400;--l2:#a142f4;--l3:#d93025}
-@media (prefers-color-scheme:dark){:root{--bg:#1b1b1f;--fg:#e3e3e3;--muted:#9aa0a6;--line:#3c4043;--accent:#a8c7fa;--on-accent:#062e6f;--err:#f2b8b5;--warn:#fdd663;--warn-bg:#fdd66314;--ok:#81c995;--l0:#81c995;--l1:#fdd663;--l2:#d7aefb;--l3:#f28b82}}
+const CSS = `${PAGE_TOKENS}
+:root{--on-accent:var(--on);--err:var(--fail);--warn-bg:var(--warn-soft);--ok:var(--pass);--l0:#1e8e3e;--l1:#e37400;--l2:#a142f4;--l3:#d93025}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--l0:#81c995;--l1:#fdd663;--l2:#d7aefb;--l3:#f28b82}}
+${BRAND_CSS}
 *{box-sizing:border-box}body{margin:0;padding:0 16px 16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 h1{font-size:20px;margin:0}h2{font-size:17px;margin:22px 0 8px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}h3{font-size:14px;margin:12px 0 4px}h4{font-size:14px;margin:0 0 4px}
 .muted{color:var(--muted)}.small{font-size:12px}.err{color:var(--err)}.acts{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}h2 button{font-size:14px;font-weight:400}
@@ -658,9 +662,9 @@ export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates
   if (cq.out.length || cq.info.length) groups.push(`<div class="qgroup" data-components="1"><h3>Components</h3>${cq.out.join('\n')}${cq.info.length ? `<p class="small">${cq.info.length} node(s) added by hand in a component; Submit components makes their IDs official.</p><details class="more cmp"><summary>Details</summary><div class="tw"><table><tr><th>ID</th><th>Figma</th><th>status</th></tr>${cq.info.join('')}</table></div></details>` : ''}<p><button type="button" class="save-cmp primary">Submit components</button></p></div>`);
   const blocks = screens.map((L) => screenBlock(L, rep[L.screen], ir.get(L.screen), shots && shots[L.screen], candOf(L), qs.get(L.screen), hand && hand[L.screen])).join('\n');
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>${esc(title)}</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${BRAND_HEAD}<title>${esc(title)}</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}">
-<header id="bar"><h1>${esc(title)}</h1><span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><div id="gate" role="alertdialog" aria-label="Questions not answered" hidden></div><p id="unsaved" class="small" hidden></p></header>
+<header id="bar">${brandTitle(esc(title))}<span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><div id="gate" role="alertdialog" aria-label="Questions not answered" hidden></div><p id="unsaved" class="small" hidden></p></header>
 <p class="small">Answer what needs your decision, check the lists of each screen on its picture, then <b>Submit</b>: every proposed ID of a submitted screen becomes official, and only official IDs go to Figma. A screen you do not submit stays as it is. <b>Preview</b> shows the result without saving; a list can be switched back at any time, also after Submit.</p>
 <section id="todo"><h2>Needs your decision (<span id="todo-n">${nq}</span>)</h2>
 ${groups.length ? groups.join('\n') : '<p class="none">Nothing to decide.</p>'}
@@ -668,6 +672,7 @@ ${groups.length ? groups.join('\n') : '<p class="none">Nothing to decide.</p>'}
 ${blocks || '<p class="err">No screen in the ledger: run ids.mjs first.</p>'}
 ${fileLock(cmd)}
 <script>${JS}</script>
+${BRAND_FOOT}
 </body></html>
 `;
 }

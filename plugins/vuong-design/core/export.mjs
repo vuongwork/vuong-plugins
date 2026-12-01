@@ -396,6 +396,23 @@ export function scanState(ctx) {
   return { pending: [...pend].filter((c) => !c.startsWith('_components')), unscanned };
 }
 
+// The hand edits of the last scan that have no answer in the ledger yet -> ["S5 (2)"] (per hand file: added + copies +
+// deleted + moved + unclear). A hand file of an earlier build (handOk false) is not counted. Shared by blocker (export
+// refuses) and next.mjs (the ids step waits), so both say the same.
+export function handWaiting({ ledger, hands, handOk }) {
+  const C = ledger.components || { components: [], pending: [] };
+  const out = [];
+  for (const [k, h] of Object.entries(hands)) {
+    if (!handOk(k)) continue;
+    const L = k.startsWith('_components') ? C : ledger.screens[k];
+    if (!L) continue;
+    const n = handCounts(classifyScan(h, L));
+    const t = n.added + n.copies + n.deleted + n.moved + n.unclear;
+    if (t) out.push(`${k} (${t})`);
+  }
+  return out;
+}
+
 // Why export would refuse -> { kind, why } | null. kind: 'ids' (a screen has no ledger), 'approve' (IDs wait for the
 // user), 'hand' (the last scan found hand edits the ledger lacks), 'build' (a screen is not built), 'send' (an ids batch
 // planned, not ingested), 'plan' (official IDs not written to Figma yet), 'scan' (a screen edited by hand has no usable
@@ -406,17 +423,8 @@ export function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) 
   if (noLedger.length) return { kind: 'ids', why: `${plural(noLedger.length, 'screen')} without IDs (${list(noLedger)}): run ${cmd('ids.mjs')}` };
   const wait = idsWaiting(ledger, codes.map(([, c]) => c));
   if (wait.length) return { kind: 'approve', why: `IDs wait for approval: ${list(wait)}: open ${cmd('answer.mjs', '--ids')} and Submit` };
-  const C = ledger.components || { components: [], pending: [] };
   // the last scan found hand edits the ledger does not have yet
-  const handWait = [];
-  for (const [k, h] of Object.entries(hands)) {
-    if (!handOk(k)) continue;
-    const L = k.startsWith('_components') ? C : ledger.screens[k];
-    if (!L) continue;
-    const n = handCounts(classifyScan(h, L));
-    const t = n.added + n.copies + n.deleted + n.moved + n.unclear;
-    if (t) handWait.push(`${k} (${t})`);
-  }
+  const handWait = handWaiting({ ledger, hands, handOk });
   if (handWait.length) return { kind: 'hand', why: `hand edits found by the last scan are not in the ID ledger: ${list(handWait)}: run ${cmd('ids.mjs')}, then ${cmd('answer.mjs', '--ids')}` };
   // built?
   const unbuilt = codes.filter(([raw]) => !st.screens[raw] || !['done', 'skippedEdited'].includes(st.screens[raw].status)).map(([raw]) => raw);

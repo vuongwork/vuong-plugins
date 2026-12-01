@@ -20,9 +20,11 @@
 //               chosen on the page answer.mjs --components (R108), which saves the file and runs cmp;
 //               "components": false skips the step and plans with --no-components.
 //   ids         (plan 6) the ID ledger (project "ids", default <project folder>/ids) is what ids.mjs would write now:
-//               ids.mjs runs in memory (runIds; next.mjs takes 94-172 ms per call on 20 screens) on ir.json, components.json and the hand files
+//               ids.mjs runs in memory (runIds; next.mjs takes 94-172 ms per call on 20 screens, about 40 ms more with a Figma out folder: handWaiting reads the state again) on ir.json, components.json and the hand files
 //               of the Figma scan; a ledger file it would change -> ids.mjs (also after a scan found hand edits). Then
 //               IDs waiting for the user (proposed, unclear, gone from the HTML, components; export.mjs idsWaiting)
+//               and hand edits of the last scan with no answer in the ledger (export.mjs handWaiting, the check export
+//               refuses on, e.g. a node added by hand and deleted in Figma: ids.mjs changes no file)
 //               -> answer.mjs --ids. No ir.json -> ds again.
 //   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report and planned
 //               with the project's ID folder: plan --ids), send (every screen / vars / component batch done; serve
@@ -48,7 +50,7 @@ import { runIds, readHandFiles } from './ids.mjs';
 import { readLedger, screenText, componentsText } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
 import { idsJobs } from './figma.mjs';
-import { exportContext, idsWaiting, scanState, blocker } from './export.mjs';
+import { exportContext, idsWaiting, handWaiting, scanState, blocker } from './export.mjs';
 import { planIdsBatches } from './figma-ids.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -94,6 +96,13 @@ function idsState(p, idsDir) {
   const codes = (ir.screens || []).map((x) => screenCode(x.id ?? x.name));
   const wait = idsWaiting(ledger, codes);
   if (wait.length) return { state: 'wait', wait, note: `IDs wait for approval: ${wait.slice(0, 3).join(', ')}${wait.length > 3 ? ', ...' : ''}` };
+  // hand edits found by the last scan with no answer yet (the same check export refuses on)
+  if (hand) {
+    let handOk = () => true;
+    if (existsSync(join(p.figma.out, 'figma', 'state.json'))) { try { handOk = exportContext(p.figma.out, idsDir, p.out).handOk; } catch { /* unreadable state: count every hand file */ } }
+    const hw = handWaiting({ ledger, hands: hand, handOk });
+    if (hw.length) return { state: 'wait', wait: hw, note: `hand edits found by the last scan wait for an answer: ${hw.slice(0, 3).join(', ')}${hw.length > 3 ? ', ...' : ''}` };
+  }
   const official = codes.reduce((n, c) => n + ((ledger.screens[c] && ledger.screens[c].nodes) || []).filter((e) => e.status === 'official').length, 0);
   return { state: 'done', note: `${official} official IDs, ${plural(codes.length, 'screen', 'screens')} (${idsDir})` };
 }

@@ -12,8 +12,9 @@ import { nextSteps, idsTodo, main as nextMain } from '../core/next.mjs';
 import { rulesDsKey } from '../core/gates.mjs';
 import { main as idsMain } from '../core/ids.mjs';
 import { approve, approveComponents, readLedger, writeLedger } from '../core/ids-ledger.mjs';
+import { applyIdsAnswers, saveIdsLedger } from '../core/ids-page.mjs';
 import { main as figma } from '../core/figma.mjs';
-import { main as exportMain } from '../core/export.mjs';
+import { main as exportMain, handWaiting } from '../core/export.mjs';
 import { SetupError } from '../core/browser.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
 
@@ -507,6 +508,59 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   st.scanTooBig = { s3: '9:999' };
   writeFileSync(join(h.F, 'state.json'), JSON.stringify(st));
   assert.equal(nx().next.id, 'figma-scan');
+});
+
+test('next (ids): a node added by hand and deleted in Figma keeps the ids step open until it is answered', async () => {
+  const h = figmaProject();
+  const nx = () => nextSteps(h.project());
+  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  approveAll(h.ids);
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  await sendPending(h);
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  await sendPending(h);
+  writeFileSync(join(h.F, 'shot-s3.png'), 'png');
+  await scanAll(h);
+  // a node added by hand: found by the scan, given an ID, approved
+  const head = allNodes(h.fig.root).find((x) => x.getSharedPluginData(NS, 'vid') === 's3-HE');
+  const f = h.fig.createFrame(); f.name = 'note';
+  head.appendChild(f);
+  assert.equal(await figma(['scan', '--out', h.out, '--ids', h.ids, '--all'], quiet), 0);
+  await scanAll(h);
+  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  approveAll(h.ids);
+  const E = readLedger(h.ids).screens.s3.nodes.find((e) => e.origin === 'figma');
+  assert.ok(E && E.status === 'official', 'the added node is an official entry');
+  assert.equal(nx().steps.find((x) => x.id === 'ids').done, true, 'answered');
+  // its ID is written to Figma by the ids batch (a scan needs that)
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  await sendPending(h);
+  // deleted in Figma again: the scan sees it, ids.mjs changes no ledger file
+  f.remove();
+  assert.equal(await figma(['scan', '--out', h.out, '--ids', h.ids, '--all'], quiet), 0);
+  await scanAll(h);
+  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  const ids = nx().steps.find((x) => x.id === 'ids');
+  assert.equal(ids.done, false);
+  assert.match(ids.note, /wait for an answer/);
+  const n = nx().next;
+  assert.equal(n.id, 'ids');
+  assert.match(n.cmd, /answer\.mjs"? --project .* --ids$/);
+  // the answer: it is gone
+  const r = applyIdsAnswers(readLedger(h.ids), { screens: { s3: { deleted: [E.id] } } });
+  saveIdsLedger(h.ids, r.ledger);
+  assert.equal(await idsMain(['--project', h.path], quiet), 0);
+  assert.equal(nx().steps.find((x) => x.id === 'ids').done, true);
+});
+
+test('handWaiting: counts the hand edits with no answer per hand file; a hand file of an earlier build (handOk false) is left out', () => {
+  const L = (code) => ({ screen: code, nodes: [{ id: `${code}-AB`, kind: 'frame', status: 'official', origin: 'figma', parent: code, node: null, figma: '1:432', copies: [] }] });
+  const ledger = { screens: { S5: L('S5'), S6: L('S6') }, components: { components: [], pending: [] } };
+  const gone = (code) => ({ screen: code, nodes: [], bare: [] });
+  const hands = { S5: gone('S5'), S6: gone('S6') };
+  assert.deepEqual(handWaiting({ ledger, hands, handOk: () => true }), ['S5 (1)', 'S6 (1)']);
+  assert.deepEqual(handWaiting({ ledger, hands, handOk: (k) => k !== 'S5' }), ['S6 (1)']);
+  assert.deepEqual(handWaiting({ ledger, hands: {}, handOk: () => true }), []);
 });
 
 test('idsTodo: a screen whose IDs alone are over one call is not asked again (big); a broken ledger throws', () => {

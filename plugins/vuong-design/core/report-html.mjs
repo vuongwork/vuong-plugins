@@ -658,7 +658,7 @@ body.only-open .screen>details.grp,body.only-open .item:not(.todo),body.only-ope
 .approve .aq{margin:2px 0 6px;font-weight:600}.approve .qstate{font-weight:400;font-size:12px;margin-left:6px;color:var(--warn)}.approve.answered .qstate{color:var(--pass)}
 .approve .opts{display:flex;flex-direction:column;gap:4px}.approve label.opt{display:block;font-weight:600;padding:6px 12px;border:1px solid var(--line2);background:var(--card)}.approve label.opt:has(input:checked){background:var(--pass-soft);border-color:var(--pass)}.approve label.opt input{margin:0 6px 0 0;accent-color:var(--pass)}
 .approve label.opt .cons{display:block;margin-left:22px;font-weight:400;font-size:12px;color:var(--muted)}
-.approve .rebuild-warn{margin:0 0 4px 22px;color:var(--fail);font-weight:600}.approve .opts input.reason{margin-left:22px}
+.approve .rebuild-warn{margin:0 0 4px 22px;color:var(--fail);font-weight:600}.approve .opts input.reason{flex:none;margin:0 0 2px 22px;width:calc(100% - 22px);max-width:none}
 #ap-gate:not([hidden]){flex-basis:100%;border:1px solid var(--warn);background:var(--warn-soft);padding:6px 10px;max-height:40vh;overflow:auto}#ap-gate p{margin:2px 0}#ap-gate button.drop-kept,#ap-gate button.cancel-rebuild{margin-left:6px}
 .approve .rebuild-pending p{margin:0 0 4px 22px;color:var(--warn)}.approve .rebuild-pending button{margin-left:6px}
 #ap-msg code{display:block;margin-top:2px;user-select:all}

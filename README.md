@@ -7,10 +7,11 @@ Claude Code plugin marketplace by vuongwork.
 /plugin install <plugin>@vuong-plugins
 ```
 
-| Plugin | What it does |
-|---|---|
-| [vuong-test](plugins/vuong-test) | One test process for every layer (UT, component, integration, API, E2E) and stack: spec → flows → cases → approval → tests → HTML report |
-| [vuong-trans](plugins/vuong-trans) | Translate pptx, xlsx and pdf between Japanese, Vietnamese and English, keeping the layout and the text inside images (tested on Windows only so far) |
+| | Plugin | What it does |
+|:-:|---|---|
+| <img src="plugins/vuong-test/.claude-plugin/icon.png" alt="vuong-test" width="96"> | [vuong-test](plugins/vuong-test) | One test process for every layer (UT, component, integration, API, E2E) and stack: spec → flows → cases → approval → tests → HTML report |
+| <img src="plugins/vuong-trans/.claude-plugin/icon.png" alt="vuong-trans" width="96"> | [vuong-trans](plugins/vuong-trans) | Translate pptx, xlsx, docx, pdf and txt/md/csv between Japanese, Vietnamese and English, keeping the layout and the text inside images (tested on Windows only so far) |
+| <img src="plugins/vuong-design/.claude-plugin/icon.png" alt="vuong-design" width="96"> | [vuong-design](plugins/vuong-design) | Static HTML → design system → Figma with variables, components and IDs, verified node by node |
 
 Update with `/plugin marketplace update vuong-plugins`.
 
@@ -22,5 +23,5 @@ Update with `/plugin marketplace update vuong-plugins`.
 
 <p align="center">
   Made by <b>Vuong Pham</b> · <a href="https://github.com/vuongwork">@vuongwork</a><br>
-  Licensed under <a href="LICENSE">Apache-2.0</a>
+  Licensed under <a href="LICENSE">PolyForm Internal Use 1.0.0</a>
 </p>

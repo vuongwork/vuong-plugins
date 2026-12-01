@@ -6,11 +6,14 @@
 //   INSTANCE_SWAP icons (mi) and values (p)
 // cmpVariants(st, F, screenData) -> [CmpReport] one per st.components entry (key = the K name), sorted by key:
 //   { key, name (component), status (done | skippedEdited | failed | pending), batch, root, usedBy: [screen ids],
-//     readback: { nodes, missing } | null, diffs: [{ o, d }], sizes: [{ o, A: [w, h], e: [w, h] }], errors, pass }
+//     readback: { nodes, missing } | null, diffs: [{ o, d }], sizes: [{ o, A: [w, h], e: [w, h], stretch? } | { o, fin,
+//     e: [w, h], s }], errors, pass }
 //   done: pass when every node is read back, no node differs from its encoding (d, the main check mc included; a text
-//   bound to a TEXT property reads back as the property's default: propertyTexts), every FIXED size is within TOL_FRAME
-//   and a frame's HUG size within TOL_TEXT (texts TOL_TEXT) of the encoded one (not around a property text that is not
-//   the default), and the build had no errors.
+//   bound to a TEXT property reads back as the property's default, in one style: propertyTexts, results from before R121), every FIXED
+//   size is within TOL_FRAME and a frame's HUG size within TOL_TEXT (texts TOL_TEXT) of the encoded one (not around a
+//   property text that is not the default), a layer stretched to its parent (LR / TB) keeps the browser's insets in it
+//   within TOL_FRAME (R122), the root as the batch left it (fin, R123) still hugs on its HUG axes and keeps its FIXED
+//   sizes, and the build had no errors.
 //   skippedEdited: kept as the user edited it, not checked here (pass; its screens check its instances); failed /
 //   pending: fails, and every instance of it on a screen is unchecked (blockInstances).
 //   screenData: { [screen id]: D } (the screen batches' data), for usedBy.
@@ -70,7 +73,9 @@ export function cmpCheckOne(s, D, key) {
   for (const o of enc.keys()) if (o.split('.').pop().startsWith('~') && grown.has(o.slice(0, o.lastIndexOf('.')))) grown.add(o);
   const diffs = [], sizes = [], propertyTexts = [];
   for (const [o, x] of Object.entries(N)) {
-    if (x.d && bound.has(o) && x.d.text === bound.get(o) && Object.keys(x.d).every((k) => k === 'text' || k === 'runs')) propertyTexts.push(o);
+    // the text itself may match (d has runs only): Figma sets a TEXT property's value in one style, so a mixed-style
+    // default ("Monitor / **Dashboard**") reads back as one run (Listener 2026-11-30, component top 65/66)
+    if (x.d && bound.has(o) && (x.d.text === undefined || x.d.text === bound.get(o)) && Object.keys(x.d).every((k) => k === 'text' || k === 'runs')) propertyTexts.push(o);
     else if (x.d) diffs.push({ o, d: x.d });
     const e = enc.get(o);
     if (!e || o.endsWith('#stroke') || !x.A) continue;
@@ -78,11 +83,32 @@ export function cmpCheckOne(s, D, key) {
     // FILL follows the instance's parent: only FIXED (X) and HUG (H) sizes are the component's own. A HUG text's size
     // comes from the font's metrics in Figma: it is checked on the screens, against the source, with the model's
     // tolerances (the components page has no source). A HUG frame takes TOL_TEXT: Figma rounds the texts it holds.
-    const own = (i) => !(o.split('.').pop().startsWith('~') && grown.has(o)) && (s2[i] === 'X' || (s2[i] === 'H' && e.t !== 'T' && !grown.has(o)));
+    // an axis stretched to the parent (LR / TB) follows the parent: R122 below checks it against the parent instead
+    const own = (i) => !(o.split('.').pop().startsWith('~') && grown.has(o)) && !(Array.isArray(e.a) && e.a[2 + i] === (i ? 'TB' : 'LR')) && (s2[i] === 'X' || (s2[i] === 'H' && e.t !== 'T' && !grown.has(o)));
     const tol = (i) => (e.t === 'T' || s2[i] === 'H' ? TOL_TEXT : TOL_FRAME);
     const far = (i, w) => w == null || Math.abs(x.A[2 + i] - w) > tol(i);
     const off = [0, 1].some((i) => own(i) && e[i ? 'h' : 'w'] != null && far(i, e[i ? 'h' : 'w']) && (s2[i] !== 'H' || e.t === 'T' || far(i, hugFromKids(e, N, i))));
     if (off) sizes.push({ o, A: [r2(x.A[2]), r2(x.A[3])], e: [e.w, e.h] });
+  }
+  // R122: a layer stretched to its parent (constraint LR / TB: a state overlay) keeps the browser's insets in the parent
+  // as read back, whatever size the parent took (real Figma 2026-11-30: an overlay at 128.22 in a 129 wide button)
+  const par = new Map();
+  walkT(sc.T, (e) => (e.k || []).forEach((k) => par.set(k.o, e)));
+  for (const [o, e] of enc) {
+    const a = e.a, pe = par.get(o), x = N[o], y = pe && N[pe.o];
+    if (!Array.isArray(a) || e.t === 'T' || !x || !x.A || !y || !y.A || sizes.some((z) => z.o === o)) continue;
+    const off = [0, 1].some((i) => a[2 + i] === (i ? 'TB' : 'LR') && pe[i ? 'h' : 'w'] != null && e[i ? 'h' : 'w'] != null &&
+      Math.abs(x.A[2 + i] - (y.A[2 + i] - pe[i ? 'h' : 'w'] + e[i ? 'h' : 'w'])) > TOL_FRAME);
+    if (off) sizes.push({ o, A: [r2(x.A[2]), r2(x.A[3])], e: [e.w, e.h], stretch: true });
+  }
+  // R123: the variant root as the batch left it (fin: the readback above is taken before the set forms and its TEXT
+  // defaults land): a HUG axis must still hug, a FIXED one keep its encoded size (real Figma 2026-11-30: fc/state=on
+  // read back 120 wide but was left FIXED at 41.28, its text cut)
+  if (Array.isArray(s.fin)) {
+    const e = sc.T, s2 = e.s || 'XX', fin = s.fin;
+    const off = [0, 1].some((i) => s2[i] === 'H' ? fin[i] !== 'HUG'
+      : s2[i] === 'X' && (fin[i] !== 'FIXED' || (e[i ? 'h' : 'w'] != null && Math.abs(fin[2 + i] - e[i ? 'h' : 'w']) > TOL_FRAME)));
+    if (off) sizes.push({ o: e.o, fin: [...fin], e: [e.w, e.h], s: s2 });
   }
   return { readback: { nodes: ord.length, missing: ord.filter((o) => !N[o]).length }, diffs, sizes, propertyTexts };
 }
@@ -101,6 +127,7 @@ export function cmpVariants(st, F, screenData = {}, read) {
     const raw = (res.screens || []).find((x) => x.screen === `cmp:${key}`);
     if (!raw || !raw.nodes) return { ...out, pass: false };
     const s = decode({ screens: [clone(raw)] }, D).screens[0];
+    if (raw.fin) s.fin = raw.fin;
     const one = cmpCheckOne(s, D, key);
     const errors = raw.errors || [];
     return { ...out, ...one, errors, pass: one.readback.missing === 0 && !one.diffs.length && !one.sizes.length && !errors.length };

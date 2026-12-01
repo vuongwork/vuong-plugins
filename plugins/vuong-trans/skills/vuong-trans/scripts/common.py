@@ -39,10 +39,42 @@ def venv_python(base):
     return os.path.join(base, 'venv', 'bin', 'python')
 
 
+def chunk_strings(data):
+    """Source strings of a translator chunk, unique and in order: a list (chunk_k.json) or {page: [lines]} (pdf
+    pages_k.json, where a line may repeat on a page)."""
+    if isinstance(data, dict):
+        data = [s for lines in data.values() for s in lines]
+    return list(dict.fromkeys(data))
+
+
+def chunk_files(w):
+    """chunk_1.json, chunk_2.json … of work dir `w` in number order (chunk_10 after chunk_9)."""
+    import glob
+    return sorted(glob.glob(os.path.join(w, 'chunk_*.json')), key=lambda p: int(p.rsplit('_', 1)[1][:-5]))
+
+
 # ---------- persistent data (translation memory, glossaries, test runs) ----------
 def vt_data():
     """Common folder that must survive reboots: $VTRANS_DATA, else ~/.vuong-trans (NOT the system temp folder)."""
     return os.environ.get('VTRANS_DATA') or os.path.join(os.path.expanduser('~'), '.vuong-trans')
+
+
+def ensure_writable(path):
+    """Create `path` and prove a file can be written there, else stop with how to fix it. A Claude Code sandbox lets
+    Bash write only the working folder and temp: every later step (and every subagent) would fail on ~/.vuong-trans."""
+    import tempfile
+    try:
+        os.makedirs(path, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path):
+            pass
+    except OSError as e:
+        raise SystemExit(
+            f'vuong-trans: cannot write {path} ({e.strerror}).\n'
+            f'In a Claude Code sandbox (/sandbox cannot add folders): run once outside the sandbox `mkdir -p {vt_data()}`, '
+            f'then add to ~/.claude/settings.json\n'
+            f'  "sandbox": {{"filesystem": {{"allowWrite": ["{vt_data()}"]}}}}\n'
+            f'Or set VTRANS_DATA to a folder that survives restarts and can be written (not a temp folder).')
+    return path
 
 
 def project_dir(project):

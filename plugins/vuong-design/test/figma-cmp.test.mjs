@@ -169,6 +169,19 @@ test('icon recolour that throws: its scratch svg is removed, nothing is left on 
   }
 });
 
+test('cmpCheckOne: a mixed-style text bound to a TEXT property reads back in one style: a property text, not a diff', () => {
+  // Listener 2026-11-30: the breadcrumb "Monitor / **Dashboard**" of the top bar, its TEXT property default the same text
+  const T = { o: 'n', w: 300, h: 48, s: 'XX', k: [{ o: 'n.0', t: 'T', tx: 'Monitor / Dashboard', w: 150, h: 22, s: 'HH', rn: [[10, { ts: 2 }], [9, { f: 0, ts: 0 }]] }] };
+  const D = { screens: [{ screen: 'cmp:top', T, cm: { n: 'top', p: { crumb: ['TEXT', 'Monitor / Dashboard'] }, b: { crumb: '0' } } }] };
+  const N = { n: { A: [0, 0, 300, 48] }, 'n.0': { A: [24, 13, 150, 22], d: { runs: [[19, 15, 'Inter Regular', '#5b5e63', '', 'role/color-muted', '', '']] } } };
+  const c = cmpCheckOne({ N }, D, 'top');
+  assert.deepEqual(c.diffs, []);
+  assert.deepEqual(c.propertyTexts, ['n.0']);
+  // a text not bound to a property: the same runs diff stays a diff
+  const D2 = JSON.parse(JSON.stringify(D)); D2.screens[0].cm = { n: 'top' };
+  assert.deepEqual(cmpCheckOne({ N }, D2, 'top').diffs.map((x) => x.o), ['n.0']);
+});
+
 test('cmpCheckOne: a state overlay stretched to a parent grown by the property default is not a size failure', () => {
   // an invented tag component: its label is bound to a TEXT property whose default is longer than this variant's text
   const T = { o: 'n', w: 60, h: 30, s: 'HH', k: [{ o: 'n.0', t: 'T', tx: 'Hi', w: 20, h: 16, s: 'HH' }, { o: 'n.~disabled', w: 60, h: 30, s: 'XX' }] };
@@ -621,7 +634,7 @@ test('Planora with components: batches under 50 000 bytes, everything builds on 
     effectStyles: (plan.effectStyles || []).map((x) => x.name), fonts: [...DEFAULT_FONTS, 'Be Vietnam Pro|Light'] });
   await run(runtimeInstallCode(), fig);
   await run(runtimeCmpInstallCode(), fig);
-  let inst = 0, nodes = 0, propTexts = 0;
+  let inst = 0, nodes = 0, propTexts = 0, fins = 0;
   for (const b of [...cb, ...sb]) {
     const r = decode(await run(b.code, fig), b.data);
     if (r.cm) assert.deepEqual(r.cm.errors, [], `cmp ${b.n}`);
@@ -629,13 +642,19 @@ test('Planora with components: batches under 50 000 bytes, everything builds on 
       assert.deepEqual(s.errors, [], s.screen);
       const ids = ordOf(b.data.screens.find((x) => x.screen === s.screen).T);
       for (const o of ids) assert.ok(s.N[o], `${s.screen} ${o}`);
-      // a variant's property texts show the set's default (real Figma): cmpCheckOne allows exactly those
-      if (s.screen.startsWith('cmp:')) { const c = cmpCheckOne(s, b.data, s.screen.slice(4)); assert.deepEqual(c.diffs, [], s.screen); propTexts += c.propertyTexts.length; }
-      else for (const [o, x] of Object.entries(s.N)) assert.equal(x.d, undefined, `${s.screen} ${o}: ${JSON.stringify(x.d)}`);
+      // R121: every variant reads back before its set forms, so with its own texts, not the property's default; R123:
+      // each is left with the sizing it was encoded with (fin)
+      if (s.screen.startsWith('cmp:')) {
+        const c = cmpCheckOne(s, b.data, s.screen.slice(4));
+        assert.deepEqual(c.diffs, [], s.screen); propTexts += c.propertyTexts.length;
+        assert.ok(Array.isArray(s.fin), `${s.screen}: fin`); fins++;
+        assert.deepEqual(c.sizes.filter((x) => x.fin), [], `${s.screen}: left with another sizing`);
+      } else for (const [o, x] of Object.entries(s.N)) assert.equal(x.d, undefined, `${s.screen} ${o}: ${JSON.stringify(x.d)}`);
       nodes += ids.length;
     }
   }
-  assert.ok(propTexts >= 2, `variants whose property text shows the default: ${propTexts}`);
+  assert.equal(propTexts, 0, 'a variant read back with the property default');
+  assert.ok(fins >= 20, `variants with fin: ${fins}`);
   const w = (n) => { if (n.type === 'INSTANCE') inst++; (n.children || []).forEach(w); };
   w(page(fig, 'Screens'));
   t.diagnostic(`components: ${cb.length} batches (${cb.map((b) => b.bytes).join(' / ')} B), screens: ${sb.length} batches (${sb.map((b) => b.bytes).join(' / ')} B); ${inst} instance layers on the screens, ${nodes} nodes read back`);

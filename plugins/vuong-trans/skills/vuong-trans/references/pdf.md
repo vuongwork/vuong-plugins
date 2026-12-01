@@ -16,6 +16,7 @@ Needs PyMuPDF in a private venv: `python3 $SK/scripts/setup_env.py pdf` (once; h
    each line is drawn back into its own box (keep ≤ 1.6× JA length); neighbouring lines are one sentence split across lines →
    read the whole page and split the translation so the lines read in order; a pure sentence tail may map to `""`.
    Same short label needing different words on different pages → key `"<tag>|<page_index0>|<text>"`.
+   `check_map.py $W/pages_k.json $W/<lang>_chunk_k.json …` reads the pages file directly (no flattening needed).
 3. Write back: `$PY $SK/scripts/apply_pdf.py $W --maps "$W/<lang>_*.json" --outdir $W/out --suffix _<SUF> --target <lang> --keep $W/keep.txt --report $W/check_pdf.json`
    (redact each translated line → draw Noto Sans / Noto Sans CJK for ja; a line with no translation is left untouched and listed as missing).
    Default `--fit report` draws at the original size and lists too-long lines (`OVER`); show them to the user and ask:

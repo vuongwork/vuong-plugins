@@ -1,9 +1,11 @@
-"""Extract unique Japanese strings from .pptx / .xlsx files and split them into translation chunks.
+"""Extract the unique strings still to translate from .pptx / .xlsx / .docx / .txt / .md / .csv files and split them
+into translation chunks (formats.py decides what is supported; anything else stops with what to do).
 
 pptx: one string per paragraph (runs joined) from text boxes, tables, groups and notes.
 xlsx: shared strings (key includes phonetic <rPh> text, matching apply_xlsx.py), drawing paragraphs, sheet names.
+docx: one string per paragraph (docx_text.py); txt / md / csv: per line / Markdown text / cell (plain_text.py).
 
-Usage: extract.py FILE [FILE ...] --out WORKDIR --target {vi,en,ja} [--keep keep.txt] [--chunk 350]
+Usage: extract.py FILE [FILE ...] --out WORKDIR --target {vi,en,ja} [--keep keep.txt] [--chunk 175]
   --target  target language. Every string that still has non-target wording is extracted, whatever the
             source language (ja/vi/en, mixed decks). Without --target: legacy mode, Japanese strings only.
   --keep    terms kept as written (proper nouns, product names, approved terms); see langcheck.py.
@@ -18,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from runlog import track
 from langcheck import needs_translation, load_keep, lang_of, main_lang
 from pptx_text import para_text, master_layout_frames
+import docx_text, formats, plain_text
 from xml.etree import ElementTree as ET
 
 JP = re.compile(r'[぀-ヿ㐀-鿿ｦ-ﾟ]')
@@ -175,19 +178,23 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('files', nargs='+')
     ap.add_argument('--out', required=True)
-    ap.add_argument('--chunk', type=int, default=350)
+    ap.add_argument('--chunk', type=int, default=175,
+                    help='strings per translator agent. One agent writes its whole chunk in one reply, so its time grows '
+                         'with the chunk: 340 strings took 180-210 s (63 %% of the output was thinking)')
     ap.add_argument('--target', choices=['vi', 'en', 'ja'])
     ap.add_argument('--keep')
     ap.add_argument('--project')
     ap.add_argument('--loc', action='store_true', help='xlsx: also write loc.json (sheet / cell / shape anchor of every string, image anchors)')
     a = ap.parse_args()
+    kinds = {f: formats.kind(f, allow={'pptx', 'xlsx', 'docx', 'text'}) for f in a.files}   # stops before any output
     track(a.out, 'extract')
     if a.project and not a.target:
         ap.error('--project needs --target')
     os.makedirs(a.out, exist_ok=True)
     found = []
     for f in a.files:
-        gen = pptx_strings(f) if f.lower().endswith('.pptx') else xlsx_strings(f)
+        gen = {'pptx': pptx_strings, 'xlsx': xlsx_strings, 'docx': docx_text.strings,
+               'text': plain_text.strings}[kinds[f]](f)
         n0 = len(found)
         keep = load_keep(a.keep) if a.keep else []
         if f.lower().endswith('.xlsx'):
@@ -202,7 +209,7 @@ def main():
                 print(f'  formula/validation literals kept as written (added to {kp}): {lits}')
             media = xlsx_media(f)
             if media:
-                print(f'  images in workbook (check for baked-in text, redraw charts/translate via track B): {media}')
+                print(f'  {len(media)} picture(s) in the workbook: image track (extract_images.py, OCR, overlay)')
         if a.target:
             found += [t for t in gen if needs_translation(t, a.target, keep)]
         else:

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findPlaywright, launchBrowser, SetupError } from '../core/browser.mjs';
+import { findPlaywright, launchBrowser, SetupError, isSandboxError } from '../core/browser.mjs';
 
 const ENV = 'VD_PLAYWRIGHT_FROM';
 const readyDir = process.env[ENV];
@@ -46,3 +46,10 @@ test('launchBrowser opens a data: page and closes',
       assert.equal(await page.textContent('p'), 'x');
     } finally { await browser.close(); }
   });
+
+test('a Chromium launch refused by a process sandbox is told apart from other launch errors', () => {
+  // seen in Claude Code's bash sandbox on Linux (2026-11-30)
+  assert.equal(isSandboxError('browserType.launch: Target page, context or browser has been closed\n[pid=1][err] socket() failed: Operation not permitted (1)'), true);
+  assert.equal(isSandboxError('No usable sandbox! Update your kernel'), true);
+  assert.equal(isSandboxError('Executable doesn\'t exist at /x/chrome'), false);
+});

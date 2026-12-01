@@ -1,3 +1,5 @@
+<p align="center"><img src=".claude-plugin/icon.png" alt="vuong-design logo" width="120"></p>
+
 # vuong-design
 
 Static HTML → design system → Figma with variables, components and IDs, verified node by node.
@@ -57,6 +59,7 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 | `components` | cmp, next, figma plan (via next) | the components file; `false`: no components (next.mjs skips the step and plans with `--no-components`) |
 | `ids` | ids, answer `--ids`, export, figma plan (via next: `--ids`) | the ID ledger folder; default `<project folder>/ids` |
 | `figma.out`, `figma.file`, `figma.page` | next, approve `--figma` | the `figma.mjs` folder, the Figma file name (`serve --file`) and page (`plan --page`) |
+| `themes` | next, figma plan (via next) | `{ "Dark": "screens-dark.html" }`: other pages of the same screens in another theme. Each page's `:root` colour custom properties (`--color-ink` ...) become a mode of the Figma Role collection (`role/color-ink` gets the Dark value); the default mode is renamed Light. Switch a page or frame to the mode in Figma. Only the first mode of a collection gets the token values, so a mode added by hand is never overwritten |
 
 `next.mjs` never runs a step. It reads what the steps wrote and compares file times: a page, rules, names or allowlist file newer than `report.json` means ds must run again, and a ds report newer than the Figma `state.json` means plan must run again. The ids step is not a file time: next.mjs runs the ids step in memory and compares with the ledger on disk (94-172 ms per call on the 20-screen corpus; `next.mjs` itself 0.34-0.35 s). Then it prints the first step not done, with its command; the steps done before the last two are named on one line, so stdout stays within 15 lines. The ids step also waits while hand edits found by the last scan have no answer in the ledger (e.g. a node added by hand and deleted in Figma). A pending `rebuild.json` makes it print `figma.mjs plan … --force <screen> [--force cmp:<name>]` for the screens and components chosen on the approve page, before the Figma check even when that is out of date (a Submit with a Keep and a Rebuild saves the allowlist too): rebuild, send, then check. The file records the report it was chosen on (`report`); a later check keeps it pending while one of its screens still fails there (a `report.json` that cannot be read keeps it pending too, and the line names the error). It is not acted on once none of them fails (a file without `report`: once it is older than the last check), and that, or an unreadable file, gets a line asking to choose again on the page. A failing screen with nothing to approve (an unexplained norm root, a data finding, an unchecked node) stops it with the reason: the HTML or the plugin must change.
 
@@ -74,7 +77,7 @@ VD_PLAYWRIGHT_FROM=/path/to/dir node --test plugins/vuong-design/test/
 
 ## Input profile and lint
 
-Input HTML should follow [PROFILE.md](PROFILE.md) (`vd-html v1`): screens marked `data-vd-screen`, tokens as CSS variables, flex layout, no scripts, `data:` images. Every rule has a code (`E1..E8` break the pipeline, `W1..W20` lower accuracy).
+Input HTML should follow [PROFILE.md](PROFILE.md) (`vd-html v1`): screens marked `data-vd-screen`, tokens as CSS variables, flex layout, no scripts, `data:` images. Every rule has a code (`E1..E9` break the pipeline, `W1..W22` lower accuracy). [DESIGN.md](DESIGN.md) holds the design principles `spec-to-html` follows; a project's own design system wins over it.
 
 ```
 node plugins/vuong-design/core/lint.mjs --html <file> [--root <sel>] [--widen <sel>] [--out <dir>] [--strict] [--log <runs.jsonl>] [--json]
@@ -485,6 +488,8 @@ Each cell is an `<iframe srcdoc>` that holds the proxy page (`proxy.mjs`) of one
   - every node is read back;
   - no node differs from its encoding, except a text bound to a TEXT property: Figma shows the set's one default in every variant (`propertyTexts`), and the HUG sizes around such a text are not compared;
   - every FIXED size is within 0.5 px, a frame's HUG size within 1 px (Figma rounds the texts it holds; texts 1 px);
+  - a layer stretched to its parent (a state overlay) keeps the browser's insets in the parent as read back, within 0.5 px (R122);
+  - the root as the batch left it (`fin`) still hugs on its HUG axes and keeps its FIXED sizes within 0.5 px (R123);
   - the build had no errors.
 - A HUG text gets its size from Figma's font metrics, so it is checked on the screens, against the source.
 - `skippedEdited`: kept and not checked here. It passes, and the log lists the screens that use it.
@@ -535,6 +540,20 @@ Planora with its states (fixture `test/fixtures/figma-cmp-planora-states.json.gz
   alignment and the insets the author wrote, not HUG with a padding derived from the centring (R113: a pager of 10 such
   boxes read 5.7 px wider). An icon of a variant whose size variables Figma dropped (the variant whose icon is the
   INSTANCE_SWAP default) is bound again at the end of the component batch (R115).
+
+**Found on a 17-screen project (2026-11-30).** Two build faults that the check passed:
+- The width check of a screen (`resize` to W[1], then back to W[0]) made a hugging component root FIXED at the
+  browser's width: `resize()` sets both axes FIXED and only the height was given back its HUG. A variant whose text
+  grows with its set's TEXT default was left cut (`fc/state=on`: 41.28 px FIXED holding 94 px of text). The width check
+  now gives a HUG width back too (R120), and the set forms once its last variant is placed *and* read back (R121), so
+  the readback shows the variant as encoded, with its own texts.
+- A state overlay sized at its encoded width kept, as a STRETCH inset, the width Figma added to its hugging root
+  (`btn/state=pressed`: 128.22 px in a 129 px button, the right 0.78 px of the border not covered). A layer stretched
+  to its parent (constraint LR / TB) is now sized to the parent as Figma laid it out, less the browser's insets (R122).
+- `check` did not see either: the readback is taken before the set forms. Each variant result now carries `fin`
+  (`[sizing H, sizing V, width, height]` of the root as the batch left it), and a variant fails when a HUG axis no
+  longer hugs or a FIXED one is off its size (R123). A stretched layer is checked against its parent as read back
+  (R122), not against its encoded size.
 - The recolour's scratch SVG is removed even when the recolour throws (otherwise it stays on the page at 0,0).
 
 The mutation `baseline` in `report.json` is the raw report before the allowlist; a mutation counts only failures not in it, so the allowlist does not hide one. The numbers of a project's run belong in that project's own docs, not here.
@@ -621,7 +640,7 @@ Numbers are rounded to 0.01.
 `core/figma.mjs` (plan 3 Task 7) turns a `ds.mjs` output folder into `use_figma` calls, takes the results back and checks the real Figma screens with the plan 1-2 verifier. The script never calls Figma itself: the AI sends each batch.
 
 ```
-node core/figma.mjs plan   --ds <ds output> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--no-components] [--cmp-page Components] [--ids <ledger folder>]
+node core/figma.mjs plan   --ds <ds output> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--no-components] [--cmp-page Components] [--ids <ledger folder>] [--theme <mode>=<page.html>]...
 node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | ids-NN | N]
 node core/figma.mjs shots --out <dir> [--ids <dir>] [--all]   # then ingest-shots --out <dir> --result <file> [--ids <dir>], shots-clean --out <dir>
 node core/figma.mjs scan --out <dir> [--ids <dir>] [--all]    # then ingest-scan --out <dir> --result <file> [--ids <dir>] ([IDs](#ids))
@@ -750,7 +769,7 @@ Sending a batch through `use_figma` makes a model retype it as the tool's `code`
 - Each run appends a line to `runs.jsonl`: ok, seconds, KB sent and back, and per job its key, ms and bytes.
 - Exit 0 every job ok, 1 a job failed, 2 usage or no plugin connected within `--wait` seconds (default 300).
 
-Setup, once per machine (R100): `serve` copies `figma-plugin/` to `~/.vuong-design/figma-plugin/` (or `VD_FIGMA_PLUGIN_DIR`), because Figma remembers a development plugin by its manifest path and the installed plugin folder is named after its version. serve prints the path of that manifest alone on a line: Figma Desktop → Plugins → Development → Import plugin from manifest…, paste it (Windows: the "File name" box; macOS: Cmd+Shift+G in the dialog; Linux/GTK: Ctrl+L; the folder starts with a dot, so the dialog hides it otherwise). The code runs the same on Windows, macOS and Linux (`os.homedir()`, `path.join`), but Figma ships Figma Desktop for Windows and macOS only: on Linux the bridge needs a desktop build that can import development plugins, else use the courier (Figma CLI). On an update serve rewrites the files there (Figma reads them each time the plugin runs) and says so; a changed manifest asks for a new import. The copy's `ui.html` carries its version and the window sends it with every request: the bridge gives no job to a window running other plugin code (it says to close and run the plugin again); a window run from a checkout (`__VDV__`) is accepted. Then, in the target file: Plugins → Development → vuong-design bridge. Leave the plugin window open: it polls the bridge, waits between runs and picks up the next `serve` by itself. The manifest only allows `localhost:8787` (`devAllowedDomains`: Figma refuses an IP there), and the bridge listens on the loopback addresses only.
+Setup, once per machine (R100): `serve` copies `figma-plugin/` to `~/.vuong-design/figma-plugin/` (or `VD_FIGMA_PLUGIN_DIR`), because Figma remembers a development plugin by its manifest path and the installed plugin folder is named after its version. serve prints the path of that manifest alone on a line: Figma Desktop → Plugins → Development → Import plugin from manifest…, paste it (Windows: the "File name" box; macOS: Cmd+Shift+G in the dialog; Linux/GTK: Ctrl+L; the folder starts with a dot, so the dialog hides it otherwise). The code runs the same on Windows, macOS and Linux (`os.homedir()`, `path.join`), but Figma ships Figma Desktop for Windows and macOS only: on Linux the community build figma-linux imports development plugins and runs the bridge (tested 2026-11-30); without a desktop build, use the courier (Figma CLI). On an update serve rewrites the files there (Figma reads them each time the plugin runs) and says so; a changed manifest asks for a new import. The copy's `ui.html` carries its version and the window sends it with every request: the bridge gives no job to a window running other plugin code (it says to close and run the plugin again); a window run from a checkout (`__VDV__`) is accepted. Then, in the target file: Plugins → Development → vuong-design bridge. Leave the plugin window open: it polls the bridge, waits between runs and picks up the next `serve` by itself. The manifest only allows `localhost:8787` (`devAllowedDomains`: Figma refuses an IP there), and the bridge listens on the loopback addresses only.
 
 AI workflow with the bridge:
 1. `ds.mjs`, then `figma.mjs plan`. Tell the user which batches and screens will be written and wait for a go-ahead.

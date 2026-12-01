@@ -27,8 +27,9 @@
 //               refuses on, e.g. a node added by hand and deleted in Figma: ids.mjs changes no file)
 //               -> answer.mjs --ids ("answer what waits on the ID page (...), then Submit": also right when only
 //               deletions wait). No ir.json -> ds again.
-//   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report and planned
-//               with the project's ID folder: plan --ids), send (every screen / vars / component batch done; serve
+//   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report and the
+//               "themes" pages, each theme a --theme <mode>=<page> of plan, and planned with the project's ID folder:
+//               plan --ids), send (every screen / vars / component batch done; serve
 //               --send pending --shots through the Figma bridge), ids (no ids batch planned and not sent, no official
 //               ID left to write: a new file needs plan again once the screens are built, since their Figma node ids
 //               come with the build; then serve --send pending --scan; a change that is only deletions, e.g. an ID
@@ -124,7 +125,8 @@ function idsState(p, idsDir) {
 
 // an open finding the gate cannot allowlist (pipeline.gate: an unexplained norm root outside a real-Figma check, or
 // any norm root from the record check or the norm layout)
-const fixedOnly = (s) => (s.gate.open.roots || []).filter((r) => r.layer === 'norm' && !(s.report && s.report.figmaReal && !r.recordCheck && !r.on));
+// a Figma check entry with no readback (notBuilt: never sent, failed, or kept as edited by hand) has no gate
+const fixedOnly = (s) => ((s.gate && s.gate.open && s.gate.open.roots) || []).filter((r) => r.layer === 'norm' && !(s.report && s.report.figmaReal && !r.recordCheck && !r.on));
 
 function gateState(rep) {
   const failing = rep.screens.filter((s) => !s.summary.pass);
@@ -229,10 +231,17 @@ export function nextSteps(p) {
   const fig = (args) => tool('figma.mjs', args);
   const st = readJson(join(FD, 'state.json'));
   const idsArg = ` --ids ${q(idsDir)}`;
-  const planCmd = fig(`plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}`);
+  const themes = Object.entries(p.themes || {});
+  // every plan command next.mjs prints (plain, a rebuild, --force) carries the same page, ID folder, components and themes
+  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
+  const planCmd = fig(planArgs);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run
   if (mtime(repPath) > mtime(join(FD, 'state.json'))) { step('figma-plan', false, 'the design system changed since the plan', planCmd, 'plan again (only changed screens are sent again)'); return { steps, next }; }
+  const planned = st.themes || {};
+  const themeNew = [...new Set([...themes.filter(([n, f]) => planned[n] !== f || mtime(f) > mtime(join(FD, 'state.json'))).map(([n]) => n),
+    ...Object.keys(planned).filter((n) => !(p.themes || {})[n])])];
+  if (themeNew.length) { step('figma-plan', false, `theme ${themeNew.join(', ')} changed since the plan`, planCmd, 'plan again (the variables batch goes again with the theme colours)'); return { steps, next }; }
   // the ids batches are planned from the ledger folder the plan recorded (plan --ids): another folder = plan again
   if (!st.idsDir || resolve(FD, st.idsDir) !== resolve(idsDir)) { step('figma-plan', false, `planned without the project's ID ledger folder ${idsDir}`, planCmd, 'plan again with the ID ledger folder (nothing built is sent again)'); return { steps, next }; }
   step('figma-plan', true, 'planned');
@@ -304,7 +313,7 @@ export function nextSteps(p) {
     goneNote = gone.length ? `; rebuild.json also names ${gone.join(', ')}: no such screen or component any more (ignored)` : '';
     rbList = [...sc, ...cc.map((c) => `cmp:${c}`)];
   }
-  const rbStep = () => step('figma-approve', false, `rebuild chosen on the approve page: ${rbList.join(', ')}`, fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg}${p.components === false ? ' --no-components' : ''} --force ${rbList.join(' --force ')}`),
+  const rbStep = () => step('figma-approve', false, `rebuild chosen on the approve page: ${rbList.join(', ')}`, fig(`${planArgs} --force ${rbList.join(' --force ')}`),
     `rebuild ${rbList.join(', ')} from the HTML as chosen (their hand edits are lost, and the ID page asks about the official IDs of nodes added by hand on them after the next scan); then send${goneNote}${rb.reportError ? `; ${rb.reportError}` : ''}`);
   const olderText = () => `the rebuild chosen on ${rb.at ? new Date(rb.at).toISOString().slice(0, 10) : 'an earlier day'} for ${[...rb.screens, ...rb.components.map((c) => `cmp:${c}`)].join(', ') || 'nothing'} ${rb.json.report === undefined ? 'is older than the last check' : 'was made on an earlier check (none of its screens fails in the last one)'}`;
   // Task 6b: a Submit that keeps a finding and rebuilds another saves the allowlist, so the check is out of date; the
@@ -321,13 +330,20 @@ export function nextSteps(p) {
   if (fg.failing) {
     // R101: screens edited by hand in Figma: keep the edit (approve) or rebuild them (the edit is lost)
     const ed = fr.screens.filter((x) => x.summary && x.summary.edited === 'open').map((x) => x.summary.screen);
-    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg} --force ${ed.join(' --force ')}`)} then send (the edit is lost)` : '';
+    // no readback (summary.notBuilt): kept by the runtime as edited by hand (not checked, so nothing to approve), or
+    // never built (pending, failed): send again
+    const nbBy = (f) => fr.screens.filter((x) => x.summary && x.summary.notBuilt && f(x.summary.notBuilt)).map((x) => x.summary.screen);
+    const kept = nbBy((v) => v === 'skippedEdited'), nb = nbBy((v) => v !== 'skippedEdited');
+    const force = (ids) => fig(`${planArgs} --force ${ids.join(' --force ')}`);
+    const nbNote = (kept.length ? `; ${kept.join(', ')} edited by hand in Figma and kept unchecked: leave it as it is, or rebuild from the HTML with ${force(kept)} then send (the edit is lost)` : '') +
+      (nb.length ? `; ${nb.join(', ')} not built in Figma (no readback): send again with ${sendCmd}` : '');
+    const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${force(ed)} then send (the edit is lost)` : '';
     let rbNote = goneNote;
     if (rb.state === 'bad') rbNote = `; ${rb.file} cannot be read (${rb.error}): choose again on the approve page`;
     else if (rb.state === 'older') rbNote = `; ${olderText()}: choose again on the approve page`;
     else if (rbList.length) { rbStep(); return { steps, next }; }
-    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length ? ` (${ed.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
-      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote + rbNote);
+    step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length + kept.length ? ` (${ed.length + kept.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
+      (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote + nbNote + rbNote);
     return { steps, next };
   }
   // fix round 1: an older choice is named even when every screen passes (not acted on: nothing fails any more)

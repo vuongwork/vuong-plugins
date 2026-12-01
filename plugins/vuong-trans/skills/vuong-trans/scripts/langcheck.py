@@ -52,6 +52,19 @@ def foreign_words(text, target, keep=()):
     return out
 
 
+def verdict(text, new, target, keep=()):
+    """What the write-back reports for one string: 'left' (source-language script still in the output), 'review'
+    (left unchanged and still has non-target words) or None. `new` is the translation (None = not translated).
+    Without a target: legacy Japanese-only mode (untranslated Japanese = left)."""
+    out = text if new is None else new
+    if not target:
+        return 'left' if new is None and JP.search(text) else None
+    fw = foreign_words(out, target, keep)
+    if fw and ((JP.search(out) and target != 'ja') or (VI.search(out) and target != 'vi')):
+        return 'left'
+    return 'review' if fw and out == text else None
+
+
 def needs_translation(text, target, keep=()):
     return bool(re.search(r'[A-Za-zÀ-ỹ぀-ヿ㐀-鿿ｦ-ﾟ]', text)) and bool(foreign_words(text, target, keep))
 

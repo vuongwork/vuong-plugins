@@ -206,6 +206,24 @@ def fit_auto(prs, over, min_pt):
     return log
 
 
+def swap_images(prs, imgdir):
+    """Point every picture that has an overlay (imgdir/out/<name>.png) at it; the shape keeps its place and size, so
+    text layout and fit_render's checks do not depend on it. Returns how many pictures were swapped."""
+    swapped = 0
+    with open(os.path.join(imgdir, 'meta.json'), encoding='utf-8') as f:
+        meta = json.load(f)
+    for m in meta:
+        out = os.path.join(imgdir, 'out', m.get('dup_of', m['name']) + '.png')   # duplicates reuse the original's overlay
+        if not os.path.exists(out):
+            continue
+        sl = prs.slides[m['slide'] - 1]
+        shp = [x for x in walk(sl.shapes) if x.shape_id == m['shape_id']][0]
+        _, rid = sl.part.get_or_add_image_part(out)
+        shp._element.xpath('.//a:blip')[0].set(R_EMBED, rid)
+        swapped += 1
+    return swapped
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('src')
@@ -227,7 +245,7 @@ def main():
     a = ap.parse_args()
     track(os.path.dirname(os.path.abspath(a.maps)), 'apply_pptx')
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from langcheck import foreign_words, load_keep, JP as JPc, VI as VIc
+    from langcheck import foreign_words, load_keep, verdict
     keep = load_keep(a.keep) if a.keep else []
 
     tmap = {}
@@ -251,16 +269,10 @@ def main():
             ja.append((text, size))
             new = tmap.get(text)
             out = text if new is None else new
-            # leftover check against the TARGET language (any source language)
-            if a.target:
-                src_script = (JPc.search(out) and a.target != 'ja') or (VIc.search(out) and a.target != 'vi')
-                fw = foreign_words(out, a.target, keep)
-                if src_script and fw:
-                    left.append({'slide': slide_no, 'text': out, 'words': fw})
-                elif fw and out == text:
-                    review.append({'slide': slide_no, 'text': out, 'words': fw})
-            elif new is None and JP.search(text):
-                left.append({'slide': slide_no, 'text': text, 'words': []})
+            v = verdict(text, new, a.target, keep)           # leftover check against the TARGET language
+            if v:
+                (left if v == 'left' else review).append(
+                    {'slide': slide_no, 'text': out, 'words': foreign_words(out, a.target, keep) if a.target else []})
             if new is None:
                 tr.append((text, size))
                 continue
@@ -344,18 +356,7 @@ def main():
             if new is not None and para.runs:
                 set_para_text(para, new)
 
-    swapped = 0
-    if a.images:
-        meta = json.load(open(os.path.join(a.images, 'meta.json'), encoding='utf-8'))
-        for m in meta:
-            out = os.path.join(a.images, 'out', m.get('dup_of', m['name']) + '.png')   # duplicates reuse the original's overlay
-            if not os.path.exists(out):
-                continue
-            sl = prs.slides[m['slide'] - 1]
-            shp = [x for x in walk(sl.shapes) if x.shape_id == m['shape_id']][0]
-            _, rid = sl.part.get_or_add_image_part(out)
-            shp._element.xpath('.//a:blip')[0].set(R_EMBED, rid)
-            swapped += 1
+    swapped = swap_images(prs, a.images) if a.images else 0
 
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     prs.save(a.out)

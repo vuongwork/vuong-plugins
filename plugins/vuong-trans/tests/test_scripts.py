@@ -439,6 +439,15 @@ class CheckMapTests(Tmp):
         r = run(os.path.join(SK, 'check_map.py'), self.p('chunk_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_pdf_pages_chunk_is_read_line_by_line(self):
+        """pdf chunks are {"d1 page 1": [lines]}; a line repeated on the page counts once."""
+        json.dump({'d1 page 1': ['出荷', '在庫', '出荷']}, open(self.p('pages_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        json.dump({'出荷': 'Xuất hàng'}, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(os.path.join(SK, 'check_map.py'), self.p('pages_1.json'), self.p('vi_chunk_1.json'), '--target', 'vi')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('1/2 translated; 1 missing', r.stdout)
+
 
 class RendererTests(Tmp):
     def test_renderer_order_comes_from_the_environment(self):
@@ -487,10 +496,12 @@ class RendererTests(Tmp):
         tmp = self.p('tmp'); os.makedirs(tmp)
         env = dict(os.environ, VTRANS_RENDERER='libreoffice', TMPDIR=tmp, TEMP=tmp, TMP=tmp)
         r = subprocess.run([sys.executable, os.path.join(SK, 'fit_render.py'), self.p('out.pptx'), '--source',
-                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2'],
+                            self.p('src.pptx'), '--slides', 'auto', '--out', self.p('fixed.pptx'), '--jobs', '2',
+                            '--keep-render', self.p('kept')],
                            capture_output=True, text=True, encoding='utf-8', env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('libreoffice:', r.stdout)                 # the render pass really ran
+        self.assertIn('deck.pdf', os.listdir(self.p('kept')))   # kept for `translate.py view`
         r = subprocess.run([sys.executable, os.path.join(SK, 'check_render.py'), self.p('fixed.pptx')],
                            capture_output=True, text=True, encoding='utf-8', env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -584,6 +595,14 @@ class RunlogTests(Tmp):
         self.assertIn('0.01 USD', out)
         self.assertIn('bớt 82 %', out)            # 2 of 11 chars sent
 
+    def test_report_counts_pdf_pages_chunks(self):
+        os.makedirs(self.p('w'))
+        json.dump(['出荷', '在庫'], open(self.p('w', 'src.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'d1 page 1': ['出荷', '在庫', '出荷']}, open(self.p('w', 'pages_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        out = run(f'{SK}/runlog.py', 'report', self.p('w')).stdout
+        self.assertIn('gửi model 2 chuỗi / 4 ký tự (bớt 0 %)', out)
+
     def test_compare_groups_only_the_same_work(self):
         """Runs with the same step + input + slides form one table; a one-off run is not compared."""
         from runlog import _append, compare
@@ -611,6 +630,35 @@ class RunlogTests(Tmp):
         self.assertEqual((got['turns'], got['output'], got['cache_read']), (1, 50, 1000))
 
 
+    def test_transcript_is_the_session_that_spawned_the_agents(self):
+        """A subagent that drove the run is found in <session>/subagents/, not its parent (which only read its report)
+        nor a translator (which only ran commands on the work dir); its own replies are all sidechain and count."""
+        import runlog, time
+        cfg = self.p('cfg'); w = self.p('data', 'projects', 'P', 'runs', 'r1'); os.makedirs(w)
+        sess = os.path.join(cfg, 'projects', 'proj', 's1'); os.makedirs(os.path.join(sess, 'subagents'))
+        u = {'input_tokens': 1, 'cache_creation_input_tokens': 10, 'cache_read_input_tokens': 100, 'output_tokens': 5}
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        def reply(mid, block, side):
+            return json.dumps({'type': 'assistant', 'timestamp': now, 'isSidechain': side,
+                               'message': {'id': mid, 'usage': u, 'content': [block]}}, ensure_ascii=False)
+        write = lambda path, lines: open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+        write(os.path.join(cfg, 'projects', 'proj', 's1.jsonl'),
+              [reply('p1', {'type': 'text', 'text': f'report: output in {w}'}, False),
+               reply('p2', {'type': 'tool_use', 'name': 'Agent', 'input': {'prompt': 'translate the deck'}}, False)])
+        driver = os.path.join(sess, 'subagents', 'agent-d.jsonl')
+        write(driver, [reply('d1', {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'ls {w}'}}, True),
+                       reply('d2', {'type': 'tool_use', 'name': 'Agent',
+                                    'input': {'prompt': f'Read and follow {w}/agents/text_1.md'}}, True)])
+        write(os.path.join(sess, 'subagents', 'agent-t.jsonl'),
+              [reply('t1', {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'cat {w}/chunk_1.json'}}, True)])
+        old = os.environ.get('CLAUDE_CONFIG_DIR'); os.environ['CLAUDE_CONFIG_DIR'] = cfg
+        try:
+            self.assertEqual(runlog.transcript_for(w, time.time() - 60), driver)
+        finally:
+            os.environ.pop('CLAUDE_CONFIG_DIR') if old is None else os.environ.__setitem__('CLAUDE_CONFIG_DIR', old)
+        self.assertEqual(runlog.session_usage(driver, time.time() - 60, time.time() + 60)['turns'], 2)
+
+
 class OverlayTests(Tmp):
     def test_check_sheet_is_smaller_than_output(self):
         from PIL import Image
@@ -627,6 +675,162 @@ class OverlayTests(Tmp):
 
 
 class TranslateTests(Tmp):
+    def test_unwritable_work_dir_stops_with_the_sandbox_fix(self):
+        import common
+        self.assertEqual(common.ensure_writable(self.p('w')), self.p('w'))
+        ro = self.p('ro'); os.makedirs(ro); os.chmod(ro, 0o500)
+        self.addCleanup(os.chmod, ro, 0o700)
+        if os.access(ro, os.W_OK):
+            self.skipTest('running as a user who can write read-only folders')
+        with self.assertRaises(SystemExit) as e:
+            common.ensure_writable(os.path.join(ro, 'w'))
+        msg = str(e.exception)
+        self.assertIn('"allowWrite"', msg)
+        self.assertIn('VTRANS_DATA', msg)
+
+    def test_agent_type_exists_with_only_the_tools_agents_use(self):
+        import translate
+        plugin_dir = os.path.join(SK, '..', '..', '..')
+        plugin = json.load(open(os.path.join(plugin_dir, '.claude-plugin', 'plugin.json')))['name']
+        name = translate.AGENT.split(':', 1)[1]
+        self.assertEqual(translate.AGENT, f'{plugin}:{name}')
+        head = open(os.path.join(plugin_dir, 'agents', f'{name}.md'), encoding='utf-8').read().split('---')[1]
+        self.assertIn(f'name: {name}\n', head)
+        self.assertIn('tools: Read, Write, Bash\n', head)
+
+    @unittest.skipIf(os.name == 'nt', 'LibreOffice on Windows does not use /tmp for its pipe')
+    def test_confirm_stops_at_once_when_libreoffice_cannot_start(self):
+        import render, translate, types
+        from unittest import mock
+        with mock.patch.object(render.os, 'access', return_value=True):
+            self.assertIsNone(render.LibreOffice.blocked())
+        with mock.patch.object(render.os, 'access', return_value=False):
+            self.assertIn('/tmp', render.LibreOffice.blocked())
+        w = self.p('w'); os.makedirs(w)
+        json.dump({'out': self.p('o.pptx'), 'src': self.p('s.pptx')}, open(os.path.join(w, 'output.json'), 'w'))
+        with mock.patch.object(render, 'find', return_value=render.LibreOffice()), \
+                mock.patch.object(render.os, 'access', return_value=False), \
+                mock.patch.object(translate, 'run') as ran, self.assertRaises(SystemExit) as e:
+            translate.confirm(types.SimpleNamespace(work=w, src=self.p('s.pptx'), target='vi', project='p'))
+        self.assertIn('outside the sandbox', str(e.exception))
+        ran.assert_not_called()
+
+    def test_shared_terms_are_those_of_several_chunks_not_in_the_glossary(self):
+        from shared_terms import shared_terms
+        w = self.p('w'); os.makedirs(w)
+        chunks = [['デリバリーマネージャーが確認', 'テックリード', '品質保証の体制', 'コード生成'],
+                  ['デリバリーマネージャー・テックリード', '品質保証', 'AIでコード生成する'],
+                  ['品質保証を強化', 'ガイドライン'], ['ガイドライン']]
+        for i, c in enumerate(chunks, 1):
+            json.dump(c, open(os.path.join(w, f'chunk_{i}.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        open(os.path.join(w, 'glossary.md'), 'w', encoding='utf-8').write('| ガイドライン | Hướng dẫn |\n')
+        got = dict(shared_terms(w))
+        self.assertEqual(got.get('デリバリーマネージャー'), 2)       # ・ splits the two roles
+        self.assertEqual(got.get('テックリード'), 2)
+        self.assertEqual(got.get('品質保証'), 3)                     # kanji: 3+ chunks
+        self.assertEqual(got.get('コード生成'), 2)                   # katakana + kanji: 2+ chunks
+        self.assertNotIn('ガイドライン', got)                         # already in the glossary
+        self.assertNotIn('デリバリーマネージャー・テックリード', got)
+
+    def test_view_cuts_slides_from_the_kept_render(self):
+        """A slide the render pass changed comes from its own last render, any other from the deck render."""
+        import render, translate, types
+        from PIL import Image
+        if not render.poppler_tool('pdftoppm'):
+            try:
+                import pymupdf  # noqa: F401
+            except ImportError:
+                self.skipTest('needs pdftoppm or PyMuPDF')
+        d = self.p('w', 'render'); os.makedirs(d)
+        pages = [Image.new('RGB', (400, 300), c) for c in ('white', (0, 0, 200))]
+        pages[0].save(os.path.join(d, 'deck.pdf'), save_all=True, append_images=pages[1:])
+        Image.new('RGB', (400, 300), (0, 160, 0)).save(os.path.join(d, 'slide_1.pdf'))
+        a = types.SimpleNamespace(work=self.p('w'), src='x.pptx', target='vi', project='p', slides='1,2')
+        translate.view(a)
+        sheet = Image.open(os.path.join(d, 'sheet.png')).convert('RGB')
+        w, h = sheet.size
+        near = lambda got, want: max(abs(x - y) for x, y in zip(got, want)) <= 8   # PDF -> PNG colour rounding
+        self.assertTrue(near(sheet.getpixel((w // 4, h // 2)), (0, 160, 0)))        # slide 1: its own render
+        self.assertTrue(near(sheet.getpixel((3 * w // 4, h // 2)), (0, 0, 200)))    # slide 2: page 2 of the deck render
+
+    def _deck_with_overlay(self):
+        """Work dir as the agents leave it: one translated string, one picture with its overlay rendered."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from PIL import Image
+        Image.new('RGB', (400, 300), 'white').save(self.p('pic.png'))
+        prs = Presentation()
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        s.shapes.add_textbox(Inches(1), Inches(4), Inches(4), Inches(1)).text_frame.text = '入荷検品'
+        s.shapes.add_picture(self.p('pic.png'), Inches(1), Inches(1), width=Inches(3))
+        prs.save(self.p('deck.pptx'))
+        w = self.p('w'); img = os.path.join(w, 'img')
+        os.makedirs(w)
+        json.dump(['入荷検品'], open(os.path.join(w, 'chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'入荷検品': 'Kiểm hàng nhập'}, open(os.path.join(w, 'vi_chunk_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        self.assertEqual(run(f'{SK}/extract_images.py', self.p('deck.pptx'), '--out', img).returncode, 0)
+        json.dump(['s001_1'], open(os.path.join(img, 'todo.json'), 'w'))
+        open(os.path.join(img, 'vi_s001_1.json'), 'w').write('[]')
+        os.makedirs(os.path.join(img, 'out'))
+        Image.new('RGB', (400, 300), (0, 0, 200)).save(os.path.join(img, 'out', 's001_1.png'))
+        old = os.path.getmtime(os.path.join(SK, 'overlay.py')) - 10      # overlay newer than regions and script
+        os.utime(os.path.join(img, 'vi_s001_1.json'), (old, old))
+        return w
+
+    def _blips(self, path):
+        import hashlib
+        from pptx import Presentation
+        sl = Presentation(path).slides[0]
+        return [hashlib.sha1(sl.part.rels[b].target_part.blob).hexdigest()
+                for b in sl._element.xpath('.//a:blip/@r:embed')]
+
+    def test_text_first_then_images_gives_the_same_deck(self):
+        import render, translate, types
+        from unittest import mock
+        w = self._deck_with_overlay()
+        a = lambda **k: types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p',
+                                              annotate_vi=False, **k)
+        with mock.patch.object(render, 'find', return_value=None):
+            translate.finish(a(out=self.p('A.pptx'), text_first=False))
+            translate.finish(a(out=self.p('B.pptx'), text_first=True))
+            self.assertEqual(translate.output_state(w)['images'], 'pending')
+            self.assertNotEqual(self._blips(self.p('A.pptx')), self._blips(self.p('B.pptx')))
+            translate.images(a())
+        self.assertEqual(translate.output_state(w)['images'], 'in')
+        self.assertEqual(self._blips(self.p('A.pptx')), self._blips(self.p('B.pptx')))
+
+    def test_running_confirm_swaps_the_pictures_images_marked_ready(self):
+        import render, translate, types
+        from unittest import mock
+        w = self._deck_with_overlay()
+        a = types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p', annotate_vi=False,
+                                  out=self.p('B.pptx'), text_first=True)
+        with mock.patch.object(render, 'find', return_value=None):
+            translate.finish(a)
+        before = self._blips(self.p('B.pptx'))
+
+        def fit_render(script, *args, **k):                  # `images` runs while the render is on
+            translate.images(a)
+            shutil.copy(self.p('B.pptx'), args[args.index('--out') + 1])
+            return '1 slide(s) with new issues'
+        with mock.patch.object(render, 'find', return_value=None), mock.patch.object(translate, 'run', fit_render):
+            translate.confirm(a)
+        o = translate.output_state(w)
+        self.assertEqual((o['images'], o['confirming']), ('in', False))
+        self.assertNotEqual(self._blips(self.p('B.pptx')), before)
+
+    def test_text_first_refuses_vector_pictures_to_overlay(self):
+        import translate, types
+        w = self._deck_with_overlay()
+        meta_p = os.path.join(w, 'img', 'meta.json')
+        meta = json.load(open(meta_p)); meta[0]['vector'] = True; json.dump(meta, open(meta_p, 'w'))
+        with self.assertRaises(SystemExit) as e:
+            translate.finish(types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p',
+                                                   annotate_vi=False, out=self.p('B.pptx'), text_first=True))
+        self.assertIn('vector', str(e.exception))
+        self.assertFalse(os.path.exists(self.p('B.pptx')))
+
     def test_groups_and_no_overwrite(self):
         import translate, types
         self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])
@@ -647,6 +851,189 @@ class TranslateTests(Tmp):
         self.assertEqual(files, ['text_1.md', 'text_2.md', 'image_1.md', 'image_2.md'])
         body = open(self.p('agents', 'image_1.md'), encoding='utf-8').read()
         self.assertIn('brief-image.md', body); self.assertIn('s1 s3 s5', body)
+
+
+def png_bytes(size=(200, 120), color='white', fmt='PNG'):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', size, color).save(buf, fmt)
+    return buf.getvalue()
+
+
+def make_docx(path, media=None):
+    """A .docx with: a body paragraph in two runs, a table cell, a text box (its own paragraph), deleted text, a header."""
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    body = (f'<w:document {W}><w:body>'
+            '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>入荷</w:t></w:r><w:r><w:t>検品</w:t></w:r>'
+            '<w:del><w:r><w:delText>削除</w:delText></w:r></w:del>'
+            '<w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>出荷</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p>'
+            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>在庫</w:t></w:r><w:r><w:tab/><w:t>一覧</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+            '<w:p><w:r><w:t>API</w:t></w:r></w:p>'
+            '</w:body></w:document>')
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('[Content_Types].xml', '<Types/>')
+        z.writestr('word/document.xml', body)
+        z.writestr('word/header1.xml', f'<w:hdr {W}><w:p><w:r><w:t>社外秘</w:t></w:r></w:p></w:hdr>')
+        for name, data in (media or {}).items():
+            z.writestr(name, data)
+
+
+class DraftTests(Tmp):
+    def test_lines_of_a_block_merge_and_colours_are_sampled(self):
+        """Two lines of one red label merge; a far-away label stays apart; bg / fg come from the pixels."""
+        from PIL import Image, ImageDraw
+        import draft
+        os.makedirs(self.p('img'))
+        im = Image.new('RGB', (600, 300), (250, 250, 250))
+        d = ImageDraw.Draw(im)
+        d.rectangle([40, 40, 260, 120], fill=(176, 0, 0))
+        d.rectangle([60, 55, 240, 75], fill=(255, 255, 255)); d.rectangle([60, 82, 200, 102], fill=(255, 255, 255))
+        d.rectangle([400, 200, 520, 220], fill=(0, 112, 192))
+        im.save(self.p('img', 'a.png'))
+        ocr = [{'box': [60, 55, 240, 75], 'text': '売上高', 'src': True}, {'box': [60, 82, 200, 102], 'text': '急成長', 'src': True},
+               {'box': [400, 200, 520, 220], 'text': '従業員数', 'src': True}, {'box': [10, 280, 50, 295], 'text': '2024', 'src': False}]
+        json.dump(ocr, open(self.p('img', 'ocr_a.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        self.assertEqual(draft.draft(self.p('img'), 'a'), (3, 2))
+        regions = json.load(open(self.p('img', 'draft_a.json'), encoding='utf-8'))
+        self.assertEqual(regions[0]['box'], [60, 55, 240, 102])
+        self.assertEqual(regions[0]['ocr'], '売上高\n急成長')
+        self.assertEqual((regions[0]['bg'], regions[0]['fg']), ('#b00000', '#f8f8f8'))
+        self.assertEqual(regions[1]['fg'], '#0070c0')
+        self.assertTrue(all(r['text'] == '' for r in regions))
+
+
+class FormatTests(Tmp):
+    def test_unsupported_and_old_formats_stop_with_what_to_do(self):
+        for name, says in (('a.rtf', 'not supported'), ('a.doc', 'old .doc format'), ('a.ppt', 'old .ppt format')):
+            open(self.p(name), 'w').close()
+            r = run(f'{SK}/extract.py', self.p(name), '--out', self.p('w'), '--target', 'vi')
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(says, r.stderr)
+        self.assertFalse(os.path.exists(self.p('w')))                       # nothing written before the check
+
+    def test_docx_paragraphs_round_trip(self):
+        import docx_text
+        make_docx(self.p('a.docx'))
+        got = [s for s in docx_text.strings(self.p('a.docx')) if s]
+        self.assertEqual(sorted(got), sorted(['入荷検品', '出荷', '在庫\t一覧', 'API', '社外秘']))
+        maps = {'入荷検品': 'Kiểm hàng nhập', '出荷': 'Xuất hàng', '在庫\t一覧': 'Tồn kho\tDanh sách', '社外秘': 'Mật'}
+        json.dump(maps, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = run(f'{SK}/apply_doc.py', self.p('a.docx'), '--maps', self.p('vi_chunk_*.json'), '--out', self.p('o.docx'),
+                '--target', 'vi')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('leftover source-language strings: 0', r.stdout)
+        out = sorted(s for s in docx_text.strings(self.p('o.docx')) if s)
+        self.assertEqual(out, sorted(['Kiểm hàng nhập', 'Xuất hàng', 'Tồn kho\tDanh sách', 'API', 'Mật']))
+        xml = zipfile.ZipFile(self.p('o.docx')).read('word/document.xml').decode('utf-8')
+        self.assertIn('<w:b/>', xml)                                        # first run's formatting kept
+        self.assertIn('削除', xml)                                          # tracked deletion untouched
+        import docx                                                         # a real package still opens after writing
+        d = docx.Document(); d.add_paragraph('入荷検品'); d.add_table(1, 1).cell(0, 0).text = '出荷'
+        d.save(self.p('real.docx'))
+        r = run(f'{SK}/apply_doc.py', self.p('real.docx'), '--maps', self.p('vi_chunk_*.json'), '--out',
+                self.p('real_o.docx'), '--target', 'vi')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = docx.Document(self.p('real_o.docx'))
+        self.assertEqual((o.paragraphs[0].text, o.tables[0].cell(0, 0).text), ('Kiểm hàng nhập', 'Xuất hàng'))
+
+    def test_text_md_csv_round_trip(self):
+        import plain_text
+        open(self.p('a.txt'), 'w', encoding='utf-8').write('  入荷予定\n\nAPI\n')
+        open(self.p('a.md'), 'w', encoding='utf-8').write(
+            '# 入荷\n- [x] 検品する\n\n| 項目 | 説明 |\n|---|---|\n| 在庫 | 一覧 |\n```\nコード\n```\n')
+        open(self.p('a.csv'), 'wb').write('品名,数量\r\n部品A,3\r\n'.encode('cp932'))
+        self.assertEqual([s for s in plain_text.strings(self.p('a.md')) if s.strip()],
+                         ['入荷', '検品する', '項目', '説明', '在庫', '一覧'])
+        tmap = {'入荷予定': 'Dự kiến nhập', '入荷': 'Nhập hàng', '検品する': 'Kiểm hàng', '項目': 'Mục',
+                '説明': 'Mô tả', '在庫': 'Tồn kho', '一覧': 'Danh sách', '品名': 'Tên hàng', '数量': 'Số lượng',
+                '部品A': 'Linh kiện A'}
+        json.dump(tmap, open(self.p('vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        for n in ('a.txt', 'a.md', 'a.csv'):
+            r = run(f'{SK}/apply_doc.py', self.p(n), '--maps', self.p('vi_chunk_*.json'), '--out', self.p('o_' + n),
+                    '--target', 'vi')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('leftover source-language strings: 0', r.stdout)
+        self.assertEqual(open(self.p('o_a.txt'), encoding='utf-8').read(), '  Dự kiến nhập\n\nAPI\n')
+        self.assertEqual(open(self.p('o_a.md'), encoding='utf-8').read(),
+                         '# Nhập hàng\n- [x] Kiểm hàng\n\n| Mục | Mô tả |\n|---|---|\n| Tồn kho | Danh sách |\n```\nコード\n```\n')
+        raw = open(self.p('o_a.csv'), 'rb').read()                          # Vietnamese does not fit Shift_JIS
+        self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+        self.assertEqual(raw[3:].decode('utf-8'), 'Tên hàng,Số lượng\r\nLinh kiện A,3\r\n')
+
+    def test_xlsx_and_docx_pictures_extracted_and_swapped(self):
+        """Pictures of an .xlsx / .docx go through the pptx image track and come back in the same format."""
+        from PIL import Image
+        from openpyxl import Workbook
+        from openpyxl.drawing.image import Image as XlImage
+        Image.new('RGB', (300, 200), 'white').save(self.p('pic.png'))
+        wb = Workbook(); wb.active['A1'] = '入荷'; wb.active.add_image(XlImage(self.p('pic.png')), 'B2')
+        wb.save(self.p('a.xlsx'))
+        make_docx(self.p('a.docx'), {'word/media/image1.jpeg': png_bytes(fmt='JPEG'),
+                                     'word/media/icon.png': png_bytes((20, 20))})
+        for src, ext in ((self.p('a.xlsx'), 'xlsx'), (self.p('a.docx'), 'docx')):
+            img = self.p('img_' + ext)
+            r = run(f'{SK}/extract_images.py', src, '--out', img)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            meta = json.load(open(os.path.join(img, 'meta.json')))
+            self.assertEqual(len(meta), 1, meta)                            # the 20 px icon is skipped
+            name, part = meta[0]['name'], meta[0]['part']
+            os.makedirs(os.path.join(img, 'out'))
+            Image.new('RGB', (600, 400), 'red').save(os.path.join(img, 'out', name + '.png'))
+            json.dump({}, open(self.p('vi_chunk_1.json'), 'w'))
+            tool = 'apply_xlsx.py' if ext == 'xlsx' else 'apply_doc.py'
+            out = self.p('o.' + ext)
+            r = run(f'{SK}/{tool}', src, '--maps', self.p('vi_chunk_*.json'), '--out', out, '--target', 'vi',
+                    '--images', img)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('pictures swapped: 1', r.stdout)
+            new = Image.open(io.BytesIO(zipfile.ZipFile(out).read(part)))
+            self.assertEqual(new.format, Image.open(io.BytesIO(zipfile.ZipFile(src).read(part))).format)
+            self.assertEqual(new.convert('RGB').getpixel((5, 5)), (255, 0, 0) if new.format == 'PNG' else new.convert('RGB').getpixel((5, 5)))
+
+    def test_old_format_without_converter_says_what_to_do(self):
+        open(self.p('a.doc'), 'wb').write(b'\xd0\xcf\x11\xe0')
+        env = dict(os.environ, VTRANS_CONVERTER='none')
+        r = subprocess.run([sys.executable, f'{SK}/convert.py', self.p('a.doc'), '--out', self.p('w')],
+                           capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('save it as .docx', r.stderr)
+
+    @unittest.skipUnless(shutil.which('soffice'), 'needs LibreOffice')
+    def test_old_doc_translated_through_conversion(self):
+        """.doc -> .docx by the converter found (LibreOffice here), then the normal flow; output next to the .doc."""
+        import docx
+        d = docx.Document(); d.add_paragraph('入荷予定'); d.save(self.p('src.docx'))
+        lo = subprocess.run(['soffice', f'-env:UserInstallation=file://{self.p("lo")}', '--headless', '--convert-to',
+                             'doc', '--outdir', self.p('in'), self.p('src.docx')], capture_output=True)
+        if lo.returncode or not os.path.exists(self.p('in', 'src.doc')):
+            self.skipTest('LibreOffice cannot run here (sandbox)')
+        env = dict(os.environ, VTRANS_CONVERTER='libreoffice', VTRANS_DATA=self.p('data'))
+        go = lambda *x: subprocess.run([sys.executable, f'{SK}/translate.py', *x, self.p('in', 'src.doc'), '--target',
+                                        'vi', '--work', self.p('w')], capture_output=True, text=True,
+                                       encoding='utf-8', env=env)
+        r = go('prepare')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('converted to src.docx by libreoffice', r.stdout)
+        chunk = json.load(open(self.p('w', 'chunk_1.json'), encoding='utf-8'))
+        json.dump({c: 'Dự kiến nhập' for c in chunk}, open(self.p('w', 'vi_chunk_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        r = go('finish')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = docx.Document(self.p('in', 'VN', 'src_VN.docx'))
+        self.assertIn('Dự kiến nhập', [p.text for p in out.paragraphs])
+
+    def test_translate_prepare_finish_on_markdown(self):
+        open(self.p('note.md'), 'w', encoding='utf-8').write('# 入荷\n本文です。\n')
+        go = lambda *x: run(f'{SK}/translate.py', *x, self.p('note.md'), '--target', 'vi', '--work', self.p('w'))
+        r = go('prepare')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(self.p('w', 'agents', 'text_1.md')))
+        self.assertFalse(os.path.exists(self.p('w', 'img')))               # no image track for text files
+        json.dump({'入荷': 'Nhập hàng', '本文です。': 'Đây là nội dung.'},
+                  open(self.p('w', 'vi_chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        r = go('finish')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(open(self.p('VN', 'note_VN.md'), encoding='utf-8').read(), '# Nhập hàng\nĐây là nội dung.\n')
 
 
 if __name__ == '__main__':

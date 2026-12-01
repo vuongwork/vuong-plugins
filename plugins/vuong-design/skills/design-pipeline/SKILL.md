@@ -20,6 +20,9 @@ Find `vd-project.json` in the project (it is usually next to `vd-rules.json`). I
 - `components`: `"vd-components.json"`, even before the file exists. Without the key next.mjs still stops at the
   components step before Figma; `false` only when the user wants the screens in Figma without components.
 - `figma`: `{ "out": "build/vd-figma", "file": "<Figma file name>" }`, once the user wants Figma.
+- `themes`: `{ "Dark": "<dark page>.html" }` when the same screens exist in another theme (a page with its own `:root`
+  colours). Each becomes a mode of the Figma Role collection; the user switches a page or frame to it in Figma. Never
+  ask the user to type theme colours into Figma by hand.
 
 All keys are listed in `PLUGIN/README.md` under "Project file". Paths are relative to the project file.
 
@@ -77,8 +80,9 @@ What each step needs from you:
   - Before the first send, confirm the file and which batches: the user names them; never widen a test into a full run.
   - With Figma Desktop, use the bridge:
     - Once per machine: `serve` copies the plugin to `~/.vuong-design/figma-plugin/` and prints its manifest path;
-      give the user that path to import (Plugins > Development > Import plugin from manifest). Figma Desktop exists
-      for Windows and macOS only: on Linux, use the courier unless the user has a desktop build that imports plugins.
+      give the user that path to import (Plugins > Development > Import plugin from manifest). On Linux, the
+      community desktop build figma-linux imports development plugins and runs the bridge (tested 2026-11-30). Ask the
+      user which Figma app they have before choosing the courier; never assume the bridge cannot run.
     - Then open the file and run "vuong-design bridge", leaving it open.
     - Then run the `serve` command next.mjs prints.
   - Without Desktop, use the `vd-figma-courier` agent for the `.js` files and `figma.mjs ingest` for each result. It
@@ -91,6 +95,9 @@ What each step needs from you:
   shots call; next.mjs asks for it only when a scan was planned and not ingested, or a screen with IDs has no scan of
   its current build. When the scan found hand edits, next.mjs goes back to **ids** (then the ID page, then figma-ids).
 - **figma-check**: needs Playwright, like ds.
+- **Process sandbox** (Claude Code's bash sandbox on Linux gives each command its own network): a server started in it
+  (answer.mjs, approve.mjs, `figma.mjs serve`) is unreachable from the user's browser and from Figma, and Chromium
+  fails with `socket() failed: Operation not permitted`. Run those commands outside the sandbox and tell the user so.
 - **figma-approve** (`approve.mjs --project --figma`): the user decides on every finding, then check runs again. Tell
   them the three choices: Keep the Figma version (saved in the allowlist), Rebuild from the HTML (the whole screen is
   built again, its hand edits are lost; the page names the official IDs of hand-added nodes lost) and I will fix it in

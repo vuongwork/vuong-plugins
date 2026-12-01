@@ -94,7 +94,8 @@ def effectiveness(w):
     out = {}
     src = _j(os.path.join(w, 'src.json'))
     if src is not None:
-        todo = [s for p in glob.glob(os.path.join(w, 'chunk_*.json')) for s in _j(p, [])]
+        chunks = glob.glob(os.path.join(w, 'chunk_*.json')) + glob.glob(os.path.join(w, 'pages_*.json'))  # pdf: pages_k
+        todo = list(dict.fromkeys(s for p in chunks for s in common.chunk_strings(_j(p, []))))
         reused = {k: v for p in glob.glob(os.path.join(w, '*_chunk_0_tm.json')) for k, v in _j(p, {}).items()}
         total = sum(map(len, src))
         out['text'] = {'unique': len(src), 'chars': total, 'sent': len(todo), 'sent_chars': sum(map(len, todo)),
@@ -150,25 +151,53 @@ def compare(w, step=None):
     return '\n'.join(lines).strip() or 'Chưa có việc nào chạy lại trên cùng đầu vào (cần ≥ 2 lần cùng file, cùng slide).'
 
 
+def _spawns_agents_on(path, keys):
+    """True when a model reply of this transcript starts an agent whose prompt names the work dir: the session that
+    drove the run. A translator only runs commands on the work dir; the parent of a driving subagent only reads its
+    report."""
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            if '"tool_use"' not in line or not any(k in line for k in keys):
+                continue
+            try:
+                blocks = json.loads(line).get('message', {}).get('content') or []
+            except ValueError:
+                continue
+            for b in blocks if isinstance(blocks, list) else []:
+                if b.get('type') == 'tool_use' and b.get('name') in ('Agent', 'Task') and \
+                        any(k in json.dumps(b.get('input'), ensure_ascii=False) for k in keys):
+                    return True
+    return False
+
+
 def transcript_for(w, since):
-    """Newest Claude Code transcript (~/.claude/projects/*/*.jsonl, or $CLAUDE_CONFIG_DIR) changed since `since` that
-    mentions the work dir: the main session that drove this run."""
+    """Claude Code transcript (under ~/.claude/projects, or $CLAUDE_CONFIG_DIR) of the session that drove this run:
+    the newest one changed since `since` that spawned agents on the work dir — a main session
+    (projects/<p>/<id>.jsonl) or a subagent that drove it (projects/<p>/<id>/subagents/agent-*.jsonl). Else the newest
+    one that mentions the work dir (a run with no agent: everything came from the translation memory)."""
     base = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(os.path.expanduser('~'), '.claude')
-    cands = [p for p in glob.glob(os.path.join(base, 'projects', '*', '*.jsonl')) if os.path.getmtime(p) >= since]
+    pats = [os.path.join(base, 'projects', '*', '*.jsonl'), os.path.join(base, 'projects', '*', '*', 'subagents', '*.jsonl')]
+    cands = sorted((p for pat in pats for p in glob.glob(pat) if os.path.getmtime(p) >= since), key=os.path.getmtime,
+                   reverse=True)
     full = os.path.abspath(w)
     keys = {full, full.replace(os.path.expanduser('~'), '~', 1),          # written as ~/... in commands
-            os.path.join(*full.replace('\\', '/').split('/')[-2:])}       # or $R/<run>/<dir>
-    for p in sorted(cands, key=os.path.getmtime, reverse=True):
-        with open(p, encoding='utf-8', errors='replace') as f:
-            text = f.read()
-        if any(k in text for k in keys):
+            os.path.join(*full.replace('\\', '/').split('/')[-3:])}       # or $X/<project>/runs/<run>: the
+    # last two parts alone are the same for one file run in two projects on one day
+    for p in cands:
+        if _spawns_agents_on(p, keys):
             return p
+    for p in cands:
+        with open(p, encoding='utf-8', errors='replace') as f:
+            if any(k in f.read() for k in keys):
+                return p
     return None
 
 
 def session_usage(transcript, since, until):
-    """Tokens of the main session (not subagents) between two times, each model reply counted once."""
+    """Tokens of the session of `transcript` between two times, each model reply counted once. A main-session file may
+    hold subagent (sidechain) replies too: skipped, they are counted per agent. A subagent's own file is all sidechain."""
     from datetime import datetime
+    own_sidechain = 'subagents' in transcript.replace('\\', '/').split('/')
     msgs = {}
     for l in open(transcript, encoding='utf-8', errors='replace'):
         try:
@@ -176,7 +205,8 @@ def session_usage(transcript, since, until):
         except ValueError:
             continue
         m = d.get('message') or {}
-        if d.get('type') != 'assistant' or d.get('isSidechain') or not m.get('usage') or not d.get('timestamp'):
+        if d.get('type') != 'assistant' or (d.get('isSidechain') and not own_sidechain) or not m.get('usage') \
+                or not d.get('timestamp'):
             continue
         t = datetime.fromisoformat(d['timestamp'].replace('Z', '+00:00')).timestamp()
         if since <= t <= until:

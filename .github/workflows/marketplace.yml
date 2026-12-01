@@ -1,0 +1,31 @@
+# The marketplace and every plugin in it pass `claude plugin validate --strict` (manifests, marketplace.json entries,
+# skills / commands / agents / hooks frontmatter). Runs for any plugin change; each plugin's own tests are in its own
+# workflow (vuong-design.yml, vuong-test.yml). Needs no login: validate only reads the files.
+name: marketplace
+on:
+  push:
+    paths: ['.claude-plugin/**', 'plugins/**', '.github/workflows/marketplace.yml']
+  pull_request:
+    paths: ['.claude-plugin/**', 'plugins/**', '.github/workflows/marketplace.yml']
+  workflow_dispatch:
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Claude Code CLI
+        run: npm i -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
+      - name: Validate the marketplace
+        run: claude plugin validate . --strict
+      - name: Validate each plugin
+        run: |
+          status=0
+          for p in plugins/*/; do
+            echo "::group::$p"
+            claude plugin validate "$p" --strict || status=1
+            echo "::endgroup::"
+          done
+          exit $status

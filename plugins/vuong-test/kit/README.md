@@ -72,7 +72,9 @@ literal value (must equal).
   sent (API: the case fails "write guard"), except `readOnlyPosts` / `allowUrls` / `auth` URLs. A writes:true case
   runs only where the environment matches a `test.config.json` `environments` entry with `writable: true`;
   `writes: { allowed: true }` switches the guard off (throwaway local env only).
-- Rerun a subset: `E2E_MERGE=1` / `API_MERGE=1` replaces only those cases in the results file.
+- Rerun a subset: `core/run.mjs <scope> … --failed` (cases that did not pass, + their Pre) or `--cases ID,ID` sets
+  `VT_CASES`: `tc()` of any other ID is skipped and its earlier result kept. `E2E_MERGE=1` / `API_MERGE=1` alone keep
+  the old results but still run every case.
 - `E2E_HEADED=1`, `E2E_SLOWMO=<ms>`: only to watch a run.
 - `out` = the test file name without extension: `W/e2e.mjs` → `W/e2e`, group `W/e2e-a.mjs` → `W/e2e-a` (core/run.mjs "each" looks there).
 - Results: `collect.mjs --e2e-dir W --api-dir W` (every `W/e2e*/e2e-results.json`, `W/api*/api-results.json`).

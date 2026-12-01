@@ -1,0 +1,44 @@
+# vuong-test self-test (test/selftest.mjs) on Windows, macOS and Linux. The plugin has OS branches that only ever ran on
+# Windows before: stopping the app server (taskkill vs process group, core/run.mjs), the account file mode 600
+# (core/account.mjs), file:/// import paths (kit/), and CRLF checkouts (kit/build-cjs.mjs --check). Playwright and
+# Chromium are installed outside the plugin so the E2E kit checks run too (VT_PLAYWRIGHT_FROM).
+name: vuong-test
+on:
+  push:
+    paths: ['plugins/vuong-test/**', '.github/workflows/vuong-test.yml']
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: ['plugins/vuong-test/**', '.github/workflows/vuong-test.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * 1' # Mondays 02:30 UTC, all three systems
+# macOS only on Run workflow, the weekly run, and PRs labeled `macos`: hosted macOS runners are often short of capacity,
+# and a job no runner picks up is cancelled after about 15 minutes, which marked push and PR runs as failed.
+jobs:
+  selftest:
+    if: github.event.action != 'labeled' || github.event.label.name == 'macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-latest is 26.04, where Playwright 1.55 has no Chromium
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'macos')) && '["ubuntu-24.04","macos-latest","windows-latest"]' || '["ubuntu-24.04","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/vuong-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Playwright and Chromium outside the plugin
+        run: |
+          DEPS="$RUNNER_TEMP/vt-devdeps"
+          mkdir -p "$DEPS" && cd "$DEPS"
+          npm init -y >/dev/null
+          npm i --no-audit --no-fund playwright@1.55.0
+          if [ "$RUNNER_OS" = "Linux" ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
+          echo "VT_PLAYWRIGHT_FROM=$DEPS" >> "$GITHUB_ENV"
+      - name: Self-test
+        run: node test/selftest.mjs

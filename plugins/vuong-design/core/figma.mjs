@@ -65,6 +65,11 @@
 // plan --force <screen> with official IDs of nodes added by hand in Figma (origin 'figma') warns with those IDs (all in
 //   <out>/figma/force-lost.json): the rebuild from the HTML removes the nodes. They go to state.json lostHand and are
 //   never sent again; the scan after the rebuild offers them as deleted on the ID page.
+// plan and <out>/figma/rebuild.json (plan 8, written by approve.mjs --figma, read through gates.mjs readRebuild; next.mjs
+//   prints the plan --force for it): when the file has no "used" and this --force names every screen of it that exists in
+//   the ds run, and `cmp:<name>` for every component of it that exists, plan writes it again with "used": ISO (other keys
+//   kept) so next.mjs does not print it again; a screen or component it names that no longer exists is ignored (warning).
+//   A --force that misses one: file unchanged, warning "rebuild.json also asks for <S> (not in --force)".
 // serve (Figma bridge): sends the named batches (--send: comma-separated keys such as runtime,batch-01; `run` = the
 //   plan's this-run list; `pending` = every batch not done) through the local Figma Desktop plugin (figma-plugin/,
 //   figma-bridge.mjs) instead of use_figma, in plan order, and ingests each result as it arrives (the same checks as
@@ -89,7 +94,7 @@ import { installPlugin, installLines } from './figma-plugin-install.mjs';
 import { cmpEncode } from './figma-cmp.mjs';
 import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
-import { cmpState, openQuestions, failingScreens } from './gates.mjs';
+import { cmpState, openQuestions, failingScreens, readRebuild } from './gates.mjs';
 import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
 import { readLedger, writeLedger, releaseBuilt } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
@@ -467,6 +472,18 @@ async function plan(argv, log) {
     st.lostHand = { ...(st.lostHand || {}) };
     for (const [k, v] of Object.entries(lost.ids)) st.lostHand[k] = [...new Set([...(st.lostHand[k] || []), ...v])].sort();
     writeFileSync(join(F, 'force-lost.json'), json({ screens: lost.ids }));
+  }
+  // plan 8: the rebuild chosen on the Figma approve page (rebuild.json) is used once this --force covers it. Screens /
+  // components that no longer exist (renamed, removed) are not asked for: next.mjs ignores them too
+  const rb = readRebuild(F);
+  if (rb.state === 'pending' || rb.state === 'older') {
+    const gone = [...rb.screens.filter((s) => !ids.includes(s)), ...rb.components.filter((c) => !cnames.includes(c)).map((c) => `cmp:${c}`)];
+    const miss = [...rb.screens.filter((s) => ids.includes(s) && !force.includes(s)), ...rb.components.filter((c) => cnames.includes(c) && !force.includes(`cmp:${c}`)).map((c) => `cmp:${c}`)];
+    if (miss.length) pre.push(`rebuild.json also asks for ${miss.join(', ')} (not in --force)`);
+    else {
+      writeFileSync(rb.file, json({ ...rb.json, used: new Date().toISOString() }));
+      if (gone.length) pre.push(`rebuild.json asked for ${gone.join(', ')}: no such screen or component any more (ignored)`);
+    }
   }
   // figma plan does not wait for IDs: a ledger that cannot be read only leaves the ids batches out, with a warning
   let idsPlan = { batches: [], waiting: [], warnings: [] };

@@ -62,6 +62,7 @@ import { openBrowser } from './answer.mjs';
 import { readAllowlist } from './layout.mjs';
 import { readProject, projectDefaults } from './project-file.mjs';
 import { entryCovers, stageOf } from './pipeline.mjs';
+import { readRebuild } from './gates.mjs';
 
 const REASON_MAX = 500;
 const BODY_MAX = 1 << 20;
@@ -135,13 +136,10 @@ function savedEntries(raw, rep) {
 }
 
 // plan 8: rebuild.json not used yet (no "used": figma.mjs plan sets it) and not older than the report -> its lists
+// (gates.mjs readRebuild: the same reading as next.mjs and plan)
 function pendingRebuild(dir) {
-  const p = join(dir, 'rebuild.json'), r = join(dir, 'report.json');
-  if (!existsSync(p)) return null;
-  let j;
-  try { j = JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
-  if (!j || j.used || (existsSync(r) && statSync(p).mtimeMs < statSync(r).mtimeMs)) return null;
-  return { screens: Array.isArray(j.screens) ? j.screens : [], components: Array.isArray(j.components) ? j.components : [] };
+  const r = readRebuild(dir);
+  return r.state === 'pending' ? { screens: r.screens, components: r.components } : null;
 }
 
 function saveFile(path, data) {

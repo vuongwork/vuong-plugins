@@ -653,6 +653,31 @@ test('plan --force on a screen with official IDs added by hand in Figma names th
   assert.ok(lines.length <= 15, `${lines.length} lines`);
 });
 
+test('plan marks rebuild.json used once --force covers it; a partial --force leaves it unchanged with a warning; unknown names are ignored', async () => {
+  const h = await withIds({ screens: SCREENS2, cmp: false });
+  const rbFile = join(h.F, 'rebuild.json');
+  const w = (j) => writeFileSync(rbFile, `${JSON.stringify(j, null, 1)}\n`);
+  w({ v: 1, screens: ['s3'], components: [], at: '2026-12-01T03:00:00.000Z' });
+  const before = readFileSync(rbFile, 'utf8');
+  let r = await plan(h);
+  assert.equal(readFileSync(rbFile, 'utf8'), before, 'no --force: file unchanged');
+  assert.ok(r.lines.some((l) => /^warning: rebuild\.json also asks for s3 \(not in --force\)/.test(l)), r.lines.join('\n'));
+  r = await plan(h, ['--force', 's3']);
+  const j = JSON.parse(readFileSync(rbFile, 'utf8'));
+  assert.match(j.used, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual({ ...j, used: undefined }, { v: 1, screens: ['s3'], components: [], at: '2026-12-01T03:00:00.000Z', used: undefined });
+  assert.ok(!r.lines.some((l) => /rebuild\.json/.test(l)), 'covered: no warning');
+  // used already: not touched again
+  const used = readFileSync(rbFile, 'utf8');
+  await plan(h, ['--force', 's3']);
+  assert.equal(readFileSync(rbFile, 'utf8'), used);
+  // a screen that no longer exists is ignored by the cover check, with a note
+  w({ v: 1, screens: ['s3', 'gone9'], components: ['old'], at: '2026-12-01T03:00:00.000Z' });
+  r = await plan(h, ['--force', 's3']);
+  assert.ok(JSON.parse(readFileSync(rbFile, 'utf8')).used);
+  assert.ok(r.lines.some((l) => /rebuild\.json asked for gone9, cmp:old: no such screen or component any more/.test(l)), r.lines.join('\n'));
+});
+
 test('serve --scan sends the scan through the Figma bridge as code jobs and ingests each result', async () => {
   process.env.VD_FIGMA_PLUGIN_DIR ||= mkdtempSync(join(tmpdir(), 'vd-plugin-'));
   const h = await withIds({ screens: SCREENS2, cmp: false });

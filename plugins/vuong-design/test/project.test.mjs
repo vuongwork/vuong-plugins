@@ -225,6 +225,75 @@ test('next (R101): a screen edited by hand in Figma names both ways out: approve
   assert.match(n.why, /s0 edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with .*plan .* --force s0/);
 });
 
+// a Figma report that fails on s0 (screens s0 and s1 in state.json), rebuild.json written at `t` (report.json is at 3200)
+function rebuildStage(rb, t = 3300, extra = {}) {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: extra.components || [] }), 2500);
+  const F = join(s.d, 'fig', 'figma');
+  mkdirSync(F, { recursive: true });
+  age(put(F, 'state.json', { idsDir: IDS_DIR, batches: { 'batch-01': { status: 'done' } }, screens: { s0: { status: 'skippedEdited' }, s1: { status: 'skippedEdited' } } }), 3000);
+  age(put(F, 'report.json', { screens: [screen(false, { allowlistDraft: [{ kind: 'edited', node: 'n', width: 'A' }] })] }), 3200);
+  if (rb !== undefined) {
+    const f = join(F, 'rebuild.json');
+    if (typeof rb === 'string') writeFileSync(f, rb); else put(F, 'rebuild.json', rb);
+    age(f, t);
+  }
+  return { s, F, next: () => nextSteps(s.project()).next };
+}
+const RB = { v: 1, screens: ['s0'], components: [], at: '2026-12-01T03:00:00.000Z' };
+
+test('next (figma): a rebuild chosen on the approve page prints plan --force for those screens; a later check or a used file does not', async () => {
+  // chosen after the check: plan --force, no approve
+  let h = rebuildStage(RB);
+  let n = h.next();
+  assert.equal(n.id, 'figma-approve');
+  assert.match(n.cmd, /figma\.mjs" plan |figma\.mjs plan /);
+  assert.match(n.cmd, / --force s0$/);
+  assert.doesNotMatch(n.cmd, /approve\.mjs/);
+  assert.match(n.why, /rebuild s0 from the HTML as chosen .*ID page asks about the official IDs of nodes added by hand/);
+  // a component too; an unused file naming two screens prints both
+  h = rebuildStage({ ...RB, screens: ['s0', 's1'], components: ['row'] }, 3300, { components: [{ name: 'row' }] });
+  await idsMain(['--project', h.s.path], { log() {}, err() {} });
+  const L = readLedger(join(h.s.d, 'ids')); // a component with no node in the (empty) ir, official: nothing waits on it
+  for (const c of L.components.components) c.status = 'official';
+  writeLedger(join(h.s.d, 'ids'), L);
+  const nn = h.next(); assert.match(nn.cmd, / --force s0 --force s1 --force cmp:row$/, `${nn.id} ${nn.why}`);
+  // used: approve as before
+  h = rebuildStage({ ...RB, used: '2026-12-01T04:00:00.000Z' });
+  n = h.next();
+  assert.match(n.cmd, /approve\.mjs.* --figma/);
+  assert.doesNotMatch(n.why, /rebuild/);
+  // no file: approve as before
+  assert.match(rebuildStage().next().cmd, /approve\.mjs/);
+});
+
+test('next (figma): a rebuild older than the last check is never dropped silently: the line says choose again', () => {
+  const n = rebuildStage(RB, 3100).next();
+  assert.match(n.cmd, /approve\.mjs.* --figma/);
+  assert.match(n.why, /the rebuild chosen on 2026-12-01 for s0 is older than the last check: choose again on the approve page/);
+});
+
+test('next (figma): screens of rebuild.json that no longer exist are named and never go to --force', () => {
+  let n = rebuildStage({ ...RB, screens: ['s0', 'gone9'], components: ['old'] }).next();
+  assert.match(n.cmd, / --force s0$/);
+  assert.doesNotMatch(n.cmd, /gone9|cmp:old/);
+  assert.match(n.why, /rebuild\.json also names gone9, cmp:old: no such screen or component any more \(ignored\)/);
+  // nothing left: approve as before, with the note
+  n = rebuildStage({ ...RB, screens: ['gone9'] }).next();
+  assert.match(n.cmd, /approve\.mjs.* --figma/);
+  assert.match(n.why, /also names gone9: no such screen/);
+});
+
+test('next (figma): a rebuild.json that cannot be read is reported, not a crash', () => {
+  const h = rebuildStage('{ not json');
+  const n = h.next();
+  assert.match(n.cmd, /approve\.mjs.* --figma/);
+  assert.ok(n.why.includes(`${join(h.F, 'rebuild.json')} cannot be read`), n.why);
+  assert.match(n.why, /choose again on the approve page/);
+  assert.match(rebuildStage('[1]').next().why, /cannot be read \(not a JSON object\)/);
+});
+
 test('next (R101): proposed states with no decision stop before Figma; approve or decline lets it go on, after cmp again', () => {
   const s = stage();
   ds(s.out, [screen(true)]);

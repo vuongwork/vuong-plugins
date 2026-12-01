@@ -6,7 +6,7 @@
 // cmpState(dsDir, declPath?, rulesPath?) -> { state: 'none' | 'stale' | 'fresh', why }: is <ds>/components.json
 //   (cmp.mjs) there and newer than the ds report, the declarations file and the rules file (states rules)? A ds run
 //   after cmp makes it stale: the component batches would be built from screens that no longer exist in that form.
-// readRebuild(figmaDir) -> { state, file, screens, components, at, json?, error? } (plan 8: <figma out>/figma/rebuild.json, the
+// readRebuild(figmaDir) -> { state, file, screens, components, at, json?, error?, reportError? } (plan 8: <figma out>/figma/rebuild.json, the
 //   rebuild chosen on the Figma approve page). state: 'none' (no file) | 'bad' (unreadable, error) | 'used' (figma.mjs plan
 //   set "used") | 'older' (no "used", and the choice no longer answers the last check: not acted on) | 'pending' (act
 //   on it). approve.mjs, next.mjs and plan all read the file through this one function. 'older' (Task 6b): approve.mjs
@@ -15,6 +15,7 @@
 //   check run before the rebuild, e.g. after the keeps of the same Submit, measures the same unrebuilt screens) and is
 //   'older' when none does (rebuilt, sent and checked, or fixed by hand since); a choice of components only, when no
 //   screen fails. A file without "report" (before Task 6b) keeps the old rule: older when its mtime is before report.json's.
+//   A report.json that cannot be read never makes it older: pending, with reportError "report.json unreadable: <why>".
 // reportStamp(dir) -> the "generated" time of <dir>/report.json (its mtime when it has none), null when there is none.
 // statesDecision(dsDir, rulesPath) -> see below.
 // rulesDsKey(rulesPath) -> hash of the rules file without its `states` section (ds.mjs records it in report.json
@@ -106,7 +107,8 @@ export function readRebuild(dir) {
   if (!existsSync(rep)) return { ...r, state: 'pending' };
   if (j.report === undefined) return { ...r, state: statSync(file).mtimeMs < statSync(rep).mtimeMs ? 'older' : 'pending' };
   if (j.report === reportStamp(dir)) return { ...r, state: 'pending' };
-  const now = readJson(rep);
+  let now;
+  try { now = JSON.parse(readFileSync(rep, 'utf8')); } catch (e) { return { ...r, state: 'pending', reportError: `report.json unreadable: ${e.message}` }; }
   const failing = (now && Array.isArray(now.screens) ? now.screens : []).filter((s) => s && s.summary && !s.summary.pass).map((s) => s.summary.screen);
   const still = r.screens.length ? r.screens.some((s) => failing.includes(s)) : failing.length > 0;
   return { ...r, state: still ? 'pending' : 'older' };

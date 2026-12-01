@@ -1,7 +1,7 @@
 // R91: the project file and next.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
@@ -9,7 +9,7 @@ import { parseCli } from '../core/layout.mjs';
 import { main as approveMain, startApproveServer } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
 import { nextSteps, idsTodo, main as nextMain } from '../core/next.mjs';
-import { rulesDsKey } from '../core/gates.mjs';
+import { rulesDsKey, readRebuild } from '../core/gates.mjs';
 import { main as idsMain } from '../core/ids.mjs';
 import { approve, approveComponents, readLedger, writeLedger } from '../core/ids-ledger.mjs';
 import { applyIdsAnswers, saveIdsLedger } from '../core/ids-page.mjs';
@@ -328,6 +328,19 @@ test('next (figma): a rebuild chosen with a keep is planned before the check run
   assert.equal(n.id, 'figma-approve', `${n.id} ${n.why}`);
   assert.match(n.cmd, / --force s0$/);
   assert.doesNotMatch(n.why, /choose again/);
+  // fix round 1: the user changes their mind: Keep on s0 with "Cancel the rebuild of s0" (dropRebuild)
+  const srv2 = await startApproveServer({ dir: h.F, allowlistPath: p.allowlist, project: p });
+  try {
+    const r = await fetch(new URL('approve', srv2.url), { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ approve: [{ file: 'ui.html', screen: 's0', kind: 'edited', node: 'n', width: 'A' }], dropRebuild: ['s0'] }) });
+    const j = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(j));
+    assert.deepEqual(j.cancelled, ['s0']);
+  } finally { await srv2.close(); }
+  n = h.next();
+  assert.doesNotMatch(n.cmd || '', /--force/, `${n.id} ${n.cmd}`);
+  assert.doesNotMatch(n.why, /rebuild chosen|choose again/, n.why);
+  assert.ok(!existsSync(join(h.F, 'rebuild.json')), 'nothing left to rebuild: the file is gone');
 });
 
 test('next (figma): a rebuild chosen on an earlier check whose screens no longer fail is older: choose again', () => {
@@ -341,6 +354,39 @@ test('next (figma): a rebuild chosen on an earlier check whose screens no longer
   // the same report it was chosen on (key equal to "generated"), even though older by mtime: pending
   age(put(h.F, 'report.json', { generated: '2026-12-01T02:00:00.000Z', screens: [screen(false), s1] }), 3200);
   assert.match(h.next().cmd, / --force s0$/);
+});
+
+test('next (figma): a report.json that cannot be read keeps a rebuild pending and names the error', () => {
+  const h = rebuildStage({ ...RB, report: '2026-12-01T02:00:00.000Z' });
+  age(put(h.F, 'report.json', '{ broken'), 3200);
+  const n = h.next();
+  assert.equal(n.id, 'figma-approve', `${n.id} ${n.why}`);
+  assert.match(n.cmd, / --force s0$/);
+  assert.match(n.why, /report\.json unreadable: /);
+  assert.doesNotMatch(n.why, /choose again/);
+});
+
+test('next (figma): a fresh check and a pending list of gone names only: approve with the note; an older components-only choice is named', async () => {
+  let h = rebuildStage({ ...RB, screens: ['gone9'] });
+  let r = nextSteps(h.s.project());
+  assert.equal(r.steps.find((x) => x.id === 'figma-check').done, true, 'the check is fresh');
+  assert.match(r.next.cmd, /approve\.mjs.* --figma/);
+  assert.match(r.next.why, /rebuild\.json also names gone9: no such screen or component any more \(ignored\)/);
+  // components only, chosen on another report; a screen still fails: pending (cmp:row)
+  h = rebuildStage({ ...RB, screens: [], components: ['row'], report: '2026-12-01T02:00:00.000Z' }, 3300, { components: [{ name: 'row' }] });
+  age(put(h.F, 'report.json', { generated: '2026-12-01T05:00:00.000Z', screens: [screen(false, { allowlistDraft: [{ kind: 'crop', node: 'n.1', width: 'A' }] })] }), 3200);
+  assert.equal(readRebuild(h.F).state, 'pending');
+  // no screen fails in that later report: older, and the passing approve step names it
+  age(put(h.F, 'report.json', { generated: '2026-12-01T05:00:00.000Z', screens: [screen(true)] }), 3200);
+  assert.equal(readRebuild(h.F).state, 'older');
+  await idsMain(['--project', h.s.path], { log() {}, err() {} });
+  const L = readLedger(join(h.s.d, 'ids')); // the component official: nothing waits on it
+  for (const c of L.components.components) c.status = 'official';
+  writeLedger(join(h.s.d, 'ids'), L);
+  r = nextSteps(h.s.project());
+  const ap = r.steps.find((x) => x.id === 'figma-approve');
+  assert.equal(ap.done, true);
+  assert.match(ap.note, /the rebuild chosen on 2026-12-01 for cmp:row was made on an earlier check \(none of its screens fails in the last one\): not acted on/);
 });
 
 test('next (R101): proposed states with no decision stop before Figma; approve or decline lets it go on, after cmp again', () => {

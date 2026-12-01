@@ -40,9 +40,11 @@
 //               (plan marks it used once its --force covers it; screens / components that no longer exist are named
 //               and left out; a partial --force keeps it unused, the whole list is printed again). Task 6b: a pending
 //               rebuild comes before the check even when the check is out of date (the Submit that chose it may also
-//               have saved keeps into the allowlist): rebuild, send, then check. 'older' (a file without "report": older
+//               have saved keeps into the allowlist) or report.json cannot be read (named: "report.json unreadable:
+//               <why>"): rebuild, send, then check. 'older' (a file without "report": older
 //               than the last check; with it: none of its screens fails in a later check) -> not acted on, the line
-//               says "choose again on the approve page"; an unreadable file is named. Fix-in-Figma only: shots / scan /
+//               says "choose again on the approve page" (when every screen passes, the done approve step names it: "not
+//               acted on"); an unreadable file is named. Fix-in-Figma only: shots / scan /
 //               check as before),
 //               export (only offered when export.mjs would not refuse; done when design-data.json is newer
 //               than the state, the ledger, the hand files and the shots).
@@ -295,10 +297,12 @@ export function nextSteps(p) {
     rbList = [...sc, ...cc.map((c) => `cmp:${c}`)];
   }
   const rbStep = () => step('figma-approve', false, `rebuild chosen on the approve page: ${rbList.join(', ')}`, fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg}${p.components === false ? ' --no-components' : ''} --force ${rbList.join(' --force ')}`),
-    `rebuild ${rbList.join(', ')} from the HTML as chosen (their hand edits are lost, and the ID page asks about the official IDs of nodes added by hand on them after the next scan); then send${goneNote}`);
+    `rebuild ${rbList.join(', ')} from the HTML as chosen (their hand edits are lost, and the ID page asks about the official IDs of nodes added by hand on them after the next scan); then send${goneNote}${rb.reportError ? `; ${rb.reportError}` : ''}`);
+  const olderText = () => `the rebuild chosen on ${rb.at ? new Date(rb.at).toISOString().slice(0, 10) : 'an earlier day'} for ${[...rb.screens, ...rb.components.map((c) => `cmp:${c}`)].join(', ') || 'nothing'} ${rb.json.report === undefined ? 'is older than the last check' : 'was made on an earlier check (none of its screens fails in the last one)'}`;
   // Task 6b: a Submit that keeps a finding and rebuilds another saves the allowlist, so the check is out of date; the
   // rebuild comes first (a check now would only measure screens about to be rebuilt), then send and check
-  if (!fresh && rbList.length) {
+  // fix round 1: so does a report.json that cannot be read (the check step cannot read its verdict)
+  if ((!fresh || rb.reportError) && rbList.length) {
     steps.push({ id: 'figma-check', done: false, note: `${existsSync(chk) ? 'out of date' : 'not checked yet'} (check after the rebuild chosen on the approve page)` });
     rbStep();
     return { steps, next };
@@ -312,13 +316,14 @@ export function nextSteps(p) {
     const edNote = ed.length ? `; ${ed.join(', ')} edited by hand in Figma: approve keeps the edit, or rebuild from the HTML with ${fig(`plan --ds ${q(p.out)} --out ${q(F)}${idsArg} --force ${ed.join(' --force ')}`)} then send (the edit is lost)` : '';
     let rbNote = goneNote;
     if (rb.state === 'bad') rbNote = `; ${rb.file} cannot be read (${rb.error}): choose again on the approve page`;
-    else if (rb.state === 'older') rbNote = `; the rebuild chosen on ${rb.at ? new Date(rb.at).toISOString().slice(0, 10) : 'an earlier day'} for ${[...rb.screens, ...rb.components.map((c) => `cmp:${c}`)].join(', ') || 'nothing'} ${rb.json.report === undefined ? 'is older than the last check' : 'was made on an earlier check (none of its screens fails in the last one)'}: choose again on the approve page`;
+    else if (rb.state === 'older') rbNote = `; ${olderText()}: choose again on the approve page`;
     else if (rbList.length) { rbStep(); return { steps, next }; }
     step('figma-approve', false, `${plural(fg.failing, 'screen fails', 'screens fail')} on Figma${ed.length ? ` (${ed.length} edited by hand)` : ''}`, fg.approvable ? tool('approve.mjs', `${proj} --figma`) : null,
       (fg.approvable ? `review ${plural(fg.approvable, 'finding', 'findings')} of the Figma check, Submit, then check again` : `nothing to approve; see ${join(FD, 'report.html')}`) + edNote + rbNote);
     return { steps, next };
   }
-  step('figma-approve', true, `${fg.total}/${plural(fg.total, 'screen', 'screens')} pass on Figma`);
+  // fix round 1: an older choice is named even when every screen passes (not acted on: nothing fails any more)
+  step('figma-approve', true, `${fg.total}/${plural(fg.total, 'screen', 'screens')} pass on Figma${rb.state === 'older' ? `; ${olderText()}: not acted on` : ''}`);
 
   // plan 6: export, only offered when export.mjs would not refuse
   let block = null;

@@ -344,12 +344,15 @@ test('server (figma report): rebuild-only and fix-only submits are accepted; reb
     assert.deepEqual([both.j.saved, both.j.fix], [1, 1]);
     assert.ok(existsSync(`${path}.bak`));
     // /rebuild-info: no state.json -> nothing; with a ledger holding an official hand ID on S1 -> named
-    assert.deepEqual(await (await fetch(`${srv.url}rebuild-info`)).json(), { lost: {}, pending: ['S1'] }, 'the rebuild list of the earlier Submits is pending');
+    const ri = await (await fetch(`${srv.url}rebuild-info`)).json();
+    assert.deepEqual([ri.lost, ri.pending], [{}, ['S1']], 'the rebuild list of the earlier Submits is pending');
+    assert.equal(ri.at, JSON.parse(readFileSync(rb, 'utf8')).at, 'with the day it was chosen (the page names it)');
     const ids = join(dir, 'ids');
     mkdirSync(ids);
     writeFileSync(join(ids, 'S1.json'), JSON.stringify({ v: 1, screen: 'S1', nodes: [{ id: 'S1-DI-05', origin: 'figma', status: 'official' }, { id: 'S1-TX-01', origin: 'html', status: 'official' }] }));
     writeFileSync(join(dir, 'state.json'), JSON.stringify({ idsDir: 'ids' }));
-    assert.deepEqual(await (await fetch(`${srv.url}rebuild-info`)).json(), { lost: { S1: ['S1-DI-05'] }, pending: ['S1'] });
+    const ri2 = await (await fetch(`${srv.url}rebuild-info`)).json();
+    assert.deepEqual([ri2.lost, ri2.pending], [{ S1: ['S1-DI-05'] }, ['S1']]);
   } finally { await srv.close(); }
   // started with a project: the reply names the next step (next.mjs); a project next.mjs cannot read only logs a line
   const withP = await figServer({ opts: { project: { path: join(dir, 'vd-project.json'), html: join(dir, 'missing.html') } } });
@@ -466,6 +469,89 @@ test('mergeRebuild and the server: keeps and rebuilds of earlier Submits count; 
     writeFileSync(join(two.dir, 'report.json'), JSON.stringify({ ...rep, generated: '2026-12-01T10:00:00.000Z', screens: rep.screens.map((x) => ({ ...x, summary: { ...x.summary, pass: true } })) }));
     assert.equal((await post(two.srv.url, { approve: [fitem('S1', 'n.1')] })).status, 200, 'the check ran after the rebuild and none of its screens fails');
   } finally { await two.srv.close(); }
+});
+
+// Fix round 1 of Task 6b: a pending rebuild can be cancelled (dropRebuild) in the Submit that keeps a finding of it
+test('server (figma report): dropRebuild cancels screens of the pending rebuild.json before the keeps; all or nothing', async () => {
+  const { dir, path, srv } = await figServer();
+  const rb = join(dir, 'rebuild.json');
+  try {
+    assert.equal((await post(srv.url, { approve: [], rebuild: { screens: ['S1'] } })).status, 200);
+    const al0 = readFileSync(path, 'utf8'), rb0 = readFileSync(rb, 'utf8');
+    // refused, nothing written: not in rebuild.json, rebuilt in this Submit, not a list
+    for (const [body, re] of [
+      [{ approve: [fitem('S1', 'n.1')], dropRebuild: ['S2'] }, /S2: not in the rebuild chosen earlier \(rebuild\.json\)/],
+      [{ approve: [], rebuild: { screens: ['S1'] }, dropRebuild: ['S1'] }, /S1: rebuilt in this Submit: its rebuild cannot be cancelled too/],
+      [{ approve: [fitem('S1', 'n.1')], dropRebuild: 'S1' }, /"dropRebuild" must be a list of screens/],
+      [{ approve: [fitem('S1', 'n.1'), { bad: 1 }], dropRebuild: ['S1'] }, /not an item/],
+    ]) {
+      const r = await post(srv.url, body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.match(r.j.error, re);
+      assert.equal(readFileSync(path, 'utf8'), al0);
+      assert.equal(readFileSync(rb, 'utf8'), rb0);
+    }
+    // Keep on S1 with the cancel: saved, S1 gone from rebuild.json, the file deleted when empty
+    const ok = await post(srv.url, { approve: [fitem('S1', 'n.1')], dropRebuild: ['S1'] });
+    assert.equal(ok.status, 200, JSON.stringify(ok.j));
+    assert.deepEqual([ok.j.saved, ok.j.cancelled], [1, ['S1']]);
+    assert.ok(!existsSync(rb), 'nothing left: rebuild.json deleted');
+    assert.ok(!existsSync(`${rb}.tmp`));
+    assert.ok(JSON.parse(readFileSync(path, 'utf8')).allowlist.some((e) => e.screen === 'S1' && e.node === 'n.1' && e.approved === true));
+    assert.deepEqual((await (await fetch(`${srv.url}rebuild-info`)).json()).pending, []);
+    assert.equal((await post(srv.url, { approve: [fitem('S1', 'n.2')], dropRebuild: ['S1'] })).status, 400, 'no pending file any more');
+  } finally { await srv.close(); }
+  // two screens and a component: one cancelled, the rest kept with its "at" and "report"
+  const two = await figServer();
+  const rb2 = join(two.dir, 'rebuild.json');
+  try {
+    assert.equal((await post(two.srv.url, { approve: [], rebuild: { screens: ['S1', 'S2'], components: ['row'] } })).status, 200);
+    const j0 = JSON.parse(readFileSync(rb2, 'utf8'));
+    const r = await post(two.srv.url, { approve: [], fix: 1, dropRebuild: ['S2', 'cmp:row'] });
+    assert.equal(r.status, 200, JSON.stringify(r.j));
+    assert.deepEqual(r.j.cancelled, ['S2', 'cmp:row']);
+    const j1 = JSON.parse(readFileSync(rb2, 'utf8'));
+    assert.deepEqual([j1.screens, j1.components, j1.at, j1.report], [['S1'], [], j0.at, j0.report]);
+  } finally { await two.srv.close(); }
+});
+
+test('browser: Figma approve page: Keep on a screen of a pending rebuild offers "Cancel the rebuild of S1"; Fix shows a notice with it', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const html = renderReportHtml({ screens: [figView([figAp('n.1'), figAp('n.2')])] });
+  const browser = await launchBrowser();
+  const { dir, path, srv } = await figServer({ html });
+  writeFileSync(join(dir, 'rebuild.json'), JSON.stringify({ v: 1, screens: ['S1'], components: [], at: '2026-12-01T03:00:00.000Z', report: statSync(join(dir, 'report.json')).mtimeMs }));
+  try {
+    const errors = [];
+    const page = await browser.newPage();
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url);
+    await page.waitForLoadState('networkidle');
+    const box = (n) => page.locator(`.approve[data-node="${n}"]`);
+    // Fix on n.2: the notice next to the choice names the pending rebuild and the date, with the button
+    await box('n.2').locator('input[value="fix"]').check();
+    const note = box('n.2').locator('.rebuild-pending');
+    assert.equal(await note.isVisible(), true);
+    assert.match(await note.textContent(), /S1 is still chosen for a rebuild on 2026-12-01: next\.mjs will rebuild it/);
+    assert.equal(await note.locator('button.cancel-rebuild').textContent(), 'Cancel the rebuild of S1');
+    // Keep on n.1: Submit names the conflict with the button; nothing written
+    await box('n.1').locator('input[value="keep"]').check();
+    await page.click('#ap-submit');
+    assert.match(await page.textContent('#ap-gate'), /S1: chosen to rebuild on an earlier Submit \(rebuild\.json\)/);
+    const btn = page.locator('#ap-gate button.cancel-rebuild');
+    assert.equal(await btn.count(), 1);
+    assert.equal(await btn.textContent(), 'Cancel the rebuild of S1');
+    assert.ok(existsSync(join(dir, 'rebuild.json')));
+    await btn.click();
+    await page.waitForFunction(() => /Cancelled/.test(document.getElementById('ap-msg').textContent));
+    assert.match(await page.textContent('#ap-msg'), /Cancelled the rebuild of S1\./);
+    assert.match(await page.textContent('#ap-msg'), /Saved 1 entries/);
+    assert.ok(!existsSync(join(dir, 'rebuild.json')));
+    assert.ok(JSON.parse(readFileSync(path, 'utf8')).allowlist.some((e) => e.screen === 'S1' && e.node === 'n.1'));
+    assert.equal(await note.isVisible(), false, 'no pending rebuild any more');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); await srv.close(); }
 });
 
 test('browser: Figma approve page: Rebuild of a repeated finding warns for every screen; after a reload a keep on a screen to rebuild is named', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {

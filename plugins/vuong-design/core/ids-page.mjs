@@ -58,6 +58,12 @@
 //     ('wait' is a choice); doSave then shows div#gate (role alertdialog, in #bar): per screen "1 question not answered on
 //     S5: <refs> → Go to" and button#gate-anyway "Submit the answered ones anyway" (saves as before) / button#gate-back
 //     "Go back" (closes, scrolls to the first card, saves nothing).
+//   - openQuestions({ ledger, report, hand }) -> { screens: { [code]: [key] }, components: [key] }: the keys of every card the page
+//     shows for that ledger (made by the card builders, so /ids/save counts by the same rules).
+//   - After Submit the script keeps a message in sessionStorage 'vd-ids-after' and shows it in #msg after the reload: per screen
+//     "S5 still has 1 open question" (joined by "; "), "All answered. Next: <why>" + the command in a code element, or, when the
+//     server saved nothing, "Nothing saved: N question(s) still open" (no reload). The numbers and the next step come from the
+//     /ids/save reply (open, next).
 //   - #bar: button#preview-all, button#save, #msg, div#gate, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
 //     components group has its own details.more.cmp for nodes added by hand); attributes keep them plain. Opened as
 //     a file the controls are locked (page-lock.mjs).
@@ -553,11 +559,20 @@ var bs=document.createElement('span');bs.className='acts';
 var any=document.createElement('button'),back=document.createElement('button');any.type=back.type='button';any.id='gate-anyway';any.textContent='Submit the answered ones anyway';back.id='gate-back';back.textContent='Go back';
 any.onclick=function(){closeGate();doSave(b,scope,true);};back.onclick=function(){closeGate();goTo(ms[0].q);};
 bs.appendChild(any);bs.appendChild(back);g.appendChild(bs);g.hidden=false;barH();say('');}
+function afterText(j,scope){var o=j.open||{screens:{},components:0},codes=scope===null?Object.keys(o.screens):scope==='cmp'?[]:[scope.dataset.screen],parts=[],n=0;
+codes.forEach(function(c){var k=o.screens[c]||0;if(k){n+=k;parts.push(c+' still has '+plural(k,'open question'));}});
+if(scope===null||scope==='cmp'){var k=o.components||0;if(k){n+=k;parts.push('The components still have '+plural(k,'open question'));}}
+if(!j.saved.length)return {t:n?'Nothing saved: '+plural(n,'question')+' still open':'Nothing saved: no answer changed',n:n};
+if(n)return {t:parts.join('; '),n:n};
+return {t:j.next?'All answered. Next: '+j.next.why:'All answered.',cmd:j.next?j.next.cmd:null,n:0};}
+function showAfter(m){msg.textContent=m.t;msg.className='';if(m.cmd){msg.appendChild(document.createElement('br'));var c=document.createElement('code');c.textContent=m.cmd;msg.appendChild(c);}}
 function doSave(b,scope,anyway){if(!anyway){var ms=missing(scope);if(ms.length){showGate(ms,scope,b);return;}}
 var body=collect(scope),codes=Object.keys(body.screens);lockSave(true);
 // official component IDs answered "Retire its ID" (the preview has no component part)
 var nc=body.components?qsOf(null).filter(function(q){var c=chosen(q);return q.dataset.kind==='cgone'&&q.dataset.official==='1'&&c&&c.value==='retire';}).length:0;
 function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){if(!x.ok){lockSave(false);saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
+var am=afterText(x.j,scope);if(!x.j.saved.length){lockSave(false);saving=false;showAfter(am);return;}
+try{sessionStorage.setItem('vd-ids-after',JSON.stringify(am));}catch(e){}
 say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){lockSave(false);saving=false;serverDown(e,false);});}
 function ask(n,m){if(n>0||nc>0){if(!confirm(retireText(n,m,nc))){lockSave(false);say('Not submitted. Nothing saved.');return;}}go();}
 if(!codes.length){ask(0,0);return;}
@@ -596,7 +611,21 @@ document.getElementById('preview-all').onclick=checkAll;
 document.getElementById('save').onclick=function(){doSave(this,null);};
 all(document,'button.save-cmp').forEach(function(b){b.onclick=function(){doSave(b,'cmp');};});
 all(document,'section.scr').forEach(function(sc){sc.dataset.nids=sc.dataset.nids||'0';});
-restore();toc();})();`;
+restore();toc();
+try{var ar=sessionStorage.getItem('vd-ids-after');sessionStorage.removeItem('vd-ids-after');if(ar){var am=JSON.parse(ar);if(am&&typeof am.t==='string')showAfter(am);}}catch(e){}})();`;
+
+// The questions the page shows for this ledger: { screens: { [code]: [key] }, components: [key] } (a screen with none is left out).
+// Built by the card builders themselves, so the server and the page never count by two sets of rules.
+export function openQuestions({ ledger, report = null, hand = null }) {
+  const rep = (report && report.screens) || {};
+  const keys = (cards) => cards.map((c) => /data-key="([^"]*)"/.exec(c)[1]);
+  const screens = {};
+  for (const L of Object.values((ledger && ledger.screens) || {})) {
+    const k = keys(screenQuestions(L, rep[L.screen], hand && hand[L.screen], listCandidates(L)));
+    if (k.length) screens[L.screen] = k;
+  }
+  return { screens, components: keys(componentQuestions((ledger && ledger.components) || {}).out) };
+}
 
 export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, cmd, title = 'Review the IDs' }) {
   qn = 0;

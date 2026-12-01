@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { main as idsMain } from '../core/ids.mjs';
 import { readLedger, listCandidates } from '../core/ids-ledger.mjs';
 import { startAnswerServer, main as answerMain } from '../core/answer.mjs';
-import { idsPage, applyIdsAnswers } from '../core/ids-page.mjs';
+import { idsPage, applyIdsAnswers, openQuestions } from '../core/ids-page.mjs';
 import { readProject } from '../core/project-file.mjs';
 import { IdError } from '../core/ids-format.mjs';
 
@@ -754,8 +754,13 @@ test('browser: a list switch previews what its IDs become; Submit with the lists
     // Submit with every list as saved: the ledger does not change by one byte
     const f = join(s.ids, 'ABC1002.json');
     const before = readFileSync(f, 'utf8');
-    const j = await saveAndReload(page, sec.locator('button.save'));
+    // (nothing is saved, so the page says so and does not reload)
+    const sv = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
+    await sec.locator('button.save').click();
+    const j = await (await sv).json();
     assert.equal(j.rerun, false);
+    assert.deepEqual(j.saved, []);
+    await page.waitForFunction(() => /^Nothing saved:/.test(document.getElementById('msg').textContent));
     assert.equal(readFileSync(f, 'utf8'), before);
     // 400 px: no horizontal scroll
     await page.setViewportSize({ width: 400, height: 800 });
@@ -1188,6 +1193,97 @@ test('browser: an unanswered question stops Submit with Go to; anyway saves the 
     // 400 px: no sideways scroll
     await page.setViewportSize({ width: 400, height: 800 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 400);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: /ids/save says how many questions are still open and the next step; nothing saved is said', async () => {
+  const s = await setup3();
+  const lines = [];
+  const srv = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids], log: (l) => lines.push(l) });
+  try {
+    // a question answered "wait" sends nothing: the screen is saved, its question is still open; no project: no next step
+    // (XYZ01 has two cards; one is answered, the other is not sent)
+    const body = { screens: { XYZ01: { matches: { [readLedger(s.ids).screens.XYZ01.pending[0].node]: 'new' } } } };
+    const r1 = await (await post(srv.url, 'ids/save', body)).json();
+    assert.ok(r1.saved.length >= 1);
+    assert.ok(r1.open.screens.XYZ01 >= 1);
+    assert.equal(r1.next, null);
+    assert.equal(typeof r1.open.components, 'number');
+    // the same screen again with nothing new changes nothing: saved is empty and the reply still says what is open
+    const r2 = await (await post(srv.url, 'ids/save', { screens: { XYZ01: {} } })).json();
+    assert.deepEqual(r2.saved, [], JSON.stringify(r2));
+    assert.ok(r2.open.screens.XYZ01 >= 1);
+    assert.ok(lines.some((l) => /question\(s\) still open \(.*XYZ01: \d/.test(l)), lines.join('|'));
+  } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+  // with a project the reply carries the next step
+  const d = mkdtempSync(join(tmpdir(), 'vd-idsnext-'));
+  const out = join(d, 'out'), ids = join(d, 'ids'), proj = join(d, 'p.json');
+  mkdirSync(out);
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(IR));
+  writeFileSync(join(d, 'a.html'), '<!doctype html><title>a</title>');
+  writeFileSync(proj, JSON.stringify({ version: 1, html: 'a.html', out: 'out', ids: 'ids' }));
+  assert.equal(await idsMain(['--project', proj], { log() {}, err() {} }), 0);
+  const srv2 = await startAnswerServer({ dir: out, rulesPath: join(d, 'r.json'), idsDir: ids, idsArgs: ['--project', proj], idsProject: readProject(proj) });
+  try {
+    const r = await (await post(srv2.url, 'ids/save', { screens: { ABC1002: {} } })).json();
+    assert.equal(typeof r.next.id, 'string');
+    assert.equal(typeof r.next.cmd, 'string');
+  } finally { await srv2.close(); rmSync(d, { recursive: true, force: true }); }
+});
+
+test('openQuestions: the keys of the cards idsPage shows, per screen and for the components', async () => {
+  const s = await setup3();
+  try {
+    const comps = { v: 1, pending: [], components: [{ id: 'C-gone', key: 'gone', kind: 'card', screen: 'XYZ01', node: null, fp: 'g', next: 1, status: 'official', pending: [], nodes: [] }] };
+    const ledger = { screens: readLedger(s.ids).screens, components: comps };
+    const report = JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8'));
+    const html = idsPage({ ledger, report, irScreens: s.ir.screens, cmd: 'c' });
+    const o = openQuestions({ ledger, report });
+    const cards = qs(html).filter((q) => /data-screen=/.test(q.attrs)), cmp = qs(html).filter((q) => !/data-screen=/.test(q.attrs));
+    for (const code of Object.keys(ledger.screens)) assert.equal((o.screens[code] || []).length, cards.filter((q) => q.attrs.includes(`data-screen="${code}"`)).length, code);
+    assert.ok(Object.keys(o.screens).length >= 2);
+    assert.equal(o.components.length, cmp.length);
+    assert.ok(cmp.length >= 1);
+    assert.deepEqual(openQuestions({ ledger: { screens: {}, components: null } }), { screens: {}, components: [] });
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: after Submit the page says what is next or what is still open', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup3();
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url, { width: 1280, height: 800 });
+    page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+    const as = () => page.locator('section.scr[data-screen="ABC1002"]'), xs = () => page.locator('section.scr[data-screen="XYZ01"]');
+    // the only question of ABC1002 is "decide later": no gate, nothing changes in the ledger, so nothing is saved and it is said (no reload)
+    assert.equal(await as().locator('div.q').count(), 1);
+    await as().locator('div.q input[value="wait"]').check();
+    await as().locator('button.save').click();
+    await page.waitForFunction(() => /^Nothing saved: 1 question still open$/.test(document.getElementById('msg').textContent));
+    assert.equal(await page.locator('#gate').isVisible(), false);
+    // XYZ01: one card answered, the other "decide later": saved, and after the reload the page says one is still open
+    const cards = xs().locator('div.q');
+    assert.equal(await cards.count(), 2);
+    await cards.nth(0).locator('input[value="new"]').check();
+    await cards.nth(1).locator('input[value="wait"]').check();
+    const loaded = page.waitForEvent('load');
+    await xs().locator('button.save').click();
+    await loaded;
+    assert.equal(await page.locator('#gate').isVisible(), false);
+    assert.match(await page.locator('#msg').textContent(), /XYZ01 still has 1 open question/);
+    // answer the last one: all answered (no project: no next step)
+    await xs().locator('div.q input[type=radio]').first().check();
+    const loaded2 = page.waitForEvent('load');
+    await xs().locator('button.save').click();
+    await loaded2;
+    assert.match(await page.locator('#msg').textContent(), /^All answered\./);
+    // nothing left and nothing changed: nothing saved, said, no reload
+    await xs().locator('button.save').click();
+    await page.waitForFunction(() => /^Nothing saved:/.test(document.getElementById('msg').textContent));
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }

@@ -28,7 +28,11 @@ are what the two commands run, read them only to fix or tune a step):
    it starts without the tool and skill descriptions a general-purpose agent loads; `general-purpose` only when that
    type is not listed; prompt = "Read and follow <file>"; ≈ 5 pictures per agent). Skip the image pilot (B.3); agents check their own sheets.
 4. `python3 $SK/scripts/translate.py finish <file> --target <lang> --work $W` — overlay (stale pictures only), apply,
-   fit_render on font metrics, report; never overwrites (new name `_2`…).
+   fit_render on font metrics, report; never overwrites (new name `_2`…). pptx: when the last TEXT agent has reported
+   and overlay agents still run, do not wait for them — run it at once with `--text-first` (same deck in the end,
+   checked equal on a 69-slide deck; ~35 s sooner there), then step 5 at once, and when every overlay agent has
+   reported, the `translate.py images …` line it prints (while confirm runs, confirm puts the pictures in as it ends).
+   It refuses vector pictures to overlay: then wait for every agent and run finish without it.
 5. It prints `translate.py confirm …` when this machine has a renderer: run it with run_in_background (real render,
    fixes what font metrics missed, in place, ~1–2 min; keeps its render in `$W/render/`). When it is done, view slides
    with the `translate.py view … --slides` line it prints (no new render), then report (C). When the line says

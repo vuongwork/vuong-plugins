@@ -753,6 +753,84 @@ class TranslateTests(Tmp):
         self.assertTrue(near(sheet.getpixel((w // 4, h // 2)), (0, 160, 0)))        # slide 1: its own render
         self.assertTrue(near(sheet.getpixel((3 * w // 4, h // 2)), (0, 0, 200)))    # slide 2: page 2 of the deck render
 
+    def _deck_with_overlay(self):
+        """Work dir as the agents leave it: one translated string, one picture with its overlay rendered."""
+        from pptx import Presentation
+        from pptx.util import Inches
+        from PIL import Image
+        Image.new('RGB', (400, 300), 'white').save(self.p('pic.png'))
+        prs = Presentation()
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        s.shapes.add_textbox(Inches(1), Inches(4), Inches(4), Inches(1)).text_frame.text = '入荷検品'
+        s.shapes.add_picture(self.p('pic.png'), Inches(1), Inches(1), width=Inches(3))
+        prs.save(self.p('deck.pptx'))
+        w = self.p('w'); img = os.path.join(w, 'img')
+        os.makedirs(w)
+        json.dump(['入荷検品'], open(os.path.join(w, 'chunk_1.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump({'入荷検品': 'Kiểm hàng nhập'}, open(os.path.join(w, 'vi_chunk_1.json'), 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        self.assertEqual(run(f'{SK}/extract_images.py', self.p('deck.pptx'), '--out', img).returncode, 0)
+        json.dump(['s001_1'], open(os.path.join(img, 'todo.json'), 'w'))
+        open(os.path.join(img, 'vi_s001_1.json'), 'w').write('[]')
+        os.makedirs(os.path.join(img, 'out'))
+        Image.new('RGB', (400, 300), (0, 0, 200)).save(os.path.join(img, 'out', 's001_1.png'))
+        old = os.path.getmtime(os.path.join(SK, 'overlay.py')) - 10      # overlay newer than regions and script
+        os.utime(os.path.join(img, 'vi_s001_1.json'), (old, old))
+        return w
+
+    def _blips(self, path):
+        import hashlib
+        from pptx import Presentation
+        sl = Presentation(path).slides[0]
+        return [hashlib.sha1(sl.part.rels[b].target_part.blob).hexdigest()
+                for b in sl._element.xpath('.//a:blip/@r:embed')]
+
+    def test_text_first_then_images_gives_the_same_deck(self):
+        import render, translate, types
+        from unittest import mock
+        w = self._deck_with_overlay()
+        a = lambda **k: types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p',
+                                              annotate_vi=False, **k)
+        with mock.patch.object(render, 'find', return_value=None):
+            translate.finish(a(out=self.p('A.pptx'), text_first=False))
+            translate.finish(a(out=self.p('B.pptx'), text_first=True))
+            self.assertEqual(translate.output_state(w)['images'], 'pending')
+            self.assertNotEqual(self._blips(self.p('A.pptx')), self._blips(self.p('B.pptx')))
+            translate.images(a())
+        self.assertEqual(translate.output_state(w)['images'], 'in')
+        self.assertEqual(self._blips(self.p('A.pptx')), self._blips(self.p('B.pptx')))
+
+    def test_running_confirm_swaps_the_pictures_images_marked_ready(self):
+        import render, translate, types
+        from unittest import mock
+        w = self._deck_with_overlay()
+        a = types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p', annotate_vi=False,
+                                  out=self.p('B.pptx'), text_first=True)
+        with mock.patch.object(render, 'find', return_value=None):
+            translate.finish(a)
+        before = self._blips(self.p('B.pptx'))
+
+        def fit_render(script, *args, **k):                  # `images` runs while the render is on
+            translate.images(a)
+            shutil.copy(self.p('B.pptx'), args[args.index('--out') + 1])
+            return '1 slide(s) with new issues'
+        with mock.patch.object(render, 'find', return_value=None), mock.patch.object(translate, 'run', fit_render):
+            translate.confirm(a)
+        o = translate.output_state(w)
+        self.assertEqual((o['images'], o['confirming']), ('in', False))
+        self.assertNotEqual(self._blips(self.p('B.pptx')), before)
+
+    def test_text_first_refuses_vector_pictures_to_overlay(self):
+        import translate, types
+        w = self._deck_with_overlay()
+        meta_p = os.path.join(w, 'img', 'meta.json')
+        meta = json.load(open(meta_p)); meta[0]['vector'] = True; json.dump(meta, open(meta_p, 'w'))
+        with self.assertRaises(SystemExit) as e:
+            translate.finish(types.SimpleNamespace(work=w, src=self.p('deck.pptx'), target='vi', project='p',
+                                                   annotate_vi=False, out=self.p('B.pptx'), text_first=True))
+        self.assertIn('vector', str(e.exception))
+        self.assertFalse(os.path.exists(self.p('B.pptx')))
+
     def test_groups_and_no_overwrite(self):
         import translate, types
         self.assertEqual(sorted(map(len, translate.groups(list('abcdefghi'), 4))), [3, 3, 3])

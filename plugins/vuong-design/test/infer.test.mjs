@@ -665,6 +665,20 @@ test('absPct: % positioned nodes that overlap nothing leave the flow (segments S
   assert.equal(px.flags.filter((f) => f.kind === 'absPct').length, 0);
 });
 
+test('overlap: a full-bleed static background with authored absolute pins over it keeps the background in flow, every pin absolute at its left', () => {
+  // a map 390 -> 510: the image covers the frame (overlap degree 3), each pin overlaps only the image; picking by
+  // degree alone took the image out of flow and left the pins in an auto layout that moves them when the frame widens
+  const pin = (id, x, y, s) => N(id, [x, y, s, s], [x, y, s, s], { paint: { pos: 'absolute' } });
+  const tree = N('n', [0, 0, 390, 759], [0, 0, 510, 759], {
+    kids: [N('n.0', [0, 0, 390, 759], [0, 0, 510, 759], { kind: 'image', tag: 'img' }),
+      pin('n.1', 64, 180, 28), pin('n.2', 110, 230, 36), pin('n.3', 250, 200, 28)],
+  });
+  const r = inferScreen(screenOf(tree), { facts: facts() });
+  const k = (id) => r.spec.kids.find((x) => x.id === id);
+  assert.equal(k('n.0').abs, undefined, JSON.stringify(r.spec.kids));
+  assert.deepEqual(['n.1', 'n.2', 'n.3'].map((id) => [k(id).abs.x, k(id).abs.c]), [[64, 'L'], [110, 'L'], [250, 'L']]);
+});
+
 test('R101 fixedfill: flex: 1 items in a container of fixed size are FILL (flex intent breaks the geometry tie); fixed-width items stay', { skip }, () => {
   const c = C.fixedfill;
   // in the fixed 280 px column the slots have the same size at A and B: geometry alone cannot tell FILL from FIXED

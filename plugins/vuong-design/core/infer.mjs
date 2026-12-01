@@ -371,7 +371,9 @@ export function inferScreen(screen, opts = {}) {
       const out = k.A[0] < L.A[0] - 0.5 || k.A[1] < L.A[1] - 0.5 || k.A[0] + k.A[2] > L.A[0] + L.A[2] + 0.5 || k.A[1] + k.A[3] > L.A[1] + L.A[3] + 0.5;
       if (!out && !kids.some((o) => o !== k && overlaps(o.A, k.A))) { stats.absPct++; flag(k.id, 'absPct', 'out of flow: authored % position'); }
     }
-    // overlap → absolute (highest overlap degree first; pairwise: the later one in paint order)
+    // overlap → absolute (an authored absolute/fixed child that overlaps something first, so a full-bleed background
+    // with pins over it keeps the background in flow and the pins out; then highest overlap degree first; pairwise:
+    // the later one in paint order)
     for (;;) {
       const flow = kids.filter((k) => !abs.has(k));
       const deg = new Map(flow.map((k) => [k, 0])); let any = false;
@@ -380,7 +382,8 @@ export function inferScreen(screen, opts = {}) {
       }
       if (!any) break;
       const maxD = Math.max(...deg.values());
-      const pick = (maxD >= 2 ? flow.filter((k) => deg.get(k) === maxD) : flow.filter((k) => deg.get(k) > 0)).pop();
+      const authoredAbs = flow.filter((k) => deg.get(k) > 0 && /^(absolute|fixed)$/.test(k.src?.paint?.pos || ''));
+      const pick = (authoredAbs.length ? authoredAbs : maxD >= 2 ? flow.filter((k) => deg.get(k) === maxD) : flow.filter((k) => deg.get(k) > 0)).pop();
       abs.set(pick, 'overlap'); stats.absOverlap++;
     }
     // overflow → absolute, unless it only overflows at the primary-axis end (clipped flow content)

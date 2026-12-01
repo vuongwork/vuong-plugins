@@ -166,6 +166,21 @@ function sketch(L, irScreen) {
   const rect = (path) => { const n = findIr(irScreen.tree, path); return n && boxOk(n.rA) ? n.rA : null; };
   const parts = [];
   let w = W, h = H;
+  // a wireframe of the HTML layout under the lists and sections: a thin outline per block, the words of each text (cut
+  // to its box width at about 6 px a letter), so the sketch reads as the screen
+  const wire = [];
+  (function walk(n, top) {
+    if (!n) return;
+    const r = boxOk(n.rA) ? n.rA : null;
+    if (r && !top) {
+      if (n.kind === 'text') {
+        const t = (n.runs || []).map((x) => x.t || '').join('').replace(/\s+/g, ' ').trim(), max = Math.max(1, Math.floor(r[2] / 6));
+        if (t) wire.push(`<text class="wire-t" x="${r[0] + 2}" y="${r[1] + Math.min(r[3], 14) - 3}">${esc(t.length > max ? `${t.slice(0, Math.max(1, max - 1))}…` : t)}</text>`);
+      } else wire.push(`<rect class="wire" x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}"/>`);
+      w = Math.max(w, r[0] + r[2]); h = Math.max(h, r[1] + r[3]);
+    }
+    for (const k of n.kids || []) walk(k, false);
+  })(irScreen.tree, true);
   const loops = L.nodes.filter((e) => e.origin === 'html' && e.loop === e.id && e.node != null && live(e));
   loops.forEach((e, i) => {
     for (const p of [e.node, ...(e.copies || []).map((c) => c.node)]) {
@@ -179,7 +194,10 @@ function sketch(L, irScreen) {
     parts.push(`<rect class="sec-rect" x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}"/><text class="sec-label" x="${r[0] + 4}" y="${r[1] + 14}">${esc(code)}</text>`);
     w = Math.max(w, r[0] + r[2]); h = Math.max(h, r[1] + r[3]);
   }
-  return { w, h, svg: `<svg class="sketch" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Sketch of ${esc(L.screen)}: sections and lists (no screen image yet)"><rect class="frame" x="0" y="0" width="${W}" height="${H}"/>${parts.join('')}</svg>` };
+  // nothing to draw (no node of ir.json has a box): say so where the picture would be
+  const empty = !wire.length && !parts.length ? `<text class="none" x="16" y="28">No picture yet, and ir.json has no layout boxes to sketch this screen.</text>` : '';
+  if (empty) h = Math.min(h, 60);
+  return { w, h, svg: `<svg class="sketch" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Sketch of ${esc(L.screen)}: the layout, sections and lists (no screen image yet)"><rect class="frame" x="0" y="0" width="${w}" height="${h}"/>${wire.join('')}${parts.join('')}${empty}</svg>` };
 }
 
 // ---- the decisions box ----
@@ -413,7 +431,7 @@ ${na ? `<p class="small err">${na} saved list answer(s) could not be applied (th
 <p class="small"><label>Or pick it here: <select class="addsel" aria-label="node to mark as a list"><option value="">(pick a node)</option>${cands.map((c) => `<option value="${esc(c.id)}">${esc(c.id)} ${esc(c.kind)}${c.name ? ` “${esc(c.name)}”` : ''}</option>`).join('')}</select></label></p><ul class="marks"></ul>
 <p><button type="button" class="labels" aria-pressed="false">Show ID labels</button></p>
 </div></div>
-<details class="more"><summary>Details</summary>
+<details class="more"><summary>Details <span class="muted">· sections, every ID and its node</span></summary>
 <h3>Sections</h3><div class="tw"><table><tr><th>code</th><th>name</th><th>root</th><th>IDs</th><th></th></tr>${secRows}</table></div><p class="small muted">A section code can change only while all its IDs are proposed.</p>
 ${nf ? `<h3>Not in Figma yet</h3><div class="tw"><table><tr><th>ID</th><th>status</th></tr>${nf}</table></div><p class="small muted">The HTML has these nodes, the screen in Figma does not: it was kept as edited by hand. They keep their IDs; figma.mjs plan --force &lt;screen&gt; builds them (nodes added by hand in Figma are then lost).</p>` : ''}
 ${hc ? `<p class="small">Last Figma scan: ${hc.added} added, ${hc.copies} copies, ${hc.deleted} deleted, ${hc.moved} moved${hc.unwritten ? `, ${hc.unwritten} lost their ID in Figma (written again by the next ids batch)` : ''}.</p>` : ''}
@@ -426,32 +444,32 @@ const CSS = `${PAGE_TOKENS}
 :root{--on-accent:var(--on);--err:var(--fail);--warn-bg:var(--warn-soft);--ok:var(--pass);--l0:#1e8e3e;--l1:#e37400;--l2:#a142f4;--l3:#d93025}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--l0:#81c995;--l1:#fdd663;--l2:#d7aefb;--l3:#f28b82}}
 ${BRAND_CSS}
-*{box-sizing:border-box}body{margin:0;padding:0 16px 16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
-h1{font-size:20px;margin:0}h2{font-size:17px;margin:22px 0 8px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}h3{font-size:14px;margin:12px 0 4px}h4{font-size:14px;margin:0 0 4px}
+*{box-sizing:border-box}body{margin:0 auto;max-width:1240px;padding:0 24px 24px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",system-ui,Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}a{color:var(--accent)}
+h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}h2{font-size:17px;font-weight:650;margin:22px 0 8px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}h3{font-size:14px;margin:12px 0 4px}h4{font-size:14px;margin:0 0 4px}
 .muted{color:var(--muted)}.small{font-size:12px}.err{color:var(--err)}.acts{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}h2 button{font-size:14px;font-weight:400}
-#bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;z-index:5}#msg{flex-basis:100%;min-height:1.4em}#msg.err{color:var(--err)}
-#gate{flex-basis:100%;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);padding:6px 10px;max-height:40vh;overflow:auto}#gate[hidden]{display:none}#gate p{margin:2px 0}#gate .acts{margin:6px 0 0}
-button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
-select,input{font:inherit;max-width:100%}code{font:12px ui-monospace,monospace;overflow-wrap:anywhere}
-#todo{border-left:4px solid var(--warn);background:var(--warn-bg);padding:4px 12px 10px;margin:12px 0}#todo h2{border:0;margin:6px 0;padding:0}#todo .none{color:var(--ok)}
+#bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);margin:0 -24px;padding:12px 24px 10px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;z-index:5}#msg{flex-basis:100%;min-height:1.4em}#msg.err{color:var(--err)}
+#gate{flex-basis:100%;border:1px solid var(--warn);background:var(--warn-bg);padding:6px 10px;max-height:40vh;overflow:auto}#gate[hidden]{display:none}#gate p{margin:2px 0}#gate .acts{margin:6px 0 0}
+button{font:inherit;font-size:13px;font-weight:600;padding:6px 14px;border:1px solid var(--line2);background:var(--card);color:var(--fg);cursor:pointer}button:hover{border-color:var(--muted)}button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}button.primary:hover{filter:brightness(1.15)}button:disabled{opacity:.5;cursor:default}
+select,input{font:inherit;max-width:100%}select{font-size:13px;padding:3px 6px;border:1px solid var(--line2);background:var(--card);color:var(--fg)}input[type=radio],input[type=checkbox]{accent-color:var(--pass)}code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;overflow-wrap:anywhere}
+#todo{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--warn);box-shadow:var(--shadow);padding:6px 18px 12px;margin:16px 0}#todo h2{display:block;border:0;margin:8px 0;padding:0}#todo .none{color:var(--ok)}
 p.toc{margin:4px 0}a.goto{color:var(--accent);white-space:nowrap}.qgroup h3{margin:10px 0 4px}.qs{margin:0 0 8px}.q{scroll-margin-top:140px}
-section.scr>h2{position:sticky;top:var(--bar-h,48px);background:var(--bg);z-index:4}.left{font-size:12px;font-weight:600;border-radius:10px;padding:1px 8px;border:1px solid}.left.todo{color:var(--warn);cursor:pointer}.left.done{color:var(--ok)}.q{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--bg);max-width:760px}.q p{margin:2px 0}.q .qt{font-weight:600}
-.q.open{border-color:var(--warn)}.q.answered{border-color:var(--ok)}.qstate{font-weight:400;font-size:12px;margin-left:6px;color:var(--warn)}.q.answered .qstate{color:var(--ok)}
-.answers{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin-top:6px}.opts{flex:1 1 300px;display:flex;flex-direction:column;gap:4px}label.opt{display:block;cursor:pointer}label.opt .cons{display:block;margin-left:22px;font-size:12px;color:var(--muted)}button.show{margin-left:auto}
-.cols{display:flex;gap:16px;align-items:flex-start}.shotwrap{flex:0 1 auto;max-width:60%;max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:8px}.side{flex:1 1 280px;min-width:0}
-@media (max-width: 720px){.cols{flex-direction:column}.shotwrap{max-width:100%}.side{flex-basis:auto;width:100%}}
+section.scr>h2{position:sticky;top:var(--bar-h,48px);background:var(--code);z-index:4;margin:28px 0 12px;padding:10px 14px;border:1px solid var(--line);border-top:3px solid var(--line2)}section.scr>h2:has(.left.todo){border-top-color:var(--warn);background:var(--warn-soft)}section.scr>h2:has(.left.done){border-top-color:var(--pass);background:var(--pass-soft)}.left{font-size:12px;font-weight:600;padding:1px 8px;border:1px solid}.left.todo{color:var(--warn);cursor:pointer}.left.done{color:var(--ok)}.q{border:1px solid var(--line);border-left:4px solid var(--line2);padding:12px 14px;margin:8px 0;background:var(--card);box-shadow:var(--shadow);max-width:760px}.q p{margin:2px 0}.q .qt{font-weight:600}
+.q.open{border-left-color:var(--warn)}.q.answered{border-left-color:var(--ok)}.qstate{font-weight:400;font-size:12px;margin-left:6px;color:var(--warn)}.q.answered .qstate{color:var(--ok)}
+.answers{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin-top:6px}.opts{flex:1 1 300px;display:flex;flex-direction:column;gap:4px}label.opt{display:block;cursor:pointer;padding:6px 10px;border:1px solid var(--line2);background:var(--card)}label.opt:has(input:checked){background:var(--pass-soft);border-color:var(--pass)}label.opt .cons{display:block;margin-left:22px;font-size:12px;color:var(--muted)}button.show{margin-left:auto}
+.cols{display:flex;gap:16px;align-items:flex-start}.shotwrap{flex:0 1 auto;max-width:60%;max-height:85vh;overflow:auto;border:1px solid var(--line);background:var(--card)}.side{flex:1 1 280px;min-width:0}
+@media (max-width: 720px){body{padding:0 16px 16px}#bar{margin:0 -16px;padding:10px 16px 8px}.cols{flex-direction:column}.shotwrap{max-width:100%}.side{flex-basis:auto;width:100%}}
 .shot{position:relative}.shot img,.shot svg{display:block}
 .hl{position:absolute;border-radius:2px}.hl:hover{outline:2px solid var(--accent);z-index:2}.hl.focus{outline:3px solid var(--err);z-index:3}.hl .lab{display:none;position:absolute;top:0;left:0;font:700 10px/1 system-ui;padding:2px 3px;background:var(--accent);color:var(--on-accent);white-space:nowrap}.shot.labels .hl .lab{display:block}
 .hl.lroot{border:2px solid}.hl.l0{border-color:var(--l0);background:color-mix(in srgb,var(--l0) 14%,transparent)}.hl.l1{border-color:var(--l1);background:color-mix(in srgb,var(--l1) 14%,transparent)}.hl.l2{border-color:var(--l2);background:color-mix(in srgb,var(--l2) 14%,transparent)}.hl.l3{border-color:var(--l3);background:color-mix(in srgb,var(--l3) 14%,transparent)}.hl.pend,.hl.fid{border:2px dashed var(--warn)}
 .sw{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}.sw.l0{background:var(--l0)}.sw.l1{background:var(--l1)}.sw.l2{background:var(--l2)}.sw.l3{background:var(--l3)}
-.list{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 10px;max-width:460px}.list p{margin:4px 0}.list.off{border-style:dashed}
+.list{border:1px solid var(--line);background:var(--card);box-shadow:var(--shadow);padding:10px 14px;margin:0 0 10px;max-width:460px}.list p{margin:4px 0}.list.off{border-style:dashed}
 .switch input:checked~.no,.switch input:not(:checked)~.yes{display:none}.switch{display:inline-flex;gap:6px;align-items:center;font-weight:600}
-.effect{font:12px ui-monospace,monospace;background:color-mix(in srgb,var(--fg) 6%,transparent);padding:4px 6px;border-radius:4px;overflow-wrap:anywhere}
-.marks{list-style:none;margin:4px 0;padding:0}.marks li{display:inline-block;border:1px solid var(--line);border-radius:12px;padding:1px 4px 1px 8px;margin:2px}
-details.more{margin-top:10px}details.more summary{cursor:pointer;color:var(--muted)}.tw{overflow-x:auto}table{border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+.effect{font:12px ui-monospace,monospace;background:color-mix(in srgb,var(--fg) 6%,transparent);padding:4px 6px;overflow-wrap:anywhere}
+.marks{list-style:none;margin:4px 0;padding:0}.marks li{display:inline-block;border:1px solid var(--line);padding:1px 4px 1px 8px;margin:2px}
+details.more{margin-top:14px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}details.more>summary{cursor:pointer;padding:10px 14px;background:var(--code);font-weight:600;font-size:14px;color:var(--fg)}details.more>summary .muted{font-weight:400;font-size:13px}details.more[open]>summary{border-bottom:1px solid var(--line)}details.more>:not(summary){margin-left:14px;margin-right:14px}details.more>h3{margin-top:14px}details.more>.tw{margin-bottom:10px}details.more table{width:100%;font-size:13px}details.more th{font-size:12px;font-weight:600;color:var(--muted);background:var(--code)}details.more td code{font-size:12px;color:var(--fg)}.tw{overflow-x:auto}table{border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
 .shot.picking .hl{cursor:not-allowed}.shot.picking .hl:not(.cand){pointer-events:none}.shot.picking .hl.cand{cursor:pointer;outline:1px dashed var(--accent)}.shot.picking .hl.cand:hover{outline:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}.hl.marked{outline:2px dashed var(--accent)}
 button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}#unsaved{flex-basis:100%;margin:0;color:var(--warn)}.list.unmarked{opacity:.7}
-svg .frame{fill:var(--bg);stroke:var(--line)}svg .sec-rect{fill:none;stroke:var(--accent);stroke-width:2}svg .sec-label{fill:var(--accent);font:600 14px sans-serif}svg .loop-rect{fill-opacity:.25}svg .l0{fill:var(--l0)}svg .l1{fill:var(--l1)}svg .l2{fill:var(--l2)}svg .l3{fill:var(--l3)}`;
+svg .frame{fill:var(--card);stroke:var(--line)}svg .wire{fill:none;stroke:var(--line2);stroke-width:1}svg .wire-t{fill:var(--fg2);font:11px system-ui,sans-serif}svg .none{fill:var(--muted);font:13px system-ui,sans-serif}svg .sec-rect{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:6 3}svg .sec-label{fill:var(--accent);font:700 12px system-ui,sans-serif;paint-order:stroke;stroke:var(--card);stroke-width:3px}svg .loop-rect{fill-opacity:.25}svg .l0{fill:var(--l0)}svg .l1{fill:var(--l1)}svg .l2{fill:var(--l2)}svg .l3{fill:var(--l3)}`;
 
 // The page script (spec ID review page §6.3-6.5). Every change of a screen (an answer, a list switch, a mark, a
 // section code) asks /ids/check for that screen about 300 ms later and writes the result on the page: p.effect of each
@@ -659,7 +677,7 @@ export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates
   // the box on top: a table of contents (one line per screen with questions), then the components' own group
   const toc = screens.filter((L) => qs.get(L.screen).length).map((L) => { const k = qs.get(L.screen).length; return `<p class="toc" data-screen="${esc(L.screen)}"><span>${esc(L.screen)}: ${plural(k, 'question')} not answered</span> <a class="goto" href="#${qs.get(L.screen)[0].match(/id="(q-\d+)"/)[1]}">→ Go to</a></p>`; });
   const groups = [...toc];
-  if (cq.out.length || cq.info.length) groups.push(`<div class="qgroup" data-components="1"><h3>Components</h3>${cq.out.join('\n')}${cq.info.length ? `<p class="small">${cq.info.length} node(s) added by hand in a component; Submit components makes their IDs official.</p><details class="more cmp"><summary>Details</summary><div class="tw"><table><tr><th>ID</th><th>Figma</th><th>status</th></tr>${cq.info.join('')}</table></div></details>` : ''}<p><button type="button" class="save-cmp primary">Submit components</button></p></div>`);
+  if (cq.out.length || cq.info.length) groups.push(`<div class="qgroup" data-components="1"><h3>Components</h3>${cq.out.join('\n')}${cq.info.length ? `<p class="small">${cq.info.length} node(s) added by hand in a component; Submit components makes their IDs official.</p><details class="more cmp"><summary>Details <span class="muted">· the IDs of nodes added by hand</span></summary><div class="tw"><table><tr><th>ID</th><th>Figma</th><th>status</th></tr>${cq.info.join('')}</table></div></details>` : ''}<p><button type="button" class="save-cmp primary">Submit components</button></p></div>`);
   const blocks = screens.map((L) => screenBlock(L, rep[L.screen], ir.get(L.screen), shots && shots[L.screen], candOf(L), qs.get(L.screen), hand && hand[L.screen])).join('\n');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${BRAND_HEAD}<title>${esc(title)}</title>

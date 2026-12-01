@@ -527,7 +527,7 @@ function placeComponentNodes(c, recs, forced = {}, taken = new Set()) {
     const pid = state.has(r.parent) ? state.get(r.parent) : byNode.get(r.parent) ?? 'wait';
     if (pid === 'wait') { for (const g of group) state.set(g.node, 'wait'); continue; }
     const olds = c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted' && k.origin !== 'figma')
-      .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false }));
+      .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false, st: k.status }));
     const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.kind, sec: false })), olds, forced);
     for (const g of group) {
       const x = res.get(g.node);

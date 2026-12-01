@@ -427,3 +427,15 @@ test('an official ID and a proposed one both fit a node: the official one wins, 
   assert.deepEqual(r.uncertain, []);
   assert.equal(byNode(r.ledger, 'n.0.1').id, old);
 });
+
+test('assignComponents: an official node ID and a proposed one both fit a template node: the official one wins, no question', () => {
+  const C = clone(assignComponents(CMPS(), null, IR.screens));
+  const b = C.components[0];
+  const k = b.nodes[0];
+  Object.assign(k, { status: 'official', node: null });
+  b.nodes.push({ ...clone(k), id: 'C-Button-02', status: 'proposed' });
+  const R = assignComponents(CMPS(), C, IR.screens);
+  const r = R.components[0];
+  assert.deepEqual(r.pending, []);
+  assert.equal(r.nodes.find((x) => x.node === 'n.1.1.0').id, 'C-Button-01');
+});

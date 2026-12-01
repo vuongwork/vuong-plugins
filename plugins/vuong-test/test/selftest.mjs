@@ -1292,6 +1292,7 @@ section("review-tests");
 section("cases-page");
 {
   const { start, setApproval } = await import(pathToFileURL(path.join(PLUGIN, "core/cases-page.mjs")).href);
+  const { setSource, addNotCovered } = await import(pathToFileURL(path.join(PLUGIN, "core/cases-fix.mjs")).href);
   const flows = ["# Flows — S", "## Entry points", "| Ref | Kind | Name | file:line | In spec? |", "|---|---|---|---|---|",
     "| E1 | button | Save | a.vue:1 | yes |", "| E2 | button | Export | a.vue:9 | yes |",
     "## Branches", "| Ref | Under | Condition | Result / error code | file:line | In spec? |", "|---|---|---|---|---|---|",
@@ -1340,6 +1341,8 @@ section("cases-page");
   s = await start(f, fixed);
   html = await (await fetch(s.url)).text();
   check("cases-page: cell HTML escaped, <br> kept", /&lt;script&gt;x&lt;\/script&gt;/.test(html) && !/<script>x<\/script>/.test(html) && /a<br>b/.test(html), "");
+  check("cases-page: vuong-test brand (tab icon, header, footer logo) and dark theme", /<link rel="icon"/.test(html) && /class="brand"[^]*vuong-test/.test(html) && /vuong-test · by Vuong Pham/.test(html) && /prefers-color-scheme: dark/.test(html), "");
+  check("cases-page: ready → action block says so", /Ready to approve/.test(html), "");
   check("cases-page: clean file → Approve enabled", /<button[^>]*id="approve"/.test(html) && !/<button[^>]*id="approve"[^>]*disabled/.test(html), "");
   const cleanSha = /data-sha="([0-9a-f]+)"/.exec(html)?.[1];
   r = await post(s.url, { name: "pending", sha: cleanSha });
@@ -1369,7 +1372,7 @@ section("cases-page");
     writeFileSync(g, readFileSync(g, "utf8").replace("# Cases — demo\n", "# Cases — demo\n- Scope: demo scope · layers ut, e2e\n"));
     const s2 = await start(g, { ...fixed, onApproved: () => approvedCalls++ });
     let h = await (await fetch(s2.url)).text();
-    check("cases-page: Scope shown in the header table", /<td>Scope<\/td><td>[^<]*demo scope/.test(h), "");
+    check("cases-page: Scope shown in the header table", /Scope: demo scope/.test(h), "");
     const sh = /data-sha="([0-9a-f]+)"/.exec(h)?.[1];
     let rr = await post(s2.url, { name: "Bob · Date: 1999-01-01", sha: sh });
     check("cases-page: name with · → 400 (cannot fake the date)", rr.status === 400, rr.status);
@@ -1391,16 +1394,66 @@ section("cases-page");
     return !/[^\r]\n/.test(setApproval(crlf, "Tester", "2026-12-01"));
   })());
 
+  // fixes from the page: gap → Not covered, assumption → source / BLOCKED
+  {
+    const fx = mk("fixes", [...rows, ["P-2", "ut", "E1 Save", "export()", "file written", "assumption", "none: pure", "N"]]);
+    writeFileSync(path.join(path.dirname(fx), "spec-sources.md"), ["# Sources", "", "| # | Source | Kind | Location (file / sheet / cell) | Version | Covers |", "|---|---|---|---|---|---|", "| S1 | SRS | spec | docs/SRS.xlsx › Screen | 2026-11-01 | all |", ""].join("\n"));
+    mkdirSync(path.join(path.dirname(fx), "docs"), { recursive: true });
+    writeFileSync(path.join(path.dirname(fx), "docs/SRS.xlsx"), "x");
+    writeFileSync(path.join(path.dirname(fx), "test.config.json"), "{}");
+    const s3 = await start(fx, fixed);
+    const page = async () => { const h = await (await fetch(s3.url)).text(); return { h, sha: /data-sha="([0-9a-f]+)"/.exec(h)?.[1] }; };
+    const pf = (body) => fetch(`${s3.url}fix`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    let { h, sha } = await page();
+    check("cases-page: fix buttons on a gap and an assumption", /data-kind="not-covered" data-target="E2"/.test(h) && /data-kind="source" data-target="P-2"/.test(h) && /data-kind="blocked" data-target="P-2"/.test(h), "");
+    check("cases-page: Source file is a copy-path button with the absolute path from spec-sources.md", new RegExp(`class="src" data-path="${path.join(path.dirname(fx), "docs/SRS.xlsx").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`).test(h), /class="src"[^>]*>/.exec(h)?.[0]);
+    check("cases-page: filtered-out rows really hide ([hidden] wins over display:grid)", /\[hidden\]\{display:none!important\}/.test(h) && /\.case\{[^}]*display:grid|\.lhead,\.case\{display:grid/.test(h), "");
+  check("cases-page: Steps / Expected column header", /class="lhead"><span>Case<\/span><span>Steps<\/span><span>Expected<\/span>/.test(h), "");
+    let r = await pf({ sha, kind: "not-covered", target: "E2", value: "a|b" });
+    check("cases-page: fix with | in the value → 400", r.status === 400, r.status);
+    r = await pf({ sha, kind: "not-covered", target: "E1", value: "x" });
+    check("cases-page: fix of a ref that is not a gap → 400", r.status === 400, r.status);
+    r = await pf({ sha, kind: "source", target: "P-2", value: "assumption again" });
+    check("cases-page: source that is an assumption → 400", r.status === 400, r.status);
+    r = await pf({ sha, kind: "not-covered", target: "E2", value: "export is tested in another ticket" });
+    check("cases-page: gap → Not covered row written", r.status === 200 && /\| E2 \| export is tested in another ticket \|/.test(readFileSync(fx, "utf8")), await r.text());
+    r = await pf({ sha, kind: "blocked", target: "P-2", value: "waiting BA Q3" });
+    check("cases-page: old sha on fix → 409", r.status === 409, r.status);
+    ({ h, sha } = await page());
+    r = await pf({ sha, kind: "blocked", target: "P-2", value: "waiting BA Q3" });
+    const after = readFileSync(fx, "utf8");
+    check("cases-page: assumption → BLOCKED, only its Source cell changed", r.status === 200 && /\| P-2 \| ut \| E1 Save \| export\(\) \| file written \| assumption — BLOCKED: waiting BA Q3 \| none: pure \| N \|/.test(after), after);
+    ({ h } = await page());
+    check("cases-page: all fixed → Ready to approve; BLOCKED tag shown", /Ready to approve/.test(h) && /tag blocked">BLOCKED/.test(h), "");
+    await s3.close();
+  }
+  check("cases-fix: setSource keeps CRLF and other rows", (() => {
+    const md = casesMd(clean, { approved: false }).replace(/\n/g, "\r\n");
+    const o = setSource(md, "P-2", "SRS.xlsx › A1");
+    return !/[^\r]\n/.test(o) && o.includes("| P-1 |") && /\| P-2 \|[^\r]*\| SRS\.xlsx › A1 \|/.test(o);
+  })());
+  check("cases-fix: addNotCovered creates the section when missing", /## Not covered\n\n\| Flow ref \| Reason \|\n\|---\|---\|\n\| B9 \| why \|/.test(addNotCovered(casesMd(clean), "B9", "why")));
+
   // no flows.md → page says so, gaps not checked
   f = mk("noflows", clean);
   rmSync(path.join(path.dirname(f), "flows.md"));
   s = await start(f, fixed);
   html = await (await fetch(s.url)).text();
   check("cases-page: no flows.md → said on the page", /flows\.md not found/.test(html), "");
-  const areaOpt = /<select id="f-area">.*?<option>([^<]+)<\/option>/.exec(html)?.[1];
+  const areaOpt = /data-f="area" data-v="([^"]+)"/.exec(html)?.[1];
   const areaAttr = /data-area="([^"]*)"/.exec(html)?.[1];
   check("cases-page: area filter value is one whole token of data-area (Flow cells have spaces)", !!areaOpt && areaOpt.includes(" ") && areaAttr.split("|").includes(areaOpt) && /dataset\.area\.split\("\|"\)/.test(html), `${areaOpt} / ${areaAttr}`);
   await s.close();
+}
+
+section("collect: BLOCKED at approval");
+{
+  const f = w("cb/cases.md", casesMd([["B-1", "ut", "E1", "f()", "1", "assumption — BLOCKED: waiting BA Q3", "none: pure", "N"], ["B-2", "ut", "E1", "g()", "2", "SRS 1", "none: pure", "N"]], { extra: "" }));
+  const out = path.join(T, "cb/results.json");
+  const r = run("core/collect.mjs", ["--cases", f, "--out", out]);
+  const R = r.code === 0 ? readJson(out) : { cases: [], tests: [] };
+  const bt = R.tests.find((t) => t.ids.includes("B-1"));
+  check("collect: assumption case marked BLOCKED with no test → blocked with its reason", bt?.status === "blocked" && /waiting BA Q3/.test(bt.note) && !R.tests.some((t) => t.ids.includes("B-2")), r.all);
 }
 
 section("help");

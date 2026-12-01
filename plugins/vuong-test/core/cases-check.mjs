@@ -13,6 +13,10 @@ const VAGUE = /^(ok|works?|success(ful)?|correct(ly)?|as expected|đúng|thành 
 const VAGUE_DATA = /^(-+|—|–|n\/?a|any|anything|tbd|todo|\?|some data|existing( data)?|test data|bất kỳ|có sẵn|none|no)\.?$/i;
 
 export const isAssumption = (c) => /assumption/i.test(c.source);
+/** an assumption case the approver chose to run as BLOCKED (Source `assumption — BLOCKED: <reason>`, cases-fix.mjs) */
+export const isBlocked = (c) => isAssumption(c) && /BLOCKED:/.test(c.source);
+/** an assumption case that still blocks approval: BA has not answered and it is not marked BLOCKED */
+export const isOpenAssumption = (c) => isAssumption(c) && !isBlocked(c);
 
 /** Lint cases.md: { spec, errors, warns }. Errors block approval and running; warnings do not. */
 export function lintCases(file, { requireApproval = false } = {}) {
@@ -37,6 +41,7 @@ export function lintCases(file, { requireApproval = false } = {}) {
       errors.push(`${at}: Expected from the tester's file is not concrete — replace it with the value + spec source, or write the source "assumption"`);
     else if (VAGUE.test(c.expected.trim())) errors.push(`${at}: Expected "${c.expected}" is not checkable — state the value, message, code or state`);
     if (!c.source) errors.push(`${at}: Source empty — cite a source or write "assumption"`);
+    else if (isBlocked(c)) warns.push(`${at}: runs as BLOCKED (${c.source.replace(/^.*BLOCKED:\s*/, "")}) — no test, reported BLOCKED`);
     else if (isAssumption(c)) warns.push(`${at}: assumption — cannot be approved until BA answers (or mark BLOCKED)`);
     // a code from spec-sources.md alone (R12, S2 › Items!C14) makes the reader open another file
     else if (/^`?[SRXQ]\d+`?(\s*(›|>|\/|,|;)\s*\S+)?$/.test(c.source.trim()))

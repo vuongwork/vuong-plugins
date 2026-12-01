@@ -22,7 +22,8 @@ Priority `high` (blocks use or loses data) · `medium` (wrong but there is a way
 Pre: IDs that must pass first (comma separated, earlier in the table); a case whose Pre failed is reported BLOCKED.
 Origin (optional column): `Sheet!row` of the case in the tester's file (`import-cases.mjs`); export writes the result back there.
 Flow: the flow ref with its name (`E1 New / B1 Ref No empty`). Source: the file name + cell / section, the code from
-`spec-sources.md` may follow in brackets — or `assumption` (blocks approval). Each row must read without other files open.
+`spec-sources.md` may follow in brackets — or `assumption` (blocks approval), or `assumption — BLOCKED: <reason>`
+(chosen at approval: does not block it; with no test of its own the case is reported BLOCKED). Each row must read without other files open.
 Re-run: keep IDs; new cases continue the numbering; a dropped case moves to Not covered with `dropped @<sha>: <why>`.
 
 ## Not covered

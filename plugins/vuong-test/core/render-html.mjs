@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from
 import path from "node:path";
 import { casesWithStatus, printNext, isApproved } from "./parsers.mjs";
 import { STYLE } from "./report-style.mjs";
+import { BRAND_HEAD, BRAND_FOOT, brandTitle } from "./brand.mjs";
 
 const argv = process.argv.slice(2);
 const input = argv.find((a) => !a.startsWith("--") && argv[argv.indexOf(a) - 1] !== "--out" && argv[argv.indexOf(a) - 1] !== "--name");
@@ -196,8 +197,8 @@ const covHtml = cov
   : '<p class="muted">No coverage data.</p>';
 
 const html = `<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Report${label ? ` — ${esc(label)}` : ""}</title><style>${STYLE}</style></head><body>
-<h1>Test Report <span class="muted">${esc(m.scope)}</span></h1>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Report${label ? ` — ${esc(label)}` : ""}</title>${BRAND_HEAD}<style>${STYLE}</style></head><body>
+${brandTitle(`Test Report <span class="muted">${esc(m.scope)}</span>`)}
 <table class="meta">${metaRows}</table>
 ${warnings}
 ${(() => {
@@ -228,6 +229,7 @@ ${attention ? `<h2 id="attention">Needs attention</h2>${attention}` : ""}
 <h2>Coverage</h2>${covHtml}
 ${R.notes ? `<h2>Run notes</h2><pre>${esc(R.notes)}</pre>` : ""}
 <script>document.querySelectorAll(".shot img").forEach(i=>{i.tabIndex=0});</script>
+${BRAND_FOOT}
 </body></html>`;
 
 const d = new Date();

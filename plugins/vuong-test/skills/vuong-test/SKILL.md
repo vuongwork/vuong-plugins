@@ -158,8 +158,10 @@ Start the page: `node $PLUGIN/core/cases-page.mjs W/cases.md` in the background,
 cannot reach a server inside it; no `--no-open`: it opens the page itself). Give its `http://127.0.0.1:…` link as the
 first line of a message of its own. The page shows everything below (coverage, gaps, assumption cases, data to supply,
 every case with filters) and has the Approve button: it stays locked while a lint error, a gap or an assumption case is
-left, and writes only the `Approved by` line (old file → `cases.md.bak`). Changes asked in chat go into the files; the
-approver reloads the page. After a save the server stops by itself (exit 0, log line `approved by <name>`): that ends
+left, and writes only the `Approved by` line (old file → `cases.md.bak`). From the page the approver can also clear an
+item: a gap → Not covered with a reason, an assumption case → the source BA gave, or → `assumption — BLOCKED: <reason>`
+(runs without a test, reported BLOCKED). A new case is asked in chat: it goes into the files, then the approver reloads
+the page. After a save the server stops by itself (exit 0, log line `approved by <name>`): that ends
 step 5 — run `lint-cases.mjs W/cases.md --require-approval` and go on. Never hand over a file or a `file://` page for approval.
 Without a browser (CI, remote shell) fall back to text: `node $PLUGIN/core/cases-summary.mjs W/cases.md --flows W/flows.md`
 (prints it; `--out W/cases-summary.md` if the approver wants a file — gitignored, regenerate rather than keep) and show
@@ -168,7 +170,7 @@ case, the cases by layer, and the **gaps** (flow items with no case and not in N
 judges coverage from this alone; list each gap and ask: add a case, or move it to Not covered with a reason.
 Then show the "Cần đọc tiếp" block (lint-cases prints it: what to read for approval, with the IDs). **The person who runs the tests approves.**
 Approval is allowed only when every expected result has a source; assumption rows must be answered by BA
-first or set to BLOCKED. Record approver + date in the `cases.md` header. Do not write test code before this.
+first or set to BLOCKED (Source `assumption — BLOCKED: <reason>`). Record approver + date in the `cases.md` header. Do not write test code before this.
 Also show the data-plan rows marked `user-provides` or `cannot` with their cases, so the user can supply
 the data now; cases whose data is still missing at run time are BLOCKED, not improvised.
 

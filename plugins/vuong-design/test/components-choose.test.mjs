@@ -61,7 +61,7 @@ test('R108 declFromChoice: ticked classes are declared, every other class compon
 test('R108 chooserPage: recommended rows ticked, a saved choice wins, locked when opened as a file', () => {
   const draft = componentsDraft(SCREENS);
   const html = chooserPage({ draft, target: '/p/vd-components.json', cmd: 'node answer.mjs --components' });
-  const ticked = (h) => [...h.matchAll(/<tr data-cls="([^"]+)"[^>]*><td><input type="checkbox" class="tick"[^>]*?( checked)?>/g)].filter((m) => m[2]).map((m) => m[1]).sort();
+  const ticked = (h) => [...h.matchAll(/<tr data-cls="([^"]+)"[^>]*><td[^>]*><input type="checkbox" class="tick"[^>]*?( checked)?>/g)].filter((m) => m[2]).map((m) => m[1]).sort();
   assert.deepEqual(ticked(html), ['btn', 'card']);
   assert.match(html, /2 of 4 classes are recommended/);
   assert.deepEqual(ticked(chooserPage({ draft, current: { classes: { solo: { kind: 'other' } } }, target: 'x', cmd: 'c' })), ['solo']);

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100" role="img" aria-label="vuong-trans">
+<rect width="100" height="100" rx="22" fill="#111111"/>
+<g transform="translate(50 50) scale(.76) translate(-50 -50)">
+<path fill="#3a3a3a" d="M14 2 H50 V78 H24 L8 95 L11 78 Q0 78 0 66 V16 Q0 2 14 2 Z"/>
+<path fill="#c8c8c8" d="M50 12 H86 Q100 12 100 26 V76 Q100 88 89 88 L92 99 L76 88 H50 Z"/>
+<g transform="translate(50 46) scale(.62) translate(-50 -51)">
+<path fill="#c8c8c8" d="M4 12 L45 34 L37 39 L48 61 L48 90 Z"/>
+<path fill="#3a3a3a" transform="translate(0 12)" d="M96 12 L55 34 L63 39 L52 61 L52 90 Z"/>
+</g>
+</g>
+</svg>

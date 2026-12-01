@@ -46,7 +46,10 @@
 // change are copied to <file>.bak and rewritten (every proposed ID official); when the body changed lists the ids step
 // runs again (new proposed IDs). Reply { saved: [files], rerun, rerunError?, open: { screens: { [code]: n }, components: n }, next }: open = the
 // questions still on the page for the ledger read again (ids-page.mjs openQuestions), next = nextSteps(project).next when the
-// server has a project (--project), else null; the log line adds how many are open. A bad answer -> 400 with the message, nothing written.
+// server has a project (--project), else null. The log says "saved N ledger file(s)" as soon as they are written, then how many
+// are open. A bad answer -> 400 with the message, nothing written. Once the ledger is saved the reply is 200: when the
+// open questions cannot be counted (e.g. ids-report.json unreadable) open is null and openError the message; when the
+// next step cannot be worked out next is null; both are logged.
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
@@ -139,7 +142,8 @@ export function pageContext(html) {
 // again after the user changed the lists (ids.mjs); idsProject: the project (components false = no components in the preview, as in ids.mjs); figmaOut: the figma.mjs out folder whose hand-<screen>.json files
 // the /ids/check preview reads (once at start, again after each /ids/save), else the --figma value of idsArgs;
 // GET /ids/shot/<screen code>.png serves the screen picture of ids-shots.mjs (the Figma shot, else the ds image); GET /ids
-// gives the page that picture (shots), the list candidates of each screen (ids-ledger listCandidates) and the hand files
+// gives the page that picture (shots), the list candidates of each screen (ids-ledger listCandidates), the official hand
+// IDs a rebuild removed (lost: <figma out>/figma/state.json lostHand, when readable) and the hand files
 export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, figmaOut = null, idsProject = null, port = 0, host = '127.0.0.1', log = () => {} }) {
   let handCache = null;
   const fOut = figmaOut || (idsArgs && idsArgs.includes('--figma') ? idsArgs[idsArgs.indexOf('--figma') + 1] : null);
@@ -206,9 +210,13 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
         const rp = join(dir, 'ids-report.json');
         const { ledger, screens, shotOf, hand } = await idsScreens();
         const codes = Object.keys(ledger.screens);
+        // the official hand IDs a rebuild from the HTML removed (figma.mjs state.json lostHand): their card says so
+        let lost = null;
+        const fsp = fOut ? join(fOut, 'figma', 'state.json') : null;
+        if (fsp && existsSync(fsp)) { try { lost = JSON.parse(readFileSync(fsp, 'utf8')).lostHand || null; } catch { lost = null; } }
         return idsPage({ ledger, report: existsSync(rp) ? JSON.parse(readFileSync(rp, 'utf8')) : null, irScreens: screens,
           shots: Object.fromEntries(codes.map((c) => [c, shotOf(c)])), candidates: Object.fromEntries(codes.map((c) => [c, listCandidates(ledger.screens[c])])),
-          hand, cmd: idsCmd || `node core/answer.mjs --ids --out ${dir}` });
+          hand, lost, cmd: idsCmd || `node core/answer.mjs --ids --out ${dir}` });
       })().then((html) => reply(res, 200, html, 'text/html; charset=utf-8'), (e) => reply(res, 500, { error: e.message }));
       return undefined;
     }
@@ -246,6 +254,7 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
           }
           const saved = saveIdsLedger(idsDir, r.ledger);
           handCache = null;
+          log(`saved ${saved.length} ledger file(s) into ${idsDir}`);
           const out = { saved, rerun: false };
           if (r.loopsChanged && idsArgs) {
             // the loop answers change which nodes are copies: the ids step runs again, so the new proposed IDs exist
@@ -256,16 +265,25 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
             out.rerun = code === 0;
             if (code) out.rerunError = lines.join(' ');
           }
-          // what is still open on the ledger as it is now (after the ids step ran again), and the next step of the project
-          const { openQuestions } = await import('./ids-page.mjs');
-          const { ledger, hand } = await idsScreens();
-          const rp = join(dir, 'ids-report.json');
-          const op = openQuestions({ ledger, report: existsSync(rp) ? JSON.parse(readFileSync(rp, 'utf8')) : null, hand });
-          out.open = { screens: Object.fromEntries(Object.entries(op.screens).map(([c, k]) => [c, k.length])), components: op.components.length };
-          const left = Object.values(out.open.screens).reduce((n, k) => n + k, 0) + out.open.components;
+          // what is still open on the ledger as it is now (after the ids step ran again), and the next step of the project.
+          // The ledger is saved already: a failure here is said (openError), never "Not saved"
+          try {
+            const { openQuestions } = await import('./ids-page.mjs');
+            const { ledger, hand } = await idsScreens();
+            const rp = join(dir, 'ids-report.json');
+            const op = openQuestions({ ledger, report: existsSync(rp) ? JSON.parse(readFileSync(rp, 'utf8')) : null, hand });
+            out.open = { screens: Object.fromEntries(Object.entries(op.screens).map(([c, k]) => [c, k.length])), components: op.components.length };
+            const left = Object.values(out.open.screens).reduce((n, k) => n + k, 0) + out.open.components;
+            if (left) log(`${left} question(s) still open (${[...Object.entries(out.open.screens), ...(out.open.components ? [['components', out.open.components]] : [])].map(([c, k]) => `${c}: ${k}`).join(', ')})`);
+          } catch (e) {
+            out.open = null;
+            out.openError = e.message;
+            log(`saved, but could not count the open questions: ${e.message}`);
+          }
           out.next = null;
-          if (idsProject) { try { const { nextSteps } = await import('./next.mjs'); out.next = nextSteps(idsProject).next; } catch { out.next = null; } }
-          log(`saved ${saved.length} ledger file(s) into ${idsDir}${left ? `; ${left} question(s) still open (${[...Object.entries(out.open.screens), ...(out.open.components ? [['components', out.open.components]] : [])].map(([c, k]) => `${c}: ${k}`).join(', ')})` : ''}`);
+          if (idsProject) {
+            try { const { nextSteps } = await import('./next.mjs'); out.next = nextSteps(idsProject).next; } catch (e) { out.next = null; log(`saved, but could not work out the next step: ${e.message}`); }
+          }
           return reply(res, 200, out);
         } catch (e) { return reply(res, 400, { error: e.message }); }
       });

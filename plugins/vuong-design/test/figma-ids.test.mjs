@@ -2,7 +2,7 @@
 // and the layer name prefix), on the fake Figma, through plan / ingest; the screens' sig stays as it was.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findComponents } from '../core/components.mjs';
@@ -676,6 +676,12 @@ test('plan marks rebuild.json used once --force covers it; a partial --force lea
   r = await plan(h, ['--force', 's3']);
   assert.ok(JSON.parse(readFileSync(rbFile, 'utf8')).used);
   assert.ok(r.lines.some((l) => /rebuild\.json asked for gone9, cmp:old: no such screen or component any more/.test(l)), r.lines.join('\n'));
+  // an older rebuild.json (a check ran after it) asks for nothing: no "also asks for" warning
+  w({ v: 1, screens: ['s3'], components: [], at: '2026-12-01T03:00:00.000Z' });
+  utimesSync(rbFile, new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+  writeFileSync(join(h.F, 'report.json'), JSON.stringify({ screens: [] }));
+  r = await plan(h);
+  assert.ok(!r.lines.some((l) => /rebuild\.json also asks for/.test(l)), r.lines.join('\n'));
 });
 
 test('serve --scan sends the scan through the Figma bridge as code jobs and ingests each result', async () => {

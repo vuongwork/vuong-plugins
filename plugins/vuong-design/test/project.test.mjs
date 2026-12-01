@@ -303,6 +303,8 @@ test('next (figma): a rebuild chosen with a keep is planned before the check run
   ed.summary.edited = 'open';
   const crop = { file: 'ui.html', screen: 's1', node: 'n.1', width: 'A', kind: 'crop', ratio: 0.2, peak: 48, fingerprint: fpr, reason: '', approved: false };
   const s1 = { ...screen(false, { allowlistDraft: [crop] }), summary: { file: 'ui.html', screen: 's1', pass: false } };
+  // a figma.mjs check report: every screen has "figma" (approve.mjs refuses a rebuild on a ds report)
+  ed.figma = { status: 'done' }; s1.figma = { status: 'done' };
   age(put(h.F, 'report.json', { generated: '2026-12-01T02:00:00.000Z', screens: [ed, s1] }), 3200);
   const p = h.s.project();
   const srv = await startApproveServer({ dir: h.F, allowlistPath: p.allowlist, project: p });
@@ -715,6 +717,15 @@ test('next (ids): a node added by hand and deleted in Figma keeps the ids step o
   saveIdsLedger(h.ids, r.ledger);
   assert.equal(await idsMain(['--project', h.path], quiet), 0);
   assert.equal(nx().steps.find((x) => x.id === 'ids').done, true);
+  // the retired ID changed only the record: plan records it and sends nothing; next.mjs says so (M12)
+  const fi = nx().steps.find((x) => x.id === 'figma-ids');
+  assert.equal(fi.done, false);
+  assert.match(fi.note, /^official IDs of 1 screen changed \(s3\): only deletions, plan records it; nothing to send/);
+  assert.match(nx().next.why, /plan again: it records the change; nothing is sent to Figma/);
+  assert.deepEqual(idsTodo(rj(h.F, 'state.json'), h.F, h.ids, readLedger(h.ids)).recordOnly, ['s3']);
+  assert.equal(await figma(['plan', '--ds', h.ds, '--out', h.out, '--no-components', '--ids', h.ids], quiet), 0);
+  assert.ok(!rj(h.F, 'state.json').order.some((k) => rj(h.F, 'state.json').batches[k].kind === 'ids' && rj(h.F, 'state.json').batches[k].status !== 'done'), 'no ids batch to send');
+  assert.equal(nx().steps.find((x) => x.id === 'figma-ids').done, true);
 });
 
 test('handWaiting: counts the hand edits with no answer per hand file; a hand file of an earlier build (handOk false) is left out', () => {
@@ -732,7 +743,7 @@ test('idsTodo: a screen whose IDs alone are over one call is not asked again (bi
   const st = { screens: { XYZ01: { status: 'skippedEdited', root: '1:1' }, XYZ02: { status: 'skippedEdited', root: '1:2' } }, batches: {}, order: [] };
   const ledger = { screens: { XYZ01: { screen: 'XYZ01', nodes: entries('XYZ01', 4000) }, XYZ02: { screen: 'XYZ02', nodes: entries('XYZ02', 3) } }, components: { components: [], pending: [] } };
   const d = tmp();
-  assert.deepEqual(idsTodo(st, d, d, ledger), { todo: ['XYZ02'], big: ['XYZ01'] });
+  assert.deepEqual(idsTodo(st, d, d, ledger), { todo: ['XYZ02'], big: ['XYZ01'], recordOnly: [] });
   assert.throws(() => idsTodo(st, d, d, { ...ledger, screens: { XYZ01: { screen: 'XYZ01' } } }));
 });
 

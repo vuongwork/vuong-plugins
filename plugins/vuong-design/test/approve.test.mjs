@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, utimesSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeApprovals, startApproveServer, main } from '../core/approve.mjs';
+import { mergeApprovals, startApproveServer, main, dropKeptEntries } from '../core/approve.mjs';
 import { renderReportHtml } from '../core/report-html.mjs';
 
 const fp = { tag: 'div', cls: 'card', kids: 2, sibs: 3 };
@@ -515,12 +515,13 @@ test('server (figma report): dropRebuild cancels screens of the pending rebuild.
   } finally { await two.srv.close(); }
 });
 
-test('browser: Figma approve page: Keep on a screen of a pending rebuild offers "Cancel the rebuild of S1"; Fix shows a notice with it', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
+test('browser: Figma approve page: Keep on a finding that repeats on a screen of a pending rebuild offers "Cancel the rebuild of S2"; Fix shows a notice with it', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const html = renderReportHtml({ screens: [figView([figAp('n.1'), figAp('n.2')])] });
+  // n.1 of S1 repeats on S2; S2 is chosen for a rebuild (its own findings show as on the rebuild list, see the next test)
+  const html = renderReportHtml({ screens: [figView([figAp('n.1'), figAp('n.2')]), figView([figAp('n.1')], 'S2')] });
   const browser = await launchBrowser();
   const { dir, path, srv } = await figServer({ html });
-  writeFileSync(join(dir, 'rebuild.json'), JSON.stringify({ v: 1, screens: ['S1'], components: [], at: '2026-12-01T03:00:00.000Z', report: statSync(join(dir, 'report.json')).mtimeMs }));
+  writeFileSync(join(dir, 'rebuild.json'), JSON.stringify({ v: 1, screens: ['S2'], components: [], at: '2026-12-01T03:00:00.000Z', report: statSync(join(dir, 'report.json')).mtimeMs }));
   try {
     const errors = [];
     const page = await browser.newPage();
@@ -529,32 +530,33 @@ test('browser: Figma approve page: Keep on a screen of a pending rebuild offers 
     await page.goto(srv.url);
     await page.waitForLoadState('networkidle');
     const box = (n) => page.locator(`.approve[data-node="${n}"]`);
-    // Fix on n.2: the notice next to the choice names the pending rebuild and the date, with the button
-    await box('n.2').locator('input[value="fix"]').check();
-    const note = box('n.2').locator('.rebuild-pending');
+    // Fix on n.1: the notice next to the choice names the pending rebuild of its repeat's screen and the date, with the button
+    await box('n.1').locator('input[value="fix"]').check();
+    const note = box('n.1').locator('.rebuild-pending');
     assert.equal(await note.isVisible(), true);
-    assert.match(await note.textContent(), /S1 is still chosen for a rebuild on 2026-12-01: next\.mjs will rebuild it/);
-    assert.equal(await note.locator('button.cancel-rebuild').textContent(), 'Cancel the rebuild of S1');
-    // Keep on n.1: Submit names the conflict with the button; nothing written
+    assert.match(await note.textContent(), /S2 is still chosen for a rebuild on 2026-12-01: next\.mjs will rebuild it/);
+    assert.equal(await note.locator('button.cancel-rebuild').textContent(), 'Cancel the rebuild of S2');
+    // Keep on n.1 (kept on S2 too): Submit names the conflict with the button; nothing written
     await box('n.1').locator('input[value="keep"]').check();
+    await box('n.2').locator('input[value="fix"]').check();
     await page.click('#ap-submit');
-    assert.match(await page.textContent('#ap-gate'), /S1: chosen to rebuild on an earlier Submit \(rebuild\.json\)/);
+    assert.match(await page.textContent('#ap-gate'), /S2: chosen to rebuild on an earlier Submit \(rebuild\.json\)/);
     const btn = page.locator('#ap-gate button.cancel-rebuild');
     assert.equal(await btn.count(), 1);
-    assert.equal(await btn.textContent(), 'Cancel the rebuild of S1');
+    assert.equal(await btn.textContent(), 'Cancel the rebuild of S2');
     assert.ok(existsSync(join(dir, 'rebuild.json')));
     await btn.click();
     await page.waitForFunction(() => /Cancelled/.test(document.getElementById('ap-msg').textContent));
-    assert.match(await page.textContent('#ap-msg'), /Cancelled the rebuild of S1\./);
-    assert.match(await page.textContent('#ap-msg'), /Saved 1 entries/);
+    assert.match(await page.textContent('#ap-msg'), /Cancelled the rebuild of S2\./);
+    assert.match(await page.textContent('#ap-msg'), /Saved 2 entries/);
     assert.ok(!existsSync(join(dir, 'rebuild.json')));
-    assert.ok(JSON.parse(readFileSync(path, 'utf8')).allowlist.some((e) => e.screen === 'S1' && e.node === 'n.1'));
+    assert.ok(JSON.parse(readFileSync(path, 'utf8')).allowlist.some((e) => e.screen === 'S2' && e.node === 'n.1'));
     assert.equal(await note.isVisible(), false, 'no pending rebuild any more');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }
 });
 
-test('browser: Figma approve page: Rebuild of a repeated finding warns for every screen; after a reload a keep on a screen to rebuild is named', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
+test('browser: Figma approve page: Rebuild of a repeated finding warns for every screen; after a reload the findings of a screen to rebuild show as on the rebuild list, with Cancel', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
   const html = renderReportHtml({ screens: [figView([figAp('n.1'), figAp('n.2')]), figView([figAp('n.1')], 'S2')] });
   const browser = await launchBrowser();
@@ -579,14 +581,31 @@ test('browser: Figma approve page: Rebuild of a repeated finding warns for every
     await page.click('#ap-submit');
     await page.waitForFunction(() => /Next/.test(document.getElementById('ap-msg').textContent));
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'rebuild.json'), 'utf8')).screens, ['S1', 'S2']);
-    // reload: the choices start again; a keep on S1 (to be rebuilt by the earlier Submit) is named, nothing sent
+    // reload: the findings of S1 (in the unused rebuild.json) show as on the rebuild list, counted as saved, each with
+    // its Cancel; Submit has nothing to send
     await page.reload();
-    await box('n.1').locator('input[value="fix"]').check();
-    await box('n.2').locator('input[value="keep"]').check();
-    await page.waitForFunction(() => document.querySelector('.approve[data-node="n.1"] .lost').textContent !== '');
+    await page.waitForFunction(() => document.querySelectorAll('.approve.done').length === 2);
+    for (const n of ['n.1', 'n.2']) {
+      assert.match(await box(n).locator('.saved-note').textContent(), /on the list to rebuild from the HTML \(rebuild\.json\)/);
+      assert.equal(await box(n).locator('span.qstate').textContent(), 'Answered: Rebuild from the HTML');
+      assert.equal(await box(n).locator('button.cancel-rebuild').textContent(), 'Cancel the rebuild of S1');
+    }
+    assert.equal(await page.textContent('#ap-count'), '0 of 0 answered; 2 saved');
     await page.click('#ap-submit');
-    assert.match(await page.textContent('#ap-gate'), /S1: chosen to rebuild on an earlier Submit \(rebuild\.json\); choose Rebuild or I will fix it in Figma for n\.2 → Go to/);
+    assert.equal(await page.locator('#ap-gate').isVisible(), false);
+    assert.equal(await page.textContent('#ap-msg'), 'Nothing to submit: every finding is saved.');
     assert.ok(!existsSync(`${join(dir, 'vd-allowlist.json')}.bak`), 'nothing sent');
+    // Cancel: S1 leaves rebuild.json (S2 stays); its findings need a choice again
+    await box('n.2').locator('button.cancel-rebuild').click();
+    await page.waitForFunction(() => /Cancelled/.test(document.getElementById('ap-msg').textContent));
+    assert.match(await page.textContent('#ap-msg'), /^Cancelled the rebuild of S1\. Its findings need a choice again\./);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'rebuild.json'), 'utf8')).screens, ['S2']);
+    for (const n of ['n.1', 'n.2']) {
+      assert.equal(await box(n).locator('span.qstate').textContent(), 'Not answered');
+      assert.equal(await box(n).locator('button.cancel-rebuild').count(), 0);
+      assert.equal(await box(n).locator('input[value="keep"]').isDisabled(), false);
+    }
+    assert.equal(await page.textContent('#ap-count'), '0 of 2 answered');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }
 });
@@ -679,12 +698,88 @@ test('browser: Figma approve page: Rebuild over a keep saved earlier offers "Reb
     assert.equal(await page.locator('#ap-gate').isVisible(), false);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'rebuild.json'), 'utf8')).screens, ['S1']);
     assert.ok(!JSON.parse(readFileSync(path, 'utf8')).allowlist.some((e) => e.screen === 'S1' && e.stage === 'figma'));
-    // reload: the kept finding is no longer shown as saved
+    // reload: the kept finding is no longer shown as kept; S1 is in rebuild.json, so it shows as on the rebuild list
     await page.reload();
     await page.waitForFunction(() => /Rebuilds/.test(document.querySelector('.approve[data-node="n.1"] p.rebuild-warn').textContent));
     await page.waitForLoadState('networkidle');
-    assert.equal(await box('n.1').evaluate((b) => b.classList.contains('done')), false);
-    assert.equal(await box('n.1').locator('span.qstate').textContent(), 'Not answered');
+    assert.match(await box('n.1').locator('.saved-note').textContent(), /^ on the list to rebuild from the HTML \(rebuild\.json\)$/);
+    assert.equal(await box('n.1').locator('span.qstate').textContent(), 'Answered: Rebuild from the HTML');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }
+});
+
+test('dropKeptEntries: the figma keep of a dropped screen goes, the ds entry of the same node and the other screens stay', () => {
+  const rep = FREP();
+  const d = rep.screens[0].allowlistDraft[0];
+  const fig = { ...d, reason: 'kept in Figma', approved: true };
+  const ds = { ...d, stage: undefined, reason: 'ds', approved: true };
+  delete ds.stage;
+  const figS2 = { ...rep.screens[1].allowlistDraft[0], reason: 'S2', approved: true };
+  const file = { about: 'kept', allowlist: [ds, fig, figS2, OTHER] };
+  const r = dropKeptEntries({ file, report: rep, screens: ['S1'] });
+  assert.deepEqual(r.dropped, [{ file: 'f.html', screen: 'S1', node: 'n.1', width: 'A', kind: 'approval' }]);
+  assert.equal(r.file.about, 'kept');
+  assert.deepEqual(r.file.allowlist, [ds, figS2, OTHER]);
+  // nothing to drop: the same object back; a ds report drops nothing
+  assert.equal(dropKeptEntries({ file, report: rep, screens: [] }).file, file);
+  assert.deepEqual(dropKeptEntries({ file, report: REPORT, screens: ['S1'] }).dropped, []);
+  // an array file stays an array
+  assert.deepEqual(dropKeptEntries({ file: [ds, fig], report: rep, screens: ['S1'] }).file, [ds]);
+});
+
+test('server (figma report): a dropKept that is not a list is refused with its message, nothing written', async () => {
+  const { dir, path, srv } = await figServer();
+  const al0 = readFileSync(path, 'utf8');
+  try {
+    for (const dropKept of [{}, 5, 'S1']) {
+      const r = await post(srv.url, { approve: [], rebuild: { screens: ['S1'] }, dropKept });
+      assert.equal(r.status, 400, JSON.stringify(dropKept));
+      assert.match(r.j.error, /"dropKept" must be a list of screens/);
+      assert.doesNotMatch(r.j.error, /is not a function/);
+    }
+    assert.equal(readFileSync(path, 'utf8'), al0);
+    assert.ok(!existsSync(join(dir, 'rebuild.json')));
+  } finally { await srv.close(); }
+});
+
+test('server (ds report): rebuild, fix and dropRebuild are refused, nothing written (no rebuild.json nobody reads)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vd-approve-'));
+  writeFileSync(join(dir, 'report.html'), '<!doctype html><p>report</p>');
+  writeFileSync(join(dir, 'report.json'), JSON.stringify(REPORT));
+  const path = join(dir, 'vd-allowlist.json');
+  writeFileSync(path, JSON.stringify(FILE));
+  const al0 = readFileSync(path, 'utf8');
+  const srv = await startApproveServer({ dir, allowlistPath: path });
+  try {
+    for (const [body, re] of [
+      [{ approve: [item('crop', 'n.3', 'A')], rebuild: { screens: ['s0'] } }, /"rebuild" is only for a check on real Figma/],
+      [{ approve: [], rebuild: { screens: ['s0'] } }, /"rebuild" is only for a check on real Figma/],
+      [{ approve: [item('crop', 'n.3', 'A')], fix: 1 }, /"fix" is only for a check on real Figma/],
+      [{ approve: [], dropRebuild: ['s0'] }, /"dropRebuild" is only for a check on real Figma/],
+    ]) {
+      const r = await post(srv.url, body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.match(r.j.error, re);
+      assert.equal(readFileSync(path, 'utf8'), al0);
+      assert.ok(!existsSync(join(dir, 'rebuild.json')));
+      assert.ok(!existsSync(`${path}.bak`));
+    }
+    // the ds approve still works
+    assert.equal((await post(srv.url, { approve: [item('crop', 'n.3', 'A')] })).status, 200);
+  } finally { await srv.close(); }
+});
+
+test('server (figma report): the keeps not saved after the rebuild was cancelled: 500 that says the cancel happened', async () => {
+  const { dir, path, srv } = await figServer();
+  const rb = join(dir, 'rebuild.json');
+  try {
+    assert.equal((await post(srv.url, { approve: [], rebuild: { screens: ['S1'] } })).status, 200);
+    const al0 = readFileSync(path, 'utf8');
+    mkdirSync(`${path}.tmp`); // the allowlist cannot be written
+    const r = await post(srv.url, { approve: [fitem('S1', 'n.1')], dropRebuild: ['S1'] });
+    assert.equal(r.status, 500, JSON.stringify(r.j));
+    assert.match(r.j.error, /^cancelled the rebuild of S1 already; the keeps were not saved: /);
+    assert.ok(!existsSync(rb), 'the cancel was written');
+    assert.equal(readFileSync(path, 'utf8'), al0);
+  } finally { await srv.close(); }
 });

@@ -25,12 +25,14 @@
 //               IDs waiting for the user (proposed, unclear, gone from the HTML, components; export.mjs idsWaiting)
 //               and hand edits of the last scan with no answer in the ledger (export.mjs handWaiting, the check export
 //               refuses on, e.g. a node added by hand and deleted in Figma: ids.mjs changes no file)
-//               -> answer.mjs --ids. No ir.json -> ds again.
+//               -> answer.mjs --ids ("answer what waits on the ID page (...), then Submit": also right when only
+//               deletions wait). No ir.json -> ds again.
 //   figma       only with "figma": { "out" } in the project: plan (state.json newer than the ds report and planned
 //               with the project's ID folder: plan --ids), send (every screen / vars / component batch done; serve
 //               --send pending --shots through the Figma bridge), ids (no ids batch planned and not sent, no official
 //               ID left to write: a new file needs plan again once the screens are built, since their Figma node ids
-//               come with the build; then serve --send pending --scan), shots (shot-<id>.png of every done screen),
+//               come with the build; then serve --send pending --scan; a change that is only deletions, e.g. an ID
+//               retired, is "only deletions, plan records it; nothing to send": plan again, no batch), shots (shot-<id>.png of every done screen),
 //               scan (no scan file planned and not ingested, every screen with IDs in Figma has a scan of its current
 //               build: serve --scan; the scan rides in the shots call otherwise), check (<figma out>/report.json newer
 //               than the batch data and results (not those of ids batches or scans), the ds run (report.json, ir.json,
@@ -76,7 +78,9 @@ const filesIn = (dir, re) => (existsSync(dir) ? readdirSync(dir).filter((f) => r
 // The official IDs not written to Figma yet (figma-ids step): the screens whose ids job differs from what state.json
 // recorded, as plan would batch them (figma.mjs planIds). A screen whose IDs alone are over one call is skipped by plan
 // (a warning) and never recorded, so it is returned in `big`, not in `todo` (asking to plan again would never end).
-// Throws when the ledger or the batch results cannot be read. -> { todo: [screen], big: [screen] }
+// recordOnly = the screens of todo with nothing to send (every node written already: an ID retired; plan records them
+// without a batch, figma.mjs planIds).
+// Throws when the ledger or the batch results cannot be read. -> { todo: [screen], big: [screen], recordOnly: [screen] }
 export function idsTodo(st, FD, dir, ledger) {
   const { jobs } = idsJobs(st, FD, dir, ledger);
   const wrote = st.ids || {};
@@ -84,7 +88,7 @@ export function idsTodo(st, FD, dir, ledger) {
   const skipped = [];
   planIdsBatches(open.filter((j) => j.entries.length), { skipped });
   const big = skipped.map((x) => x.screen);
-  return { todo: open.map((j) => j.screen).filter((x) => !big.includes(x)), big };
+  return { todo: open.map((j) => j.screen).filter((x) => !big.includes(x)), big, recordOnly: open.filter((j) => !j.entries.length).map((j) => j.screen) };
 }
 
 function idsState(p, idsDir) {
@@ -217,7 +221,7 @@ export function nextSteps(p) {
     return { steps, next };
   }
   if (!step('ids', ist.state === 'done', ist.note, tool('answer.mjs', `${proj} --ids`),
-    `review the IDs on the page (${ist.state === 'wait' ? ist.wait.slice(0, 3).join(', ') : ''}${ist.state === 'wait' && ist.wait.length > 3 ? ', ...' : ''}), Submit: they become official; only official IDs go to Figma`)) return { steps, next };
+    `answer what waits on the ID page (${ist.state === 'wait' ? ist.wait.slice(0, 3).join(', ') : ''}${ist.state === 'wait' && ist.wait.length > 3 ? ', ...' : ''}), then Submit (proposed IDs become official, retired ones are never given again; only official IDs go to Figma)`)) return { steps, next };
 
   if (!p.figma || !p.figma.out) return { steps, next };
   const F = p.figma.out;
@@ -245,17 +249,21 @@ export function nextSteps(p) {
   const openIds = st2.order.filter((k) => st2.batches[k] && st2.batches[k].kind === 'ids' && st2.batches[k].status !== 'done');
   const idsSend = fig(`serve --out ${q(F)}${fileArg} --send pending --scan`);
   if (openIds.length) { step('figma-ids', false, `ids batch ${openIds.join(', ')} not sent`, idsSend, `${bridge}; then send the ids batch (the scan of hand edits follows in the same run)`); return { steps, next }; }
-  let todo = [], bigIds = [];
+  let todo = [], bigIds = [], recordOnly = [];
   if (ctx.ledger) {
-    try { ({ todo, big: bigIds } = idsTodo(st2, FD, ctx.dir, ctx.ledger)); } catch (e) {
+    try { ({ todo, big: bigIds, recordOnly } = idsTodo(st2, FD, ctx.dir, ctx.ledger)); } catch (e) {
       step('figma-ids', false, `cannot list the IDs to write: ${e.message}`, tool('ids.mjs', proj), `the ID ledger or a batch result cannot be read (${e.message}): run ids again, or plan again if a result file is broken`);
       return { steps, next };
     }
   }
   const written = Object.keys(st2.ids || {}).filter((k) => k !== '_components').length;
   const bigNote = bigIds.length ? `; ${bigIds.slice(0, 3).join(', ')}${bigIds.length > 3 ? ', ...' : ''} not written: their IDs alone are over one call (plan warns; tell the plugin maintainers)` : '';
-  if (!step('figma-ids', !todo.length, (todo.length ? `official IDs of ${plural(todo.length, 'screen', 'screens')} not written to Figma (${todo.slice(0, 3).join(', ')}${todo.length > 3 ? ', ...' : ''})` : `IDs written (${plural(written, 'screen', 'screens')})`) + bigNote,
-    planCmd, 'plan again: the screens are built, so their official IDs can go in an ids batch now (the Figma node ids come with the build); then send it')) return { steps, next };
+  // only deletions (an ID retired, every other node written): plan records it, no batch is sent
+  const onlyRec = todo.length && todo.every((x) => recordOnly.includes(x));
+  const todoList = `${todo.slice(0, 3).join(', ')}${todo.length > 3 ? ', ...' : ''}`;
+  if (!step('figma-ids', !todo.length, (!todo.length ? `IDs written (${plural(written, 'screen', 'screens')})` : onlyRec ? `official IDs of ${plural(todo.length, 'screen', 'screens')} changed (${todoList}): only deletions, plan records it; nothing to send`
+    : `official IDs of ${plural(todo.length, 'screen', 'screens')} not written to Figma (${todoList})`) + bigNote,
+    planCmd, onlyRec ? 'plan again: it records the change; nothing is sent to Figma' : 'plan again: the screens are built, so their official IDs can go in an ids batch now (the Figma node ids come with the build); then send it')) return { steps, next };
   const done = Object.entries(st.screens || {}).filter(([, s]) => s.status === 'done').map(([id]) => id);
   const missing = done.filter((id) => !existsSync(join(FD, `shot-${id}.png`)));
   if (!step('figma-shots', !missing.length, missing.length ? `${plural(missing.length, 'screenshot', 'screenshots')} missing` : 'taken',

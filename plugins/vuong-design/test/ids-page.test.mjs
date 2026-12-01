@@ -243,6 +243,15 @@ test('page: a node added by hand and deleted in Figma is "Deleted in Figma", nev
     const rep2 = { screens: { ABC1002: { ...rep.screens.ABC1002, figmaGone: [] } } };
     const html2 = idsPage({ ledger: { screens: { ABC1002: A }, components: null }, report: rep2, irScreens: IR.screens, cmd: 'c' });
     assert.deepEqual(qs(html2).filter((q) => q.attrs.includes('data-key="ABC1002-TO-09"')).map((q) => q.attrs.match(/data-kind="(\w+)"/)[1]), ['handGone']);
+    // lost by a rebuild from the HTML (state.json lostHand): the card says the rebuild removed the node; same choices
+    const html3 = idsPage({ ledger: { screens: { ABC1002: A }, components: null }, report: rep, irScreens: IR.screens, lost: { ABC1002: ['ABC1002-TO-09'] }, cmd: 'c' });
+    const c3 = qs(html3).filter((q) => q.attrs.includes('data-key="ABC1002-TO-09"'));
+    assert.equal(c3.length, 1);
+    assert.match(c3[0].attrs, /data-kind="handGone"/);
+    assert.match(c3[0].html, /was added by hand in Figma; the rebuild of ABC1002 from the HTML \(figma\.mjs plan --force\) removed its node\./);
+    assert.doesNotMatch(c3[0].html, /I will put the node back/);
+    assert.match(c3[0].html, /Keep it waiting: the ID stays for a node I add again by hand in Figma/);
+    assert.deepEqual([...c3[0].html.matchAll(/<input type="radio" name="q\d+" value="([^"]+)"/g)].map((m) => m[1]), ['retire', 'wait']);
     // the answer retires it
     const r = applyIdsAnswers({ screens: { ABC1002: A }, components: null }, { screens: { ABC1002: { deleted: ['ABC1002-TO-09'] } } });
     assert.equal(r.ledger.screens.ABC1002.nodes.find((e) => e.id === 'ABC1002-TO-09').status, 'deleted');
@@ -760,7 +769,7 @@ test('browser: a list switch previews what its IDs become; Submit with the lists
     const j = await (await sv).json();
     assert.equal(j.rerun, false);
     assert.deepEqual(j.saved, []);
-    await page.waitForFunction(() => /^Nothing saved:/.test(document.getElementById('msg').textContent));
+    await page.waitForFunction(() => /^Nothing to submit on ABC1002: no question and no change$/.test(document.getElementById('msg').textContent));
     assert.equal(readFileSync(f, 'utf8'), before);
     // 400 px: no horizontal scroll
     await page.setViewportSize({ width: 400, height: 800 });
@@ -1024,6 +1033,10 @@ test('browser: on the scan\'s picture Show on image finds a copy made by hand; "
     assert.equal(await foc.count(), 1);
     assert.equal(await foc.getAttribute('data-fid'), '1:20');
     assert.doesNotMatch(await page.textContent('#msg'), /Not on the picture/);
+    // left unanswered, the copy is kept with its ID: the gate says so
+    await page.locator('section.scr[data-screen="ABC1002"] button.save').click();
+    assert.match(await page.locator('#gate').textContent(), new RegExp(`not answered on ABC1002: .*${copy.id} \\(kept with its ID if left\\)`));
+    await page.locator('#gate-back').click();
     // "Keep, no ID": a proposed ID is retired, no official one: Submit asks nothing
     await q.locator('input[value="skip"]').check();
     const sec = page.locator('section.scr[data-screen="ABC1002"]');
@@ -1287,9 +1300,9 @@ test('browser: after Submit the page says what is next or what is still open', {
     await as().locator('button.save').click();
     await loaded3;
     assert.match(await page.locator('#msg').textContent(), /^All answered\.$/);
-    // nothing left and nothing changed: nothing saved, said, no reload
+    // nothing left and nothing changed: nothing to submit, said, no reload
     await xs().locator('button.save').click();
-    await page.waitForFunction(() => /^Nothing saved:/.test(document.getElementById('msg').textContent));
+    await page.waitForFunction(() => /^Nothing to submit on XYZ01: no question and no change$/.test(document.getElementById('msg').textContent));
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
@@ -1321,6 +1334,48 @@ test('browser: Submit of one screen names the other screens that are still open,
     const t2 = await page.locator('#msg').textContent();
     assert.match(t2, /The ids step failed: boom/);
     assert.doesNotMatch(t2, /All answered\./);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('server: /ids/save that saved the ledger but cannot count the open questions replies 200 with openError, never "Not saved"', async () => {
+  const s = await setup();
+  const lines = [];
+  const srv = await startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids], log: (l) => lines.push(l) });
+  try {
+    // the ids report is broken after the page was opened: the open questions cannot be counted
+    writeFileSync(join(s.out, 'ids-report.json'), '{broken');
+    const f = join(s.ids, 'ABC1002.json');
+    const r = await post(srv.url, 'ids/save', { screens: { ABC1002: { sections: { HE: 'HD' } } } });
+    const j = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(j));
+    assert.deepEqual(j.saved, [f]);
+    assert.ok(JSON.parse(readFileSync(f, 'utf8')).sections.HD, 'the ledger was saved');
+    assert.equal(j.open, null);
+    assert.match(j.openError, /JSON/);
+    assert.ok(lines.some((l) => /^saved 1 ledger file\(s\) into /.test(l)), lines.join('|'));
+    assert.ok(lines.some((l) => /could not count the open questions/.test(l)), lines.join('|'));
+  } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: a save whose open questions could not be counted says what was saved, never "All answered"', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup3();
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url, { width: 1280, height: 800 });
+    await page.route('**/ids/save', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: ['x'], rerun: false, open: null, openError: 'bad report', next: null }) }));
+    const as = page.locator('section.scr[data-screen="ABC1002"]');
+    await as.locator('div.q input[type=radio]').first().check();
+    const loaded = page.waitForEvent('load');
+    await as.locator('button.save').click();
+    await loaded;
+    const t = await page.locator('#msg').textContent();
+    assert.match(t, /Saved ABC1002/);
+    assert.match(t, /could not count the open questions: bad report/);
+    assert.doesNotMatch(t, /All answered/);
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }

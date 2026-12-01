@@ -17,10 +17,12 @@
 //   screen holds then { proposed, official, deleted, pending } and { components, pending }; loopsChanged = a loop
 //   answer was given (the ids step must run again to apply it). The input is not changed. Throws IdError.
 // saveIdsLedger(dir, ledger) -> [files written]: the ledger files that change are copied to <file>.bak first.
-// idsPage({ ledger, report, irScreens, shots, candidates, hand, cmd, title }) -> HTML (spec ID review page §6):
+// idsPage({ ledger, report, irScreens, shots, candidates, hand, lost, cmd, title }) -> HTML (spec ID review page §6):
 //   shots = { [code]: shotSource result } (ids-shots.mjs; missing: the sketch from the IR), candidates = { [code]:
 //   listCandidates } (missing: computed), hand = the decoded hand files { [code]: { nodes } } (tells a node copied by
-//   hand from one added). Structure the page script relies on:
+//   hand from one added), lost = { [code]: [ID] } the official hand IDs a rebuild from the HTML removed (figma state.json
+//   lostHand; their "Deleted in Figma" card says the rebuild removed the node, and its wait choice reads "Keep it
+//   waiting: the ID stays for a node I add again by hand in Figma"). Structure the page script relies on:
 //   - section#todo "Needs your decision (n)" (n = questions not answered, kept up to date) is a table of contents: per
 //     screen with questions p.toc[data-screen] "S5: 1 question not answered" + a.goto "→ Go to" (href #q-<n> of its first
 //     card not answered; "S5: all answered" when none is left), then div.qgroup[data-components] with the component
@@ -56,14 +58,16 @@
 //     (read only once the section has an official ID), not in Figma yet, last scan, IDs with node paths and Figma ids.
 //   - Submit never skips an open question unasked: missing(scope) lists the cards of the Submit's scope with no choice
 //     ('wait' is a choice); doSave then shows div#gate (role alertdialog, in #bar): per screen "1 question not answered on
-//     S5: <refs> → Go to" and button#gate-anyway "Submit the answered ones anyway" (saves as before) / button#gate-back
+//     S5: <refs> → Go to" (a hand, handCopy or rowAdded ref adds " (kept with its ID if left)": no answer keeps it) and button#gate-anyway "Submit the answered ones anyway" (saves as before) / button#gate-back
 //     "Go back" (closes, scrolls to the first card, saves nothing).
 //   - openQuestions({ ledger, report, hand }) -> { screens: { [code]: [key] }, components: [key] }: the keys of every card the page
 //     shows for that ledger (made by the card builders, so /ids/save counts by the same rules).
 //   - After Submit the script keeps a message in sessionStorage 'vd-ids-after' and shows it in #msg after the reload: per screen
 //     "S5 still has 1 open question" (joined by "; "), "S5: all answered. Still open: S2 (1), components (2)" when the submitted scope is done but others are not (the numbers are of the whole ledger), "All answered. Next: <why>" + the command in a code element only when nothing is open anywhere (a failed ids rerun shows "The ids step failed: ..." instead), or, when the
-//     server saved nothing, "Nothing saved: N question(s) still open" (no reload). The numbers and the next step come from the
-//     /ids/save reply (open, next).
+//     server saved nothing, "Nothing saved: N question(s) still open", or with none open in the scope "Nothing to submit on
+//     S4: no question and no change" (no reload). The numbers and the next step come from the
+//     /ids/save reply (open, next). A reply with no open count (open null: the server could not count, openError) says
+//     "Saved S5; could not count the open questions: <openError>", never "All answered".
 //   - #bar: button#preview-all, button#save, #msg, div#gate, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
 //     components group has its own details.more.cmp for nodes added by hand); attributes keep them plain. Opened as
 //     a file the controls are locked (page-lock.mjs).
@@ -190,7 +194,7 @@ const card = ({ screen = null, kind, key, ref = null, extra = '', title, body, n
   return `<div class="q open" id="q-${qn}"${screen != null ? ` data-screen="${esc(screen)}"` : ''} data-kind="${kind}" data-key="${key}"${extra} data-ref="${ref != null ? esc(ref) : key}"><p class="qt">${title} <span class="qstate">Not answered</span></p><p>${body}</p>${note ? `<p class="small muted">${note}</p>` : ''}<div class="answers"><div class="opts" role="radiogroup" aria-label="${esc(title)}">${answers.join('').replace(/name="@q"/g, `name="${name}"`)}</div>${show}</div></div><!--q-->`;
 };
 
-function screenQuestions(L, rep, handFile, cands) {
+function screenQuestions(L, rep, handFile, cands, lost = []) {
   const code = L.screen, out = [];
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   const desc = (id) => { const e = byId.get(id); return `<code>${esc(id)}</code>${e ? ` ${what(e)}` : ''}`; };
@@ -207,10 +211,14 @@ function screenQuestions(L, rep, handFile, cands) {
     const e = byId.get(id);
     if (!e || !live(e)) continue;
     if (e.origin === 'figma') {
-      // added by hand in Figma, deleted there: it is not in the HTML, so it is never "gone from the HTML"
+      // added by hand in Figma, deleted there: it is not in the HTML, so it is never "gone from the HTML". One lost by a
+      // rebuild from the HTML (figma.mjs plan --force: state.json lostHand) says so; the choices are the same
+      const byRebuild = lost.includes(id);
       out.push(card({ screen: code, kind: 'handGone', key: esc(id), title: 'Deleted in Figma',
-        body: `<code>${esc(id)}</code> was added by hand in Figma and is now deleted there.`,
-        answers: [ans('retire', 'Retire its ID: the node is gone for good; the ID is never given again', 'The ID is retired on Submit.'), ans('wait', 'Keep it waiting: I will put the node back in Figma', 'The ID stays in the ledger and waits for the node.')], show: showBtn(code, `data-id="${esc(id)}"`) }));
+        body: byRebuild ? `<code>${esc(id)}</code> was added by hand in Figma; the rebuild of ${esc(code)} from the HTML (figma.mjs plan --force) removed its node.`
+          : `<code>${esc(id)}</code> was added by hand in Figma and is now deleted there.`,
+        answers: [ans('retire', 'Retire its ID: the node is gone for good; the ID is never given again', 'The ID is retired on Submit.'),
+          ans('wait', byRebuild ? 'Keep it waiting: the ID stays for a node I add again by hand in Figma' : 'Keep it waiting: I will put the node back in Figma', 'The ID stays in the ledger and waits for the node.')], show: showBtn(code, `data-id="${esc(id)}"`) }));
       continue;
     }
     const inFig = fg.has(id) && e.origin === 'html' && e.node != null;
@@ -550,22 +558,26 @@ function missing(scope){var list=scope==='cmp'?qsOf(null):scope?qsOf(scope.datas
 return unans(list).map(function(q){return {screen:q.dataset.screen||null,key:q.dataset.ref||q.dataset.key,q:q};});}
 function closeGate(){var g=document.getElementById('gate');if(g&&!g.hidden){g.hidden=true;g.textContent='';barH();}}
 // an open question stops Submit: one line per screen, then "Submit the answered ones anyway" or "Go back"
+var KEPT_IF_LEFT=['hand','handCopy','rowAdded'];
 function showGate(ms,scope,b){var g=document.getElementById('gate'),order=[],by={};g.textContent='';
 ms.forEach(function(m){var k=m.screen==null?'':m.screen;if(!by[k]){by[k]=[];order.push(k);}by[k].push(m);});
 order.forEach(function(k){var l=by[k],p=document.createElement('p'),a=document.createElement('a');
-p.appendChild(document.createTextNode(plural(l.length,'question')+' not answered on '+(k===''?'the components':k)+': '+l.map(function(m){return m.key;}).join(', ')+' '));
+p.appendChild(document.createTextNode(plural(l.length,'question')+' not answered on '+(k===''?'the components':k)+': '+l.map(function(m){return m.key+(KEPT_IF_LEFT.indexOf(m.q.dataset.kind)>=0?' (kept with its ID if left)':'');}).join(', ')+' '));
 a.className='goto';a.textContent='→ Go to';a.href='#'+l[0].q.id;p.appendChild(a);g.appendChild(p);});
 var bs=document.createElement('span');bs.className='acts';
 var any=document.createElement('button'),back=document.createElement('button');any.type=back.type='button';any.id='gate-anyway';any.textContent='Submit the answered ones anyway';back.id='gate-back';back.textContent='Go back';
 any.onclick=function(){closeGate();doSave(b,scope,true);};back.onclick=function(){closeGate();goTo(ms[0].q);};
 bs.appendChild(any);bs.appendChild(back);g.appendChild(bs);g.hidden=false;barH();say('');}
-function afterText(j,scope){var o=j.open||{screens:{},components:0},codes=scope===null?Object.keys(o.screens):scope==='cmp'?[]:[scope.dataset.screen],parts=[],others=[],n=0,all0=0;
+function afterText(j,scope){var what=scope===null?'everything':scope==='cmp'?'the components':scope.dataset.screen,err0=j.rerunError?'The ids step failed: '+j.rerunError+'. ':'';
+// the ledger was saved but the server could not count what is open: say so, never "All answered"
+if(!j.open)return {t:(j.saved.length?err0+'Saved '+what:'Nothing saved')+'; could not count the open questions: '+(j.openError||'no count in the reply'),n:0};
+var o=j.open,codes=scope===null?Object.keys(o.screens):scope==='cmp'?[]:[scope.dataset.screen],parts=[],others=[],n=0,all0=0;
 codes.forEach(function(c){var k=o.screens[c]||0;if(k){n+=k;parts.push(c+' still has '+plural(k,'open question'));}});
 Object.keys(o.screens).forEach(function(c){all0+=o.screens[c];if(codes.indexOf(c)<0)others.push(c+' ('+o.screens[c]+')');});
 var kc=o.components||0;all0+=kc;
 if(scope===null||scope==='cmp'){if(kc){n+=kc;parts.push('The components still have '+plural(kc,'open question'));}}else if(kc)others.push('components ('+kc+')');
 var rest=others.length?'Still open: '+others.join(', '):'',err=j.rerunError?'The ids step failed: '+j.rerunError:'';
-if(!j.saved.length)return {t:(n?'Nothing saved: '+plural(n,'question')+' still open':'Nothing saved: no answer changed')+(rest?'. '+rest:''),n:n};
+if(!j.saved.length)return {t:(n?'Nothing saved: '+plural(n,'question')+' still open':'Nothing to submit'+(scope===null?'':' on '+what)+': no question and no change')+(rest?'. '+rest:''),n:n};
 if(err||n||rest){var head=n?parts.join('; '):(scope===null?'Everything':scope==='cmp'?'Components':scope.dataset.screen)+': all answered';return {t:[err,n||!err?head:'',rest].filter(Boolean).join('. '),n:all0};}
 return {t:j.next?'All answered. Next: '+j.next.why:'All answered.',cmd:j.next?j.next.cmd:null,n:0};}
 function showAfter(m){msg.textContent=m.t;msg.className='';if(m.cmd){msg.appendChild(document.createElement('br'));var c=document.createElement('code');c.textContent=m.cmd;msg.appendChild(c);}}
@@ -630,14 +642,14 @@ export function openQuestions({ ledger, report = null, hand = null }) {
   return { screens, components: keys(componentQuestions((ledger && ledger.components) || {}).out) };
 }
 
-export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, cmd, title = 'Review the IDs' }) {
+export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, lost = null, cmd, title = 'Review the IDs' }) {
   qn = 0;
   const rep = (report && report.screens) || {};
   const ir = new Map();
   for (const s of irScreens || []) { try { ir.set(screenCode(s.id ?? s.name), s); } catch { /* a screen with a bad code has no ledger */ } }
   const screens = Object.values(ledger.screens || {});
   const candOf = (L) => (candidates && candidates[L.screen]) || listCandidates(L);
-  const qs = new Map(screens.map((L) => [L.screen, screenQuestions(L, rep[L.screen], hand && hand[L.screen], candOf(L))]));
+  const qs = new Map(screens.map((L) => [L.screen, screenQuestions(L, rep[L.screen], hand && hand[L.screen], candOf(L), (lost && lost[L.screen]) || [])]));
   const cq = componentQuestions(ledger.components || {});
   const nq = [...qs.values()].reduce((n, x) => n + x.length, 0) + cq.out.length;
   // the box on top: a table of contents (one line per screen with questions), then the components' own group

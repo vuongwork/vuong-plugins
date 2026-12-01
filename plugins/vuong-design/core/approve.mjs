@@ -44,7 +44,10 @@
 //                     and not in this body's "rebuild"); a keep on them is no conflict. They are removed from
 //                     rebuild.json first (other keys kept; written through .tmp; the file deleted when nothing is left;
 //                     a "rebuild" in the same body is joined with what is left), then the keeps are saved. Any error in
-//                     any part: 400, nothing written.
+//                     any part: 400, nothing written. Should the allowlist write then fail, the reply is 500 "cancelled
+//                     the rebuild of <S> already; the keeps were not saved: <message>" (rebuild.json stays changed).
+//                     "rebuild", "fix" and "dropRebuild" are only for a figma.mjs check (a report screen with "figma",
+//                     or figmaReal): on a ds report each is refused (400, nothing written), as "dropKept" is.
 //                     Reply { saved, total, path, backup (null when the allowlist was not written), rebuild: <rebuild.json
 //                     path> | null, fix, dropped: [{ file, screen, node, width, kind }], cancelled: [id of dropRebuild], next }: next = nextSteps(project).next (next.mjs) when started with a project,
 //                     else null (a failure there is logged, never fails the save).
@@ -137,7 +140,7 @@ export function mergeRebuild({ report, approve, rebuild, saved = [], pending = [
   const known = new Set(((report && report.screens) || []).map((s) => s.summary && s.summary.screen));
   const screens = [...new Set(rebuild.screens)], components = [...new Set(rebuild.components || [])];
   const errors = screens.filter((s) => !known.has(s)).map((s) => `${s}: not a screen of this report`);
-  const drop = dropKept == null ? [] : dropKept;
+  const drop = Array.isArray(dropKept) ? dropKept : [];
   if (!(dropKept == null || strings(dropKept))) errors.push('"dropKept" must be a list of screens');
   else for (const s of drop) if (!screens.includes(s)) errors.push(`${s}: "dropKept" is only for a screen rebuilt in this Submit`);
   for (const s of screens) {
@@ -281,6 +284,10 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
           const rb = mergeRebuild({ report, approve: body.approve, rebuild: body.rebuild, saved: earlier, pending: pend ? pend.screens : [], dropKept: body.dropKept });
           errors.push(...rb.errors);
           if (body.dropKept != null && !figmaReal) errors.push('"dropKept" is only for a check on real Figma');
+          // the Figma choices on a ds report: refused (a rebuild.json there is read by nobody). A figma.mjs check report
+          // has "figma" on every screen (a screen edited by hand has no figmaReal readback, yet can be rebuilt)
+          const figmaCheck = figmaReal || (report.screens || []).some((s) => s && s.figma);
+          if (!figmaCheck) for (const k of ['rebuild', 'fix', 'dropRebuild']) if (body[k] != null) errors.push(`"${k}" is only for a check on real Figma`);
           if (body.fix != null && !(Number.isInteger(body.fix) && body.fix >= 0)) errors.push('"fix" must be a count (0 or more)');
           if (errors.length) return reply(res, 400, { error: errors.join('; '), errors });
           const rbPath = join(dir, 'rebuild.json');
@@ -302,7 +309,14 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
               return reply(res, 500, { error: `rebuild.json not changed: ${e.message} (nothing saved)` });
             }
           }
-          const backup = saved || dropped.length ? saveFile(allowlistPath, out) : null;
+          let backup = null;
+          try {
+            backup = saved || dropped.length ? saveFile(allowlistPath, out) : null;
+          } catch (e) {
+            // rebuild.json lost the cancelled ids already: say so, not "Not saved"
+            if (dr.drop.length) return reply(res, 500, { error: `cancelled the rebuild of ${dr.drop.join(', ')} already; the keeps were not saved: ${e.message}` });
+            throw e;
+          }
           if (rb.rebuild) {
             try {
               writeFileSync(`${rbPath}.tmp`, `${JSON.stringify({ v: 1, ...rb.rebuild, at: new Date().toISOString(), report: reportStamp(dir) }, null, 1)}\n`);

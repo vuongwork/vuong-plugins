@@ -36,6 +36,12 @@
 //   Figma" on such a screen shows div.rebuild-pending "<S> is still chosen for a rebuild on <day>: next.mjs will rebuild
 //   it" with the same button (day from GET /rebuild-info at); pressing it Submits with dropRebuild: [S] (approve.mjs
 //   removes S from rebuild.json first, then saves the keeps) and the message names "Cancelled the rebuild of <S>."
+//   A finding whose screen is in the unused rebuild.json (GET /rebuild-info pending after a reload, or chosen Rebuild in
+//   a Submit of the page) is done like a saved one: "Answered: Rebuild from the HTML", span.saved-note "on the list to
+//   rebuild from the HTML (rebuild.json)", counted as saved (Submit does not ask for it), with its own
+//   button.cancel-rebuild.cancel-done "Cancel the rebuild of <S>": it sends only { approve: [], dropRebuild: [S] }; on
+//   success the findings of S open again ("Not answered") and the message is "Cancelled the rebuild of <S>. Its
+//   findings need a choice again."
 //   Body: { approve: [keep entries, with the repeats], rebuild?: { screens, components: [] }, fix?: n, dropKept?: [S],
 //   dropRebuild?: [S] }; the reply's next step is shown.
 //   Choices survive a reload in localStorage 'vd-approve:<path>' ({ [anchor]: { v, r } }) until a Submit saves them.
@@ -669,6 +675,43 @@ function figmaApprovePage() {
     b.classList.add('done'); b.parentNode.classList.add('saved');
     if (!b.querySelector('.saved-note')) { var s = document.createElement('span'); s.className = 'saved-note'; s.textContent = note; b.appendChild(s); }
   }
+  // M5 (final fixes): a finding of a screen in the unused rebuild.json (after a reload, or rebuilt by a Submit of the
+  // page) is on the rebuild list: done, counted as saved, with its own "Cancel the rebuild of <S>" (cancelOnly)
+  function pendDone(b) {
+    var s = b.dataset.screen, r = b.querySelector('input[value="rebuild"]');
+    b.dataset.pendRb = s;
+    if (r) r.checked = true;
+    show(b); markDone(b, ' on the list to rebuild from the HTML (rebuild.json)');
+    if (b.querySelector('button.cancel-done')) return;
+    var k = document.createElement('button');
+    k.type = 'button'; k.className = 'cancel-rebuild cancel-done'; k.dataset.screen = s; k.textContent = 'Cancel the rebuild of ' + s;
+    k.addEventListener('click', function () { cancelOnly(s); });
+    b.appendChild(document.createTextNode(' ')); b.appendChild(k);
+  }
+  function reopen(b) {
+    delete b.dataset.pendRb;
+    b.classList.remove('done'); b.parentNode.classList.remove('saved');
+    all(b, 'input').forEach(function (x) { x.disabled = false; if (x.type === 'radio') x.checked = false; });
+    var n = b.querySelector('.saved-note'), k = b.querySelector('button.cancel-done');
+    if (n) n.remove(); if (k) { if (k.previousSibling && k.previousSibling.nodeType === 3) k.previousSibling.remove(); k.remove(); }
+    show(b);
+  }
+  // only the cancel is sent (the other choices on the page stay as they are, not sent)
+  function cancelOnly(s) {
+    if (!served) return;
+    say('Saving...');
+    fetch('./approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve: [], dropRebuild: [s] }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok) { say('Not saved: ' + (x.j.error || 'error'), 1); return; }
+        var off = x.j.cancelled || [];
+        pending = pending.filter(function (p) { return off.indexOf(p) < 0; });
+        cancelRb = cancelRb.filter(function (p) { return off.indexOf(p) < 0; });
+        boxes.forEach(function (b) { if (b.dataset.pendRb && off.indexOf(b.dataset.pendRb) >= 0) reopen(b); });
+        update();
+        say('Cancelled the rebuild of ' + off.join(', ') + '. Its findings need a choice again.' + (x.j.next ? ' Next: ' + x.j.next.why : ''), 0, x.j.next && x.j.next.cmd);
+      }, function (e) { say('Not saved: ' + e.message, 1); });
+  }
   function filter() {
     var on = only.checked;
     document.body.classList.toggle('only-open', on);
@@ -743,7 +786,8 @@ function figmaApprovePage() {
         boxes.forEach(function (b) {
           var v = picked(b);
           if (done(b) || !v) return;
-          markDone(b, v === 'keep' ? ' saved in the allowlist (applies on the next check)' : v === 'rebuild' ? ' on the list to rebuild from the HTML (rebuild.json)' : ' you will fix it in Figma');
+          if (v === 'rebuild') pendDone(b);
+          else markDone(b, v === 'keep' ? ' saved in the allowlist (applies on the next check)' : ' you will fix it in Figma');
         });
         var gone = (j.dropped || []).map(function (e) { return e.screen; });
         keptBefore = keptBefore.filter(function (e) { return gone.indexOf(e.screen) < 0; }).concat(c.approve);
@@ -786,6 +830,7 @@ function figmaApprovePage() {
     fetch('./rebuild-info').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       if (!j || !j.lost) return;
       lost = j.lost; pending = pending.concat(j.pending || []); if (j.at) pendingAt = j.at; boxes.forEach(warnText);
+      boxes.forEach(function (b) { if (!done(b) && pending.indexOf(b.dataset.screen) >= 0) pendDone(b); });
       update();
     }, function () {});
   }

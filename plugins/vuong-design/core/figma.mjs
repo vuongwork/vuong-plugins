@@ -69,7 +69,10 @@
 //   prints the plan --force for it): when the file has no "used" and this --force names every screen of it that exists in
 //   the ds run, and `cmp:<name>` for every component of it that exists, plan writes it again with "used": ISO (other keys
 //   kept) so next.mjs does not print it again; a screen or component it names that no longer exists is ignored (warning).
-//   A --force that misses one: file unchanged, warning "rebuild.json also asks for <S> (not in --force)".
+//   A --force that misses one: file unchanged, warning "rebuild.json also asks for <S> (not in --force)" (only while the file
+//   is pending; an older one, readRebuild state 'older', is left unchanged with no warning).
+//   A screen planned with --force records hash0 (its hash without the force) in state.json: the next plan without --force
+//   keeps it once built (not "changed since they were sent"); a state without hash0 compares by hash only.
 // serve (Figma bridge): sends the named batches (--send: comma-separated keys such as runtime,batch-01; `run` = the
 //   plan's this-run list; `pending` = every batch not done) through the local Figma Desktop plugin (figma-plugin/,
 //   figma-bridge.mjs) instead of use_figma, in plan order, and ingests each result as it arrives (the same checks as
@@ -210,7 +213,9 @@ export function withStateTokens(dsData, states) {
   return dsData;
 }
 
-// encodes every screen; hash per screen = its data alone (tables resolved), page and force included
+// encodes every screen; hash per screen = its data alone (tables resolved), page and force included; hashes0 = the
+// same without force (equal to hashes when force is empty): a screen built with --force is not "changed" on the next
+// plan without it (state.json screens[s].hash0)
 // components (plan 3b Task 6): dsData.components (components.json) marks the occurrences as instances and adds the
 // component batch items (figma-cmp.mjs); a screen's hash then covers the component items it uses.
 export function encodeAll(dsData, { page = 'Screens', force = [], cmpPage = 'Components' } = {}) {
@@ -224,12 +229,13 @@ export function encodeAll(dsData, { page = 'Screens', force = [], cmpPage = 'Com
     for (const e of encs) cmp.mark(e);
   }
   const itemHash = cmp ? new Map(cmp.items.map((x) => [tables.K[x.cm.k], sha(JSON.stringify(batchData([x], 0, cmpPage, [], false, { cm: 1 })))])) : null;
-  const hashes = Object.fromEntries(encs.map((e) => {
-    const base = JSON.stringify(batchData([e], 0, page, force, false, cmp ? { cp: cmpPage } : undefined));
+  const hashOf = (f) => Object.fromEntries(encs.map((e) => {
+    const base = JSON.stringify(batchData([e], 0, page, f, false, cmp ? { cp: cmpPage } : undefined));
     const u = cmp ? cmp.used(e) : [];
     return [e.screen, sha(u.length ? base + JSON.stringify(u.map((k) => itemHash.get(k) || k)) : base)];
   }));
-  return { encs, hashes, cmp };
+  const hashes = hashOf(force);
+  return { encs, hashes, hashes0: force.length ? hashOf([]) : hashes, cmp };
 }
 
 // the plan's items in send order: vars batches, the runtime, (with components: the component runtime and the
@@ -400,10 +406,12 @@ async function plan(argv, log) {
   let all, encoded, keep, cmpAgain = false, cmpScreens = [];
   try {
     encoded = encodeAll(dsData, { page, force: force.filter((f) => !f.startsWith('cmp:')), cmpPage });
-    // a screen built (or kept as edited) from the same data is not sent again
+    // a screen built (or kept as edited) from the same data is not sent again; one built with --force last time is
+    // compared without the force (hash0), unless this plan forces it again (a state without hash0: by hash only)
     keep = new Set(o.redo ? [] : ids.filter((s) => {
       const p = ps[s];
-      return p && (p.status === 'done' || p.status === 'skippedEdited') && p.hash === encoded.hashes[s] && pb[p.batch] && has(p.batch, 'screens');
+      const same = p && (p.hash === encoded.hashes[s] || (!force.includes(s) && p.hash0 != null && p.hash0 === encoded.hashes0[s]));
+      return same && (p.status === 'done' || p.status === 'skippedEdited') && pb[p.batch] && has(p.batch, 'screens');
     }));
     const first = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;
     all = planAll(dsData, { page, force, keep, first, encoded, prof: !!o.prof, cmpPage });
@@ -461,7 +469,7 @@ async function plan(argv, log) {
   for (const s of ids) {
     if (keep.has(s)) { st.screens[s] = ps[s]; continue; }
     if (ps[s] && (ps[s].status === 'done' || ps[s].status === 'skippedEdited') && !o.redo) changed.push(s);
-    st.screens[s] = { batch: all.find((b) => b.screens.includes(s)).key, status: 'pending', hash: encoded.hashes[s] };
+    st.screens[s] = { batch: all.find((b) => b.screens.includes(s)).key, status: 'pending', hash: encoded.hashes[s], hash0: encoded.hashes0[s] };
   }
   // ids batches (plan 6): the official IDs of the built screens and components whose IDs changed since last written
   const idsDir = resolve(o.ids || join(dsData.ds, 'ids'));
@@ -479,7 +487,8 @@ async function plan(argv, log) {
   if (rb.state === 'pending' || rb.state === 'older') {
     const gone = [...rb.screens.filter((s) => !ids.includes(s)), ...rb.components.filter((c) => !cnames.includes(c)).map((c) => `cmp:${c}`)];
     const miss = [...rb.screens.filter((s) => ids.includes(s) && !force.includes(s)), ...rb.components.filter((c) => cnames.includes(c) && !force.includes(`cmp:${c}`)).map((c) => `cmp:${c}`)];
-    if (miss.length) pre.push(`rebuild.json also asks for ${miss.join(', ')} (not in --force)`);
+    // an older file (a check ran after it) asks for nothing: no warning, left as it is
+    if (miss.length) { if (rb.state === 'pending') pre.push(`rebuild.json also asks for ${miss.join(', ')} (not in --force)`); }
     else {
       writeFileSync(rb.file, json({ ...rb.json, used: new Date().toISOString() }));
       if (gone.length) pre.push(`rebuild.json asked for ${gone.join(', ')}: no such screen or component any more (ignored)`);
@@ -701,7 +710,8 @@ async function ingest(argv, log) {
   } else {
     let failed = 0;
     for (const s of res.screens) {
-      const rec = { batch: key, result: file, ...(st.screens[s.screen] && st.screens[s.screen].hash ? { hash: st.screens[s.screen].hash } : {}) };
+      const prevRec = st.screens[s.screen];
+      const rec = { batch: key, result: file, ...(prevRec && prevRec.hash ? { hash: prevRec.hash } : {}), ...(prevRec && prevRec.hash0 ? { hash0: prevRec.hash0 } : {}) };
       if (s.extra && s.extra.length) rec.extra = s.extra;
       if (s.edited === true) Object.assign(rec, { status: 'skippedEdited', root: s.root, sig: s.sig, edited: true, skippedEdited: true });
       else if (s.root === undefined) { failed++; Object.assign(rec, { status: 'failed', errors: s.errors, fontMissing: s.fontMissing.length }); }

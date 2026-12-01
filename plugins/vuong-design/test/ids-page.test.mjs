@@ -26,7 +26,7 @@ const serve = (s) => startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.jso
 // the HTML of every element with class "q" in the decisions box: [{ attrs, html }]
 const qs = (html) => {
   const out = [];
-  const re = /<div class="q"([^>]*)>([\s\S]*?)<\/div><!--q-->/g;
+  const re = /<div class="q (?:open|answered)"([^>]*)>([\s\S]*?)<\/div><!--q-->/g;
   for (let m; (m = re.exec(html));) out.push({ attrs: m[1], html: m[2] });
   return out;
 };
@@ -40,7 +40,7 @@ const visible = (html) => {
 };
 // node paths (n.1.2) and Figma ids (1:23) are shown only under Details
 const noTechIds = (html) => { const v = visible(html); assert.doesNotMatch(v, /\bn\.\d/); assert.doesNotMatch(v, /\b\d+:\d+\b/); };
-const KINDS = ['match', 'gone', 'figmaGone', 'hand', 'handCopy', 'rowAdded', 'pick', 'cmatch', 'cgone'];
+const KINDS = ['match', 'gone', 'figmaGone', 'handGone', 'hand', 'handCopy', 'rowAdded', 'pick', 'cmatch', 'cgone'];
 
 test('page: nothing to decide; one block per screen with list cards, candidates only in the picker, Details, the file lock', async () => {
   const s = await setup();
@@ -104,14 +104,14 @@ test('page: the picture when the shot source is set, the sketch when null; one d
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('page: every kind of question appears when the data has it, with its answer buttons and Show on image', async () => {
+test('page: every kind of question appears when the data has it, with its radio choices, state and Show on image', async () => {
   const s = await setup();
   try {
     const L = readLedger(s.ids);
     const A = JSON.parse(JSON.stringify(L.screens.ABC1002));
     A.nodes.find((e) => e.id === 'ABC1002-HE-01').status = 'official';
     const hand = (id, figma, name) => ({ id, kind: 'frame', status: 'proposed', parent: 'ABC1002-TO', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma, cmp: null, name, copies: [] });
-    A.nodes.push(hand('ABC1002-TO-09', '1:2', 'hand made <b>'), hand('ABC1002-TO-10', '1:3', 'Tab 1'));
+    A.nodes.push(hand('ABC1002-TO-09', '1:2', 'hand made <b>'), hand('ABC1002-TO-10', '1:3', 'Tab 1'), hand('ABC1002-TO-11', '1:9', 'Gone tab'));
     A.nodes.find((e) => e.id === 'ABC1002-TA-L01').copies.push({ i: '4', node: null, figma: '1:5', origin: 'figma', status: 'proposed' });
     A.pending = [{ node: 'n.9', kind: 'text', layout: false, section: 'n.1', parent: 'n.1', loop: null, optional: false, fp: '', name: 'Q"1', cmp: null, hint: 'header', copies: [], candidates: ['ABC1002-HE-02', 'ABC1002-TO-01'] }];
     // a list dropped earlier, a node marked as a list by hand
@@ -123,7 +123,7 @@ test('page: every kind of question appears when the data has it, with its answer
       { id: 'C-old', key: 'old', kind: 'card', screen: 'ABC1002', node: null, fp: 'o', next: 1, status: 'official', pending: [], nodes: [] },
       { id: 'C-gone', key: 'gone', kind: 'card', screen: 'ABC1002', node: null, fp: 'g', next: 1, status: 'official', pending: [], nodes: [] }],
     pending: [{ key: 'card', kind: 'card', screen: 'ABC1002', node: 'n.7', fp: 'g', nodes: [], candidates: ['C-old'] }] };
-    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01'], figmaGone: ['ABC1002-HE-01'], notInFigma: ['ABC1002-PA-01'],
+    const rep = { screens: { ABC1002: { proposed: 1, official: 1, uncertain: [], gone: ['ABC1002-TO-02', 'ABC1002-HE-01', 'ABC1002-TO-11'], figmaGone: ['ABC1002-HE-01'], notInFigma: ['ABC1002-PA-01'],
       hand: { added: 1, copies: 1, deleted: 1, moved: 0, unwritten: 0, unclear: 1, questions: [{ id: 'ABC1002-HE-02', vi: '', fids: ['1:7', '1:8'] }] } } } };
     // the scan: TO-10 is a copy of HE-L01 (same vid; a list candidate), TO-09 was added (no vid); the two copies of
     // HE-02 that the pick question is about, one above the other
@@ -144,16 +144,27 @@ test('page: every kind of question appears when the data has it, with its answer
     assert.match(html, /<section id="todo">[\s\S]*Needs your decision \(\d+\)/);
     assert.doesNotMatch(html, /<p class="none">/);
     for (const q of all) {
-      const n = (q.html.match(/<button type="button" class="ans"/g) || []).length;
       const kind = q.attrs.match(/data-kind="([^"]+)"/)[1];
-      if (['gone', 'figmaGone', 'cgone'].includes(kind)) { assert.equal(n, 1, kind); assert.match(q.html, /class="ans" data-value="retire">Retire its ID</); } else assert.ok(n >= 2, `${kind}: ${n} answers`);
+      const radios = [...q.html.matchAll(/<input type="radio" name="(q\d+)" value="([^"]*)"/g)];
+      assert.ok(radios.length >= 2, `${kind}: ${radios.length} radios`);
+      assert.equal(new Set(radios.map((r) => r[1])).size, 1, `${kind}: one name per card`);
+      assert.doesNotMatch(q.html, /class="ans"/);
+      assert.match(q.html, /<span class="qstate">Not answered<\/span>/, kind);
+      const wait = new RegExp('<input type="radio" name="q\\d+" value="wait"> <span>Decide later: the ID waits</span>');
+      if (kind === 'handGone') assert.match(q.html, /value="wait"> <span>Keep it waiting: I will put the node back in Figma<\/span>/); // its own wording
+      else if (['match', 'gone', 'figmaGone', 'pick', 'cmatch', 'cgone'].includes(kind)) assert.match(q.html, wait, kind); else assert.doesNotMatch(q.html, /value="wait"/, kind);
+      if (['gone', 'figmaGone', 'cgone'].includes(kind)) { assert.deepEqual(radios.map((r) => r[2]), ['retire', 'wait'], kind); assert.match(q.html, /value="retire"> <span>Retire its ID<\/span><span class="cons">[^<]+<\/span>/); }
       if (!kind.startsWith('c')) assert.match(q.html, /<button type="button" class="show" data-screen="ABC1002" data-(id|fid|node)="/, kind);
       if (!kind.startsWith('c')) assert.match(q.attrs, /data-screen="ABC1002"/);
     }
     // matches: one button per old ID, then "No, it is new"; the node path is not in the source outside Details
+    const names = [...html.matchAll(/<input type="radio" name="(q\d+)"/g)].map((r) => r[1]);
+    assert.ok(names.length > all.length);
+    assert.equal(new Set(names).size, all.length, 'one radio name per card, unique on the page');
+    assert.ok(all.every((q) => html.includes(`<div class="q open"${q.attrs}>`)));
     const m = get('match');
-    assert.match(m.html, /data-value="ABC1002-HE-02"/);
-    assert.match(m.html, /data-value="new">No, it is new</);
+    assert.match(m.html, /value="ABC1002-HE-02"/);
+    assert.match(m.html, /value="new"> <span>No, it is new<\/span>/);
     assert.match(m.html, /Q&quot;1/);
     assert.match(m.attrs, /data-key="n\.9"/, 'attributes keep the plain node path');
     noTechIds(html);
@@ -169,13 +180,13 @@ test('page: every kind of question appears when the data has it, with its answer
     const hc = get('handCopy', 'ABC1002-TO-10');
     assert.match(hc.attrs, /data-of="ABC1002-HE-L01"/);
     assert.match(hc.html, /appears twice/);
-    assert.match(hc.html, /data-value="tpl">It is a row of a list</);
+    assert.match(hc.html, /value="tpl"> <span>It is a row of a list<\/span>/);
     const ra = get('rowAdded', 'ABC1002-TA-L01 [4]');
-    assert.match(ra.html, /data-value="keep">Keep as row \[4\]</);
+    assert.match(ra.html, /value="keep"> <span>Keep as row \[4\]<\/span>/);
     const pk = get('pick', 'ABC1002-HE-02');
     // the copies are told apart by place, each with its own box and Show button; no Figma id for the reader
-    assert.match(pk.html, /data-value="1:7" data-fid="1:7">Copy 1, 2nd from the top</);
-    assert.match(pk.html, /data-value="1:8" data-fid="1:8">Copy 2, the top one</);
+    assert.match(pk.html, /value="1:7" data-fid="1:7"> <span>Copy 1, 2nd from the top<\/span>/);
+    assert.match(pk.html, /value="1:8" data-fid="1:8"> <span>Copy 2, the top one<\/span>/);
     for (const f of ['1:7', '1:8']) {
       assert.match(pk.html, new RegExp(`<button type="button" class="show" data-screen="ABC1002" data-fid="${f}">`));
       assert.match(html, new RegExp(`<div class="hl fid" data-fid="${f}"`));
@@ -207,7 +218,34 @@ test('page: every kind of question appears when the data has it, with its answer
     assert.match(nf, /ABC1002-PA-01/);
     assert.doesNotMatch(nf.slice(0, nf.indexOf('</table>')), /<input|<select|<button/);
     // the screen header counts the questions of the screen
-    assert.match(html, /<section class="scr" data-screen="ABC1002"[^>]*>\s*<h2>ABC1002 <span[^>]*>· \d+ IDs · 7 to decide<\/span>/);
+    assert.match(html, /<section class="scr" data-screen="ABC1002"[^>]*>\s*<h2>ABC1002 <span[^>]*>· \d+ IDs · 8 to decide<\/span>/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('page: a node added by hand and deleted in Figma is "Deleted in Figma", never "Gone from the HTML"', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const A = JSON.parse(JSON.stringify(L.screens.ABC1002));
+    A.nodes.push({ id: 'ABC1002-TO-09', kind: 'frame', status: 'official', parent: 'ABC1002-TO', loop: null, optional: false, fp: '', origin: 'figma', node: null, figma: '1:2', cmp: null, name: 'by hand', copies: [] });
+    const rep = { screens: { ABC1002: { proposed: 0, official: 1, uncertain: [], gone: ['ABC1002-TO-09'], figmaGone: ['ABC1002-TO-09'], notInFigma: [] } } };
+    const html = idsPage({ ledger: { screens: { ABC1002: A }, components: null }, report: rep, irScreens: IR.screens, cmd: 'c' });
+    const cards = qs(html).filter((q) => q.attrs.includes('data-key="ABC1002-TO-09"'));
+    assert.equal(cards.length, 1);
+    assert.match(cards[0].attrs, /data-kind="handGone"/);
+    assert.match(cards[0].html, /was added by hand in Figma and is now deleted there\./);
+    assert.match(cards[0].html, /Deleted in Figma/);
+    assert.doesNotMatch(cards[0].html, /Gone from the HTML/);
+    assert.deepEqual([...cards[0].html.matchAll(/<input type="radio" name="q\d+" value="([^"]+)"/g)].map((m) => m[1]), ['retire', 'wait']);
+    assert.match(cards[0].html, /Retire its ID: the node is gone for good; the ID is never given again/);
+    assert.match(cards[0].html, /Keep it waiting: I will put the node back in Figma/);
+    // only in rep.gone (not figmaGone): the same single card
+    const rep2 = { screens: { ABC1002: { ...rep.screens.ABC1002, figmaGone: [] } } };
+    const html2 = idsPage({ ledger: { screens: { ABC1002: A }, components: null }, report: rep2, irScreens: IR.screens, cmd: 'c' });
+    assert.deepEqual(qs(html2).filter((q) => q.attrs.includes('data-key="ABC1002-TO-09"')).map((q) => q.attrs.match(/data-kind="(\w+)"/)[1]), ['handGone']);
+    // the answer retires it
+    const r = applyIdsAnswers({ screens: { ABC1002: A }, components: null }, { screens: { ABC1002: { deleted: ['ABC1002-TO-09'] } } });
+    assert.equal(r.ledger.screens.ABC1002.nodes.find((e) => e.id === 'ABC1002-TO-09').status, 'deleted');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -447,7 +485,25 @@ test('browser: no page errors; Preview all shows counts; drop a list, answer a m
     await sec.locator('input.is-list[data-tpl="ABC1002-TA-L01"]').uncheck();
     const q = page.locator('#todo div.q[data-screen="ABC1002"][data-kind="match"]');
     assert.equal(await q.count(), 1);
-    await q.locator('button.ans[data-value="new"]').click();
+    assert.equal(await q.locator('span.qstate').textContent(), 'Not answered');
+    assert.match(await q.getAttribute('class'), /\bopen\b/);
+    const checks = [];
+    page.on('request', (r) => { if (r.url().endsWith('/ids/check')) checks.push(JSON.parse(r.postData())); });
+    await q.locator('input[value="new"]').check();
+    assert.match(await q.getAttribute('class'), /\banswered\b/);
+    assert.equal(await q.locator('span.qstate').textContent(), 'Answered: No, it is new');
+    // Decide later: the card counts as answered, and nothing is sent for it
+    const key = await q.getAttribute('data-key');
+    await q.locator('input[value="wait"]').check();
+    assert.equal(await q.locator('span.qstate').textContent(), 'Answered: Decide later: the ID waits');
+    await page.waitForTimeout(500);
+    const last = checks[checks.length - 1];
+    assert.ok(last, 'a check ran');
+    assert.equal(last.screens.ABC1002.matches[key], undefined, 'wait sends no answer');
+    assert.deepEqual(last.screens.ABC1002.matches, {});
+    await q.locator('input[value="new"]').check();
+    await page.waitForTimeout(500);
+    assert.equal(checks[checks.length - 1].screens.ABC1002.matches[key], 'new');
     await sec.locator('select.addsel').selectOption('ABC1002-PA-L02');
     assert.equal(await sec.locator('ul.marks li').count(), 1);
     const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
@@ -756,8 +812,8 @@ test('browser: Show on image; Submit one screen keeps the unsaved answers of the
     assert.match(await page.textContent('#msg'), /^Not on the picture of ABC1002/);
     await page.reload();
     // answer both questions; Submit ABC1002 only
-    await qx.locator('button.ans[data-value="new"]').click();
-    await qa.locator('button.ans[data-value="new"]').click();
+    await qx.locator('input[value="new"]').check();
+    await qa.locator('input[value="new"]').check();
     const fa = join(s.ids, 'ABC1002.json'), fx = join(s.ids, 'XYZ01.json');
     const x0 = readFileSync(fx, 'utf8');
     await saveAndReload(page, page.locator('section.scr[data-screen="ABC1002"] button.save'));
@@ -767,7 +823,7 @@ test('browser: Show on image; Submit one screen keeps the unsaved answers of the
     assert.equal(await page.locator('#todo div.q[data-screen="ABC1002"]').count(), 0, 'the answered question is gone');
     assert.equal(await page.locator('#unsaved').textContent(), 'Unsaved answers on XYZ01.');
     const qx2 = page.locator('#todo div.q[data-screen="XYZ01"][data-kind="match"]');
-    assert.equal(await qx2.locator('button.ans.on').getAttribute('data-value'), 'new');
+    assert.equal(await qx2.locator('input[type=radio]:checked').getAttribute('value'), 'new');
     assert.match(await qx2.getAttribute('class'), /answered/);
     // the restored answer is a real one: Submit XYZ01 saves it
     await saveAndReload(page, page.locator('section.scr[data-screen="XYZ01"] button.save'));
@@ -843,8 +899,8 @@ test('browser: Submit components confirms the official component IDs it retires;
     const qg = page.locator('#todo div.q[data-kind="cgone"][data-key="C-gone"]');
     assert.equal(await qg.getAttribute('data-official'), '1');
     assert.equal(await page.locator('#todo div.q[data-kind="cgone"][data-key="C-new"]').getAttribute('data-official'), null);
-    await qg.locator('button.ans[data-value="retire"]').click();
-    await page.locator('#todo div.q[data-kind="cgone"][data-key="C-new"] button.ans').click();
+    await qg.locator('input[value="retire"]').check();
+    await page.locator('#todo div.q[data-kind="cgone"][data-key="C-new"] input[value="retire"]').check();
     const f = join(s.ids, '_components.json');
     const before = readFileSync(f, 'utf8'), bak0 = existsSync(`${f}.bak`) ? readFileSync(`${f}.bak`, 'utf8') : null;
     page.once('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
@@ -903,7 +959,7 @@ test('browser: Submit of one screen brings back the list switches and marks of a
     await sa.locator('select.addsel').selectOption('ABC1002-PA-L02');
     const fa = join(s.ids, 'ABC1002.json');
     const a0 = readFileSync(fa, 'utf8');
-    await page.locator('#todo div.q[data-screen="XYZ01"] button.ans[data-value="new"]').click();
+    await page.locator('#todo div.q[data-screen="XYZ01"] input[value="new"]').check();
     await saveAndReload(page, page.locator('section.scr[data-screen="XYZ01"] button.save'));
     await page.waitForFunction(() => !document.getElementById('unsaved').hidden);
     assert.equal(readFileSync(fa, 'utf8'), a0, 'the other screen is not saved');
@@ -963,7 +1019,7 @@ test('browser: on the scan\'s picture Show on image finds a copy made by hand; "
     assert.equal(await foc.getAttribute('data-fid'), '1:20');
     assert.doesNotMatch(await page.textContent('#msg'), /Not on the picture/);
     // "Keep, no ID": a proposed ID is retired, no official one: Submit asks nothing
-    await q.locator('button.ans[data-value="skip"]').click();
+    await q.locator('input[value="skip"]').check();
     const sec = page.locator('section.scr[data-screen="ABC1002"]');
     const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
     await sec.locator('button.save').click();

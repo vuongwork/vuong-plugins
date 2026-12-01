@@ -22,14 +22,21 @@
 //   listCandidates } (missing: computed), hand = the decoded hand files { [code]: { nodes } } (tells a node copied by
 //   hand from one added). Structure the page script relies on:
 //   - section#todo "Needs your decision (n)": per screen div.qgroup[data-screen], then div.qgroup[data-components] with
-//     button.save-cmp; each question div.q[data-screen][data-kind][data-key] (components: no data-screen) with
-//     button.ans[data-value] and button.show[data-screen][data-id | data-fid | data-node] (screens only). Kinds and
-//     values: match (old ID | 'new'; key = node path), gone / figmaGone / cgone ('retire'), hand ('keep' | 'skip'),
+//     button.save-cmp; each question div.q[data-screen][data-kind][data-key] (components: no data-screen), class open
+//     (Not answered, warn border) or answered (green border), with span.qstate ("Not answered" | "Answered: <label>"), its
+//     answers as radio choices label.opt > input[type=radio][name="q<n>" (unique on the page)][value] + span (the label)
+//     + span.cons (what the choice does), and button.show[data-screen][data-id | data-fid | data-node] (screens only).
+//     The page script reads the choice with chosen(q) (the checked radio or null). Value 'wait' ("Decide later: the ID
+//     waits") is on the kinds where no answer means the ID waits (match, gone, figmaGone, handGone, pick, cmatch, cgone)
+//     and sends nothing; hand, handCopy and rowAdded have none (no answer keeps the node, its ID becomes official on
+//     Submit). Kinds and values: match (old ID | 'new'; key = node path), gone / figmaGone / handGone / cgone ('retire';
+//     gone: an html node gone from the HTML; handGone: a node added by hand in Figma, deleted there, "Deleted in Figma"),
+//     hand ('keep' | 'skip'),
 //     handCopy ('keep' | 'skip' | 'tpl' -> loops.added gets data-of, copyRows gets the key; only when the original
 //     data-of is a list candidate, else the copy is asked as hand), rowAdded ('keep' | 'skip'; key 'ID [i]'); the nodes
 //     inside a copy made by hand get no card of their own: the copy's card names them and carries their IDs in
 //     data-below ('skip' sends them to deleted too; 'tpl' retires them through copyRows),
-//     pick (Figma node id; each answer and its own button.show carry data-fid; copies named by place from the scan),
+//     pick (Figma node id; each radio and its own button.show carry data-fid; copies named by place from the scan),
 //     cmatch (C-ID | 'new'). None: p.none "Nothing to decide."
 //   - section.scr[data-screen][data-nids][data-keep-dropped][data-keep-added] per screen (nids = IDs on a node, as the
 //     preview counts them; keep-* = loops entries no card shows, sent back unchanged): h2 (code, span.count: IDs,
@@ -154,11 +161,17 @@ function sketch(L, irScreen) {
 }
 
 // ---- the decisions box ----
-const ans = (v, label) => `<button type="button" class="ans" data-value="${esc(v)}">${label}</button>`;
+// one radio choice; the name is given by card() (one per card, unique on the page); cons says what the choice does
+const ans = (v, label, cons = '', attrs = '') => `<label class="opt"><input type="radio" name="@q" value="${esc(v)}"${attrs}> <span>${label}</span>${cons ? `<span class="cons">${cons}</span>` : ''}</label>`;
+const WAIT = 'Decide later: the ID waits';
+const waitAns = () => ans('wait', WAIT, 'Nothing is saved for it; it stays on the list until you decide.');
+let qn = 0;
 const showBtn = (code, attrs) => `<button type="button" class="show" data-screen="${esc(code)}" ${attrs}>Show on image</button>`;
 // one question card; the closing comment marks its end (tests)
-const card = ({ screen = null, kind, key, extra = '', title, body, note = '', answers, show = '' }) =>
-  `<div class="q"${screen != null ? ` data-screen="${esc(screen)}"` : ''} data-kind="${kind}" data-key="${key}"${extra}><p class="qt">${title}</p><p>${body}</p>${note ? `<p class="small muted">${note}</p>` : ''}<div class="answers">${answers.join('')}${show}</div></div><!--q-->`;
+const card = ({ screen = null, kind, key, extra = '', title, body, note = '', answers, show = '' }) => {
+  const name = `q${++qn}`;
+  return `<div class="q open"${screen != null ? ` data-screen="${esc(screen)}"` : ''} data-kind="${kind}" data-key="${key}"${extra}><p class="qt">${title} <span class="qstate">Not answered</span></p><p>${body}</p>${note ? `<p class="small muted">${note}</p>` : ''}<div class="answers"><div class="opts" role="radiogroup" aria-label="${esc(title)}">${answers.join('').replace(/name="@q"/g, `name="${name}"`)}</div>${show}</div></div><!--q-->`;
+};
 
 function screenQuestions(L, rep, handFile, cands) {
   const code = L.screen, out = [];
@@ -170,24 +183,32 @@ function screenQuestions(L, rep, handFile, cands) {
   pend.filter((p) => p.candidates.length).forEach((p, i) => out.push(card({ screen: code, kind: 'match', key: esc(p.node), title: 'Changed in the HTML',
     body: `This ${what(p)} changed in the HTML. Is it still the same as one of these?`,
     note: i === 0 && below ? `${below} node(s) below it wait for this answer.` : '',
-    answers: [...p.candidates.map((c) => ans(c, `Yes, ${desc(c)}`)), ans('new', 'No, it is new')], show: showBtn(code, `data-node="${esc(p.node)}"`) })));
+    answers: [...p.candidates.map((c) => ans(c, `Yes, ${desc(c)}`, `The node keeps ${esc(c)}.`)), ans('new', 'No, it is new', 'The node gets a new ID.'), waitAns()], show: showBtn(code, `data-node="${esc(p.node)}"`) })));
   // gone from the HTML, and deleted by hand in Figma while still in the HTML (figmaDeleted)
   const fg = new Set((rep && rep.figmaGone) || []);
   for (const id of (rep && rep.gone) || []) {
     const e = byId.get(id);
     if (!e || !live(e)) continue;
+    if (e.origin === 'figma') {
+      // added by hand in Figma, deleted there: it is not in the HTML, so it is never "gone from the HTML"
+      out.push(card({ screen: code, kind: 'handGone', key: esc(id), title: 'Deleted in Figma',
+        body: `<code>${esc(id)}</code> was added by hand in Figma and is now deleted there.`,
+        answers: [ans('retire', 'Retire its ID: the node is gone for good; the ID is never given again', 'The ID is retired on Submit.'), ans('wait', 'Keep it waiting: I will put the node back in Figma', 'The ID stays in the ledger and waits for the node.')], show: showBtn(code, `data-id="${esc(id)}"`) }));
+      continue;
+    }
     const inFig = fg.has(id) && e.origin === 'html' && e.node != null;
     out.push(card({ screen: code, kind: inFig ? 'figmaGone' : 'gone', key: esc(id), title: inFig ? 'Deleted in Figma' : 'Gone from the HTML',
       body: inFig ? `${desc(id)} was deleted in Figma but is still in the HTML.` : `${desc(id)} is gone from the HTML.`,
       note: inFig ? 'Not answered: the ID waits. If the screen is built again from the HTML later (figma.mjs plan --force), the rebuilt node gets a new ID.' : 'Not answered: the ID waits in the ledger. A retired ID is never given again.',
-      answers: [ans('retire', 'Retire its ID')], show: showBtn(code, `data-id="${esc(id)}"`) }));
+      answers: [ans('retire', 'Retire its ID', inFig ? 'The ID is retired on Submit; the node stays in the HTML and gets a new ID if the screen is built again.' : 'The ID is retired on Submit and is never given again.'), waitAns()], show: showBtn(code, `data-id="${esc(id)}"`) }));
   }
   // nodes added by hand in Figma; a copy of a node of the HTML (the scan saw the original's ID on it) can be a list row
   const vidOf = new Map();
   for (const row of (handFile && handFile.nodes) || []) if (Array.isArray(row) && row[0] && (row[1] === '' || row[1] == null)) vidOf.set(row[2], row[0]);
   // "It is a row of a list" only when the original can be marked as a list (a list candidate)
   const candSet = new Set(cands.map((c) => c.id));
-  const asked = (e) => !!e && e.origin === 'figma' && e.status === 'proposed' && !fg.has(e.id);
+  const gn = new Set((rep && rep.gone) || []);
+  const asked = (e) => !!e && e.origin === 'figma' && e.status === 'proposed' && !fg.has(e.id) && !gn.has(e.id);
   const ofOf = (e) => { const o = vidOf.get(e.figma); return o && o !== e.id && byId.has(o) && live(byId.get(o)) && byId.get(o).origin === 'html' && byId.get(o).node != null ? o : null; };
   // the topmost node added by hand above e (itself when its parent was not added by hand); the nodes inside a copy made
   // by hand are named on the copy's card, whose answer covers them
@@ -210,11 +231,11 @@ function screenQuestions(L, rep, handFile, cands) {
     const below = kids.length ? ` data-below="${esc(kids.map((k) => k.id).join(' '))}"` : '';
     const show = showBtn(code, `data-id="${esc(e.id)}" data-fid="${esc(e.figma)}"`);
     if (of && candSet.has(of)) out.push(card({ screen: code, kind: 'handCopy', key: esc(e.id), extra: ` data-of="${esc(of)}"${below}`, title: 'Copied by hand in Figma',
-      body: `${what(e)} appears twice (copied by hand from ${desc(of)}).${inCopy}${holds}`, note: `It is a row of a list: ${esc(of)} becomes a list and the copy one of its rows.`,
-      answers: [ans('keep', `Keep, new ID (<code>${esc(e.id)}</code>)`), ans('skip', 'Keep, no ID'), ans('tpl', 'It is a row of a list')], show }));
+      body: `${what(e)} appears twice (copied by hand from ${desc(of)}).${inCopy}${holds}`, note: 'Left unanswered it is kept with a new ID.',
+      answers: [ans('keep', `Keep, new ID (<code>${esc(e.id)}</code>)`, 'The ID becomes official on Submit.'), ans('skip', 'Keep, no ID', 'No ID; it is not asked again.'), ans('tpl', 'It is a row of a list', `${esc(of)} becomes a list and the copy one of its rows.`)], show }));
     else out.push(card({ screen: code, kind: 'hand', key: esc(e.id), extra: below, title: 'Added by hand in Figma',
-      body: `Added by hand in Figma: ${what(e)}${from}.${inCopy}${holds}`, note: 'Kept, its ID becomes official on Submit and the ids batch writes it onto the node; with no ID it is not asked again.',
-      answers: [ans('keep', `Keep, give it an ID (<code>${esc(e.id)}</code>)`), ans('skip', 'Keep, no ID')], show }));
+      body: `Added by hand in Figma: ${what(e)}${from}.${inCopy}${holds}`, note: 'Left unanswered it is kept: its ID becomes official on Submit and the ids batch writes it onto the node.',
+      answers: [ans('keep', `Keep, give it an ID (<code>${esc(e.id)}</code>)`, 'The ID becomes official on Submit.'), ans('skip', 'Keep, no ID', 'No ID; it is not asked again.')], show }));
   }
   // list rows added by hand (the template's ID with a new index), written only after Submit
   for (const e of L.nodes) {
@@ -223,7 +244,7 @@ function screenQuestions(L, rep, handFile, cands) {
       if (c.origin !== 'figma' || c.status !== 'proposed') continue;
       const k = `${e.id} [${c.i}]`;
       out.push(card({ screen: code, kind: 'rowAdded', key: esc(k), title: 'A row added by hand in Figma',
-        body: `A row was added to the list ${desc(e.id)}.`, answers: [ans('keep', `Keep as row [${esc(c.i)}]`), ans('skip', 'Keep, no ID')],
+        body: `A row was added to the list ${desc(e.id)}.`, note: 'Left unanswered it is kept as a row.', answers: [ans('keep', `Keep as row [${esc(c.i)}]`, 'The row gets its number on Submit.'), ans('skip', 'Keep, no ID', 'No ID; it is not asked again.')],
         show: showBtn(code, `data-id="${esc(k)}" data-fid="${esc(c.figma)}"`) }));
     }
   }
@@ -234,7 +255,7 @@ function screenQuestions(L, rep, handFile, cands) {
     const names = copyNames(x.fids, sb);
     out.push(card({ screen: code, kind: 'pick', key: esc(k), title: 'Copies in Figma',
       body: `${x.fids.length} copies in Figma carry ${desc(x.id)}${x.vi ? ` [${esc(x.vi)}]` : ''}. Which one keeps it?`, note: 'The others get IDs of their own on the next ids run.',
-      answers: x.fids.map((f, i) => `<button type="button" class="ans" data-value="${esc(f)}" data-fid="${esc(f)}">${esc(names[i])}</button>`),
+      answers: [...x.fids.map((f, i) => ans(f, esc(names[i]), 'This copy keeps the ID.', ` data-fid="${esc(f)}"`)), waitAns()],
       // one Show on image per copy: each points at its own box (div.hl[data-fid])
       show: x.fids.map((f, i) => `<button type="button" class="show" data-screen="${esc(code)}" data-fid="${esc(f)}">Show copy ${i + 1}</button>`).join('') }));
   }
@@ -246,18 +267,18 @@ function componentQuestions(C) {
   const open = new Set([...(C.pending || []).flatMap((p) => p.candidates), ...(C.components || []).flatMap((c) => (c.pending || []).flatMap((p) => p.candidates))]);
   for (const p of C.pending || []) out.push(card({ kind: 'cmatch', key: esc(p.key), title: 'Component changed',
     body: `Component <code>${esc(p.key)}</code> (${esc(p.kind)}, screen ${esc(p.screen)}) changed in the HTML. Is it still the same as one of these?`,
-    answers: [...p.candidates.map((c) => ans(c, `Yes, <code>${esc(c)}</code>`)), ans('new', 'No, it is new')] }));
+    answers: [...p.candidates.map((c) => ans(c, `Yes, <code>${esc(c)}</code>`, `It keeps ${esc(c)}.`)), ans('new', 'No, it is new', 'It gets a new ID.'), waitAns()] }));
   for (const c of C.components || []) {
     for (const p of c.pending || []) if (p.candidates.length) out.push(card({ kind: 'cmatch', key: esc(p.node), title: 'Component node changed',
       body: `This ${what(p)} in <code>${esc(c.id)}</code> changed in the HTML. Is it still the same as one of these?`,
-      answers: [...p.candidates.map((x) => ans(x, `Yes, <code>${esc(x)}</code>`)), ans('new', 'No, it is new')] }));
+      answers: [...p.candidates.map((x) => ans(x, `Yes, <code>${esc(x)}</code>`, `It keeps ${esc(x)}.`)), ans('new', 'No, it is new', 'It gets a new ID.'), waitAns()] }));
     // gone: no template node any more; not while it is a candidate of an open question or waits for one
     const waits = (c.pending || []).some((p) => p.candidates.length);
     if (live(c) && c.node == null && c.origin !== 'figma' && !open.has(c.id) && !waits) out.push(card({ kind: 'cgone', key: esc(c.id), extra: c.status === 'official' ? ' data-official="1"' : '', title: 'Component gone',
-      body: `Component <code>${esc(c.id)}</code> (${esc(c.kind)}) is gone from the HTML.`, note: 'Not answered: the ID waits. A retired ID is never given again.', answers: [ans('retire', 'Retire its ID')] }));
+      body: `Component <code>${esc(c.id)}</code> (${esc(c.kind)}) is gone from the HTML.`, note: 'Not answered: the ID waits. A retired ID is never given again.', answers: [ans('retire', 'Retire its ID', 'The ID is retired on Submit and is never given again.'), waitAns()] }));
     if (c.node != null) for (const k of c.nodes || []) {
       if (live(k) && k.node == null && k.origin !== 'figma' && !open.has(k.id)) out.push(card({ kind: 'cgone', key: esc(k.id), extra: k.status === 'official' ? ' data-official="1"' : '', title: 'Component node gone',
-        body: `<code>${esc(k.id)}</code> ${what(k)} of <code>${esc(c.id)}</code> is gone from the HTML.`, answers: [ans('retire', 'Retire its ID')] }));
+        body: `<code>${esc(k.id)}</code> ${what(k)} of <code>${esc(c.id)}</code> is gone from the HTML.`, answers: [ans('retire', 'Retire its ID', 'The ID is retired on Submit and is never given again.'), waitAns()] }));
       if (k.origin === 'figma' && live(k)) info.push(`<tr><td><code>${esc(k.id)}</code> ${what(k)}</td><td>${esc(k.figma)}</td><td>${esc(k.status)}</td></tr>`);
     }
   }
@@ -384,7 +405,8 @@ button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:
 select,input{font:inherit;max-width:100%}code{font:12px ui-monospace,monospace;overflow-wrap:anywhere}
 #todo{border-left:4px solid var(--warn);background:var(--warn-bg);padding:4px 12px 10px;margin:12px 0}#todo h2{border:0;margin:6px 0;padding:0}#todo .none{color:var(--ok)}
 .qgroup h3{margin:10px 0 4px}.q{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--bg);max-width:760px}.q p{margin:2px 0}.q .qt{font-weight:600}
-.q.answered{border-color:var(--ok)}.answers{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}button.ans.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}button.show{margin-left:auto}
+.q.open{border-color:var(--warn)}.q.answered{border-color:var(--ok)}.qstate{font-weight:400;font-size:12px;margin-left:6px;color:var(--warn)}.q.answered .qstate{color:var(--ok)}
+.answers{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin-top:6px}.opts{flex:1 1 300px;display:flex;flex-direction:column;gap:4px}label.opt{display:block;cursor:pointer}label.opt .cons{display:block;margin-left:22px;font-size:12px;color:var(--muted)}button.show{margin-left:auto}
 .cols{display:flex;gap:16px;align-items:flex-start}.shotwrap{flex:0 1 auto;max-width:60%;max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:8px}.side{flex:1 1 280px;min-width:0}
 @media (max-width: 720px){.cols{flex-direction:column}.shotwrap{max-width:100%}.side{flex-basis:auto;width:100%}}
 .shot{position:relative}.shot img,.shot svg{display:block}
@@ -416,19 +438,21 @@ function base(id){return String(id).replace(/ \\[[^\\]]*\\]$/,'');}
 function cmpI(a,b){var x=a.split('.').map(Number),y=b.split('.').map(Number);for(var i=0;i<Math.max(x.length,y.length);i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)-(y[i]||0);return 0;}
 function serverDown(e,saved){say('The server did not reply ('+e.message+').'+(saved?'':' Nothing saved.')+' Start it again: '+document.body.dataset.cmd,1);}
 // ---- answers on the page ----
-function setAns(q,b){all(q,'button.ans').forEach(function(x){x.classList.remove('on');x.setAttribute('aria-pressed','false');});if(b){b.classList.add('on');b.setAttribute('aria-pressed','true');}q.classList.toggle('answered',!!b);}
+function chosen(q){return q.querySelector('input[type=radio]:checked');}
+function setAns(q,r){if(r)r.checked=true;else all(q,'input[type=radio]').forEach(function(x){x.checked=false;});var st=q.querySelector('span.qstate');q.classList.toggle('answered',!!r);q.classList.toggle('open',!r);
+if(st)st.textContent=r?'Answered: '+r.parentNode.querySelector('span').textContent:'Not answered';}
 function isOn(c){return c.querySelector('input.is-list').checked&&!c.classList.contains('unmarked');}
 function screenAnswers(sc){var code=sc.dataset.screen,a={sections:{},matches:{},deleted:[],figmaDeleted:[],copiesSkipped:[],copyRows:[],figmaPick:{},loops:{dropped:words(sc.dataset.keepDropped),added:words(sc.dataset.keepAdded)}};
 function add(id){if(a.loops.added.indexOf(id)<0)a.loops.added.push(id);}
 all(sc,'input.sec').forEach(function(i){var v=i.value.trim().toUpperCase();if(v!==i.dataset.from)a.sections[i.dataset.from]=v;});
 all(sc,'div.list').forEach(function(c){var on=c.querySelector('input.is-list').checked;if(c.querySelector('button.unmark')){if(on&&!c.classList.contains('unmarked'))add(c.dataset.tpl);}else if(!on&&a.loops.dropped.indexOf(c.dataset.tpl)<0)a.loops.dropped.push(c.dataset.tpl);});
 all(sc,'ul.marks li').forEach(function(l){add(l.dataset.id);});
-qsOf(code).forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;var k=q.dataset.key,v=b.dataset.value,kind=q.dataset.kind;
-if(kind==='match')a.matches[k]=v;else if(kind==='gone')a.deleted.push(k);else if(kind==='figmaGone')a.figmaDeleted.push(k);
+qsOf(code).forEach(function(q){var b=chosen(q);if(!b||b.value==='wait')return;var k=q.dataset.key,v=b.value,kind=q.dataset.kind;
+if(kind==='match')a.matches[k]=v;else if(kind==='gone'||kind==='handGone')a.deleted.push(k);else if(kind==='figmaGone')a.figmaDeleted.push(k);
 else if(kind==='hand'||kind==='handCopy'){if(v==='skip'){a.deleted.push(k);words(q.dataset.below).forEach(function(x){a.deleted.push(x);});}else if(v==='tpl'){add(q.dataset.of);a.copyRows.push(k);}}
 else if(kind==='rowAdded'){if(v==='skip')a.copiesSkipped.push(k);}else if(kind==='pick')a.figmaPick[k]=v;});
 return a;}
-function cmpAnswers(){var c={matches:{},deleted:[]};qsOf(null).forEach(function(q){var b=q.querySelector('button.ans.on');if(!b)return;if(q.dataset.kind==='cmatch')c.matches[q.dataset.key]=b.dataset.value;else if(q.dataset.kind==='cgone')c.deleted.push(q.dataset.key);});return c;}
+function cmpAnswers(){var c={matches:{},deleted:[]};qsOf(null).forEach(function(q){var b=chosen(q);if(!b||b.value==='wait')return;if(q.dataset.kind==='cmatch')c.matches[q.dataset.key]=b.value;else if(q.dataset.kind==='cgone')c.deleted.push(q.dataset.key);});return c;}
 // scope: a section.scr (that screen), 'cmp' (the components), null (everything)
 function collect(scope){var body={screens:{}};if(scope==='cmp'){body.components=cmpAnswers();return body;}
 (scope?[scope]:all(document,'section.scr')).forEach(function(sc){body.screens[sc.dataset.screen]=screenAnswers(sc);});if(!scope)body.components=cmpAnswers();return body;}
@@ -468,7 +492,7 @@ function checkAll(){say('Counting...');post('./ids/check',collect(null)).then(fu
 all(document,'section.scr').forEach(function(sc){applyPreview(sc,x.j.preview&&x.j.preview[sc.dataset.screen]);});say('After Submit: '+line(x.j)+'. Nothing saved yet.');},function(e){serverDown(e,true);});}
 // ---- unsaved answers kept across the reload after a Submit ----
 function stateOf(sc){var st={q:{},lists:{},unmarked:[],marks:[],sec:{}},code=sc?sc.dataset.screen:null,any=false;
-qsOf(code).forEach(function(q){var b=q.querySelector('button.ans.on');if(b){st.q[q.dataset.kind+'|'+q.dataset.key]=b.dataset.value;any=true;}});
+qsOf(code).forEach(function(q){var b=chosen(q);if(b){st.q[q.dataset.kind+'|'+q.dataset.key]=b.value;any=true;}});
 if(sc){all(sc,'input.is-list').forEach(function(i){if(i.checked!==i.defaultChecked){st.lists[i.dataset.tpl]=i.checked;any=true;}});
 all(sc,'div.list.unmarked').forEach(function(c){st.unmarked.push(c.dataset.tpl);any=true;});
 all(sc,'ul.marks li').forEach(function(l){st.marks.push(l.dataset.id);any=true;});
@@ -478,7 +502,7 @@ function keepUnsaved(scope){var st={};if(scope!==null){all(document,'section.scr
 try{if(Object.keys(st).length)sessionStorage.setItem(KEY,JSON.stringify(st));else sessionStorage.removeItem(KEY);}catch(e){}}
 function restore(){var raw=null,st=null;try{raw=sessionStorage.getItem(KEY);sessionStorage.removeItem(KEY);}catch(e){return;}if(!raw)return;try{st=JSON.parse(raw);}catch(e){return;}if(!st||typeof st!=='object')return;
 var names=[];Object.keys(st).forEach(function(code){var x=st[code]||{},sc=code?scrOf(code):null,done=false;if(code&&!sc)return;
-qsOf(code||null).forEach(function(q){var v=(x.q||{})[q.dataset.kind+'|'+q.dataset.key];if(v==null)return;var b=all(q,'button.ans').filter(function(y){return y.dataset.value===v;})[0];if(b){setAns(q,b);done=true;}});
+qsOf(code||null).forEach(function(q){var v=(x.q||{})[q.dataset.kind+'|'+q.dataset.key];if(v==null)return;var b=all(q,'input[type=radio]').filter(function(y){return y.value===v;})[0];if(b){setAns(q,b);done=true;}});
 if(sc){all(sc,'input.is-list').forEach(function(i){var v=(x.lists||{})[i.dataset.tpl];if(typeof v==='boolean'){i.checked=v;i.closest('div.list').classList.toggle('off',!v);done=true;}});
 (x.unmarked||[]).forEach(function(t){all(sc,'div.list').forEach(function(c){if(c.dataset.tpl===t&&c.querySelector('button.unmark')){unmarkList(c,true);done=true;}});});
 (x.marks||[]).forEach(function(id){if(all(sc,'div.hl.cand,select.addsel option').some(function(o){return (o.dataset.id||o.value)===id;})){mark(sc,id);done=true;}});
@@ -491,7 +515,7 @@ function lockSave(on){all(document,'#save,button.save,button.save-cmp').forEach(
 function retireText(n,m,nc){var t=[];if(n>0)t.push((n===1?'1 official ID will be':n+' official IDs will be')+' retired ('+m+' already in Figma).');if(nc>0)t.push((nc===1?'1 component ID will be':nc+' component IDs will be')+' retired.');return t.join(' ')+' Submit?';}
 function doSave(b,scope){var body=collect(scope),codes=Object.keys(body.screens);lockSave(true);
 // official component IDs answered "Retire its ID" (the preview has no component part)
-var nc=body.components?qsOf(null).filter(function(q){return q.dataset.kind==='cgone'&&q.dataset.official==='1'&&q.querySelector('button.ans.on');}).length:0;
+var nc=body.components?qsOf(null).filter(function(q){var c=chosen(q);return q.dataset.kind==='cgone'&&q.dataset.official==='1'&&c&&c.value==='retire';}).length:0;
 function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){if(!x.ok){lockSave(false);saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
 say('Saved '+x.j.saved.length+' file(s)'+(x.j.rerun?'; the ids step ran again for the list answers':'')+(x.j.rerunError?'. The ids step failed: '+x.j.rerunError:'')+'. Reloading...');setTimeout(function(){location.reload();},1200);},function(e){lockSave(false);saving=false;serverDown(e,false);});}
 function ask(n,m){if(n>0||nc>0){if(!confirm(retireText(n,m,nc))){lockSave(false);say('Not submitted. Nothing saved.');return;}}go();}
@@ -507,7 +531,7 @@ function setPick(sc,on){var sh=sc.querySelector('div.shot'),b=sc.querySelector('
 if(on){(sc.querySelector('div.shotwrap')||sh).scrollIntoView({block:'nearest'});say('Click the repeated part on the picture of '+sc.dataset.screen+'. Esc stops.');}}
 function unmarkList(c,silent){var u=c.classList.toggle('unmarked'),b=c.querySelector('button.unmark');b.textContent=u?'Undo':'Unmark';c.classList.toggle('off',u||!c.querySelector('input.is-list').checked);if(!silent){tint(c.closest('section.scr'));changed(c.closest('section.scr').dataset.screen);}}
 // ---- wiring ----
-all(document,'div.q button.ans').forEach(function(b){b.onclick=function(){var q=b.closest('div.q');setAns(q,b.classList.contains('on')?null:b);changed(q.dataset.screen);};});
+all(document,'div.q input[type=radio]').forEach(function(r){r.onchange=function(){var q=r.closest('div.q');setAns(q,r);changed(q.dataset.screen);};});
 all(document,'section.scr').forEach(function(sc){var code=sc.dataset.screen,sh=sc.querySelector('div.shot');
 all(sc,'input.is-list').forEach(function(i){i.onchange=function(){var c=i.closest('div.list');c.classList.toggle('off',!isOn(c));tint(sc);changed(code);};});
 all(sc,'div.list button.unmark').forEach(function(b){b.onclick=function(){unmarkList(b.closest('div.list'));};});
@@ -529,6 +553,7 @@ all(document,'section.scr').forEach(function(sc){sc.dataset.nids=sc.dataset.nids
 restore();})();`;
 
 export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, cmd, title = 'Review the IDs' }) {
+  qn = 0;
   const rep = (report && report.screens) || {};
   const ir = new Map();
   for (const s of irScreens || []) { try { ir.set(screenCode(s.id ?? s.name), s); } catch { /* a screen with a bad code has no ledger */ } }

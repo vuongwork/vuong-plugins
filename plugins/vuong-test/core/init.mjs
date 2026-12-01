@@ -44,6 +44,7 @@ const IGNORE = [
   "test-work/*/results.json",
   "test-work/*/manual/",
   "test-work/*/cases-summary.md",
+  "test-work/*/cases.md.bak",
   "test-work/*/.cache/",
   "test-work/*/*cache*.json",
 ];

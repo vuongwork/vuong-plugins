@@ -108,6 +108,7 @@ export function parseCases(file) {
   }));
   return {
     scope: title,
+    scopeLine: headerField(md, "Scope"),
     approvedBy: headerField(md, "Approved by"),
     approvedDate: headerField(md, "Date"),
     environment: headerField(md, "Environment"),

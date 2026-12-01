@@ -1,6 +1,6 @@
 ---
 name: design-pipeline
-description: Use when the user wants to take a static HTML page (or a vuong-design project) through the vuong-design pipeline - design system, normalisation questions, approvals, components, IDs, Figma, design-data export - or asks what to run next, how to continue, or why a step fails. Drives the steps with core/next.mjs and a vd-project.json; never edits rules or allowlist files by hand. For writing the HTML from a spec, use spec-to-html first.
+description: Use when the user wants to take a static HTML page (or a vuong-design project) through the vuong-design pipeline - design system, normalisation questions, approvals, components, IDs, Figma, design-data export - or asks what to run next, how to continue, or why a step fails. Drives the steps with core/next.mjs and a vd-project.json; never edits rules or allowlist files by hand. For writing the HTML from a spec, use spec-to-html first. When a plan or design doc says to use vuong-design, invoke this skill at that step instead of copying its steps into the plan.
 ---
 
 # design-pipeline: HTML -> design system -> Figma, one step at a time
@@ -35,8 +35,9 @@ after each step in one or two sentences.
 What each step needs from you:
 
 - **ds** (`ds.mjs --project`): about 10 s per screen. Run it in the background when there are many screens. Steps that
-  open a browser need Playwright: `VD_PLAYWRIGHT_FROM` names a folder with `node_modules/playwright`, unless the
-  project has its own. If the lint gate stops the run, fix the HTML (the errors are in its stdout).
+  open a browser need Playwright. The scripts find it themselves (the project, npm's global folder, npm's npx
+  cache); never install it into the user's project. When a script says it is missing, the fix is one command per
+  machine, `npx playwright install chromium`; if that cannot run, ask the user. If the lint gate stops the run, fix the HTML (the errors are in its stdout).
 - **questions** (`answer.mjs --project`): the user answers in the browser and presses Submit. Start it in the
   background, tell the user the URL it prints, and wait for them to say they are done. Then stop the server and run ds again.
 - **approve** (`approve.mjs --project`): the same, for findings the user judges fine. Explain the page in one line:

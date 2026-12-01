@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findPlaywright, launchBrowser, SetupError, isSandboxError } from '../core/browser.mjs';
@@ -27,6 +27,31 @@ test('findPlaywright throws SetupError with hint when the dir is empty', () => {
       });
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('without VD_PLAYWRIGHT_FROM, Playwright left by npx in npm\'s cache is found', () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'vd-npx-')));
+  const pkg = join(tmp, 'cache', '_npx', 'abc123', 'node_modules', 'playwright');
+  const empty = join(tmp, 'project');
+  mkdirSync(pkg, { recursive: true });
+  mkdirSync(empty);
+  writeFileSync(join(pkg, 'package.json'), '{"name":"playwright","main":"index.js"}');
+  writeFileSync(join(pkg, 'index.js'), '');
+  const prevCache = process.env.npm_config_cache;
+  const prevCwd = process.cwd();
+  process.env.npm_config_cache = join(tmp, 'cache');
+  process.chdir(empty);
+  try {
+    withEnv(undefined, () => {
+      const p = findPlaywright();
+      // a machine with a global Playwright finds that one first; otherwise it must be the npx one
+      if (!p.includes('lib/node_modules') && !p.includes('lib\\node_modules')) assert.ok(p.startsWith(tmp), p);
+    });
+  } finally {
+    process.chdir(prevCwd);
+    if (prevCache === undefined) delete process.env.npm_config_cache; else process.env.npm_config_cache = prevCache;
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('findPlaywright resolves a dir that has playwright-core',

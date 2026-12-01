@@ -66,7 +66,8 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 ## Setup
 
 - Node >= 18. No npm dependencies in this plugin.
-- Playwright is looked up in `$VD_PLAYWRIGHT_FROM` (a directory containing `node_modules/playwright` or `node_modules/playwright-core`), then in the current project's `node_modules`. Nothing is installed automatically.
+- Once per machine: `npx playwright install chromium`. It installs the browser, and npx leaves Playwright in npm's cache (`~/.npm/_npx/`, on Windows `%LOCALAPPDATA%\npm-cache\_npx\`), where the plugin finds it. Nothing else to set, and nothing is added to the project.
+- Playwright lookup: `$VD_PLAYWRIGHT_FROM` alone when it is set (a directory containing `node_modules/playwright` or `node_modules/playwright-core`); otherwise the current project's `node_modules`, npm's global folder, then npm's npx cache (newest first). Nothing is installed automatically.
 - Uses the Chromium already installed by Playwright (`ms-playwright/chromium-*`); it never downloads a browser.
 
 ## Tests

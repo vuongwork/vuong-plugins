@@ -141,7 +141,7 @@ test('page: every kind of question appears when the data has it, with its radio 
     const kinds = all.map((q) => q.attrs.match(/data-kind="([^"]+)"/)[1]);
     for (const k of KINDS) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
     const get = (kind, key) => { const q = all.find((x) => x.attrs.includes(`data-kind="${kind}"`) && (key === undefined || x.attrs.includes(`data-key="${key}"`))); assert.ok(q, `${kind} ${key}`); return q; };
-    assert.match(html, /<section id="todo">[\s\S]*Needs your decision \(\d+\)/);
+    assert.match(html, /<section id="todo">[\s\S]*Needs your decision \(<span id="todo-n">\d+<\/span>\)/);
     assert.doesNotMatch(html, /<p class="none">/);
     for (const q of all) {
       const kind = q.attrs.match(/data-kind="([^"]+)"/)[1];
@@ -218,7 +218,7 @@ test('page: every kind of question appears when the data has it, with its radio 
     assert.match(nf, /ABC1002-PA-01/);
     assert.doesNotMatch(nf.slice(0, nf.indexOf('</table>')), /<input|<select|<button/);
     // the screen header counts the questions of the screen
-    assert.match(html, /<section class="scr" data-screen="ABC1002"[^>]*>\s*<h2>ABC1002 <span[^>]*>· \d+ IDs · 8 to decide<\/span>/);
+    assert.match(html, /<section class="scr" data-screen="ABC1002"[^>]*>\s*<h2>ABC1002 <span[^>]*>· \d+ IDs<\/span><span class="left todo"[^>]*>8 to answer<\/span>/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -483,7 +483,7 @@ test('browser: no page errors; Preview all shows counts; drop a list, answer a m
     // answer on ABC1002: drop a list, answer the match question, mark a single node
     const sec = page.locator('section[data-screen="ABC1002"]');
     await sec.locator('input.is-list[data-tpl="ABC1002-TA-L01"]').uncheck();
-    const q = page.locator('#todo div.q[data-screen="ABC1002"][data-kind="match"]');
+    const q = page.locator('div.q[data-screen="ABC1002"][data-kind="match"]');
     assert.equal(await q.count(), 1);
     assert.equal(await q.locator('span.qstate').textContent(), 'Not answered');
     assert.match(await q.getAttribute('class'), /\bopen\b/);
@@ -794,8 +794,8 @@ test('browser: Show on image; Submit one screen keeps the unsaved answers of the
   try {
     const { page, errors } = await openPage(browser, srv.url, { width: 1280, height: 600 });
     page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
-    const qa = page.locator('#todo div.q[data-screen="ABC1002"][data-kind="match"]');
-    const qx = page.locator('#todo div.q[data-screen="XYZ01"][data-kind="match"]');
+    const qa = page.locator('div.q[data-screen="ABC1002"][data-kind="match"]');
+    const qx = page.locator('div.q[data-screen="XYZ01"][data-kind="match"]');
     assert.equal(await qa.count(), 1);
     assert.equal(await qx.count(), 1);
     // Show on image: the screen scrolls into view and the node's box is focused
@@ -820,16 +820,16 @@ test('browser: Show on image; Submit one screen keeps the unsaved answers of the
     await page.waitForFunction(() => !document.getElementById('unsaved').hidden);
     assert.equal(JSON.parse(readFileSync(fa, 'utf8')).pending.length, 0, 'the match answer is in the ledger');
     assert.equal(readFileSync(fx, 'utf8'), x0, 'the other screen is untouched');
-    assert.equal(await page.locator('#todo div.q[data-screen="ABC1002"]').count(), 0, 'the answered question is gone');
+    assert.equal(await page.locator('div.q[data-screen="ABC1002"]').count(), 0, 'the answered question is gone');
     assert.equal(await page.locator('#unsaved').textContent(), 'Unsaved answers on XYZ01.');
-    const qx2 = page.locator('#todo div.q[data-screen="XYZ01"][data-kind="match"]');
+    const qx2 = page.locator('div.q[data-screen="XYZ01"][data-kind="match"]');
     assert.equal(await qx2.locator('input[type=radio]:checked').getAttribute('value'), 'new');
     assert.match(await qx2.getAttribute('class'), /answered/);
     // the restored answer is a real one: Submit XYZ01 saves it
     await saveAndReload(page, page.locator('section.scr[data-screen="XYZ01"] button.save'));
     assert.equal(JSON.parse(readFileSync(fx, 'utf8')).pending.length, 0);
     assert.equal(await page.locator('#unsaved').isHidden(), true);
-    assert.equal(await page.locator('#todo div.q').count(), 0);
+    assert.equal(await page.locator("div.q").count(), 0);
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
@@ -959,7 +959,7 @@ test('browser: Submit of one screen brings back the list switches and marks of a
     await sa.locator('select.addsel').selectOption('ABC1002-PA-L02');
     const fa = join(s.ids, 'ABC1002.json');
     const a0 = readFileSync(fa, 'utf8');
-    await page.locator('#todo div.q[data-screen="XYZ01"] input[value="new"]').check();
+    await page.locator('div.q[data-screen="XYZ01"] input[value="new"]').check();
     await saveAndReload(page, page.locator('section.scr[data-screen="XYZ01"] button.save'));
     await page.waitForFunction(() => !document.getElementById('unsaved').hidden);
     assert.equal(readFileSync(fa, 'utf8'), a0, 'the other screen is not saved');
@@ -968,7 +968,8 @@ test('browser: Submit of one screen brings back the list switches and marks of a
     assert.match(await sa.locator('div.list[data-tpl="ABC1002-TA-L01"]').getAttribute('class'), /\boff\b/);
     assert.equal(await sa.locator('ul.marks li[data-id="ABC1002-PA-L02"] button.unmark').count(), 1);
     await page.waitForFunction(() => /stays on the first/.test(document.querySelector('div.list[data-tpl="ABC1002-TA-L01"] p.effect').textContent));
-    // they are real: Submit ABC1002 saves them
+    // they are real: Submit ABC1002 saves them (its own question answered, so no gate)
+    await page.locator('div.q[data-screen="ABC1002"] input[value="new"]').check();
     await saveAndReload(page, sa.locator('button.save'));
     const A = JSON.parse(readFileSync(fa, 'utf8'));
     assert.deepEqual(A.loops.dropped, ['ABC1002-TA-L01']);
@@ -1010,9 +1011,9 @@ test('browser: on the scan\'s picture Show on image finds a copy made by hand; "
     const { page, errors, dialogs } = await openPage(browser, srv.url);
     page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
     assert.match(await page.locator('section.scr[data-screen="ABC1002"] div.shot img').getAttribute('src'), /ids\/shot\/ABC1002\.png$/);
-    const q = page.locator(`#todo div.q[data-key="${copy.id}"]`);
+    const q = page.locator(`div.q[data-key="${copy.id}"]`);
     assert.equal(await q.count(), 1);
-    assert.equal(await page.locator(`#todo div.q[data-key="${sub.id}"]`).count(), 0, 'the node inside the copy has no card of its own');
+    assert.equal(await page.locator(`div.q[data-key="${sub.id}"]`).count(), 0, 'the node inside the copy has no card of its own');
     await q.locator('button.show').click();
     const foc = page.locator('section.scr[data-screen="ABC1002"] div.hl.focus');
     assert.equal(await foc.count(), 1);
@@ -1033,4 +1034,161 @@ test('browser: on the scan\'s picture Show on image finds a copy made by hand; "
     assert.deepEqual(errors, []);
     await page.close();
   } finally { await browser.close(); if (srv) await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
+});
+
+// two screens, both approved, then ABC1002 gets 1 open question and XYZ01 gets 2 (a changed class on two nodes)
+async function setup3() {
+  const d = mkdtempSync(join(tmpdir(), 'vd-idspage-'));
+  const out = join(d, 'out'), ids = join(d, 'ids');
+  mkdirSync(out);
+  const ir = JSON.parse(JSON.stringify(IR));
+  ir.screens.push(second());
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(ir));
+  const quiet = { log() {}, err() {} };
+  assert.equal(await idsMain(['--out', out, '--ids', ids], quiet), 0);
+  const s = { d, out, ids };
+  await approveAll(s);
+  const find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean));
+  find(ir.screens[0].tree, 'n.1.0').cls = 'zzz';
+  find(ir.screens[1].tree, 'n.0.0').cls = 'zzz';
+  find(ir.screens[1].tree, 'n.1.0').cls = 'zzz';
+  writeFileSync(join(out, 'ir.json'), JSON.stringify(ir));
+  assert.equal(await idsMain(['--out', out, '--ids', ids], quiet), 0);
+  return { ...s, ir };
+}
+
+test('page: questions sit in their screen; the top box lists what is left per screen with a link', async () => {
+  const s = await setup3();
+  try {
+    const comps = { v: 1, pending: [], components: [{ id: 'C-gone', key: 'gone', kind: 'card', screen: 'XYZ01', node: null, fp: 'g', next: 1, status: 'official', pending: [], nodes: [] }] };
+    const html = idsPage({ ledger: { screens: readLedger(s.ids).screens, components: comps }, report: JSON.parse(readFileSync(join(s.out, 'ids-report.json'), 'utf8')), irScreens: s.ir.screens, cmd: 'c' });
+    const sec = (code) => html.match(new RegExp(`<section class="scr" data-screen="${code}"[\\s\\S]*?</section>`))[0];
+    for (const code of ['ABC1002', 'XYZ01']) {
+      const inSec = (sec(code).match(/<div class="q /g) || []).length;
+      const all = (html.match(new RegExp(`<div class="q [^>]*data-screen="${code}"`, 'g')) || []).length;
+      assert.ok(inSec > 0 && inSec === all, `${code}: every card of the screen is inside its section (${inSec} of ${all})`);
+      // under the h2, before the columns
+      assert.match(sec(code), /<\/h2>\s*<div class="qs"><div class="q /);
+      assert.ok(sec(code).indexOf('<div class="cols">') > sec(code).indexOf('<div class="qs">'));
+    }
+    const todo = html.match(/<section id="todo">[\s\S]*?<\/section>/)[0];
+    assert.doesNotMatch(todo, /data-screen="(ABC1002|XYZ01)"[^>]*data-kind/, 'no screen card in the top box');
+    assert.match(todo, /<p class="toc" data-screen="XYZ01"><span>XYZ01: 2 questions not answered<\/span> <a class="goto" href="#q-\d+">→ Go to<\/a><\/p>/);
+    assert.match(todo, /<p class="toc" data-screen="ABC1002"><span>ABC1002: 1 question not answered<\/span>/);
+    // the link goes to the first card of the screen; ids are unique
+    const firstId = sec('XYZ01').match(/<div class="q open" id="(q-\d+)"/)[1];
+    assert.ok(todo.includes(`data-screen="XYZ01"><span>XYZ01: 2 questions not answered</span> <a class="goto" href="#${firstId}">`));
+    const ids = [...html.matchAll(/ id="(q-\d+)"/g)].map((m) => m[1]);
+    assert.ok(ids.length >= 4);
+    assert.equal(new Set(ids).size, ids.length);
+    // the components' card stays in the top box, with its own Submit
+    assert.match(todo, /<div class="q open" id="q-\d+" data-kind="cgone" data-key="C-gone"/);
+    assert.match(todo, /class="save-cmp/);
+    assert.match(todo, /Needs your decision \(<span id="todo-n">4<\/span>\)/);
+    assert.match(sec('XYZ01'), /<span class="left todo"[^>]*>2 to answer<\/span>/);
+    // no node path in what the reader sees
+    noTechIds(html);
+    // a screen without a question: "Nothing left", no table-of-contents line
+    const s1 = await setup();
+    try {
+      const h1 = idsPage({ ledger: readLedger(s1.ids), report: s1.report, irScreens: IR.screens, cmd: 'c' });
+      assert.match(h1, /<span class="left done">Nothing left<\/span>/);
+      assert.doesNotMatch(h1, /class="toc"/);
+      assert.doesNotMatch(h1, /<div class="qs">/);
+    } finally { rmSync(s1.d, { recursive: true, force: true }); }
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('browser: an unanswered question stops Submit with Go to; anyway saves the answered ones; the Submit of a screen stays in view while answering its last card', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const browser = await launchBrowser();
+  const s = await setup3();
+  const srv = await serve(s);
+  try {
+    const { page, errors } = await openPage(browser, srv.url, { width: 1280, height: 800 });
+    page.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+    const xs = page.locator('section.scr[data-screen="XYZ01"]'), as = page.locator('section.scr[data-screen="ABC1002"]');
+    const cards = xs.locator('div.q');
+    assert.equal(await cards.count(), 2);
+    const inView = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+    const fx = join(s.ids, 'XYZ01.json'), fa = join(s.ids, 'ABC1002.json');
+    const x0 = readFileSync(fx, 'utf8'), a0 = readFileSync(fa, 'utf8');
+    // table of contents and the screen's state follow the answers
+    assert.equal(await page.locator('p.toc[data-screen="XYZ01"] span').textContent(), 'XYZ01: 2 questions not answered');
+    assert.equal(await xs.locator('h2 span.left').textContent(), '2 to answer');
+    await cards.nth(0).locator('input[value="new"]').check();
+    assert.equal(await page.locator('p.toc[data-screen="XYZ01"] span').textContent(), 'XYZ01: 1 question not answered');
+    assert.equal(await xs.locator('h2 span.left').textContent(), '1 to answer');
+    assert.equal(await page.locator('#todo-n').textContent(), '2');
+    const second = await cards.nth(1).getAttribute('id');
+    assert.equal(await page.locator('p.toc[data-screen="XYZ01"] a.goto').getAttribute('href'), `#${second}`);
+    // Submit XYZ01 with one card open: the gate, nothing sent, nothing written
+    const saves = [];
+    page.on('request', (r) => { if (r.url().includes('/ids/save')) saves.push(r.url()); });
+    await xs.locator('button.save').click();
+    const gate = page.locator('#gate');
+    assert.equal(await gate.isVisible(), true);
+    assert.equal(await gate.getAttribute('role'), 'alertdialog');
+    const t = await gate.textContent();
+    assert.match(t, /1 question not answered on XYZ01: /);
+    assert.match(t, /→ Go to/);
+    assert.doesNotMatch(t, /\bn\.\d/, 'a node path is not shown');
+    assert.equal(await gate.locator('p').count(), 1);
+    assert.equal(await gate.locator('button#gate-anyway').textContent(), 'Submit the answered ones anyway');
+    assert.equal(await gate.locator('button#gate-back').textContent(), 'Go back');
+    assert.equal(await gate.locator('a.goto').getAttribute('href'), `#${second}`);
+    await page.waitForTimeout(300);
+    assert.deepEqual(saves, [], 'nothing was sent');
+    assert.equal(readFileSync(fx, 'utf8'), x0);
+    // Go back: the box closes, the open card is in view, nothing is sent
+    await page.evaluate(() => scrollTo(0, 0));
+    await gate.locator('#gate-back').click();
+    assert.equal(await gate.isVisible(), false);
+    assert.equal(await inView(cards.nth(1)), true);
+    assert.deepEqual(saves, []);
+    // Submit again: the gate again; "anyway" saves the answered one (the confirm box is not needed: nothing official is retired)
+    await xs.locator('button.save').click();
+    assert.equal(await gate.isVisible(), true);
+    const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
+    await gate.locator('#gate-anyway').click();
+    const resp = await saved;
+    assert.equal(resp.status(), 200);
+    await page.waitForEvent('load');
+    assert.equal(readFileSync(fa, 'utf8'), a0, 'the other screen is untouched');
+    const X = JSON.parse(readFileSync(fx, 'utf8'));
+    assert.equal(X.pending.length, 1, 'the answered card is in the ledger, the open one still waits');
+    assert.equal(await page.locator('section.scr[data-screen="XYZ01"] div.q').count(), 1);
+    assert.equal(await page.locator('p.toc[data-screen="XYZ01"] span').textContent(), 'XYZ01: 1 question not answered');
+    // Submit all with an open question on two screens: one line each
+    await page.locator('#save').click();
+    assert.equal(await page.locator('#gate').isVisible(), true);
+    assert.equal(await page.locator('#gate p').count(), 2);
+    const lines = await page.locator('#gate p').allTextContents();
+    assert.ok(lines.some((l) => /^1 question not answered on ABC1002: .* → Go to$/.test(l)), lines.join('|'));
+    assert.ok(lines.some((l) => /^1 question not answered on XYZ01: .* → Go to$/.test(l)), lines.join('|'));
+    // a click on a line's link scrolls to its card; "Go back" closes
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.locator('#gate p a.goto').nth(1).click();
+    assert.equal(await inView(page.locator('section.scr[data-screen="XYZ01"] div.q')), true);
+    await page.locator('#gate-back').click();
+    assert.equal(await page.locator('#gate').isVisible(), false);
+    // the "N to answer" mark of a screen jumps to its first open card
+    await page.evaluate(() => scrollTo(0, 0));
+    await as.locator('h2 span.left.todo').click();
+    assert.equal(await inView(as.locator('div.q').first()), true);
+    assert.equal(await page.evaluate(() => document.activeElement.type + ':' + document.activeElement.closest('div.q').dataset.screen), 'radio:ABC1002');
+    // the screen's Submit stays in view while its last card is answered
+    const last = page.locator('section.scr').last();
+    await last.locator('div.q').last().evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await last.locator('div.q').last().locator('input[type=radio]').first().check();
+    const y0 = await page.evaluate(() => scrollY);
+    assert.equal(await inView(page.locator('section.scr:last-of-type button.save')), true);
+    assert.equal(await inView(page.locator('#save')), true);
+    assert.equal(await page.evaluate(() => scrollY), y0, 'no further scrolling');
+    // 400 px: no sideways scroll
+    await page.setViewportSize({ width: 400, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 400);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally { await browser.close(); await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });

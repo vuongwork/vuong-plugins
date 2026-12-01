@@ -21,8 +21,12 @@
 //   shots = { [code]: shotSource result } (ids-shots.mjs; missing: the sketch from the IR), candidates = { [code]:
 //   listCandidates } (missing: computed), hand = the decoded hand files { [code]: { nodes } } (tells a node copied by
 //   hand from one added). Structure the page script relies on:
-//   - section#todo "Needs your decision (n)": per screen div.qgroup[data-screen], then div.qgroup[data-components] with
-//     button.save-cmp; each question div.q[data-screen][data-kind][data-key] (components: no data-screen), class open
+//   - section#todo "Needs your decision (n)" (n = questions not answered, kept up to date) is a table of contents: per
+//     screen with questions p.toc[data-screen] "S5: 1 question not answered" + a.goto "→ Go to" (href #q-<n> of its first
+//     card not answered; "S5: all answered" when none is left), then div.qgroup[data-components] with the component
+//     cards and button.save-cmp (no question: p.none "Nothing to decide."). The cards of a screen are not here: they sit
+//     in div.qs of the screen's section.scr, just under its h2. Each question div.q#q-<n>[data-screen][data-kind][data-key]
+//     [data-ref] (components: no data-screen; data-ref = how the gate names it: the ID, or kind and name for a match), class open
 //     (Not answered, warn border) or answered (green border), with span.qstate ("Not answered" | "Answered: <label>"), its
 //     answers as radio choices label.opt > input[type=radio][name="q<n>" (unique on the page)][value] + span (the label)
 //     + span.cons (what the choice does), and button.show[data-screen][data-id | data-fid | data-node] (screens only).
@@ -39,8 +43,10 @@
 //     pick (Figma node id; each radio and its own button.show carry data-fid; copies named by place from the scan),
 //     cmatch (C-ID | 'new'). None: p.none "Nothing to decide."
 //   - section.scr[data-screen][data-nids][data-keep-dropped][data-keep-added] per screen (nids = IDs on a node, as the
-//     preview counts them; keep-* = loops entries no card shows, sent back unchanged): h2 (code, span.count: IDs,
-//     questions), button.preview, button.save; div.shot (img of /ids/shot/<code>.png at 1x, else svg.sketch) with
+//     preview counts them; keep-* = loops entries no card shows, sent back unchanged): h2 (code, span.count: IDs and the
+//     last preview, span.left: "N to answer" (todo, warn colour; click: scroll to its first open card) | "Nothing left"
+//     (done), button.preview, button.save; the h2 sticks under #bar at top var(--bar-h) so Submit stays in view),
+//     div.qs, div.cols with div.shot (img of /ids/shot/<code>.png at 1x, else svg.sketch) with
 //     div.hl[data-id][data-loop][data-node] per box (lroot l<k>: a list row, cand: a list candidate, b.lab: label),
 //     div.hl.pend[data-node] for nodes that wait, div.hl.fid[data-fid] for the copies of a pick question and for the
 //     nodes and list rows added or copied by hand (only on a figma-scan picture, from the scan: the box of their Figma id); div.list[data-tpl][data-rows][data-own] per list (rows: node paths of the rows after the
@@ -48,7 +54,11 @@
 //     button.unmark when marked by hand);
 //     button.pick-on-image, select.addsel (candidates only), ul.marks, button.labels; details.more: input.sec
 //     (read only once the section has an official ID), not in Figma yet, last scan, IDs with node paths and Figma ids.
-//   - #bar: button#preview-all, button#save, #msg, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
+//   - Submit never skips an open question unasked: missing(scope) lists the cards of the Submit's scope with no choice
+//     ('wait' is a choice); doSave then shows div#gate (role alertdialog, in #bar): per screen "1 question not answered on
+//     S5: <refs> → Go to" and button#gate-anyway "Submit the answered ones anyway" (saves as before) / button#gate-back
+//     "Go back" (closes, scrolls to the first card, saves nothing).
+//   - #bar: button#preview-all, button#save, #msg, div#gate, p#unsaved ("Unsaved answers on S2, S3." after a reload). Node paths and Figma ids are shown only inside details.more (the
 //     components group has its own details.more.cmp for nodes added by hand); attributes keep them plain. Opened as
 //     a file the controls are locked (page-lock.mjs).
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
@@ -168,9 +178,10 @@ const waitAns = () => ans('wait', WAIT, 'Nothing is saved for it; it stays on th
 let qn = 0;
 const showBtn = (code, attrs) => `<button type="button" class="show" data-screen="${esc(code)}" ${attrs}>Show on image</button>`;
 // one question card; the closing comment marks its end (tests)
-const card = ({ screen = null, kind, key, extra = '', title, body, note = '', answers, show = '' }) => {
+// ref: what the gate and the table of contents call the card (plain text; default the key, which is an ID for most kinds)
+const card = ({ screen = null, kind, key, ref = null, extra = '', title, body, note = '', answers, show = '' }) => {
   const name = `q${++qn}`;
-  return `<div class="q open"${screen != null ? ` data-screen="${esc(screen)}"` : ''} data-kind="${kind}" data-key="${key}"${extra}><p class="qt">${title} <span class="qstate">Not answered</span></p><p>${body}</p>${note ? `<p class="small muted">${note}</p>` : ''}<div class="answers"><div class="opts" role="radiogroup" aria-label="${esc(title)}">${answers.join('').replace(/name="@q"/g, `name="${name}"`)}</div>${show}</div></div><!--q-->`;
+  return `<div class="q open" id="q-${qn}"${screen != null ? ` data-screen="${esc(screen)}"` : ''} data-kind="${kind}" data-key="${key}"${extra} data-ref="${ref != null ? esc(ref) : key}"><p class="qt">${title} <span class="qstate">Not answered</span></p><p>${body}</p>${note ? `<p class="small muted">${note}</p>` : ''}<div class="answers"><div class="opts" role="radiogroup" aria-label="${esc(title)}">${answers.join('').replace(/name="@q"/g, `name="${name}"`)}</div>${show}</div></div><!--q-->`;
 };
 
 function screenQuestions(L, rep, handFile, cands) {
@@ -180,7 +191,7 @@ function screenQuestions(L, rep, handFile, cands) {
   // an uncertain match: one of the old IDs, or new
   const pend = L.pending || [];
   const below = pend.filter((p) => !p.candidates.length).length;
-  pend.filter((p) => p.candidates.length).forEach((p, i) => out.push(card({ screen: code, kind: 'match', key: esc(p.node), title: 'Changed in the HTML',
+  pend.filter((p) => p.candidates.length).forEach((p, i) => out.push(card({ screen: code, kind: 'match', key: esc(p.node), ref: `${p.kind}${p.name ? ` “${p.name}”` : ''}`, title: 'Changed in the HTML',
     body: `This ${what(p)} changed in the HTML. Is it still the same as one of these?`,
     note: i === 0 && below ? `${below} node(s) below it wait for this answer.` : '',
     answers: [...p.candidates.map((c) => ans(c, `Yes, ${desc(c)}`, `The node keeps ${esc(c)}.`)), ans('new', 'No, it is new', 'The node gets a new ID.'), waitAns()], show: showBtn(code, `data-node="${esc(p.node)}"`) })));
@@ -269,7 +280,7 @@ function componentQuestions(C) {
     body: `Component <code>${esc(p.key)}</code> (${esc(p.kind)}, screen ${esc(p.screen)}) changed in the HTML. Is it still the same as one of these?`,
     answers: [...p.candidates.map((c) => ans(c, `Yes, <code>${esc(c)}</code>`, `It keeps ${esc(c)}.`)), ans('new', 'No, it is new', 'It gets a new ID.'), waitAns()] }));
   for (const c of C.components || []) {
-    for (const p of c.pending || []) if (p.candidates.length) out.push(card({ kind: 'cmatch', key: esc(p.node), title: 'Component node changed',
+    for (const p of c.pending || []) if (p.candidates.length) out.push(card({ kind: 'cmatch', key: esc(p.node), ref: `${p.kind}${p.name ? ` “${p.name}”` : ''}`, title: 'Component node changed',
       body: `This ${what(p)} in <code>${esc(c.id)}</code> changed in the HTML. Is it still the same as one of these?`,
       answers: [...p.candidates.map((x) => ans(x, `Yes, <code>${esc(x)}</code>`, `It keeps ${esc(x)}.`)), ans('new', 'No, it is new', 'It gets a new ID.'), waitAns()] }));
     // gone: no template node any more; not while it is a candidate of an open question or waits for one
@@ -325,8 +336,8 @@ function listCards(L, irScreen) {
   return { tpls, keep, html: [...tpls.map((e, i) => one(e, i, true)), ...dropped.map((id, j) => one(byId.get(id), tpls.length + j, false))].join('\n') };
 }
 
-function screenBlock(L, rep, irScreen, shot, cands, nq, handFile) {
-  const code = L.screen;
+function screenBlock(L, rep, irScreen, shot, cands, qcards, handFile) {
+  const code = L.screen, nq = qcards.length;
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   // the IDs on a node of the screen (as the preview's ids table counts them)
   const nIds = L.nodes.filter(live).reduce((n, e) => n + (e.node != null ? 1 : 0) + (e.copies || []).filter((c) => live(c) && c.node != null).length, 0);
@@ -378,8 +389,8 @@ function screenBlock(L, rep, irScreen, shot, cands, nq, handFile) {
   const hc = rep && rep.hand;
   const na = (rep && rep.loopsNotApplied) || 0;
   return `<section class="scr" data-screen="${esc(code)}" data-nids="${nIds}" data-keep-dropped="${esc(lists.keep.dropped.join(' '))}" data-keep-added="${esc(lists.keep.added.join(' '))}">
-<h2>${esc(code)} <span class="muted small count">· ${nIds} IDs · ${nq ? `${nq} to decide` : 'nothing to decide'}</span><span class="acts"><button type="button" class="preview">Preview</button><button type="button" class="save primary">Submit ${esc(code)}</button></span></h2>
-<div class="cols"><div class="shotwrap"><div class="shot"${w ? ` style="width:${w}px;height:${h}px"` : ''}>${pic}${hl.join('')}</div></div>
+<h2>${esc(code)} <span class="muted small count">· ${nIds} IDs</span>${nq ? `<span class="left todo" role="button" tabindex="0">${nq} to answer</span>` : '<span class="left done">Nothing left</span>'}<span class="acts"><button type="button" class="preview">Preview</button><button type="button" class="save primary">Submit ${esc(code)}</button></span></h2>
+${nq ? `<div class="qs">${qcards.join('\n')}</div>\n` : ''}<div class="cols"><div class="shotwrap"><div class="shot"${w ? ` style="width:${w}px;height:${h}px"` : ''}>${pic}${hl.join('')}</div></div>
 <div class="side">${lists.html || '<p class="muted">No repeated part found on this screen.</p>'}
 ${na ? `<p class="small err">${na} saved list answer(s) could not be applied (the node is gone or cannot be a list).</p>` : ''}
 <p><button type="button" class="pick-on-image">Another repeated part? Click it on the image</button></p>
@@ -401,10 +412,12 @@ const CSS = `:root{--bg:#fff;--fg:#1b1b1f;--muted:#5f6368;--line:#dadce0;--accen
 h1{font-size:20px;margin:0}h2{font-size:17px;margin:22px 0 8px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}h3{font-size:14px;margin:12px 0 4px}h4{font-size:14px;margin:0 0 4px}
 .muted{color:var(--muted)}.small{font-size:12px}.err{color:var(--err)}.acts{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}h2 button{font-size:14px;font-weight:400}
 #bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;z-index:5}#msg{flex-basis:100%;min-height:1.4em}#msg.err{color:var(--err)}
+#gate{flex-basis:100%;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);padding:6px 10px;max-height:40vh;overflow:auto}#gate[hidden]{display:none}#gate p{margin:2px 0}#gate .acts{margin:6px 0 0}
 button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
 select,input{font:inherit;max-width:100%}code{font:12px ui-monospace,monospace;overflow-wrap:anywhere}
 #todo{border-left:4px solid var(--warn);background:var(--warn-bg);padding:4px 12px 10px;margin:12px 0}#todo h2{border:0;margin:6px 0;padding:0}#todo .none{color:var(--ok)}
-.qgroup h3{margin:10px 0 4px}.q{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--bg);max-width:760px}.q p{margin:2px 0}.q .qt{font-weight:600}
+p.toc{margin:4px 0}a.goto{color:var(--accent);white-space:nowrap}.qgroup h3{margin:10px 0 4px}.qs{margin:0 0 8px}.q{scroll-margin-top:140px}
+section.scr>h2{position:sticky;top:var(--bar-h,48px);background:var(--bg);z-index:4}.left{font-size:12px;font-weight:600;border-radius:10px;padding:1px 8px;border:1px solid}.left.todo{color:var(--warn);cursor:pointer}.left.done{color:var(--ok)}.q{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--bg);max-width:760px}.q p{margin:2px 0}.q .qt{font-weight:600}
 .q.open{border-color:var(--warn)}.q.answered{border-color:var(--ok)}.qstate{font-weight:400;font-size:12px;margin-left:6px;color:var(--warn)}.q.answered .qstate{color:var(--ok)}
 .answers{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin-top:6px}.opts{flex:1 1 300px;display:flex;flex-direction:column;gap:4px}label.opt{display:block;cursor:pointer}label.opt .cons{display:block;margin-left:22px;font-size:12px;color:var(--muted)}button.show{margin-left:auto}
 .cols{display:flex;gap:16px;align-items:flex-start}.shotwrap{flex:0 1 auto;max-width:60%;max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:8px}.side{flex:1 1 280px;min-width:0}
@@ -433,7 +446,9 @@ function all(r,s){return [].slice.call(r.querySelectorAll(s));}
 function words(s){return (s||'').split(' ').filter(Boolean);}
 function plural(n,w){return n+' '+w+(n===1?'':'s');}
 function scrOf(code){return all(document,'section.scr').filter(function(x){return x.dataset.screen===code;})[0]||null;}
-function qsOf(code){return all(document,'#todo div.q').filter(function(q){return code==null?!q.dataset.screen:q.dataset.screen===code;});}
+// the questions of a screen sit in its section.scr; the component questions (code null) stay in section#todo
+function qsOf(code){if(code==null)return all(document,'#todo div.q');var sc=scrOf(code);return sc?all(sc,'div.q'):[];}
+function unans(qs){return qs.filter(function(q){return !chosen(q);});}
 function base(id){return String(id).replace(/ \\[[^\\]]*\\]$/,'');}
 function cmpI(a,b){var x=a.split('.').map(Number),y=b.split('.').map(Number);for(var i=0;i<Math.max(x.length,y.length);i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)-(y[i]||0);return 0;}
 function serverDown(e,saved){say('The server did not reply ('+e.message+').'+(saved?'':' Nothing saved.')+' Start it again: '+document.body.dataset.cmd,1);}
@@ -479,14 +494,25 @@ t=!rp.length||!n?T+' stays on the first; the others have IDs of their own.':nw==
 c.querySelector('p.effect').textContent=t;});
 sc.dataset.nids=Object.keys(ids).length;sc.dataset.after=' · after Submit: '+p.new+' new, '+p.retired+' retired';tint(sc);count(sc);}
 // the screen header: IDs on its nodes, questions not answered yet, and what the last preview said
-function count(sc){var s=sc.querySelector('h2 span.count');if(!s)return;var k=qsOf(sc.dataset.screen).filter(function(q){return !q.classList.contains('answered');}).length;
-s.textContent='· '+sc.dataset.nids+' IDs · '+(k?k+' to decide':'nothing to decide')+(sc.dataset.after||'');}
+function count(sc){var s=sc.querySelector('h2 span.count'),l=sc.querySelector('h2 span.left');if(!s)return;
+s.textContent='· '+sc.dataset.nids+' IDs'+(sc.dataset.after||'');
+var k=unans(qsOf(sc.dataset.screen)).length,has=qsOf(sc.dataset.screen).length>0;
+if(l&&has){l.textContent=k?k+' to answer':'Nothing left';l.className='left '+(k?'todo':'done');if(k){l.setAttribute('role','button');l.tabIndex=0;}else{l.removeAttribute('role');l.removeAttribute('tabindex');}}
+toc();}
+// the table of contents on top: one line per screen that had questions
+function toc(){var n=0;all(document,'#todo p.toc').forEach(function(p){var k=unans(qsOf(p.dataset.screen)),a=p.querySelector('a.goto'),t=p.querySelector('span');n+=k.length;
+t.textContent=p.dataset.screen+': '+(k.length?plural(k.length,'question')+' not answered':'all answered');if(k.length){a.hidden=false;a.setAttribute('href','#'+k[0].id);}else a.hidden=true;});
+n+=unans(qsOf(null)).length;var e=document.getElementById('todo-n');if(e)e.textContent=n;}
+// bring a card into view (centred, below the sticky bars) and put the focus on its first choice
+function goTo(q){if(!q)return;q.scrollIntoView({block:'center',inline:'nearest'});var r=q.querySelector('input[type=radio]');if(r)r.focus({preventScroll:true});}
+// the bar's height: the screens' headings stick just below it
+function barH(){var b=document.getElementById('bar');if(b)document.documentElement.style.setProperty('--bar-h',b.offsetHeight+'px');}
 // ---- preview ----
 // saving: once a Submit is under way no preview is asked or shown (its answers may no longer be open questions)
 var timers={},seq={},saving=false;
 function preview(sc,quiet){var code=sc.dataset.screen,n=seq[code]=(seq[code]||0)+1,body={screens:{}};if(saving)return;body.screens[code]=screenAnswers(sc);
 return post('./ids/check',body).then(function(x){if(seq[code]!==n||saving)return;if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}applyPreview(sc,x.j.preview&&x.j.preview[code]);if(!quiet)say('After Submit: '+line(x.j,[code])+'. Nothing saved yet.');},function(e){serverDown(e,true);});}
-function changed(code){var sc=code&&scrOf(code);if(!sc)return;count(sc);if(!served||saving)return;clearTimeout(timers[code]);timers[code]=setTimeout(function(){preview(sc,true);},300);}
+function changed(code){var sc=code&&scrOf(code);if(!sc){toc();return;}count(sc);if(!served||saving)return;clearTimeout(timers[code]);timers[code]=setTimeout(function(){preview(sc,true);},300);}
 function line(c,codes){return (codes||Object.keys(c.screens)).map(function(k){var x=c.screens[k];return k+': '+x.official+' official, '+x.pending+' waiting';}).join('; ');}
 function checkAll(){say('Counting...');post('./ids/check',collect(null)).then(function(x){if(!x.ok){say('Not accepted: '+(x.j.error||'error'),1);return;}
 all(document,'section.scr').forEach(function(sc){applyPreview(sc,x.j.preview&&x.j.preview[sc.dataset.screen]);});say('After Submit: '+line(x.j)+'. Nothing saved yet.');},function(e){serverDown(e,true);});}
@@ -513,7 +539,22 @@ var u=document.getElementById('unsaved');if(names.length){u.textContent='Unsaved
 // every Submit button is off while a save (and its check) runs
 function lockSave(on){all(document,'#save,button.save,button.save-cmp').forEach(function(x){x.disabled=on;});}
 function retireText(n,m,nc){var t=[];if(n>0)t.push((n===1?'1 official ID will be':n+' official IDs will be')+' retired ('+m+' already in Figma).');if(nc>0)t.push((nc===1?'1 component ID will be':nc+' component IDs will be')+' retired.');return t.join(' ')+' Submit?';}
-function doSave(b,scope){var body=collect(scope),codes=Object.keys(body.screens);lockSave(true);
+// the cards of the Submit's scope with no choice (wait counts as one): [{screen, key, q}]; scope: a section.scr, 'cmp', null (everything)
+function missing(scope){var list=scope==='cmp'?qsOf(null):scope?qsOf(scope.dataset.screen):all(document,'div.q');
+return unans(list).map(function(q){return {screen:q.dataset.screen||null,key:q.dataset.ref||q.dataset.key,q:q};});}
+function closeGate(){var g=document.getElementById('gate');if(g&&!g.hidden){g.hidden=true;g.textContent='';barH();}}
+// an open question stops Submit: one line per screen, then "Submit the answered ones anyway" or "Go back"
+function showGate(ms,scope,b){var g=document.getElementById('gate'),order=[],by={};g.textContent='';
+ms.forEach(function(m){var k=m.screen==null?'':m.screen;if(!by[k]){by[k]=[];order.push(k);}by[k].push(m);});
+order.forEach(function(k){var l=by[k],p=document.createElement('p'),a=document.createElement('a');
+p.appendChild(document.createTextNode(plural(l.length,'question')+' not answered on '+(k===''?'the components':k)+': '+l.map(function(m){return m.key;}).join(', ')+' '));
+a.className='goto';a.textContent='→ Go to';a.href='#'+l[0].q.id;p.appendChild(a);g.appendChild(p);});
+var bs=document.createElement('span');bs.className='acts';
+var any=document.createElement('button'),back=document.createElement('button');any.type=back.type='button';any.id='gate-anyway';any.textContent='Submit the answered ones anyway';back.id='gate-back';back.textContent='Go back';
+any.onclick=function(){closeGate();doSave(b,scope,true);};back.onclick=function(){closeGate();goTo(ms[0].q);};
+bs.appendChild(any);bs.appendChild(back);g.appendChild(bs);g.hidden=false;barH();say('');}
+function doSave(b,scope,anyway){if(!anyway){var ms=missing(scope);if(ms.length){showGate(ms,scope,b);return;}}
+var body=collect(scope),codes=Object.keys(body.screens);lockSave(true);
 // official component IDs answered "Retire its ID" (the preview has no component part)
 var nc=body.components?qsOf(null).filter(function(q){var c=chosen(q);return q.dataset.kind==='cgone'&&q.dataset.official==='1'&&c&&c.value==='retire';}).length:0;
 function go(){saving=true;Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);});say('Saving...');post('./ids/save',body).then(function(x){if(!x.ok){lockSave(false);saving=false;say('Not saved: '+(x.j.error||'error'),1);return;}keepUnsaved(scope);
@@ -531,7 +572,7 @@ function setPick(sc,on){var sh=sc.querySelector('div.shot'),b=sc.querySelector('
 if(on){(sc.querySelector('div.shotwrap')||sh).scrollIntoView({block:'nearest'});say('Click the repeated part on the picture of '+sc.dataset.screen+'. Esc stops.');}}
 function unmarkList(c,silent){var u=c.classList.toggle('unmarked'),b=c.querySelector('button.unmark');b.textContent=u?'Undo':'Unmark';c.classList.toggle('off',u||!c.querySelector('input.is-list').checked);if(!silent){tint(c.closest('section.scr'));changed(c.closest('section.scr').dataset.screen);}}
 // ---- wiring ----
-all(document,'div.q input[type=radio]').forEach(function(r){r.onchange=function(){var q=r.closest('div.q');setAns(q,r);changed(q.dataset.screen);};});
+all(document,'div.q input[type=radio]').forEach(function(r){r.onchange=function(){var q=r.closest('div.q');setAns(q,r);closeGate();changed(q.dataset.screen);};});
 all(document,'section.scr').forEach(function(sc){var code=sc.dataset.screen,sh=sc.querySelector('div.shot');
 all(sc,'input.is-list').forEach(function(i){i.onchange=function(){var c=i.closest('div.list');c.classList.toggle('off',!isOn(c));tint(sc);changed(code);};});
 all(sc,'div.list button.unmark').forEach(function(b){b.onclick=function(){unmarkList(b.closest('div.list'));};});
@@ -546,11 +587,16 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')all(document
 all(document,'button.show').forEach(function(b){b.onclick=function(){var sc=scrOf(b.dataset.screen);if(!sc)return;all(document,'div.hl.focus').forEach(function(h){h.classList.remove('focus');});
 var hs=all(sc,'div.hl'),h=(b.dataset.fid&&hs.filter(function(x){return x.dataset.fid===b.dataset.fid;})[0])||(b.dataset.node?(hs.filter(function(x){return x.classList.contains('pend')&&x.dataset.node===b.dataset.node;})[0]||hs.filter(function(x){return x.dataset.node===b.dataset.node;})[0]):b.dataset.id?hs.filter(function(x){return x.dataset.id===b.dataset.id;})[0]:null);
 if(h){h.classList.add('focus');h.scrollIntoView({block:'center',inline:'nearest'});say('');}else{sc.scrollIntoView({block:'start'});say('Not on the picture of '+sc.dataset.screen+': there is no box for it.');}};});
+document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('a.goto,span.left.todo');if(!t)return;e.preventDefault();
+if(t.tagName==='A'){goTo(document.getElementById(t.getAttribute('href').slice(1)));return;}
+var sc=t.closest('section.scr');goTo(sc&&unans(qsOf(sc.dataset.screen))[0]);});
+document.addEventListener('keydown',function(e){var t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('span.left.todo')){e.preventDefault();t.click();}});
+window.addEventListener('resize',barH);if(window.ResizeObserver)new ResizeObserver(barH).observe(document.getElementById('bar'));barH();
 document.getElementById('preview-all').onclick=checkAll;
 document.getElementById('save').onclick=function(){doSave(this,null);};
 all(document,'button.save-cmp').forEach(function(b){b.onclick=function(){doSave(b,'cmp');};});
 all(document,'section.scr').forEach(function(sc){sc.dataset.nids=sc.dataset.nids||'0';});
-restore();})();`;
+restore();toc();})();`;
 
 export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, cmd, title = 'Review the IDs' }) {
   qn = 0;
@@ -562,15 +608,17 @@ export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates
   const qs = new Map(screens.map((L) => [L.screen, screenQuestions(L, rep[L.screen], hand && hand[L.screen], candOf(L))]));
   const cq = componentQuestions(ledger.components || {});
   const nq = [...qs.values()].reduce((n, x) => n + x.length, 0) + cq.out.length;
-  const groups = screens.filter((L) => qs.get(L.screen).length).map((L) => `<div class="qgroup" data-screen="${esc(L.screen)}"><h3>${esc(L.screen)}</h3>${qs.get(L.screen).join('\n')}</div>`);
+  // the box on top: a table of contents (one line per screen with questions), then the components' own group
+  const toc = screens.filter((L) => qs.get(L.screen).length).map((L) => { const k = qs.get(L.screen).length; return `<p class="toc" data-screen="${esc(L.screen)}"><span>${esc(L.screen)}: ${plural(k, 'question')} not answered</span> <a class="goto" href="#${qs.get(L.screen)[0].match(/id="(q-\d+)"/)[1]}">→ Go to</a></p>`; });
+  const groups = [...toc];
   if (cq.out.length || cq.info.length) groups.push(`<div class="qgroup" data-components="1"><h3>Components</h3>${cq.out.join('\n')}${cq.info.length ? `<p class="small">${cq.info.length} node(s) added by hand in a component; Submit components makes their IDs official.</p><details class="more cmp"><summary>Details</summary><div class="tw"><table><tr><th>ID</th><th>Figma</th><th>status</th></tr>${cq.info.join('')}</table></div></details>` : ''}<p><button type="button" class="save-cmp primary">Submit components</button></p></div>`);
-  const blocks = screens.map((L) => screenBlock(L, rep[L.screen], ir.get(L.screen), shots && shots[L.screen], candOf(L), qs.get(L.screen).length, hand && hand[L.screen])).join('\n');
+  const blocks = screens.map((L) => screenBlock(L, rep[L.screen], ir.get(L.screen), shots && shots[L.screen], candOf(L), qs.get(L.screen), hand && hand[L.screen])).join('\n');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>${esc(title)}</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}">
-<header id="bar"><h1>${esc(title)}</h1><span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><p id="unsaved" class="small" hidden></p></header>
+<header id="bar"><h1>${esc(title)}</h1><span class="acts"><button type="button" id="preview-all">Preview all</button><button type="button" id="save" class="primary">Submit all</button></span><div id="msg" role="status"></div><div id="gate" role="alertdialog" aria-label="Questions not answered" hidden></div><p id="unsaved" class="small" hidden></p></header>
 <p class="small">Answer what needs your decision, check the lists of each screen on its picture, then <b>Submit</b>: every proposed ID of a submitted screen becomes official, and only official IDs go to Figma. A screen you do not submit stays as it is. <b>Preview</b> shows the result without saving; a list can be switched back at any time, also after Submit.</p>
-<section id="todo"><h2>Needs your decision (${nq})</h2>
+<section id="todo"><h2>Needs your decision (<span id="todo-n">${nq}</span>)</h2>
 ${groups.length ? groups.join('\n') : '<p class="none">Nothing to decide.</p>'}
 </section>
 ${blocks || '<p class="err">No screen in the ledger: run ids.mjs first.</p>'}

@@ -12,6 +12,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, exist
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
+import http from "node:http";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
@@ -1285,6 +1286,89 @@ section("review-tests");
   const r2 = run("core/review-tests.mjs", [clean]);
   check("review-tests: clean file exits 0 without --out", r2.code === 0 && /1 files, 1 tests, 0 errors/.test(r2.out), r2.all);
   check("review-tests: no args → exit 2", run("core/review-tests.mjs", []).code === 2);
+}
+
+// ── cases-page (step 5 page) ──────────────────────────────────────────────────
+section("cases-page");
+{
+  const { start, setApproval } = await import(pathToFileURL(path.join(PLUGIN, "core/cases-page.mjs")).href);
+  const flows = ["# Flows — S", "## Entry points", "| Ref | Kind | Name | file:line | In spec? |", "|---|---|---|---|---|",
+    "| E1 | button | Save | a.vue:1 | yes |", "| E2 | button | Export | a.vue:9 | yes |",
+    "## Branches", "| Ref | Under | Condition | Result / error code | file:line | In spec? |", "|---|---|---|---|---|---|",
+    "| B1 | E1 | name empty | ERR-1 | a.vue:3 | yes |", ""].join("\n");
+  const rows = [["P-1", "e2e", "E1/B1 name empty", "Save with empty name", "ERR-1 shown", "SRS.xlsx › Screen!E2", "none: empty form", "N"]];
+  const mk = (name, caseRows, opts = {}) => {
+    const D = path.join(T, "cpage", name);
+    mkdirSync(D, { recursive: true });
+    writeFileSync(path.join(D, "flows.md"), flows);
+    writeFileSync(path.join(D, "cases.md"), casesMd(caseRows, { approved: false, ...opts }));
+    return path.join(D, "cases.md");
+  };
+  const fixed = { open: () => {}, port: 0, today: () => "2026-12-01" };
+  const post = (url, body, headers = {}) => fetch(`${url}approve`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  // a gap (E2 has no case) and the page
+  let f = mk("gap", rows);
+  let s = await start(f, fixed);
+  let html = await (await fetch(s.url)).text();
+  check("cases-page: GET / lists scope, case, gap; Approve locked", /Cases/.test(html) && /demo/.test(html) && /P-1/.test(html) && /id="gap-E2"/.test(html) && /<button[^>]*id="approve"[^>]*disabled/.test(html), html.slice(0, 400));
+  const sha = /data-sha="([0-9a-f]+)"/.exec(html)?.[1];
+  let before = readFileSync(f, "utf8");
+  let r = await post(s.url, { name: "Tester", sha });
+  let jr = await r.json();
+  check("cases-page: POST with a gap → 400, nothing written", r.status === 400 && jr.reasons.some((x) => /gap/.test(x)) && readFileSync(f, "utf8") === before && !existsSync(`${f}.bak`), JSON.stringify(jr));
+  // fetch() may not let a Host header through: raw request
+  r = await new Promise((ok) => http.get(s.url, { headers: { host: "evil.test" } }, (res) => { res.resume(); ok({ status: res.statusCode }); }).on("error", () => ok({ status: 0 })));
+  check("cases-page: foreign Host → 403", r.status === 403, r.status);
+  r = await post(s.url, { name: "Tester", sha }, { origin: "http://evil.test" });
+  check("cases-page: foreign Origin → 403", r.status === 403, r.status);
+  await s.close();
+
+  // an assumption case
+  f = mk("assume", [...rows, ["P-2", "ut", "E2 Export", "export()", "file written", "assumption", "none: pure", "N"]]);
+  s = await start(f, fixed);
+  html = await (await fetch(s.url)).text();
+  r = await post(s.url, { name: "Tester", sha: /data-sha="([0-9a-f]+)"/.exec(html)?.[1] });
+  jr = await r.json();
+  check("cases-page: lint warnings listed on the page", /1 warning\(s\)[^<]*<\/summary><ul><li>case P-2: assumption/.test(html), "");
+  check("cases-page: POST with an assumption case → 400", r.status === 400 && jr.reasons.some((x) => /assumption/.test(x)), JSON.stringify(jr));
+  await s.close();
+
+  // clean: approve writes only the header line, keeps a .bak
+  const clean = [...rows, ["P-2", "ut", "E2 Export", "export() with <script>x</script>", "a<br>b", "SRS.xlsx › Screen!E9", "none: pure", "N"]];
+  f = mk("clean", clean);
+  s = await start(f, fixed);
+  html = await (await fetch(s.url)).text();
+  check("cases-page: cell HTML escaped, <br> kept", /&lt;script&gt;x&lt;\/script&gt;/.test(html) && !/<script>x<\/script>/.test(html) && /a<br>b/.test(html), "");
+  check("cases-page: clean file → Approve enabled", /<button[^>]*id="approve"/.test(html) && !/<button[^>]*id="approve"[^>]*disabled/.test(html), "");
+  const cleanSha = /data-sha="([0-9a-f]+)"/.exec(html)?.[1];
+  r = await post(s.url, { name: "pending", sha: cleanSha });
+  check("cases-page: name 'pending' → 400", r.status === 400, r.status);
+  before = readFileSync(f, "utf8");
+  r = await post(s.url, { name: "Tester", sha: "0".repeat(64) });
+  check("cases-page: stale sha → 409, nothing written", r.status === 409 && readFileSync(f, "utf8") === before, r.status);
+  r = await post(s.url, { name: "Tester", sha: cleanSha });
+  jr = await r.json();
+  const after = readFileSync(f, "utf8");
+  const changed = before.split("\n").filter((l, i) => l !== after.split("\n")[i]);
+  check("cases-page: approve → 200, header approved, .bak = old text, one line changed",
+    r.status === 200 && /- Approved by: Tester\s+·\s+Date: 2026-12-01/.test(after) && readFileSync(`${f}.bak`, "utf8") === before && changed.length === 1 && before.split("\n").length === after.split("\n").length, JSON.stringify(jr) + after);
+  html = await (await fetch(s.url)).text();
+  check("cases-page: approved → shows who, no Approve button", /Approved by Tester on 2026-12-01/.test(html) && !/id="approve"/.test(html), "");
+  await s.close();
+
+  // header line missing → inserted after the header block, table intact
+  const noHeader = casesMd(clean, { approved: false }).replace(/- Approved by:.*\n/, "");
+  const out = setApproval(noHeader, "Tester", "2026-12-01");
+  check("cases-page: setApproval inserts a missing header line", /- Environment: local[^\n]*\n- Approved by: Tester   ·   Date: 2026-12-01\n/.test(out) && out.includes("| P-2 |"), out.slice(0, 300));
+
+  // no flows.md → page says so, gaps not checked
+  f = mk("noflows", clean);
+  rmSync(path.join(path.dirname(f), "flows.md"));
+  s = await start(f, fixed);
+  html = await (await fetch(s.url)).text();
+  check("cases-page: no flows.md → said on the page", /flows\.md not found/.test(html), "");
+  await s.close();
 }
 
 section("help");

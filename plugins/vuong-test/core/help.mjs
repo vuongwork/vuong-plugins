@@ -23,6 +23,7 @@ const GROUPS = [
   ["Cases (bước 4–5)", [
     [`node ${P}/core/next.mjs [scope | W]`, "In ra dev cần đọc file nào, dòng / ID nào ở giai đoạn hiện tại (lệnh /vuong-test:next gọi script này)"],
     [`node ${P}/core/import-cases.mjs <file tester> --scope <màn> --out W/cases.md`, "File test case của tester (xlsx/xlsm) → cases.md nháp, theo caseTemplates của project; giữ số + dòng gốc"],
+    [`node ${P}/core/cases-page.mjs W/cases.md`, "Trang duyệt case (bước 5) qua server 127.0.0.1: độ phủ, chỗ thiếu, assumption, dữ liệu cần đưa, lọc case; nút Approve chỉ ghi dòng Approved by (bản cũ → cases.md.bak)"],
     [`node ${P}/core/cases-summary.mjs W/cases.md --flows W/flows.md`, "Tổng quan trước khi duyệt: mỗi vùng (entry point + nhánh) có bao nhiêu case, layer nào, flow nào còn thiếu case"],
     [`node ${P}/core/sync-tables.mjs W`, "Điền các cột chép tay: answers.md → Answer / Resolved by / Decision (spec-sources.md, diff.md), cases.md → cột Cases của diff.md — 0 token"],
     [`node ${P}/core/check-refs.mjs W/flows.md W/diff.md ...`, "Kiểm trích dẫn: mọi file:line có dòng đó, mọi Sheet!Cell có trong spec đã chuyển (test-work/_spec) — 0 token, khỏi soát tay"],
@@ -62,7 +63,7 @@ const GROUPS = [
     ["hooks/guard-bash.mjs (tự bật)", "Chặn DROP/DELETE FROM, DB client, git reset --hard/clean/push -f, rm -r /, curl ghi"],
   ]],
   ["Thư viện nội bộ (không gọi trực tiếp)", [
-    ["core/parsers.mjs, core/cases-check.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, lint + độ phủ của cases.md (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
+    ["core/parsers.mjs, core/cases-check.mjs, core/report-style.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, lint + độ phủ của cases.md và CSS báo cáo (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
   ]],
 ];
 

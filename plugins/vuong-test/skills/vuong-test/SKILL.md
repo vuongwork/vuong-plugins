@@ -154,8 +154,14 @@ environment through the UI, key recorded / `create-in-test` — through the app 
 
 ## 5. Approval gate (STOP)
 
-First run `node $PLUGIN/core/cases-summary.mjs W/cases.md --flows W/flows.md` (prints it; `--out W/cases-summary.md` if the
-approver wants a file — gitignored, regenerate rather than keep) and show
+Start the page: `node $PLUGIN/core/cases-page.mjs W/cases.md` in the background, **outside the sandbox** (the browser
+cannot reach a server inside it; no `--no-open`: it opens the page itself). Give its `http://127.0.0.1:…` link as the
+first line of a message of its own. The page shows everything below (coverage, gaps, assumption cases, data to supply,
+every case with filters) and has the Approve button: it stays locked while a lint error, a gap or an assumption case is
+left, and writes only the `Approved by` line (old file → `cases.md.bak`). Changes asked in chat go into the files; the
+approver reloads the page. Never hand over a file or a `file://` page for approval.
+Without a browser (CI, remote shell) fall back to text: `node $PLUGIN/core/cases-summary.mjs W/cases.md --flows W/flows.md`
+(prints it; `--out W/cases-summary.md` if the approver wants a file — gitignored, regenerate rather than keep) and show
 that overview BEFORE the case list: one row per area (entry point + its branches) with how many flow items have a
 case, the cases by layer, and the **gaps** (flow items with no case and not in Not covered). The approver often
 judges coverage from this alone; list each gap and ask: add a case, or move it to Not covered with a reason.
@@ -268,7 +274,7 @@ Record the new commit sha in flows.md and diff.md headings. Changed Expected →
 
 Commit per the project's commit rules: `spec-sources.md`, `flows.md`, `diff.md`, `cases.md`, `triage.md`, `data-plan.md`,
 (the exported Excel goes to the tester / uploader, not into git),
-`data-created.md`, `run-notes*.md`, test code. Not: `report/`, `_split/`, `manual/` (runbooks, filled or not), `cases-summary.md`, screenshots, `e2e*/`, `results.json`,
+`data-created.md`, `run-notes*.md`, test code. Not: `report/`, `_split/`, `manual/` (runbooks, filled or not), `cases-summary.md`, `cases.md.bak`, screenshots, `e2e*/`, `results.json`,
 caches (gitignored by `init`). Run `cleanup-list.mjs` once more and tell the user what is still left.
 Never commit credentials.
 

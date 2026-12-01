@@ -16,6 +16,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, statSy
 import { execSync } from "node:child_process";
 import path from "node:path";
 import { parseCases, parseDiff, parseDataCreated, parseTriage, parseJunit, parseJestJson, parseE2eJson, parseRunbook, casesWithStatus } from "./parsers.mjs";
+import { isBlocked } from "./cases-check.mjs";
 import { readZip, sheetList, sheetCells, sharedStrings } from "./ooxml.mjs";
 import { readCoverage, mergeCoverage } from "./coverage.mjs";
 
@@ -118,6 +119,13 @@ for (const f of opt.manual) {
       shots: [],
     });
   }
+}
+
+// an assumption case marked BLOCKED at approval (cases.md Source `assumption — BLOCKED: <reason>`) with no test of
+// its own is reported BLOCKED, with the reason; its dependants follow through Pre below
+for (const c of spec.cases) {
+  if (!isBlocked(c) || tests.some((t) => t.ids.includes(c.id))) continue;
+  tests.push({ file: "cases.md", name: `[${c.id}] blocked at approval`, ids: [c.id], status: "blocked", duration: 0, error: null, note: c.source.replace(/^.*BLOCKED:\s*/, "BLOCKED: "), stack: "pre", shots: [] });
 }
 
 // Pre: a case whose Pre failed / is blocked is blocked too, whatever its own result (its setup did not hold; the

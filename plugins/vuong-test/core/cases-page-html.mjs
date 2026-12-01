@@ -3,9 +3,10 @@
 // folded at the end. vuong-test brand (icon, logo) and the shared colour tokens, light and dark.
 import { readFileSync, existsSync } from "node:fs";
 import { isApproved, tablesStartingWith } from "./parsers.mjs";
-import { isAssumption } from "./cases-check.mjs";
+import { isAssumption, isBlocked } from "./cases-check.mjs";
 import { PAGE_TOKENS } from "./page-tokens.mjs";
 import { BRAND_HEAD, BRAND_FOOT, BRAND_CSS, brandTitle } from "./brand.mjs";
+import { sourceDoc } from "./source-paths.mjs";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 /** a cases.md cell: escaped, but the `<br>` line breaks of the table kept */
@@ -31,8 +32,8 @@ a{color:inherit;text-underline-offset:2px}
 .card{background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
 .action{padding:18px 20px;border-left:4px solid var(--warn)}.action.ready{border-left-color:var(--pass)}.action.done{border-left-color:var(--pass)}
 .action h2{margin:0 0 10px;font-size:17px}.action.ready h2,.action.done h2{color:var(--pass)}.action:not(.ready):not(.done) h2{color:var(--warn)}
-.todo{list-style:none;margin:0 0 14px;padding:0}.todo li{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.todo li:first-child{border-top:0}
-.todo .ic{flex:none;width:18px;font-weight:700}.todo .fail{color:var(--fail)}.todo .warn{color:var(--warn)}.todo .how{color:var(--muted)}
+.todo{list-style:none;margin:0 0 14px;padding:0}.todo li{display:flex;flex-wrap:wrap;gap:4px 10px;padding:6px 0;border-top:1px solid var(--line)}.todo li:first-child{border-top:0}
+.todo .ic{flex:none;width:18px;font-weight:700}.todo .tx{flex:1;min-width:0}.todo .fail{color:var(--fail)}.todo .warn{color:var(--warn)}.todo .how{color:var(--muted)}
 .form{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .form input{font:inherit;padding:8px 10px;border:1px solid var(--line2);background:var(--card);color:var(--fg);min-width:240px}
 .btn{font:inherit;font-weight:600;padding:8px 18px;border:1px solid var(--accent);background:var(--accent);color:var(--on);cursor:pointer}
@@ -50,19 +51,28 @@ a{color:inherit;text-underline-offset:2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px}.chips .sep{width:1px;height:20px;background:var(--line2);margin:0 6px}
 .chip{font:inherit;font-size:13px;padding:4px 12px;border:1px solid var(--line2);background:var(--card);color:var(--fg2);cursor:pointer}
 .chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on)}
-.case{padding:14px 18px;margin:0 0 12px}.case.assume{border-left:4px solid var(--warn)}.case:target{outline:2px solid var(--accent)}
-.case .hd{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}.case .id{font-weight:700}.case .tag{font-size:12px;color:var(--fg2);background:var(--accent-soft);padding:1px 8px;}
-.case .tag.high{background:var(--fail-soft);color:var(--fail)}.case .tag.assume{background:var(--warn-soft);color:var(--warn)}
-.case .flow{color:var(--muted);font-size:14px;margin:2px 0 10px}
-.case .se{display:grid;grid-template-columns:1fr 1fr;gap:16px}.case .se h3{margin:0 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.case .ft{margin-top:10px;font-size:13px;color:var(--muted)}.case .ft b{color:var(--fg2);font-weight:600}
+.list{overflow:visible}
+.lhead,.case{display:grid;grid-template-columns:150px minmax(0,1.15fr) minmax(0,1fr) 210px;gap:0 16px;padding:8px 14px}
+.lhead{position:sticky;top:0;z-index:2;background:var(--accent);color:var(--on);font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:9px 14px}
+.case{border-top:1px solid var(--line);font-size:14px;line-height:1.45}.case:first-of-type{border-top:0}
+.case.assume{box-shadow:inset 4px 0 0 var(--warn);background:var(--warn-soft)}.case.blocked{box-shadow:inset 4px 0 0 var(--muted)}.case:target{outline:2px solid var(--accent);outline-offset:-2px}
+.case .id{font-weight:700;display:block}.case .tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
+.case .tag{font-size:11px;line-height:16px;color:var(--fg2);background:var(--accent-soft);padding:0 6px}
+.case .tag.high{background:var(--fail-soft);color:var(--fail)}.case .tag.assume{background:var(--warn);color:var(--on)}.case .tag.blocked{background:var(--muted);color:var(--on)}
+.case .flow{display:block;color:var(--muted);font-size:12px;margin-bottom:2px}
+.case .meta2{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.case .meta2 b{color:var(--fg2);font-weight:600}
+.src{font:inherit;font-size:12px;padding:0;border:0;border-bottom:1px dashed var(--fg2);background:none;color:var(--fg);cursor:copy}.src:hover{border-bottom-style:solid}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--accent);color:var(--on);padding:8px 14px;font-size:13px;max-width:90vw;overflow-wrap:anywhere;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}.toast.on{opacity:1}
+.fixes{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.fixbtn{font:inherit;font-size:13px;padding:3px 10px;border:1px solid var(--line2);background:var(--card);color:var(--fg);cursor:pointer}.fixbtn:hover{border-color:var(--accent)}
+.fixform{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;width:100%}.fixform input{font:inherit;font-size:13px;flex:1;min-width:220px;padding:5px 8px;border:1px solid var(--line2);background:var(--card);color:var(--fg)}
+.fixform .btn{padding:4px 12px;font-size:13px}.fixerr{color:var(--fail);font-size:13px;width:100%}
 details{margin:12px 0}summary{cursor:pointer;color:var(--fg2);font-weight:600}details ul{margin:8px 0;color:var(--fg2)}
 .warnbox{padding:12px 16px;border-left:4px solid var(--warn);color:var(--fg2)}
-@media (max-width:760px){.stats{grid-template-columns:repeat(2,1fr)}.area{grid-template-columns:1fr auto}.area .bar,.area .ids{grid-column:1/-1}.case .se{grid-template-columns:1fr}.form input{min-width:0;flex:1}}
+@media (max-width:760px){.stats{grid-template-columns:repeat(2,1fr)}.area{grid-template-columns:1fr auto}.area .bar,.area .ids{grid-column:1/-1}.lhead{display:none}.case{grid-template-columns:1fr;gap:6px}.case .c2::before{content:"Steps";}.case .c3::before{content:"Expected"}.case .c2::before,.case .c3::before{display:block;font-size:11px;font-weight:700;text-transform:uppercase;color:var(--fg2)}.form input{min-width:0;flex:1}}
 ${BRAND_CSS}`;
 
 /** The page for the gate result `g` (cases-page.mjs gate()). */
-export function casesPageHtml({ g, flows, data }) {
+export function casesPageHtml({ g, flows, data, sources = new Map() }) {
   const { spec, cov, errors, warns, assumptions } = g;
   const approved = isApproved(spec);
   const areaOf = new Map();
@@ -80,9 +90,11 @@ export function casesPageHtml({ g, flows, data }) {
     ...errors.map((e) => `<li><span class="ic fail">✗</span><span>${esc(e)}</span></li>`),
     ...cov.gaps.map((r) => {
       const it = cov.items.get(r);
-      return `<li id="gap-${esc(r)}"><span class="ic fail">✗</span><span><b>${esc(r)}</b> ${esc(it.text)}${it.result ? ` → ${esc(it.result)}` : ""} (under ${esc(it.under)}): no case. <span class="how">Add a case, or move it to Not covered with a reason — ask in chat, then reload.</span></span></li>`;
+      return `<li id="gap-${esc(r)}"><span class="ic fail">✗</span><div class="tx"><b>${esc(r)}</b> ${esc(it.text)}${it.result ? ` → ${esc(it.result)}` : ""} (under ${esc(it.under)}): no case. <span class="how">To add a case, ask in chat.</span>
+<div class="fixes"><button class="fixbtn" data-kind="not-covered" data-target="${esc(r)}" data-ask="Why is ${esc(r)} not tested?">Not covered…</button></div></div></li>`;
     }),
-    ...assumptions.map((c) => `<li><span class="ic warn">!</span><span><a href="#case-${esc(c.id)}"><b>${esc(c.id)}</b></a>: expected result is an assumption. <span class="how">BA answers it, or mark the case BLOCKED.</span></span></li>`),
+    ...assumptions.map((c) => `<li><span class="ic warn">!</span><div class="tx"><a href="#case-${esc(c.id)}"><b>${esc(c.id)}</b></a>: expected “${cell(c.expected)}” is an assumption.
+<div class="fixes"><button class="fixbtn" data-kind="source" data-target="${esc(c.id)}" data-ask="Source BA gave, e.g. SRS.xlsx › Order!E35 or BA An 2026-12-01">Source from BA…</button><button class="fixbtn" data-kind="blocked" data-target="${esc(c.id)}" data-ask="Why it runs as BLOCKED, e.g. waiting BA Q3">Run as BLOCKED…</button></div></div></li>`),
   ];
   const action = approved
     ? `<section class="card action done"><h2>Approved by ${esc(spec.approvedBy)} on ${esc(spec.approvedDate)}</h2><div class="muted">Nothing to do on this page. The tests can be written and run.</div></section>`
@@ -133,19 +145,26 @@ ${todo.length ? `<ul class="todo">${todo.join("")}</ul>` : `<p class="muted">Rea
     chipGroup("type", uniq(spec.cases.map((c) => c.type.toLowerCase()))),
   ].filter(Boolean);
   const chips = `<div class="chips"><button class="chip" data-f="all" aria-pressed="true">All</button>${groups.map((x) => `<span class="sep"></span>${x}`).join("")}</div>`;
+  const srcHtml = (source) => {
+    const doc = sourceDoc(source);
+    if (!doc) return cell(source) || "—";
+    const p = sources.get(doc.toLowerCase()) || doc;
+    const rest = String(source).replace(/`/g, "").slice(String(source).replace(/`/g, "").indexOf(doc) + doc.length);
+    return `<button class="src" data-path="${esc(p)}" title="Copy path: ${esc(p)}">${esc(doc)}</button>${cell(rest)}`;
+  };
   const cards = spec.cases
     .map((c) => {
       const a = isAssumption(c);
+      const bl = isBlocked(c);
       const tags = [c.layer, c.type, c.priority].filter(Boolean).map((t) => `<span class="tag${/^(high|cao)$/i.test(t) ? " high" : ""}">${cell(t)}</span>`).join("");
-      return `<article class="card case${a ? " assume" : ""}" id="case-${esc(c.id)}" data-area="${esc((areaOf.get(c.id) || []).join("|"))}" data-layer="${esc(c.layer)}" data-priority="${esc(c.priority.toLowerCase())}" data-type="${esc(c.type.toLowerCase())}">
-<div class="hd"><span class="id">${cell(c.id)}</span>${tags}${a ? '<span class="tag assume">assumption</span>' : ""}</div>
-<div class="flow">${cell(c.flow)}${c.pre.length ? ` · after ${cell(c.pre.join(", "))}` : ""}</div>
-<div class="se"><div><h3>Steps</h3>${cell(c.steps) || "—"}</div><div><h3>Expected</h3>${cell(c.expected) || "—"}</div></div>
-<div class="ft"><b>Source</b> ${cell(c.source) || "—"} · <b>Data</b> ${cell(c.data) || "—"} · <b>Writes</b> ${cell(c.writes) || "—"}</div>
+      return `<article class="case${bl ? " blocked" : a ? " assume" : ""}" id="case-${esc(c.id)}" data-area="${esc((areaOf.get(c.id) || []).join("|"))}" data-layer="${esc(c.layer)}" data-priority="${esc(c.priority.toLowerCase())}" data-type="${esc(c.type.toLowerCase())}">
+<div class="c1"><span class="id">${cell(c.id)}</span><span class="tags">${tags}${bl ? '<span class="tag blocked">BLOCKED</span>' : a ? '<span class="tag assume">assumption</span>' : ""}</span></div>
+<div class="c2"><span class="flow">${cell(c.flow)}${c.pre.length ? ` · after ${cell(c.pre.join(", "))}` : ""}</span>${cell(c.steps) || "—"}</div>
+<div class="c3">${cell(c.expected) || "—"}</div>
+<div class="meta2"><b>Source</b> ${bl ? cell(c.source) : srcHtml(c.source)}<br><b>Data</b> ${cell(c.data) || "—"} · <b>Writes</b> ${cell(c.writes) || "—"}</div>
 </article>`;
     })
     .join("");
-
   const notCovered = spec.notCovered.length
     ? `<details><summary>Not covered (${spec.notCovered.length})</summary><ul>${spec.notCovered.map((n) => `<li><b>${cell(n.ref)}</b> — ${cell(n.reason)}</li>`).join("")}</ul></details>`
     : "";
@@ -169,6 +188,37 @@ document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", ()
   if (b.dataset.f === "all") for (const k in pick) delete pick[k];
   else pick[b.dataset.f] = pick[b.dataset.f] === b.dataset.v ? "" : b.dataset.v;
   filter();
+}));
+const toast = (t) => { const el = q(".toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2200); };
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  toast("Copied: " + text);
+}
+document.querySelectorAll(".src").forEach((b) => b.addEventListener("click", () => copy(b.dataset.path)));
+document.querySelectorAll(".fixbtn").forEach((b) => b.addEventListener("click", () => {
+  const li = b.closest(".tx");
+  li.querySelector(".fixform")?.remove();
+  const f = document.createElement("form");
+  f.className = "fixform";
+  f.innerHTML = '<input required><button class="btn">Save</button><button type="button" class="fixbtn">Cancel</button><div class="fixerr"></div>';
+  const inp = f.querySelector("input");
+  inp.placeholder = b.dataset.ask;
+  inp.setAttribute("aria-label", b.dataset.ask);
+  f.querySelector("button[type=button]").onclick = () => f.remove();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const err = f.querySelector(".fixerr");
+    err.textContent = "Saving…";
+    try {
+      const r = await fetch("fix", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sha: q(".action").dataset.sha, kind: b.dataset.kind, target: b.dataset.target, value: inp.value }) });
+      const j = await r.json();
+      if (r.ok) { location.reload(); return; }
+      err.textContent = "Not saved: " + (j.reasons || [r.status]).join(" · ");
+    } catch (x) { err.textContent = "Not saved: the server is not reachable. Is cases-page.mjs still running?"; }
+  };
+  li.append(f);
+  inp.focus();
 }));
 ${approved ? "" : `const box = q(".action");
 const btn = document.getElementById("approve");
@@ -208,7 +258,8 @@ ${stats}
 ${supplyHtml}
 <h2>Cases <span class="muted">(<span id="shown">${spec.cases.length}</span> shown)</span></h2>
 ${chips}
-${cards}
+<div class="card list"><div class="lhead"><span>Case</span><span>Steps</span><span>Expected</span><span>Source · Data</span></div>${cards}</div>
+<div class="toast" role="status"></div>
 ${notCovered}
 ${warnings}
 </main>${BRAND_FOOT}

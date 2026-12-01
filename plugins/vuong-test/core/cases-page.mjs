@@ -10,6 +10,9 @@
 //   GET  /         -> the page: coverage by area (as cases-summary.mjs), gaps, assumption cases, lint errors, data the
 //                     user must supply (data-plan.md rows `user-provides` / `cannot`), every case (filters), Not covered,
 //                     and the Approve form. Approve is locked while there is a lint error, a gap or an assumption case.
+//   POST /fix      -> body { sha, kind, target, value }: clear one item of the action block (cases-fix.mjs) — a gap to
+//                     Not covered with a reason, the Source of an assumption case, or that case run as BLOCKED. Same sha
+//                     check and .bak / .tmp write as Approve; refused once the file is approved.
 //   POST /approve  -> body { name, sha }. sha = the cases.md sha256 the page was made from: another one → 409, nothing
 //                     written. The gate is checked again on the file (400 + reasons). Then only the line
 //                     `- Approved by: <name>   ·   Date: <today>` is written (inserted after the header lines when
@@ -24,8 +27,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, copyFileSync, renameSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseCases, isApproved } from "./parsers.mjs";
-import { lintCases, coverage, isAssumption } from "./cases-check.mjs";
+import { lintCases, coverage, isOpenAssumption } from "./cases-check.mjs";
 import { casesPageHtml } from "./cases-page-html.mjs";
+import { addNotCovered, setSource, badValue, BLOCKED_PREFIX } from "./cases-fix.mjs";
+import { sourcePaths } from "./source-paths.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
@@ -49,7 +54,7 @@ export function gate(casesFile, flows) {
   const text = readFileSync(casesFile, "utf8");
   const { spec, errors, warns } = lintCases(casesFile);
   const cov = coverage(spec, flows);
-  const assumptions = spec.cases.filter(isAssumption);
+  const assumptions = spec.cases.filter(isOpenAssumption);
   const reasons = [...errors];
   if (cov.gaps.length) reasons.push(`${cov.gaps.length} gap(s) — flow items with no case and not in Not covered: ${cov.gaps.join(", ")}`);
   if (assumptions.length) reasons.push(`${assumptions.length} assumption case(s) — BA must answer first, or mark them BLOCKED: ${assumptions.map((c) => c.id).join(", ")}`);
@@ -86,6 +91,56 @@ function readBody(req, limit = 10_000) {
   });
 }
 
+/**
+ * Replace cases.md with `text`: written to .tmp, `check(parseCases(tmp))` must return "" and the case count must not
+ * change, then the old file → cases.md.bak and .tmp → cases.md. Returns "" or why nothing was saved.
+ */
+function writeCases(casesFile, text, check) {
+  const tmp = `${casesFile}.tmp`;
+  try {
+    writeFileSync(tmp, text);
+    const before = parseCases(casesFile).cases.length;
+    const spec = parseCases(tmp);
+    const why = spec.cases.length !== before ? `the write would change the number of cases (${before} → ${spec.cases.length})` : check(spec);
+    if (why) throw new Error(why);
+    copyFileSync(casesFile, `${casesFile}.bak`);
+    renameSync(tmp, casesFile);
+    return "";
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    return `not saved: ${e.code ? `${e.code} — is cases.md open or locked in another program?` : e.message}`;
+  }
+}
+
+/**
+ * POST /fix — clear one item of the action block from the page:
+ *   { kind: "not-covered", target: <gap ref>, value: <reason> } → a Not covered row
+ *   { kind: "source", target: <case ID>, value: <source> }      → the Source of an open assumption case
+ *   { kind: "blocked", target: <case ID>, value: <reason> }     → Source `assumption — BLOCKED: <reason>`
+ */
+function fix(casesFile, flows, body) {
+  const text = readFileSync(casesFile, "utf8");
+  if (body?.sha !== sha256(text)) return [409, { reasons: ["cases.md changed since the page was loaded — reload the page"] }];
+  const g = gate(casesFile, flows);
+  if (isApproved(g.spec)) return [409, { reasons: [`already approved by ${g.spec.approvedBy} on ${g.spec.approvedDate} — change cases.md in chat`] }];
+  const { kind, target, value } = body || {};
+  let out;
+  if (kind === "not-covered") {
+    if (!g.cov.gaps.includes(target)) return [400, { reasons: [`${target} is not a gap now — reload the page`] }];
+    const bad = badValue(value, "reason");
+    if (bad) return [400, { reasons: [bad] }];
+    out = addNotCovered(text, target, value);
+  } else if (kind === "source" || kind === "blocked") {
+    if (!g.assumptions.some((c) => c.id === target)) return [400, { reasons: [`${target} is not an open assumption case now — reload the page`] }];
+    const bad = badValue(value, kind === "source" ? "source" : "reason");
+    if (bad) return [400, { reasons: [bad] }];
+    if (kind === "source" && /assumption/i.test(value)) return [400, { reasons: ["a source cannot be an assumption: name the document and cell, or the person and date"] }];
+    out = setSource(text, target, kind === "source" ? value : `${BLOCKED_PREFIX}${value.trim()}`);
+  } else return [400, { reasons: [`unknown fix "${kind}"`] }];
+  const why = writeCases(casesFile, out, () => "");
+  return why ? [500, { reasons: [why] }] : [200, { ok: true }];
+}
+
 function approve(casesFile, flows, body, date) {
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   const text = readFileSync(casesFile, "utf8");
@@ -96,21 +151,8 @@ function approve(casesFile, flows, body, date) {
   if (!name || name.length > 100 || /[|·:\r\n]/.test(name) || !isApproved({ approvedBy: name, approvedDate: date }))
     reasons.push(`name "${name}" is not a name (empty, not text, too long, has | · : or a line break, or reads like "pending")`);
   if (reasons.length) return [400, { reasons }];
-  const tmp = `${casesFile}.tmp`;
-  writeFileSync(tmp, setApproval(text, name, date));
-  try {
-    if (!isApproved(parseCases(tmp))) throw new Error("the written header does not read as an approval");
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    return [500, { reasons: [`not saved: ${e.message}`] }];
-  }
-  try {
-    copyFileSync(casesFile, `${casesFile}.bak`);
-    renameSync(tmp, casesFile);
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    return [500, { reasons: [`not saved (${e.code || e.message}) — is cases.md open or locked in another program?`] }];
-  }
+  const bad = writeCases(casesFile, setApproval(text, name, date), (spec) => (isApproved(spec) ? "" : "the written header does not read as an approval"));
+  if (bad) return [500, { reasons: [bad] }];
   const r = spawnSync(process.execPath, [path.join(HERE, "next.mjs"), path.dirname(path.resolve(casesFile))], { encoding: "utf8" });
   return [200, { ok: true, name, path: casesFile, backup: `${casesFile}.bak`, next: (r.stdout || "").trim() }];
 }
@@ -131,7 +173,18 @@ export function start(casesFile, { flows, data, port = 0, open = openBrowser, to
     if (!hosts.includes(req.headers.host) || (req.headers.origin && !hosts.map((h) => `http://${h}`).includes(req.headers.origin)))
       return send(403, { error: "forbidden" });
     try {
-      if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) return send(200, casesPageHtml({ g: gate(casesFile, flows), flows, data }), "text/html");
+      if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) return send(200, casesPageHtml({ g: gate(casesFile, flows), flows, data, sources: sourcePaths(dir) }), "text/html");
+      if (req.method === "POST" && req.url === "/fix") {
+        let body;
+        try {
+          body = JSON.parse(await readBody(req));
+        } catch {
+          return send(400, { reasons: ["body is not JSON"] });
+        }
+        const [code, out] = fix(casesFile, flows, body);
+        if (code === 200) console.log(`[vuong-test] page: ${body.kind} ${body.target} → cases.md (old copy: cases.md.bak)`);
+        return send(code, out);
+      }
       if (req.method === "POST" && req.url === "/approve") {
         let body;
         try {

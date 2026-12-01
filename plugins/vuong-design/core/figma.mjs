@@ -318,8 +318,9 @@ export function planIds(st, F, dir) {
 }
 
 // spec 10: --force rebuilds a screen from the HTML, so the nodes added by hand in Figma go; their official IDs (origin
-// 'figma') are named before anything is sent (the ids step then offers them as deleted, after a scan)
-function forceLost(force, idsDir) {
+// 'figma') are named before anything is sent (the ids step then offers them as deleted, after a scan). Exported for
+// approve.mjs GET /rebuild-info: forceLost(force, idsDir) -> lines (also .lines), .ids = { [screen code]: [ID], _components }
+export function forceLost(force, idsDir) {
   const out = [], map = {};
   out.lines = out; out.ids = map;
   if (!force.length || !existsSync(idsDir)) return out;

@@ -11,7 +11,8 @@
 //   GET  /         -> report.html
 //   GET  /allowlist -> { entries: [{ file, screen, node, width, kind }] } the approved entries of the file now, so the
 //                     page marks findings submitted since the report was made as saved
-//   POST /approve  -> body { approve: [{ file, screen, kind, node, width, reason? }] }, content-type application/json.
+//   POST /approve  -> body { approve: [{ file, screen, kind, node, width, reason? }], rebuild?: { screens: [raw screen
+//                     id], components: [name] }, fix?: n }, content-type application/json.
 //                     Each item must be an open finding of report.json (its allowlistDraft entry), and one the gate
 //                     can allowlist (pipeline.gate: never an unexplained norm root outside a real-Figma check, nor a
 //                     record-check or norm-layout root). The draft entry is saved with approved: true and the reason
@@ -19,12 +20,30 @@
 //                     same file / screen / node / width / kind is replaced, every other entry and key is kept. All or
 //                     nothing: one bad item saves none (400, the errors listed). The old file is copied to
 //                     <allowlist>.bak, the new one is checked with readAllowlist before it replaces the old one.
-//                     Reply { saved, total, path, backup }.
+//                     Plan 8 (the Figma approve page: per finding Keep the Figma version / Rebuild from the HTML / I will
+//                     fix it in Figma): "approve" may be empty when the report is a real-Figma check (figmaReal) or the
+//                     body has "rebuild" or "fix" (then no allowlist write, no .bak). "rebuild" is checked by mergeRebuild
+//                     (a screen of the report; never a screen that also has a kept finding in "approve"); a non-empty one
+//                     replaces <out>/rebuild.json = { v: 1, screens, components, at: ISO } (written through .tmp; next.mjs
+//                     turns it into figma.mjs plan --force). "fix" (findings the user fixes in Figma) is a count, written
+//                     nowhere. Any error in any part: 400, nothing written.
+//                     Reply { saved, total, path, backup (null when the allowlist was not written), rebuild: <rebuild.json
+//                     path> | null, fix, next }: next = nextSteps(project).next (next.mjs) when started with a project,
+//                     else null (a failure there is logged, never fails the save).
+//   GET  /rebuild-info -> { lost: { [raw screen id]: [ID] } }: the official IDs of nodes added by hand in Figma that a
+//                     rebuild of each screen of the report loses (figma.mjs forceLost on the ledger of <out>/state.json
+//                     idsDir; no state.json or idsDir: { lost: {} }).
 // A request whose Host is not this server's address, or whose Origin is another site, is refused (403).
 // Runs until Ctrl+C. Exit codes: 2 usage / setup error.
 //
-// mergeApprovals({ file, report, approve, today }) -> { file, saved, errors }: the pure merge (file = the parsed
-// allowlist file, an array or { allowlist: [...] }; report = the parsed report.json).
+// mergeApprovals({ file, report, approve, today, allowEmpty = false }) -> { file, saved, errors }: the pure merge (file =
+// the parsed allowlist file, an array or { allowlist: [...] }; report = the parsed report.json; allowEmpty: approve: []
+// is valid and saves 0).
+// mergeRebuild({ report, approve, rebuild }) -> { rebuild: { screens, components } | null, errors }: the checked rebuild
+// list (null when absent or empty; errors "<S>: rebuilding the screen drops the kept edit on <node>" for a screen also
+// kept in approve).
+// startApproveServer({ dir, allowlistPath, port, host, log, project }) -> { url, server, close }; project = the parsed
+// project file (readProject) for the reply's next step, or null.
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
@@ -41,11 +60,11 @@ const KINDS = new Set(['root', 'approval', 'crop', 'edited']); // edited (R101):
 // R102: an entry of the other stage (ds / figma) is not the same entry: an approval on a figma check keeps the ds one
 const same = (a, b) => a.file === b.file && a.screen === b.screen && a.node === b.node && a.width === b.width && a.kind === b.kind && stageOf(a) === stageOf(b);
 
-export function mergeApprovals({ file, report, approve, today = new Date().toISOString().slice(0, 10) }) {
+export function mergeApprovals({ file, report, approve, today = new Date().toISOString().slice(0, 10), allowEmpty = false }) {
   const errors = [];
   const list = Array.isArray(file) ? file : file && Array.isArray(file.allowlist) ? file.allowlist : null;
   if (!list) return { file, saved: 0, errors: ['the allowlist file must be an array or { "allowlist": [...] }'] };
-  if (!Array.isArray(approve) || !approve.length) return { file, saved: 0, errors: ['"approve" must be a non-empty array'] };
+  if (!Array.isArray(approve) || (!approve.length && !allowEmpty)) return { file, saved: 0, errors: ['"approve" must be a non-empty array'] };
   const screens = (report && report.screens) || [];
   const add = [];
   for (const a of approve) {
@@ -74,6 +93,23 @@ export function mergeApprovals({ file, report, approve, today = new Date().toISO
   return { file: Array.isArray(file) ? merged : { ...file, allowlist: merged }, saved: add.length, errors };
 }
 
+// plan 8: the screens (and components) to rebuild from the HTML, chosen on the Figma approve page
+export function mergeRebuild({ report, approve, rebuild }) {
+  if (rebuild == null) return { rebuild: null, errors: [] };
+  const strings = (x) => Array.isArray(x) && x.every((k) => typeof k === 'string' && k);
+  if (typeof rebuild !== 'object' || Array.isArray(rebuild) || !strings(rebuild.screens) || !(rebuild.components == null || strings(rebuild.components))) {
+    return { rebuild: null, errors: ['"rebuild" must be { "screens": [screen], "components": [name] }'] };
+  }
+  const known = new Set(((report && report.screens) || []).map((s) => s.summary && s.summary.screen));
+  const screens = [...new Set(rebuild.screens)], components = [...new Set(rebuild.components || [])];
+  const errors = screens.filter((s) => !known.has(s)).map((s) => `${s}: not a screen of this report`);
+  for (const s of screens) {
+    for (const a of Array.isArray(approve) ? approve : []) if (a && a.screen === s) errors.push(`${s}: rebuilding the screen drops the kept edit on ${a.node}`);
+  }
+  if (errors.length) return { rebuild: null, errors };
+  return { rebuild: screens.length || components.length ? { screens, components } : null, errors };
+}
+
 function saveFile(path, data) {
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(data, null, 1)}\n`);
@@ -90,7 +126,7 @@ function readRaw(path) {
   return JSON.parse(readFileSync(path, 'utf8').replace(/^﻿/, ''));
 }
 
-export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0.0.1', log = () => {} }) {
+export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0.0.1', log = () => {}, project = null }) {
   const reply = (res, code, body, type = 'application/json; charset=utf-8') => {
     res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
     res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
@@ -117,20 +153,58 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
         return reply(res, 200, { entries });
       } catch (e) { return reply(res, 400, { error: e.message }); }
     }
+    if (req.method === 'GET' && path === '/rebuild-info') {
+      (async () => {
+        const lost = {};
+        const sp = join(dir, 'state.json');
+        const st = existsSync(sp) ? JSON.parse(readFileSync(sp, 'utf8')) : null;
+        if (st && st.idsDir) {
+          const { forceLost } = await import('./figma.mjs');
+          const { screenCode } = await import('./ids-format.mjs');
+          const rep = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
+          const raws = [...new Set((rep.screens || []).map((s) => s.summary && s.summary.screen).filter((s) => typeof s === 'string'))];
+          const ids = forceLost(raws, resolve(dir, st.idsDir)).ids;
+          for (const r of raws) {
+            let code;
+            try { code = screenCode(r); } catch { continue; }
+            if (ids[code]) lost[r] = ids[code];
+          }
+        }
+        reply(res, 200, { lost });
+      })().catch((e) => reply(res, 400, { error: e.message }));
+      return undefined;
+    }
     if (req.method === 'POST' && path === '/approve') {
       if (!/^application\/json\b/.test(String(req.headers['content-type']))) return reply(res, 415, { error: 'content-type must be application/json' });
       let size = 0; const chunks = [];
       req.on('data', (c) => { size += c.length; if (size > BODY_MAX) { req.destroy(); return; } chunks.push(c); });
-      req.on('end', () => {
+      req.on('end', async () => {
         try {
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
           const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
-          const { file, saved, errors } = mergeApprovals({ file: readRaw(allowlistPath), report, approve: body.approve });
+          // plan 8: a real-Figma check, or a body with a rebuild list or findings to fix in Figma, may keep none
+          const figmaReal = (report.screens || []).some((s) => s.report && s.report.figmaReal);
+          const allowEmpty = figmaReal || body.rebuild != null || body.fix != null;
+          const { file, saved, errors } = mergeApprovals({ file: readRaw(allowlistPath), report, approve: body.approve, allowEmpty });
+          const rb = mergeRebuild({ report, approve: body.approve, rebuild: body.rebuild });
+          errors.push(...rb.errors);
+          if (body.fix != null && !(Number.isInteger(body.fix) && body.fix >= 0)) errors.push('"fix" must be a count (0 or more)');
           if (errors.length) return reply(res, 400, { error: errors.join('; '), errors });
-          const backup = saveFile(allowlistPath, file);
+          const rbPath = join(dir, 'rebuild.json');
+          if (rb.rebuild) writeFileSync(`${rbPath}.tmp`, `${JSON.stringify({ v: 1, ...rb.rebuild, at: new Date().toISOString() }, null, 1)}\n`);
+          const backup = saved ? saveFile(allowlistPath, file) : null;
+          if (rb.rebuild) renameSync(`${rbPath}.tmp`, rbPath);
           const total = (Array.isArray(file) ? file : file.allowlist).length;
-          log(`saved ${saved} entr${saved === 1 ? 'y' : 'ies'} into ${allowlistPath}${backup ? ` (backup ${backup})` : ''}`);
-          return reply(res, 200, { saved, total, path: allowlistPath, backup: backup || 'none (new file)' });
+          const fix = body.fix || 0;
+          if (saved) log(`saved ${saved} entr${saved === 1 ? 'y' : 'ies'} into ${allowlistPath}${backup ? ` (backup ${backup})` : ''}`);
+          if (rb.rebuild) log(`rebuild from the HTML: ${[...rb.rebuild.screens, ...rb.rebuild.components.map((c) => `cmp:${c}`)].join(', ')} into ${rbPath}`);
+          if (fix) log(`${fix} finding${fix === 1 ? '' : 's'} to fix in Figma (nothing written)`);
+          if (!saved && !rb.rebuild && !fix) log('nothing saved: no finding kept, rebuilt or to fix');
+          let next = null;
+          if (project) {
+            try { const { nextSteps } = await import('./next.mjs'); next = nextSteps(project).next; } catch (e) { log(`next step not known: ${e.message}`); next = null; }
+          }
+          return reply(res, 200, { saved, total, path: allowlistPath, backup: saved ? backup || 'none (new file)' : null, rebuild: rb.rebuild ? rbPath : null, fix, next });
         } catch (e) {
           return reply(res, 400, { error: e.message });
         }
@@ -172,9 +246,12 @@ export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), 
   try { readRaw(allowlistPath); } catch (e) { log(e.message); return { code: 2 }; }
   const port = o.port === undefined ? 0 : Number(o.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) { log(`bad --port ${o.port}`); return { code: 2 }; }
-  const srv = await startApproveServer({ dir, allowlistPath, port, log });
+  let project = null;
+  if (o.project) { try { project = readProject(resolve(cwd, o.project)); } catch { project = null; } }
+  const srv = await startApproveServer({ dir, allowlistPath, port, log, project });
   log(`approved entries go into ${allowlistPath}${existsSync(allowlistPath) ? '' : ' (created on the first submit)'}`);
-  log(`open ${srv.url} , tick the findings that are fine, press Submit; Ctrl+C to stop`);
+  log(o.figma ? `open ${srv.url} , choose for each finding: keep the Figma version, rebuild from the HTML or fix it in Figma; press Submit; Ctrl+C to stop`
+    : `open ${srv.url} , tick the findings that are fine, press Submit; Ctrl+C to stop`);
   if (!o['no-open']) open(srv.url);
   return { code: 0, ...srv };
 }

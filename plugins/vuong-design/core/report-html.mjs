@@ -19,11 +19,16 @@
 //   Figma report (plan 8: some view has `figma`, figma.mjs check on real Figma): the same div.approve (class fig, its
 //   data-* kept) holds span.qstate ("Not answered" | "Answered: <label>") and three label.opt > input[type=radio]
 //   [name=ap-<anchor>]: keep "Keep the Figma version" (the reason box shows for it), rebuild "Rebuild from the HTML"
-//   (p.rebuild-warn, shown when chosen: "Rebuilds the whole screen <S>: every hand edit on it is lost", span.lost filled
-//   from approve.mjs GET /rebuild-info with ", also the official IDs of nodes added by hand (<IDs>)"), fix "I will fix
-//   it in Figma". Submit needs a choice on every finding not saved yet: else div#ap-gate lists "N findings not answered
-//   on S1: <nodes> → Go to" and sends nothing; a screen with both a rebuild and a keep (repeats count on their own
-//   screen) is named "S1: rebuilding the screen drops the kept edit on <node>" and nothing is sent. Body: { approve:
+//   (p.rebuild-warn, shown when chosen: "Rebuilds the whole screen <S>: every hand edit on it is lost", or with repeats
+//   "Rebuilds the whole screens S1, S2 (the finding repeats there): every hand edit on them is lost"; span.lost filled
+//   from approve.mjs GET /rebuild-info with ", also the official IDs of nodes added by hand (<IDs>)", per screen "S1:
+//   <IDs>; S2: <IDs>" with repeats), fix "I will fix it in Figma". Submit needs a choice on every finding not saved yet:
+//   else div#ap-gate lists "N findings not answered on S1: <nodes> → Go to" and sends nothing; a screen with both a
+//   rebuild and a keep (repeats count on their own screen; keeps saved earlier, from GET /allowlist, count too: "…
+//   (kept on an earlier Submit, in the allowlist)") is named "S1: rebuilding the screen drops the kept edit on <node>",
+//   and a keep on a screen of the unused rebuild.json (GET /rebuild-info pending, or rebuilt by an earlier Submit of the
+//   page) "S1: chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for
+//   <node>"; nothing is sent (approve.mjs checks the same and is the authority). Body: { approve:
 //   [keep entries, with the repeats], rebuild?: { screens, components: [] }, fix?: n }; the reply's next step is shown.
 //   Choices survive a reload in localStorage 'vd-approve:<path>' ({ [anchor]: { v, r } }) until a Submit saves them.
 import { fileLock } from './page-lock.mjs';
@@ -244,7 +249,7 @@ const findingKey = (v, it) => {
 };
 
 function groupRepeats(screens) {
-  const first = new Map(), refs = new Map(), also = new Map();
+  const first = new Map(), refs = new Map(), also = new Map(), rebuildAlso = new Map();
   for (const v of screens) {
     for (const it of v.items) {
       const k = findingKey(v, it);
@@ -253,9 +258,11 @@ function groupRepeats(screens) {
       refs.set(it, f);
       if (!also.has(f.it)) also.set(f.it, []);
       also.get(f.it).push(v);
+      // plan 8: a repeat with an approve box follows the original's choice: Rebuild rebuilds its screen too
+      if (it.approvable) rebuildAlso.set(f.it, [...(rebuildAlso.get(f.it) || []), v.summary.screen]);
     }
   }
-  return { refs, also };
+  return { refs, also, rebuildAlso };
 }
 
 // R90: the approve box of an open finding (report.html served by approve.mjs: Submit writes it into the allowlist)
@@ -271,7 +278,7 @@ export function approveSize(it) {
 }
 const approveData = (v, it) => `data-file="${esc(v.file)}" data-screen="${esc(v.summary.screen)}" data-akind="${esc(it.kind)}" data-node="${esc(it.id)}" data-width="${esc(it.width)}"`;
 function approveBox(v, it, pic = true, fig = false) {
-  if (it.approvable && fig) return figApproveBox(v, it, pic);
+  if (it.approvable && fig) return figApproveBox(v, it, pic, fig);
   if (it.approvable) {
     const size = approveSize(it);
     // R119: "look at the pictures" only where there are pictures
@@ -291,12 +298,17 @@ const FIG_CHOICES = [
   ['rebuild', 'Rebuild from the HTML', 'the screen is built again from the HTML (figma.mjs plan --force, then send)'],
   ['fix', 'I will fix it in Figma', 'nothing is saved: after your fix, take new shots, scan and run the check again'],
 ];
-function figApproveBox(v, it, pic) {
+// the warning of Rebuild: every screen it rebuilds (the finding's own and those it repeats on); the page's script writes
+// the same sentence and fills span.lost from GET /rebuild-info
+const rebuildWarn = (screens) => (screens.length === 1 ? `Rebuilds the whole screen ${screens[0]}: every hand edit on it is lost`
+  : `Rebuilds the whole screens ${screens.join(', ')} (the finding repeats there): every hand edit on them is lost`);
+function figApproveBox(v, it, pic, g) {
   const size = approveSize(it), a = itemAnchor(v, it);
+  const screens = [...new Set([v.summary.screen, ...((g && g.rebuildAlso && g.rebuildAlso.get(it)) || [])])];
   const look = pic ? 'Look at the pictures before you choose' : 'There is no picture of it: judge it by the numbers above';
   const opt = ([val, label, cons]) => `<label class="opt"><input type="radio" name="ap-${a}" value="${val}"> <span>${label}</span><span class="cons">${cons}</span></label>` +
     (val === 'keep' ? '<input type="text" class="reason" maxlength="500" placeholder="reason (optional): why the Figma version is fine" hidden>' : '') +
-    (val === 'rebuild' ? `<p class="rebuild-warn" hidden>Rebuilds the whole screen ${esc(v.summary.screen)}: every hand edit on it is lost<span class="lost"></span></p>` : '');
+    (val === 'rebuild' ? `<p class="rebuild-warn" hidden>${esc(rebuildWarn(screens))}<span class="lost"></span></p>` : '');
   return `<div class="approve fig open${size === 'large' ? ' large' : ''}" ${approveData(v, it)} data-anchor="${a}"${size ? ` data-size="${size}"` : ''}>` +
     (size === 'large' ? `<div class="large-note">Large: ${esc(String(it.x.magnitude))} px, over ${APPROVE_LARGE_PX} px. ${look}; the bulk choice leaves it out.</div>` : '') +
     `<p class="aq">Your decision <span class="qstate">Not answered</span></p><div class="opts" role="radiogroup" aria-label="What to do with ${esc(it.id)}">${FIG_CHOICES.map(opt).join('')}</div></div>`;
@@ -345,7 +357,7 @@ function renderItem(v, it, g) {
     `<div class="nums">${itemNumbers(v, it)}</div>` +
     (others.length ? `<div class="repeat-note">Repeated across screens: the same finding is also on ${others.map((o) => `<a href="#${anchor(o)}">${esc(screenName(o))}</a>`).join(', ')}.</div>` : '') +
     (it.flags.length ? `<div class="flags">flags: ${esc(it.flags.join('; '))}</div>` : '') +
-    (it.allowedBy ? `<div class="ok">allowlisted: ${esc(it.allowedBy)}</div>` : '') + normCauseBox(it) + approveBox(v, it, !!P, g.figma) + imgs + '</div>';
+    (it.allowedBy ? `<div class="ok">allowlisted: ${esc(it.allowedBy)}</div>` : '') + normCauseBox(it) + approveBox(v, it, !!P, g.figma && g) + imgs + '</div>';
 }
 
 // one plain sentence on what a screen needs (counts from the summary: the gate's open findings)
@@ -531,6 +543,8 @@ function figmaApprovePage() {
   var served = /^https?:$/.test(location.protocol), KEY = 'vd-approve:' + location.pathname, VKEY = 'vd-approve-view:' + location.pathname;
   var msg = document.getElementById('ap-msg'), gate = document.getElementById('ap-gate'), only = document.getElementById('ap-only');
   var boxes = [].slice.call(document.querySelectorAll('.approve[data-anchor]')), lost = {};
+  // kept on an earlier Submit (the allowlist) and chosen to rebuild on an earlier Submit (the unused rebuild.json)
+  var keptBefore = [], pending = [];
   function all(el, sel) { return [].slice.call(el.querySelectorAll(sel)); }
   function say(t, err, cmd) { msg.textContent = t; msg.className = err ? 'err' : ''; if (cmd) { var c = document.createElement('code'); c.textContent = cmd; msg.appendChild(c); } }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
@@ -553,13 +567,22 @@ function figmaApprovePage() {
     b.querySelector('p.rebuild-warn').hidden = v !== 'rebuild';
     b.querySelector('.reason').hidden = v !== 'keep';
   }
-  function lostText(b) {
-    var ids = lost[b.dataset.screen];
-    b.querySelector('p.rebuild-warn .lost').textContent = ids && ids.length ? ', also the official IDs of nodes added by hand (' + ids.join(', ') + ')' : '';
+  function rebuildScreens(b) {
+    var out = [b.dataset.screen];
+    repeats(b).forEach(function (x) { if (out.indexOf(x.dataset.screen) < 0) out.push(x.dataset.screen); });
+    return out;
+  }
+  function warnText(b) {
+    var sc = rebuildScreens(b), p = b.querySelector('p.rebuild-warn'), one = sc.length === 1;
+    var hit = sc.filter(function (s) { return lost[s] && lost[s].length; });
+    p.firstChild.nodeValue = one ? 'Rebuilds the whole screen ' + sc[0] + ': every hand edit on it is lost'
+      : 'Rebuilds the whole screens ' + sc.join(', ') + ' (the finding repeats there): every hand edit on them is lost';
+    p.querySelector('.lost').textContent = !hit.length ? '' : ', also the official IDs of nodes added by hand (' +
+      (one ? lost[sc[0]].join(', ') : hit.map(function (s) { return s + ': ' + lost[s].join(', '); }).join('; ')) + ')';
   }
   // what Submit would send, what is missing and the screens both rebuilt and kept
   function collect() {
-    var c = { approve: [], screens: [], fix: 0, missing: [], conflicts: [] }, kept = {};
+    var c = { approve: [], screens: [], fix: 0, missing: [], conflicts: [] }, kept = {}, rb = {};
     boxes.forEach(function (b) {
       if (done(b)) return;
       var v = picked(b), els = [b].concat(repeats(b));
@@ -567,10 +590,17 @@ function figmaApprovePage() {
       if (v === 'keep') {
         var r = b.querySelector('.reason').value.trim();
         els.forEach(function (x) { var e = entry(x, r); c.approve.push(e); (kept[e.screen] = kept[e.screen] || []).push({ node: e.node, b: b }); });
-      } else if (v === 'rebuild') els.forEach(function (x) { if (c.screens.indexOf(x.dataset.screen) < 0) c.screens.push(x.dataset.screen); });
-      else c.fix++;
+      } else if (v === 'rebuild') {
+        els.forEach(function (x) { if (c.screens.indexOf(x.dataset.screen) < 0) c.screens.push(x.dataset.screen); if (!rb[x.dataset.screen]) rb[x.dataset.screen] = b; });
+      } else c.fix++;
     });
-    c.screens.forEach(function (s) { (kept[s] || []).forEach(function (k) { c.conflicts.push({ s: s, node: k.node, b: k.b }); }); });
+    c.screens.forEach(function (s) {
+      (kept[s] || []).forEach(function (k) { c.conflicts.push({ t: s + ': rebuilding the screen drops the kept edit on ' + k.node, b: k.b }); });
+      keptBefore.forEach(function (e) { if (e.screen === s) c.conflicts.push({ t: s + ': rebuilding the screen drops the kept edit on ' + e.node + ' (kept on an earlier Submit, in the allowlist)', b: rb[s] }); });
+    });
+    Object.keys(kept).forEach(function (s) {
+      if (pending.indexOf(s) >= 0) kept[s].forEach(function (k) { c.conflicts.push({ t: s + ': chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for ' + k.node, b: k.b }); });
+    });
     return c;
   }
   function line(t, b) {
@@ -583,7 +613,7 @@ function figmaApprovePage() {
     gate.textContent = '';
     c.missing.forEach(function (b) { var s = b.dataset.screen; if (!by[s]) { by[s] = []; order.push(s); } by[s].push(b); });
     order.forEach(function (s) { line(plural(by[s].length, 'finding') + ' not answered on ' + s + ': ' + by[s].map(nodeName).join(', '), by[s][0]); });
-    c.conflicts.forEach(function (x) { line(x.s + ': rebuilding the screen drops the kept edit on ' + x.node, x.b); });
+    c.conflicts.forEach(function (x) { line(x.t, x.b); });
     gate.hidden = !gate.firstChild;
   }
   function markDone(b, note) {
@@ -616,7 +646,7 @@ function figmaApprovePage() {
   boxes.forEach(function (b) {
     var s = st[b.dataset.anchor];
     if (s) { var r = b.querySelector('input[type=radio][value="' + s.v + '"]'); if (r) r.checked = true; b.querySelector('.reason').value = s.r || ''; }
-    show(b);
+    show(b); warnText(b);
     all(b, 'input[type=radio]').forEach(function (r) { r.addEventListener('change', function () { show(b); update(); }); });
     b.querySelector('.reason').addEventListener('input', save);
   });
@@ -660,6 +690,8 @@ function figmaApprovePage() {
           if (done(b) || !v) return;
           markDone(b, v === 'keep' ? ' saved in the allowlist (applies on the next check)' : v === 'rebuild' ? ' on the list to rebuild from the HTML (rebuild.json)' : ' you will fix it in Figma');
         });
+        keptBefore = keptBefore.concat(c.approve);
+        c.screens.forEach(function (s) { if (pending.indexOf(s) < 0) pending.push(s); });
         try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ }
         update();
         if (j.saved) t.push('Saved ' + j.saved + ' entries into ' + j.path + ' (' + j.total + ' in the file; backup ' + j.backup + ').');
@@ -676,13 +708,15 @@ function figmaApprovePage() {
     fetch('./allowlist').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       if (!j || !j.entries) return;
       var have = {};
+      keptBefore = keptBefore.concat(j.entries);
       j.entries.forEach(function (e) { have[keyOf(e)] = 1; });
       boxes.forEach(function (b) { if (!done(b) && have[keyOf(entry(b))]) { b.querySelector('input[value="keep"]').checked = true; show(b); markDone(b, ' saved in the allowlist (applies on the next check)'); } });
       update();
     }, function () {});
     fetch('./rebuild-info').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       if (!j || !j.lost) return;
-      lost = j.lost; boxes.forEach(lostText);
+      lost = j.lost; pending = pending.concat(j.pending || []); boxes.forEach(warnText);
+      update();
     }, function () {});
   }
 }

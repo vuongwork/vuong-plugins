@@ -1,7 +1,7 @@
 // R90: approve findings in report.html; Submit writes their allowlistDraft entries into the allowlist file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mergeApprovals, startApproveServer, main } from '../core/approve.mjs';
@@ -260,6 +260,9 @@ test('report.html of a Figma check: three choices per finding with the rebuild w
   assert.match(ds, /<input type="checkbox" class="ap">/);
   assert.match(ds, /Tick at least one item first\./);
   assert.doesNotMatch(ds.split('</style>')[1], /type="radio"|rebuild-warn|ap-gate/, 'no radio, warning or gate outside the CSS');
+  // a finding repeated on S2: Rebuild rebuilds both screens, and the warning names both
+  const rep = renderReportHtml({ screens: [figView([figAp('n.1')]), figView([figAp('n.1')], 'S2')] });
+  assert.match(rep, /<p class="rebuild-warn" hidden>Rebuilds the whole screens S1, S2 \(the finding repeats there\): every hand edit on them is lost<span class="lost"><\/span><\/p>/);
 });
 
 const FREP = (screens = ['S1', 'S2']) => ({
@@ -339,12 +342,12 @@ test('server (figma report): rebuild-only and fix-only submits are accepted; reb
     assert.deepEqual([both.j.saved, both.j.fix], [1, 1]);
     assert.ok(existsSync(`${path}.bak`));
     // /rebuild-info: no state.json -> nothing; with a ledger holding an official hand ID on S1 -> named
-    assert.deepEqual(await (await fetch(`${srv.url}rebuild-info`)).json(), { lost: {} });
+    assert.deepEqual(await (await fetch(`${srv.url}rebuild-info`)).json(), { lost: {}, pending: ['S1'] }, 'the rebuild list of the earlier Submits is pending');
     const ids = join(dir, 'ids');
     mkdirSync(ids);
     writeFileSync(join(ids, 'S1.json'), JSON.stringify({ v: 1, screen: 'S1', nodes: [{ id: 'S1-DI-05', origin: 'figma', status: 'official' }, { id: 'S1-TX-01', origin: 'html', status: 'official' }] }));
     writeFileSync(join(dir, 'state.json'), JSON.stringify({ idsDir: 'ids' }));
-    assert.deepEqual(await (await fetch(`${srv.url}rebuild-info`)).json(), { lost: { S1: ['S1-DI-05'] } });
+    assert.deepEqual(await (await fetch(`${srv.url}rebuild-info`)).json(), { lost: { S1: ['S1-DI-05'] }, pending: ['S1'] });
   } finally { await srv.close(); }
   // started with a project: the reply names the next step (next.mjs); a project next.mjs cannot read only logs a line
   const withP = await figServer({ opts: { project: { path: join(dir, 'vd-project.json'), html: join(dir, 'missing.html') } } });
@@ -405,6 +408,90 @@ test('browser: Figma approve page: Submit needs a choice per finding; rebuild wa
     assert.match(msg, /you will fix 1 in Figma/i, msg);
     assert.match(msg, /Next: run figma\.mjs plan with --force S1, then send and check again/, msg);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'rebuild.json'), 'utf8')).screens, ['S1']);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); await srv.close(); }
+});
+
+test('mergeRebuild and the server: keeps and rebuilds of earlier Submits count; a later rebuild joins the unused list; a used or older rebuild.json does not block', async () => {
+  const { mergeRebuild } = await import('../core/approve.mjs');
+  const report = FREP();
+  assert.deepEqual(mergeRebuild({ report, approve: [], rebuild: { screens: ['S1'] }, saved: [{ screen: 'S1', node: 'n.1' }] }).errors,
+    ['S1: rebuilding the screen drops the kept edit on n.1 (kept on an earlier Submit, in the allowlist)']);
+  assert.deepEqual(mergeRebuild({ report, approve: [fitem('S2', 'n.2')], rebuild: undefined, pending: ['S2'] }).errors,
+    ['S2: chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for n.2']);
+  assert.deepEqual(mergeRebuild({ report, approve: [fitem('S1', 'n.2')], rebuild: { screens: ['S2'] }, saved: [{ screen: 'S1', node: 'n.1' }], pending: ['S2'] }).errors, []);
+
+  const { dir, path, srv } = await figServer();
+  const rb = join(dir, 'rebuild.json');
+  try {
+    // Submit 1 keeps n.1 on S1; Submit 2 rebuilds S1: refused, nothing written
+    assert.equal((await post(srv.url, { approve: [fitem('S1', 'n.1')] })).status, 200);
+    const al1 = readFileSync(path, 'utf8');
+    const r2 = await post(srv.url, { approve: [], rebuild: { screens: ['S1'] } });
+    assert.equal(r2.status, 400);
+    assert.match(r2.j.error, /S1: rebuilding the screen drops the kept edit on n\.1 \(kept on an earlier Submit, in the allowlist\)/);
+    assert.ok(!existsSync(rb));
+    assert.equal(readFileSync(path, 'utf8'), al1);
+    // Submit 3 rebuilds S2; Submit 4 keeps n.2 on S2: refused, nothing written
+    assert.equal((await post(srv.url, { approve: [], rebuild: { screens: ['S2'] } })).status, 200);
+    const rb0 = readFileSync(rb, 'utf8');
+    const r4 = await post(srv.url, { approve: [fitem('S2', 'n.2')] });
+    assert.equal(r4.status, 400);
+    assert.match(r4.j.error, /S2: chosen to rebuild on an earlier Submit \(rebuild\.json\); choose Rebuild or I will fix it in Figma for n\.2/);
+    assert.equal(readFileSync(path, 'utf8'), al1);
+    assert.equal(readFileSync(rb, 'utf8'), rb0);
+    assert.deepEqual((await (await fetch(`${srv.url}rebuild-info`)).json()).pending, ['S2']);
+    // a used rebuild.json (figma.mjs plan --force ran) blocks nothing
+    writeFileSync(rb, JSON.stringify({ ...JSON.parse(rb0), used: '2026-12-01T00:00:00Z' }));
+    assert.deepEqual((await (await fetch(`${srv.url}rebuild-info`)).json()).pending, []);
+    assert.equal((await post(srv.url, { approve: [fitem('S2', 'n.2')] })).status, 200);
+  } finally { await srv.close(); }
+  // a later rebuild joins the unused list; an older rebuild.json than the report (the check ran again) is not pending
+  const two = await figServer();
+  const rb2 = join(two.dir, 'rebuild.json');
+  try {
+    assert.equal((await post(two.srv.url, { approve: [], rebuild: { screens: ['S1'] } })).status, 200);
+    assert.equal((await post(two.srv.url, { approve: [], rebuild: { screens: ['S2'] } })).status, 200);
+    assert.deepEqual(JSON.parse(readFileSync(rb2, 'utf8')).screens, ['S1', 'S2']);
+    const old = new Date(Date.now() - 60000);
+    utimesSync(rb2, old, old);
+    assert.equal((await post(two.srv.url, { approve: [fitem('S1', 'n.1')] })).status, 200, 'the check ran after the rebuild list');
+  } finally { await two.srv.close(); }
+});
+
+test('browser: Figma approve page: Rebuild of a repeated finding warns for every screen; after a reload a keep on a screen to rebuild is named', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const html = renderReportHtml({ screens: [figView([figAp('n.1'), figAp('n.2')]), figView([figAp('n.1')], 'S2')] });
+  const browser = await launchBrowser();
+  const { dir, srv } = await figServer({ html });
+  const ids = join(dir, 'ids');
+  mkdirSync(ids);
+  writeFileSync(join(ids, 'S1.json'), JSON.stringify({ v: 1, screen: 'S1', nodes: [{ id: 'S1-DI-05', origin: 'figma', status: 'official' }] }));
+  writeFileSync(join(ids, 'S2.json'), JSON.stringify({ v: 1, screen: 'S2', nodes: [{ id: 'S2-DI-01', origin: 'figma', status: 'official' }] }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ idsDir: 'ids' }));
+  try {
+    const errors = [];
+    const page = await browser.newPage();
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url);
+    const box = (n) => page.locator(`.approve[data-screen="S1"][data-node="${n}"]`);
+    await box('n.1').locator('input[value="rebuild"]').check();
+    await page.waitForFunction(() => /S2-DI-01/.test(document.querySelector('.approve[data-node="n.1"] p.rebuild-warn').textContent));
+    assert.equal(await box('n.1').locator('p.rebuild-warn').textContent(),
+      'Rebuilds the whole screens S1, S2 (the finding repeats there): every hand edit on them is lost, also the official IDs of nodes added by hand (S1: S1-DI-05; S2: S2-DI-01)');
+    await box('n.2').locator('input[value="fix"]').check();
+    await page.click('#ap-submit');
+    await page.waitForFunction(() => /Next/.test(document.getElementById('ap-msg').textContent));
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'rebuild.json'), 'utf8')).screens, ['S1', 'S2']);
+    // reload: the choices start again; a keep on S1 (to be rebuilt by the earlier Submit) is named, nothing sent
+    await page.reload();
+    await box('n.1').locator('input[value="fix"]').check();
+    await box('n.2').locator('input[value="keep"]').check();
+    await page.waitForFunction(() => document.querySelector('.approve[data-node="n.1"] .lost').textContent !== '');
+    await page.click('#ap-submit');
+    assert.match(await page.textContent('#ap-gate'), /S1: chosen to rebuild on an earlier Submit \(rebuild\.json\); choose Rebuild or I will fix it in Figma for n\.2 → Go to/);
+    assert.ok(!existsSync(`${join(dir, 'vd-allowlist.json')}.bak`), 'nothing sent');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }
 });

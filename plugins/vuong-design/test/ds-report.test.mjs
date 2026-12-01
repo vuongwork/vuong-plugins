@@ -156,7 +156,7 @@ test('sections in order; pill radius drawn as a pill; type specimens use the giv
   assert.match(html, /class="radius-box pill"/);
   assert.match(html, />Hôm nay</);
   assert.match(html, /Aa Bb 123 Tiếng Việt/);
-  assert.match(html, /<details[^>]*><summary>Role tokens/);
+  assert.match(html, /<div class="col side"><div class="roles"><h3>Role tokens/); // R: open in the right column, not folded
 });
 
 test('changes applied: old -> new with units, reason in a sentence, node count, optional crops', () => {

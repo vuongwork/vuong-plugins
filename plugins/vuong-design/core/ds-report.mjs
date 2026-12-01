@@ -18,7 +18,8 @@
 // radius.full drawn as a pill); Type (specimens); Shadows; Changes applied (auto / answered entries); Coverage.
 // Every value is shown with its unit (px, %, ΔE, :1, nodes, uses); colours as hex and oklch(L C H). Value cells
 // carry class "v" (tested: no bare number in them except inside hex / oklch / font weight / token names).
-// Size (Planora: ~500 tokens, ~90 questions): role tokens sit in a collapsed <details> per category; the group
+// Size (Planora: ~500 tokens, ~90 questions): role tokens sit in the right column of their section (open, full
+// height), with fixed sizes / borders / opacity and font primitives; the group
 // questions are collapsed when there are more than 20 (the project questions above settle them); a change group with
 // more than 30 rows is collapsed. A primitive whose value still waits for an answer (an `ask` entry's from) is tagged
 // "question open".
@@ -185,16 +186,33 @@ export function dsVerdict({ tokens, entries = [], questions = [], coverage }) {
 
 // ---------------- how to read ----------------
 
-const HOWTO = `<details class="howto" open><summary><strong>How to read this page</strong></summary>
-<ul>
-<li><b>Tokens</b> are named design values, in three tiers. <b>primitive</b>: every value the screens use after normalisation (colours, spacing, sizes and radii in px, type styles), named by value (<code>space.12</code>, <code>color.c01</code> = the most used colour). <b>role</b>: a name for what a value is for (<code>role.text-muted</code> → <code>primitive.color.c03</code>); one role groups the elements with the same structure (same tag and classes inside the same kind of parent), and a CSS variable of the source keeps its own name. <b>component</b>: empty for now (filled when Figma components are made).</li>
-<li>Every value was checked by fixed rules, each decision has a reason code. Its status: <b>auto</b> = changed by a rule without asking (only a colour the eye cannot tell apart, ΔE2000 below 1, in the same role; a size, a space or a font size is never changed without your answer, and every question keeps the value by default); <b>ask</b> = a proposal that needs your answer, not applied; <b>answered</b> = applied from your answer; <b>kept</b> = already fine (on the 4 px grid, named by a CSS variable, flexible, a pill) and left as it is (only counted).</li>
-<li><b>How to answer on this page</b>: pick an option (or type a free answer, or click the proposed value to put it in the box) under each question you want to settle, then press <b>Submit</b> in the bar at the bottom. Opened with <code>node core/answer.mjs --out &lt;this folder&gt;</code>, Submit merges your answers into the rules file (<code>vd-rules.json</code>, a backup is kept); opened as a plain file, Submit downloads the merged <code>vd-rules.json</code> to save over the old one. Questions you leave blank stay open. Then re-run.</li>
-<li><b>How to answer by hand</b>: copy the JSON under a question into <code>vd-rules.json</code> at the project root (one file for all answers: keep <code>"version": 1</code> and put every answer inside the one <code>"answers"</code> object), then re-run. The draft at the end of the Questions section answers every open question with its proposal in one file. Project questions (<code>accept-all</code>) settle a whole kind of question at once; answer <code>ask-each</code> to decide one by one.</li>
-<li><b>Nothing changes until you answer.</b> An open question keeps the original value in the spec and in the tokens; a question you never answer is never applied.</li>
-<li>Units: <b>px</b> = CSS pixels; <b>ΔE</b> = CIEDE2000 colour difference (below 1 invisible, below 3 hard to see); <b>N:1</b> = WCAG contrast ratio (AA needs 4.5:1, large text 3:1); <b>nodes</b> = elements on the screens; <b>uses</b> = single property uses (one node can use a value several times). Colours: hex and <code>oklch(lightness chroma hue)</code>.</li>
-<li>Images under a change: the <b>left</b> one is the source page, the <b>right</b> one the normalised rebuild.</li>
-</ul></details>`;
+// closed by default: the lead line above the questions says what to do; this is the glossary
+const HOWTO = `<details class="howto"><summary><strong>How to read this page</strong> <span class="muted small">(terms, statuses, answering by hand)</span></summary>
+<p class="note"><b>Nothing changes until you answer.</b> An open question keeps the original value; a question you never answer is never applied.</p>
+<div class="hgrid">
+<div class="hcard"><h4>Tokens</h4><dl>
+<dt>primitive</dt><dd>a value the screens use, named by value: <code>space.12</code>, <code>color.c01</code></dd>
+<dt>role</dt><dd>what a value is for: <code>role.text-muted</code> → <code>primitive.color.c03</code></dd>
+<dt>component</dt><dd>filled when Figma components are made</dd></dl></div>
+<div class="hcard"><h4>Status of a value</h4><dl>
+<dt>auto</dt><dd>changed without asking; only colours the eye cannot tell apart (ΔE2000 below 1)</dd>
+<dt>ask</dt><dd>a proposal waiting for your answer</dd>
+<dt>answered</dt><dd>applied from your answer</dd>
+<dt>kept</dt><dd>already fine, left as it is</dd></dl></div>
+<div class="hcard"><h4>Answering by hand</h4><ol>
+<li>Copy the JSON under a question.</li>
+<li>Paste it into <code>vd-rules.json</code> at the project root, inside its one <code>"answers"</code> object.</li>
+<li>Re-run.</li></ol>
+<dl><dt>accept-all</dt><dd>on a project question: settles every question of its kind</dd>
+<dt>ask-each</dt><dd>decides them one by one</dd></dl></div>
+<div class="hcard"><h4>Units</h4><dl>
+<dt>px</dt><dd>CSS pixels</dd>
+<dt>ΔE</dt><dd>colour difference: below 1 invisible, below 3 hard to see</dd>
+<dt>N:1</dt><dd>WCAG contrast: AA needs 4.5:1, large text 3:1</dd>
+<dt>nodes</dt><dd>elements</dd>
+<dt>uses</dt><dd>single property uses</dd>
+<dt>left / right</dt><dd>in change images: source / normalised rebuild</dd></dl></div>
+</div></details>`;
 
 // ---------------- sections ----------------
 
@@ -228,17 +246,17 @@ function fmtOption(q, o) {
 function questionCard(q, kind) {
   const nodesLabel = kind === 'project' ? `settles ${plural(q.affects, 'node')}` : kind === 'group' ? `affects ${plural(q.affects, 'node')}` : `applies to ${plural(q.affects, 'screen')}`;
   const opts = Array.isArray(q.options)
-    ? `<div class="opts">Options: ${q.options.map((o) => `<label class="v opt${String(o) === String(q.default) ? ' def' : ''}"><input type="radio" name="${esc(q.key)}" value="${esc(JSON.stringify(o))}">${fmtOption(q, o)}${String(o) === String(q.default) ? ' (default)' : ''}</label>`).join(' ')}</div>`
-    : `<div class="opts">Free answer. Proposed (click to use it): <button type="button" class="v opt def usedef" title="put the proposed value in the box">${esc(q.default)}</button> <input type="text" class="free" name="${esc(q.key)}" placeholder="${esc(q.default)}" aria-label="your answer"></div>`;
+    ? `<div class="opts">${q.options.map((o) => `<label class="v opt${String(o) === String(q.default) ? ' def' : ''}"><input type="radio" name="${esc(q.key)}" value="${esc(JSON.stringify(o))}">${fmtOption(q, o)}${String(o) === String(q.default) ? ' (default)' : ''}</label>`).join(' ')}</div>`
+    : `<div class="opts free-row"><span class="muted small">Proposed:</span> <button type="button" class="v opt def usedef" title="put the proposed value in the box">${esc(q.default)}</button> <input type="text" class="free" name="${esc(q.key)}" placeholder="${esc(q.default)}" aria-label="your answer"></div>`;
   const roles = Array.isArray(q.roles) && q.roles.length
-    ? (q.roles.length <= 3 ? `<p class="muted small">Where: ${q.roles.map((r) => `<code>${esc(roleWords(r))}</code>`).join(', ')}</p>`
-      : `<details class="small"><summary>Where: ${plural(q.roles.length, 'role')}</summary><ul>${q.roles.map((r) => `<li><code>${esc(roleWords(r))}</code></li>`).join('')}</ul></details>`)
+    ? (q.roles.length <= 3 ? `<span class="where">where ${q.roles.map((r) => `<code>${esc(roleWords(r))}</code>`).join(', ')}</span>`
+      : `<details class="where"><summary>where: ${plural(q.roles.length, 'role')}</summary><ul>${q.roles.map((r) => `<li><code>${esc(roleWords(r))}</code></li>`).join('')}</ul></details>`)
     : '';
   // one line: a whole rules file holding this one answer
   const json = `{"version": 1, "answers": {${JSON.stringify(q.key)}: ${JSON.stringify(q.default)}}}`;
   return `<div class="q" data-kind="${kind}" data-key="${esc(q.key)}" data-affects="${Number(q.affects) || 0}" data-default="${esc(JSON.stringify(q.default))}">` +
-    `<div class="qhead"><span class="code">${esc(q.code)}</span> <code>${esc(q.key)}</code> <span class="v count">${esc(nodesLabel)}</span></div>` +
-    `<p class="qtext">${esc(q.text)}</p>${opts}${roles}<details class="small qjson"><summary>JSON for the rules file</summary><pre class="json">${esc(json)}</pre></details></div>`;
+    `<div class="qmain"><p class="qtext">${esc(q.text)}</p>` +
+    `<div class="qmeta"><span class="v count">${esc(nodesLabel)}</span><span class="code">${esc(q.code)}</span><code class="key">${esc(q.key)}</code>${roles}<details class="qjson"><summary>JSON for the rules file</summary><pre class="json">${esc(json)}</pre></details></div></div>${opts}</div>`;
 }
 
 function renderQuestions(questions) {
@@ -251,18 +269,19 @@ function renderQuestions(questions) {
   const settled = questions.filter((q) => !isOpen(q)).sort((a, b) => cmpStr(a.key, b.key));
   const parts = [`<section id="questions"><h2>Questions <span class="muted">(${plural(proj.length + group.length, 'open question')}${confirm.length ? `, ${plural(confirm.length, 'project confirmation')}` : ''})</span></h2>`];
   if (!open.length) parts.push('<p>No open questions.</p>');
-  if (proj.length) parts.push(`<h3>Project questions</h3><p class="muted">One answer settles every question of its kind. Answer these first.</p>${proj.map((q) => questionCard(q, 'project')).join('')}`);
-  if (group.length) parts.push(`<details class="qgroup"${group.length <= 20 ? ' open' : ''}><summary><h3>One value at a time (${group.length})</h3> <span class="muted small">${group.length > 20 ? 'click to expand' : ''}</span></summary><p class="muted">Sorted by the number of nodes each answer affects. A project answer above (<code>accept-all</code>) settles these too.</p>${group.map((q) => questionCard(q, 'group')).join('')}</details>`);
-  if (confirm.length) parts.push(`<details class="qgroup"><summary><h3>Project confirmations (${confirm.length})</h3></summary><p class="muted">Proposed from the screens; they change nothing in the spec. Confirm or correct them the same way.</p>${confirm.map((q) => questionCard(q, 'confirm')).join('')}</details>`);
+  else parts.push('<p class="lead">Pick an answer under each question, then press <b>Submit</b> in the bar at the bottom. A question left blank stays open and keeps its value.</p>');
+  if (proj.length) parts.push(`<h3 class="qh">Project questions <span class="muted small">one answer settles every question of its kind; answer these first</span></h3>${proj.map((q) => questionCard(q, 'project')).join('')}`);
+  if (group.length) parts.push(`<details class="qgroup"${group.length <= 20 ? ' open' : ''}><summary><h3 class="qh">One value at a time (${group.length}) <span class="muted small">sorted by nodes affected; a project answer above (<code>accept-all</code>) settles these too${group.length > 20 ? '; click to expand' : ''}</span></h3></summary>${group.map((q) => questionCard(q, 'group')).join('')}</details>`);
+  if (confirm.length) parts.push(`<details class="qgroup" open><summary><h3 class="qh">Project confirmations (${confirm.length}) <span class="muted small">proposed from the screens; they change nothing in the spec, confirm or correct them</span></h3></summary>${confirm.map((q) => questionCard(q, 'confirm')).join('')}</details>`);
   // R97: an answer that failing findings name (ds afterFile sets q.breaks): first, so it is changed, not approved
   const breaks = (q) => (q.breaks ? ` <b class="breaks">named by ${plural(q.breaks.findings, 'failing finding')} on ${esc(q.breaks.screens.join(', '))}: change this answer</b>` : '');
   const broken = questions.filter((q) => q.breaks);
   if (broken.length) parts.splice(1, 0, `<div class="breaks-box"><b>${plural(broken.length, 'answer')} spoil the layout.</b> The layout report names them as the cause of failing findings. Answer the question again with the value kept (the default), then run ds again:<ul>${broken.map((q) => `<li><code>${esc(q.key)}</code> = ${esc(JSON.stringify(q.answered))}${breaks(q)}</li>`).join('')}</ul></div>`);
   if (settled.length) {
-    parts.push(`<details${broken.length ? ' open' : ''}><summary>Already settled (${settled.length})</summary><ul>${settled.map((q) => `<li><code>${esc(q.key)}</code>: ${q.answered !== undefined ? `answered ${esc(JSON.stringify(q.answered))}` : 'settled by a project or per-role answer'}${breaks(q)}</li>`).join('')}</ul></details>`);
+    parts.push(`<details class="qextra"${broken.length ? ' open' : ''}><summary><h3 class="qh">Already settled (${settled.length}) <span class="muted small">answered before, or settled by a project answer</span></h3></summary><ul>${settled.map((q) => `<li><code>${esc(q.key)}</code>: ${q.answered !== undefined ? `answered ${esc(JSON.stringify(q.answered))}` : 'settled by a project or per-role answer'}${breaks(q)}</li>`).join('')}</ul></details>`);
   }
   if (open.length) {
-    parts.push(`<details><summary>All open questions in one <code>vd-rules.json</code> draft</summary><p class="muted">Every question answered with its default (the value kept; project questions stay <code>ask-each</code>). Edit, then save as <code>vd-rules.json</code> at the project root.</p><pre class="json-all">${esc(JSON.stringify(rulesTemplate(open), null, 2))}</pre></details>`);
+    parts.push(`<details class="qextra"><summary><h3 class="qh">All open questions in one <code>vd-rules.json</code> draft <span class="muted small">to answer by hand instead of the buttons</span></h3></summary><p class="muted">Every question answered with its default (the value kept; project questions stay <code>ask-each</code>). Edit, then save as <code>vd-rules.json</code> at the project root.</p><pre class="json-all">${esc(JSON.stringify(rulesTemplate(open), null, 2))}</pre></details>`);
   }
   parts.push('</section>');
   return parts.join('\n');
@@ -275,8 +294,11 @@ function roleTable(roles, ix, sample) {
     return `<tr><td><code>${esc(shortName(t.path))}</code>${t.ext.var ? ` <span class="muted small">(${esc(t.ext.var)})</span>` : ''}</td><td>${sample(t, p)}</td>` +
       `<td class="v">${esc(valueText(t, ix))}</td><td><code>${esc(p ? shortName(p.path) : '?')}</code></td><td class="v">${esc(usesText(t.ext))}</td></tr>`;
   }).join('');
-  return `<details class="roles"><summary>Role tokens (${roles.length})</summary><div class="wrap"><table><tr><th>role token</th><th>sample</th><th>value</th><th>primitive</th><th>used by</th></tr>${rows}</table></div></details>`;
+  return `<div class="roles"><h3>Role tokens <span class="muted">(${roles.length})</span></h3><div class="wrap"><table><tr><th>role token</th><th>sample</th><th>value</th><th>primitive</th><th>used by</th></tr>${rows}</table></div></div>`;
 }
+// a section body in two columns: the primitives on the left, their role tokens on the right (one column when a side
+// is empty, and under 900 px wide)
+const split = (left, right) => (right ? `<div class="split"><div class="col">${left}</div><div class="col side">${right}</div></div>` : left);
 const rolesOf = (ix, cats) => ix.list.filter((t) => t.tier === 'role' && cats.includes(ix.catOf(t)))
   .sort((a, b) => (b.ext.uses || 0) - (a.ext.uses || 0) || cmpStr(a.path, b.path));
 // primitives of a category in display order: numbers ascending (radius.full last; JS objects list integer-like keys
@@ -318,7 +340,7 @@ function renderColours(ix) {
       `<div class="v small">${esc(c ? c.oklch : '')}</div><div class="v small muted">${esc(usesText(t.ext))}</div>${merged}</div>`;
   }).join('');
   const sample = (t, p) => { const c = p && colorOfValue(p.$value); return c ? chip(c) : ''; };
-  return `<section id="colours"><h2>Colours <span class="muted">(${plural(prims.length, 'primitive')})</span></h2><div class="swatches">${cards}</div>${roleTable(rolesOf(ix, ['color']), ix, sample)}</section>`;
+  return `<section id="colours"><h2>Colours <span class="muted">(${plural(prims.length, 'primitive')})</span></h2>${split(`<div class="swatches">${cards}</div>`, roleTable(rolesOf(ix, ['color']), ix, sample))}</section>`;
 }
 
 function barRows(prims, kind, ix) {
@@ -329,21 +351,22 @@ function barRows(prims, kind, ix) {
       : kind === 'border' ? `<span class="line" style="height:${esc(Math.max(1, v))}px"></span>`
         : `<span class="bar" style="width:${esc(Math.max(1, v))}px"></span>`;
     const val = kind === 'opacity' ? `${r2(v * 100)}%` : px(v);
-    return `<tr><td><code>${esc(shortName(t.path))}</code>${isOpenValue(ix, kind, t) ? ` ${OPEN_TAG}` : ''}<div class="v small muted">${esc(usesText(t.ext))}</div></td><td class="v nw">${esc(val)}</td><td class="vis">${vis}</td></tr>`;
+    // one line per token (R: the page is read in two columns): name, value, bar, uses
+    return `<tr><td class="nw"><code>${esc(shortName(t.path))}</code>${isOpenValue(ix, kind, t) ? ` ${OPEN_TAG}` : ''}</td><td class="v nw">${esc(val)}</td><td class="vis">${vis}</td><td class="v small muted nw">${esc(usesText(t.ext))}</td></tr>`;
   }).join('');
 }
 function renderSpacing(ix) {
   const sect = (cat, title, note) => {
     const prims = primsOf(ix, cat);
     if (!prims.length) return '';
-    return `<h3>${title} <span class="muted">(${plural(prims.length, 'token')})</span></h3>${note ? `<p class="muted small">${note}</p>` : ''}` +
-      `<div class="wrap"><table class="bars"><tr><th>token, used by</th><th>value</th><th>drawn at 1:1</th></tr>${barRows(prims, cat, ix)}</table></div>`;
+    return `<div class="block"><h3>${title} <span class="muted">(${plural(prims.length, 'token')})</span></h3>${note ? `<p class="muted small">${note}</p>` : ''}` +
+      `<div class="wrap"><table class="bars"><tr><th>token</th><th>value</th><th>drawn at 1:1</th><th>used by</th></tr>${barRows(prims, cat, ix)}</table></div></div>`;
   };
   const sample = () => '';
-  return `<section id="spacing"><h2>Spacing and sizes</h2>${sect('space', 'Spacing (padding, gap)', 'Bars are drawn at the real size in CSS px.')}` +
-    `${roleTable(rolesOf(ix, ['space']), ix, sample)}` +
-    `<details class="more"><summary>Fixed sizes, border widths and opacity</summary>${sect('size', 'Fixed sizes (frames, images, icons)')}${sect('border', 'Border widths')}${sect('opacity', 'Opacity')}` +
-    `${roleTable(rolesOf(ix, ['size', 'border', 'opacity']), ix, sample)}</details></section>`;
+  // the right column, shown open (nothing folded): the spacing role tokens, then fixed sizes / borders / opacity
+  const more = `${sect('size', 'Fixed sizes (frames, images, icons)')}${sect('border', 'Border widths')}${sect('opacity', 'Opacity')}` +
+    `${roleTable(rolesOf(ix, ['size', 'border', 'opacity']), ix, sample)}`;
+  return `<section id="spacing"><h2>Spacing and sizes</h2>${split(sect('space', 'Spacing (padding, gap)', 'Bars are drawn at the real size in CSS px.'), `${roleTable(rolesOf(ix, ['space']), ix, sample)}${more}`)}</section>`;
 }
 
 function renderRadius(ix) {
@@ -355,7 +378,7 @@ function renderRadius(ix) {
     return `<div class="rcell"><div class="radius-box${full ? ' pill' : ''}" style="border-radius:${full ? '9999px' : `${esc(v)}px;width:${side}px;height:${side}px`}"></div>` +
       `<div class="name"><code>${esc(shortName(t.path))}</code>${!full && isOpenValue(ix, 'radius', t) ? ` ${OPEN_TAG}` : ''}</div><div class="v">${full ? 'full (pill: half the smaller side or more)' : esc(px(v))}</div><div class="v small muted">${esc(usesText(t.ext))}</div></div>`;
   }).join('');
-  return `<section id="radius"><h2>Radius <span class="muted">(${plural(prims.length, 'token')})</span></h2><div class="radii">${boxes || '<p>No radius in the source.</p>'}</div>${roleTable(rolesOf(ix, ['radius']), ix, () => '')}</section>`;
+  return `<section id="radius"><h2>Radius <span class="muted">(${plural(prims.length, 'token')})</span></h2>${split(`<div class="radii">${boxes || '<p>No radius in the source.</p>'}</div>`, roleTable(rolesOf(ix, ['radius']), ix, () => ''))}</section>`;
 }
 
 function renderType(ix, samples) {
@@ -373,14 +396,14 @@ function renderType(ix, samples) {
     return `<tr><td>${esc(k === 'lineHeight' ? 'line height' : k === 'letterSpacing' ? 'letter spacing' : k)}</td><td class="v">${list.map((t) => esc(valueText(t, ix))).join(', ')}</td></tr>`;
   }).join('');
   return `<section id="type"><h2>Type <span class="muted">(${plural(prims.length, 'style')})</span></h2><p class="muted small">Sample text is taken from the screens; the font is the one used in Figma.</p>` +
-    `<div class="specs">${cards}</div><details class="more"><summary>Font primitives</summary><table>${fonts}</table></details>${roleTable(rolesOf(ix, ['typography']), ix, () => '')}</section>`;
+    `${split(`<div class="specs">${cards}</div>`, `${roleTable(rolesOf(ix, ['typography']), ix, () => '')}${fonts ? `<div class="more"><h3>Font primitives</h3><table>${fonts}</table></div>` : ''}`)}</section>`;
 }
 
 function renderShadows(ix) {
   const prims = primsOf(ix, 'shadow');
   const cards = prims.map((t) => `<div class="shcell"><div class="shbox" style="box-shadow:${esc(shadowCss(t.$value, t.ext))}"></div>` +
     `<div class="name"><code>${esc(shortName(t.path))}</code></div><div class="v small">${esc(shadowText(t.$value))}</div><div class="v small muted">${esc(usesText(t.ext))}</div></div>`).join('');
-  return `<section id="shadows"><h2>Shadows <span class="muted">(${plural(prims.length, 'token')})</span></h2>${prims.length ? `<div class="shadows">${cards}</div>` : '<p>No shadows in the source.</p>'}${roleTable(rolesOf(ix, ['shadow']), ix, () => '')}</section>`;
+  return `<section id="shadows"><h2>Shadows <span class="muted">(${plural(prims.length, 'token')})</span></h2>${split(prims.length ? `<div class="shadows">${cards}</div>` : '<p>No shadows in the source.</p>', roleTable(rolesOf(ix, ['shadow']), ix, () => ''))}</section>`;
 }
 
 const imgSrc = (s) => {
@@ -433,14 +456,28 @@ function renderCoverage(cov) {
   if (!cov) return '<section id="coverage"><h2>Coverage</h2><p>Not measured.</p></section>';
   const s = cov.summary;
   const groups = [...new Set(cov.items.map((i) => i.group))];
-  const badge = (st) => `<span class="badge ${esc(st)}">${esc(st)}</span>`;
+  // a missing item reads as one of two badges: "to decide" (it waits for your answer, tag ask) or "not in source"
+  // (derived: the check found nothing; default: not derived, the platform default applies). coverage.json keeps 'missing'.
+  const shown = (i) => (i.state !== 'missing' ? i.state : i.tag === 'ask' ? 'decide' : 'absent');
+  const LABEL = { covered: 'covered', answered: 'answered', decide: 'to decide', absent: 'not in source' };
+  const badge = (st) => `<span class="badge ${esc(st)}">${esc(LABEL[st] || st)}</span>`;
+  const legend = '<dl class="legend">' +
+    `<div><dt>${badge('covered')}</dt><dd>found in the source by an automatic check</dd></div>` +
+    `<div><dt>${badge('answered')}</dt><dd>settled by your answer in the rules file</dd></div>` +
+    `<div><dt>${badge('decide')}</dt><dd>waits for your answer (a project question on the <b>To answer</b> tab, tag <code>ask</code>)</dd></div>` +
+    `<div><dt>${badge('absent')}</dt><dd>nothing to do now: the source does not have it (<code>derived</code>), or it is not derived and the platform default applies (<code>default</code>)</dd></div></dl>`;
   const groupHtml = groups.map((g) => {
     const RANK = { covered: 0, answered: 1, missing: 2 };
     const items = cov.items.filter((i) => i.group === g).map((i, k) => [i, k]).sort((a, b) => RANK[a[0].state] - RANK[b[0].state] || a[1] - b[1]).map(([i]) => i);
     const miss = items.filter((i) => i.state === 'missing').length;
-    return `<details class="cov"${miss ? ' open' : ''}><summary><b>${esc(g.charAt(0).toUpperCase() + g.slice(1))}</b> <span class="v muted">${esc(`covered or answered: ${plural(items.length - miss, 'item')}; missing: ${plural(miss, 'item')}`)}</span></summary>` +
-      `<ul>${items.map((i) => `<li>${badge(i.state)} ${esc(i.label)} <span class="muted small">(${esc(i.tag)}) ${esc(i.evidence)}</span></li>`).join('')}</ul></details>`;
+    // to decide: a missing item that waits for your answer (tag ask); the rest of the missing ones are only "not in the
+    // source yet", so a group opens by itself only when it holds something to decide
+    const decide = items.filter((i) => i.state === 'missing' && i.tag === 'ask').length;
+    return `<details class="cov"${decide ? ' open' : ''}><summary><b>${esc(g.charAt(0).toUpperCase() + g.slice(1))}</b> <span class="v muted">${esc(`covered or answered: ${plural(items.length - miss, 'item')}; not in source: ${plural(miss - decide, 'item')}`)}</span>` +
+      `${decide ? ` <span class="tag">${esc(plural(decide, 'item'))} to decide</span>` : ''}</summary>` +
+      `<ul>${items.map((i) => `<li>${badge(shown(i))} ${esc(i.label)} <span class="muted small">(${esc(i.tag)}) ${esc(i.evidence)}</span></li>`).join('')}</ul></details>`;
   }).join('');
+  const decideAll = cov.items.filter((i) => i.state === 'missing' && i.tag === 'ask').length;
   const contrast = cov.contrast || [], touch = cov.touch || [];
   const cRows = contrast.map((c) => {
     const fg = colorParts(c.color), bg = colorParts(c.bg);
@@ -449,7 +486,8 @@ function renderCoverage(cov) {
   }).join('');
   const tRows = touch.map((t) => `<tr><td>${esc(t.screen)}</td><td><code>${esc(t.node)}</code></td><td>${esc(t.tag)}</td><td class="v">${esc(t.size)}</td></tr>`).join('');
   return `<section id="coverage"><h2>Coverage <span class="muted">(${s.covered + s.answered}/${s.total} items covered or answered)</span></h2>` +
-    `<p class="muted">What a complete design system needs, checked against the source. Missing items are not errors: they are what to add or decide next.</p>${varsLine(cov.vars)}${groupHtml}` +
+    `<p class="muted">What a complete design system needs, checked against the source. Missing items are not errors: they are what to add or decide next. ` +
+    `${decideAll ? `Groups holding an item to decide are open; the others are closed.` : 'Nothing here waits for a decision: every group is closed.'}</p>${legend}${varsLine(cov.vars)}<div class="covcols">${groupHtml}</div>` +
     `<h3>Contrast below WCAG AA (${contrast.length})</h3>` +
     (contrast.length ? `<details${contrast.length <= 20 ? ' open' : ''}><summary>${plural(contrast.length, 'text colour')} below 4.5:1 (large text 3:1); nothing is changed automatically</summary><div class="wrap"><table><tr><th>screen</th><th>node</th><th>text on background</th><th>ratio</th><th>needed</th><th>font size</th></tr>${cRows}</table></div></details>` : '<p>Every text colour meets WCAG AA.</p>') +
     `<h3>Touch targets under 44×44 px (${touch.length})</h3>` +
@@ -474,98 +512,151 @@ function fontLinks(ix) {
 }
 
 const CSS = `
-:root{--bg:#fafafa;--fg:#1b1b1b;--muted:#666;--line:#ddd;--card:#fff;--accent:#3b6fd8;--code:#f0f0f0;--ok:#1b7f3b;--miss:#b3261e;--ans:#7a5c00}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#161616;--fg:#e8e8e8;--muted:#9a9a9a;--line:#343434;--card:#1f1f1f;--accent:#7aa2ff;--code:#2a2a2a;--ok:#5cc27a;--miss:#ff8a80;--ans:#e0c060}}
-:root[data-theme="dark"]{--bg:#161616;--fg:#e8e8e8;--muted:#9a9a9a;--line:#343434;--card:#1f1f1f;--accent:#7aa2ff;--code:#2a2a2a;--ok:#5cc27a;--miss:#ff8a80;--ans:#e0c060}
+:root{--bg:#f5f6f8;--fg:#111827;--fg2:#374151;--muted:#6b7280;--line:#e5e7eb;--line2:#d1d5db;--card:#fff;--accent:#2563eb;--accent-soft:#eef3ff;--code:#f3f4f6;--ok:#15803d;--ok-soft:#ecfdf3;--miss:#b42318;--ans:#a15c07;--ans-soft:#fff7e8;--shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);--navbg:rgba(245,246,248,.92);--on:#fff}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--ok:#4ade80;--ok-soft:#11261a;--miss:#ff8a80;--ans:#f0b24a;--ans-soft:#2a2112;--shadow:none;--navbg:rgba(15,17,21,.92);--on:#0b1220}}
+:root[data-theme="dark"]{--bg:#0f1115;--fg:#e6e8ec;--fg2:#c4c8d0;--muted:#9aa1ad;--line:#262a33;--line2:#353b47;--card:#171a21;--accent:#7aa2ff;--accent-soft:#1b2540;--code:#21252e;--ok:#4ade80;--ok-soft:#11261a;--miss:#ff8a80;--ans:#f0b24a;--ans-soft:#2a2112;--shadow:none;--navbg:rgba(15,17,21,.92);--on:#0b1220}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:1180px;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:14px 0 6px;display:inline-block}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:16px 0}
-.muted{color:var(--muted)}.small{font-size:12px}code{font:12px ui-monospace,monospace;overflow-wrap:anywhere}
-.verdict{font-weight:600;font-size:15px;margin:4px 0 8px}
-nav.toc{font-size:13px;display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0}nav.toc a{color:var(--accent)}
-table{border-collapse:collapse;margin:6px 0;width:100%}th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}th{font-weight:600;font-size:12px;color:var(--muted)}
+body{margin:0 auto;max-width:1240px;padding:20px 24px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",system-ui,Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}h2{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0 0 12px}h2 .muted{font-weight:400}
+h3{font-size:14px;font-weight:600;margin:16px 0 8px;display:inline-block}h3 .muted{font-weight:400}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:16px 0;box-shadow:var(--shadow)}
+a{color:var(--accent)}
+.muted{color:var(--muted)}.small{font-size:12px}code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}td code{overflow-wrap:normal}
+.verdict{font-weight:500;font-size:14px;color:var(--fg2);margin:6px 0 0}
+nav.toc{font-size:13px;display:flex;flex-wrap:wrap;gap:2px;margin:6px 0}
+nav.toc a{color:var(--muted);text-decoration:none;padding:4px 10px;border-radius:6px;font-weight:500}nav.toc a:hover{background:var(--code);color:var(--fg)}
+table{border-collapse:collapse;margin:4px 0;width:100%}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);border-bottom-color:var(--line2);white-space:nowrap}
+tr:last-child>td{border-bottom:0}tbody tr:hover>td,table tr:hover>td{background:color-mix(in srgb,var(--code) 55%,transparent)}
 .wrap{overflow-x:auto}
-details>summary{cursor:pointer;margin:8px 0 4px}
-.howto{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 14px;margin:10px 0}.howto ul{margin:6px 0;padding-left:20px}.howto li{margin:3px 0}
-.chip{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;margin-right:4px;overflow:hidden;position:relative}
+details>summary{cursor:pointer;margin:8px 0 4px;color:var(--fg2)}details>summary:hover{color:var(--fg)}
+.howto{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 18px;margin:14px 0;box-shadow:var(--shadow)}.howto .note{margin:8px 0 12px;padding:8px 12px;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:6px;color:var(--fg)}.hgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 14px}.hcard{border:1px solid var(--line);border-radius:10px;padding:10px 14px}.hcard h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}.hcard dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:0;font-size:13px}.hcard dt{font-weight:600;white-space:nowrap}.hcard dd{margin:0;color:var(--fg2)}.hcard ol{margin:0 0 10px;padding-left:20px;font-size:13px;color:var(--fg2)}.hcard ol li{margin:2px 0}@media (max-width:700px){.hgrid{grid-template-columns:1fr}}
+.chip{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--line2);vertical-align:-2px;margin-right:5px;overflow:hidden;position:relative}
 .chip i,.sw i{position:absolute;inset:0}.chip.sm{width:11px;height:11px}
 .alpha{background-image:linear-gradient(45deg,#ccc 25%,transparent 25%,transparent 75%,#ccc 75%),linear-gradient(45deg,#ccc 25%,#fff 25%,#fff 75%,#ccc 75%);background-size:8px 8px;background-position:0 0,4px 4px}
-.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.swatch{border:1px solid var(--line);border-radius:8px;padding:6px;font-size:13px;min-width:0}
-.sw{height:56px;border-radius:6px;border:1px solid var(--line);position:relative;overflow:hidden;margin-bottom:4px}
-.swatch .name,.rcell .name,.shcell .name{margin:2px 0}
-table.bars td.vis{width:60%;overflow:hidden;max-width:0}.nw{white-space:nowrap}.bar{display:inline-block;height:12px;background:var(--accent);border-radius:2px;max-width:100%}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.swatch{border:1px solid var(--line);border-radius:10px;padding:8px;font-size:13px;min-width:0;background:var(--card)}
+.sw{height:64px;border-radius:7px;border:1px solid var(--line);position:relative;overflow:hidden;margin-bottom:8px}
+.swatch .name,.rcell .name,.shcell .name{margin:2px 0;font-weight:600}
+table.bars td.vis{width:45%;overflow:hidden;max-width:0}table.bars td{padding-top:4px;padding-bottom:4px;vertical-align:middle}.nw{white-space:nowrap}.bar{display:inline-block;height:10px;background:var(--accent);border-radius:3px;max-width:100%;vertical-align:middle}
 .line{display:inline-block;width:120px;background:var(--fg);vertical-align:middle}
-.op{display:inline-block;width:40px;height:20px;border:1px solid var(--line);border-radius:4px;position:relative;overflow:hidden}.op i{position:absolute;inset:0;background:var(--accent)}
-.radii{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}
-.rcell{font-size:13px;min-width:0}.radius-box{width:64px;height:64px;background:var(--code);border:2px solid var(--accent);margin-bottom:4px}.radius-box.pill{width:110px;height:40px}
-.specs{display:flex;flex-direction:column;gap:2px}
-.spec{border-bottom:1px solid var(--line);padding:8px 0;min-width:0}.spec .sample{overflow-wrap:anywhere}.spec .meta{font-size:12px;margin-top:2px;display:flex;flex-wrap:wrap;gap:4px 10px}
+.op{display:inline-block;width:40px;height:20px;border:1px solid var(--line);border-radius:5px;position:relative;overflow:hidden}.op i{position:absolute;inset:0;background:var(--accent)}
+.radii{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:14px}
+.rcell{font-size:13px;min-width:0}.radius-box{width:64px;height:64px;background:var(--accent-soft);border:2px solid var(--accent);margin-bottom:6px}.radius-box.pill{width:110px;height:40px}
+.specs{display:flex;flex-direction:column}
+.spec{border-bottom:1px solid var(--line);padding:10px 0;min-width:0}.spec:first-child{padding-top:0}.spec .sample{overflow-wrap:anywhere}.spec .meta{font-size:12px;margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 10px;color:var(--fg2)}
 .shadows{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px}
-.shcell{font-size:13px;min-width:0}.shcell .v{white-space:pre-line}.shbox{height:64px;border-radius:8px;background:#fff;border:1px solid var(--line);margin:8px 8px 14px}
-.q{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;min-width:0}
-.qhead{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}.qhead .count{margin-left:auto;font-size:12px;color:var(--muted)}
-.qtext{margin:4px 0}
-.tag{display:inline-block;font-size:11px;padding:0 5px;border-radius:4px;border:1px solid var(--ans);color:var(--ans);white-space:nowrap}
-.code{display:inline-block;font:600 11px ui-monospace,monospace;padding:1px 6px;border-radius:4px;background:var(--code)}
-.opts{font-size:13px}.opt{display:inline-block;border:1px solid var(--line);border-radius:12px;padding:0 8px;margin:2px 2px 2px 0}.opt.def{border-color:var(--accent);font-weight:600}
-pre.json,pre.json-all{background:var(--code);border-radius:6px;padding:6px 8px;font:12px ui-monospace,monospace;overflow-x:auto;margin:6px 0 0;white-space:pre}pre.json{white-space:pre-wrap;overflow-wrap:anywhere}
-.breaks{color:var(--miss)}.breaks-box{border:1px solid var(--miss);border-radius:6px;padding:8px 12px;margin:8px 0}
-.badge{font-size:11px;padding:0 6px;border-radius:4px;color:#fff}.badge.covered{background:var(--ok)}.badge.missing{background:var(--miss)}.badge.answered{background:var(--ans)}
-.cov ul{list-style:none;padding-left:4px;margin:4px 0}.cov li{margin:2px 0}
-.pair{display:flex;flex-wrap:wrap;gap:12px;margin-top:4px}figure{margin:0;max-width:100%}figure img{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--line);image-rendering:pixelated}figcaption{font-size:12px;color:var(--muted)}
-label.opt{cursor:pointer}button.usedef{font:inherit;font-weight:600;color:inherit;background:none;cursor:pointer}button.usedef:hover{background:var(--accent);color:#fff}label.opt input{margin:0 4px 0 0;vertical-align:-1px}label.opt:has(input:checked){background:var(--accent);border-color:var(--accent);color:#fff}
-input.free{font:13px system-ui,sans-serif;padding:2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);min-width:0;max-width:100%;width:260px}
-.q.done{border-color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
-.qjson>summary{margin:4px 0 0;color:var(--muted)}
-#answerbar{position:sticky;bottom:0;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:12px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;box-shadow:0 -2px 10px rgba(0,0,0,.08)}
+.shcell{font-size:13px;min-width:0}.shcell .v{white-space:pre-line}.shbox{height:64px;border-radius:10px;background:#fff;border:1px solid var(--line);margin:8px 8px 14px}
+.q{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:16px 12px;margin:0;min-width:0;border-bottom:1px solid var(--line)}.q:hover{background:color-mix(in srgb,var(--bg) 60%,transparent)}
+.q::before{content:"";align-self:start;margin-top:-1px;width:22px;height:22px;border-radius:50%;border:2px solid var(--line2);box-sizing:border-box;font:700 13px/18px system-ui,sans-serif;text-align:center;color:var(--on)}.q.done::before{content:"✓";background:var(--ok);border-color:var(--ok)}
+.qmain{min-width:0}.qtext{margin:0;font-weight:500;line-height:1.4}
+.qmeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;margin-top:6px;font-size:12px;color:var(--muted)}.qmeta .code{font-size:10px;padding:1px 6px}.qmeta code{font-size:11px}.qmeta .count{font-weight:600;color:var(--fg2)}
+.qmeta code.key{background:none;padding:0;color:var(--muted)}.qmeta details[open]{flex-basis:100%}.qmeta summary{cursor:pointer;display:inline}
+.q>.opts{justify-content:flex-end;max-width:460px;margin-left:16px}.q>.opts:not(.free-row){gap:0}
+.q>.opts label.opt{position:relative;border-radius:0;margin-left:-1px;padding:6px 14px;font-weight:500}.q>.opts label.opt:first-child{border-radius:6px 0 0 6px;margin-left:0}.q>.opts label.opt:last-child{border-radius:0 6px 6px 0}.q>.opts label.opt:only-child{border-radius:6px}.q>.opts label.opt.def{font-weight:600}.q>.opts label.opt:has(input:checked){z-index:1}
+.q>.opts label.opt input{position:absolute;opacity:0;pointer-events:none;margin:0}.q>.opts label.opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:1px;z-index:2}
+.q>.opts .usedef{border-radius:6px;padding:5px 12px}.q>.opts input.free{border-radius:6px;padding:6px 10px}
+h3.qh{display:block;margin:28px 0 0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:14px}h3.qh .muted{font-weight:400;margin-left:6px}details.qgroup>summary,details.qextra>summary{margin-top:28px;padding-bottom:8px;border-bottom:1px solid var(--line)}details.qextra>summary:hover h3{color:var(--accent)}details.qextra>p{margin:10px 0 6px}details.qgroup>summary h3.qh,details.qextra>summary h3.qh{display:inline;margin:0;padding:0;border:0}
+@media (max-width:700px){.q{grid-template-columns:24px minmax(0,1fr);padding:14px 4px}.q>.opts{grid-column:2;justify-content:flex-start;max-width:none;margin-left:0}.q>.opts:not(.free-row){gap:6px}.q>.opts label.opt,.q>.opts label.opt:first-child,.q>.opts label.opt:last-child{border-radius:6px;margin-left:0}}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:0 8px;border-radius:999px;background:var(--ans-soft);color:var(--ans);white-space:nowrap;line-height:18px}
+.code{display:inline-block;font:600 10.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:2px 7px;border-radius:5px;background:var(--code);color:var(--fg2);letter-spacing:.02em}
+.opts{font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}.opt{display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:999px;padding:3px 12px;background:var(--card)}.opt:hover{border-color:var(--accent)}.opt.def{font-weight:600}
+pre.json,pre.json-all{background:var(--code);border-radius:8px;padding:8px 10px;font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto;margin:6px 0 0;white-space:pre}pre.json{white-space:pre-wrap;overflow-wrap:anywhere}
+.breaks{color:var(--miss)}.breaks-box{border:1px solid var(--miss);border-radius:10px;padding:10px 14px;margin:8px 0}
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:0 8px;border-radius:999px;color:var(--on);border:1px solid transparent;white-space:nowrap;line-height:18px}.badge.covered{background:var(--ok)}.badge.answered{background:var(--ans)}
+.badge.decide{background:var(--ans-soft);color:var(--ans);border-color:color-mix(in srgb,var(--ans) 45%,transparent)}.badge.absent{background:none;color:var(--muted);border-color:var(--line2);font-weight:500}
+dl.legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 20px;margin:8px 0 14px;padding:10px 14px;background:var(--bg);border-radius:10px;font-size:12px;color:var(--fg2)}
+dl.legend div{display:flex;gap:10px;align-items:baseline}dl.legend dt{flex:none;min-width:92px}dl.legend dd{margin:0}
+.covcols{columns:2 420px;column-gap:32px}.covcols>details{break-inside:avoid;margin-bottom:6px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.split .side{border-left:1px solid var(--line);padding-left:24px}.split .side h3{display:block;margin-top:0}.split .side>*+*{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.split .side table{font-size:12px}.split>.col>.block:first-child h3,.split>.col>h3:first-child{margin-top:0}
+@media (max-width:900px){.split{grid-template-columns:minmax(0,1fr)}.split .side{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:14px}}
+.cov ul{list-style:none;padding-left:2px;margin:4px 0 8px}.cov li{margin:4px 0}
+.pair{display:flex;flex-wrap:wrap;gap:12px;margin-top:4px}figure{margin:0;max-width:100%}figure img{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;image-rendering:pixelated}figcaption{font-size:12px;color:var(--muted)}
+label.opt{cursor:pointer}button.usedef{font:inherit;font-weight:600;color:inherit;cursor:pointer}button.usedef:hover{background:var(--accent);border-color:var(--accent);color:var(--on)}label.opt input{margin:0 6px 0 0;accent-color:var(--accent)}label.opt:has(input:checked){background:var(--accent);border-color:var(--accent);color:var(--on)}
+input.free{font:13px system-ui,sans-serif;padding:4px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--card);color:var(--fg);min-width:0;max-width:100%;width:260px}input.free:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+
+
+#answerbar{position:sticky;bottom:12px;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px 10px 18px;margin:16px 0;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;box-shadow:0 8px 24px rgba(16,24,40,.12),0 2px 6px rgba(16,24,40,.06)}
 #answerbar .count{font-weight:600;margin-right:auto}#answerbar .msg{flex-basis:100%;font-size:13px}#answerbar .msg:empty{display:none}#answerbar .msg.err{color:var(--miss)}#answerbar .msg.ok{color:var(--ok)}
-#answerbar button{font:13px system-ui,sans-serif;padding:5px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}#answerbar button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}#answerbar button:disabled{opacity:.5;cursor:default}
-@media (max-width:600px){body{padding:10px}section{padding:10px}th,td{padding:3px 4px}.swatches{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}table.bars td.vis{width:40%}}
+#answerbar button{font:500 13px system-ui,sans-serif;padding:7px 14px;border-radius:8px;border:1px solid var(--line2);background:var(--card);color:var(--fg);cursor:pointer}#answerbar button:hover:not(:disabled){background:var(--code)}
+#answerbar button.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font:600 14px system-ui,sans-serif;padding:9px 22px;margin-left:4px}#answerbar button.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}#answerbar button:disabled{opacity:.45;cursor:default}
+header.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+#navbar{position:sticky;top:0;z-index:6;background:var(--navbg);backdrop-filter:saturate(1.4) blur(8px);-webkit-backdrop-filter:saturate(1.4) blur(8px);display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin:10px -24px 0;padding:0 24px;border-bottom:1px solid var(--line)}
+#navbar nav.toc{margin:0;padding:0}#navbar nav.toc a{padding:11px 10px;border-radius:0;border-bottom:2px solid transparent;margin-bottom:-1px}#navbar nav.toc a:hover{background:none;color:var(--fg)}#navbar nav.toc a.active{color:var(--fg);border-bottom-color:var(--accent)}section,.howto{scroll-margin-top:56px}
+@media (max-width:700px){body{padding:14px 12px}#navbar{margin:8px -12px 0;padding:0 12px}#navbar nav.toc{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;max-width:100%;padding:0;scrollbar-width:none}#navbar nav.toc a{padding:8px 10px}nav.tabs .muted{display:none}nav.tabs button{padding:8px 10px}body>section,body>.howto{scroll-margin-top:88px}}
+nav.tabs{display:flex;gap:4px}nav.tabs[hidden]{display:none}
+nav.tabs button{font:600 14px -apple-system,"Segoe UI",system-ui,sans-serif;padding:10px 12px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:none;color:var(--muted);cursor:pointer}nav.tabs button:hover{color:var(--fg)}
+nav.tabs button .muted{font-weight:400}
+nav.tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}nav.tabs .n{display:inline-block;min-width:20px;padding:0 7px;margin-left:2px;border-radius:999px;background:var(--accent);color:var(--on);font-size:11.5px;line-height:18px;text-align:center}
+body[data-tab="answer"]>section:not(#questions),body[data-tab="answer"] nav.toc{display:none}body[data-tab="ref"]>section#questions{display:none}
+.lead{font-size:14px;margin:0 0 14px;padding:10px 14px;background:var(--accent-soft);border-radius:10px;color:var(--fg2)}
+@media (max-width:600px){dl.legend{grid-template-columns:minmax(0,1fr)}section{padding:14px}th,td{padding:4px 6px}.swatches{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}table.bars td.vis{width:40%}}
 `;
 
+// Scroll-spy: the menu link of the section in view is marked active (underlined like the tabs). The section in view
+// is the last visible one whose top has passed under the sticky bar; at the bottom of the page, the last one. On a
+// narrow screen the menu scrolls sideways to keep the active link in sight.
+const NAV_JS = `(function(){var nav=document.getElementById('navbar');if(!nav)return;var toc=nav.querySelector('nav.toc');if(!toc)return;
+var links=[].slice.call(toc.querySelectorAll('a[href^="#"]'));
+function target(a){return document.getElementById(a.getAttribute('href').slice(1));}
+function shown(a){var s=target(a);return !!s&&s.getClientRects().length>0;}
+function spy(){var vis=links.filter(shown);if(!vis.length)return;var off=nav.getBoundingClientRect().height+16,cur=vis[0];
+vis.forEach(function(a){if(target(a).getBoundingClientRect().top-off<=0)cur=a;});
+if(window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-2)cur=vis[vis.length-1];
+links.forEach(function(a){var on=a===cur;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');});
+if(toc.scrollWidth>toc.clientWidth&&(cur.offsetLeft<toc.scrollLeft||cur.offsetLeft+cur.offsetWidth>toc.scrollLeft+toc.clientWidth))toc.scrollLeft=cur.offsetLeft-16;}
+var raf=0;window.addEventListener('scroll',function(){if(!raf)raf=requestAnimationFrame(function(){raf=0;spy();});},{passive:true});
+window.addEventListener('resize',spy);document.addEventListener('click',function(){setTimeout(spy,0);});spy();})();`;
+
 // The answer form (R88): every open question card carries radio buttons (options) or a text box (free answer). The
-// sticky bar counts the answers and submits them: served by core/answer.mjs (http) it POSTs { answers } to ./answers,
-// which merges them into the rules file; opened as a file it downloads the merged vd-rules.json instead (the rules
-// read by the run, embedded in #vd-answer-ctx, plus the new answers). Choices survive a reload (localStorage).
+// sticky bar counts the answers and submits them to the answer server (core/answer.mjs): POST { answers } to
+// ./answers, which merges them into the rules file. Opened as a file the page is locked (page-lock.mjs): nothing on it
+// saves. Choices survive a reload (localStorage).
+// Tabs: "To answer" shows the questions only, "Reference" the other sections (the components section cmp.mjs adds
+// too). Without script the tab bar stays hidden and every section shows.
 const ANSWER_JS = `(function(){
 var ctx={};try{ctx=JSON.parse(document.getElementById('vd-answer-ctx').textContent)||{};}catch(e){}
 var bar=document.getElementById('answerbar');if(!bar)return;
+var tabs=document.getElementById('tabs');
+function tab(t){document.body.dataset.tab=t;if(tabs)[].forEach.call(tabs.querySelectorAll('button'),function(b){b.setAttribute('aria-selected',String(b.dataset.tab===t));});}
+function tabOf(el){var s=el&&el.closest&&el.closest('body>section');return !s?null:s.id==='questions'?'answer':'ref';}
+if(tabs){tabs.hidden=false;tabs.addEventListener('click',function(e){var b=e.target.closest('button[data-tab]');if(b){tab(b.dataset.tab);window.scrollTo(0,0);}});
+var goto=function(id){var el=id&&document.getElementById(id);var t=tabOf(el);if(t){tab(t);el.scrollIntoView();}};
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;var id=a.getAttribute('href').slice(1);if(tabOf(document.getElementById(id))){e.preventDefault();goto(id);history.replaceState(null,'','#'+id);}});
+tab('answer');if(location.hash)goto(decodeURIComponent(location.hash.slice(1)));}
 var cards=[].slice.call(document.querySelectorAll('#questions .q[data-key]'));
-var served=/^https?:$/.test(location.protocol);
 var $=function(s){return bar.querySelector(s);};
 var count=$('.count'),msg=$('.msg'),submit=$('.submit');
-submit.textContent=served?'Submit: save to the rules file':'Submit: download vd-rules.json';
 var LS='vd-answers:'+(ctx.rulesPath||location.pathname);
 function read(c){var r=c.querySelector('input[type=radio]:checked');if(r)return JSON.parse(r.value);var t=c.querySelector('input.free');if(t&&t.value.trim())return t.value.trim();return undefined;}
 function put(c,v){var rs=c.querySelectorAll('input[type=radio]');for(var i=0;i<rs.length;i++)rs[i].checked=v!==undefined&&rs[i].value===JSON.stringify(v);var t=c.querySelector('input.free');if(t)t.value=v===undefined?'':String(v);}
 function collect(){var a={};cards.forEach(function(c){var v=read(c);if(v!==undefined)a[c.dataset.key]=v;});return a;}
 function say(t,k){msg.textContent=t;msg.className='msg'+(k?' '+k:'');}
-function update(){var a=collect(),n=Object.keys(a).length;count.textContent=n+' of '+cards.length+' open questions answered';cards.forEach(function(c){c.classList.toggle('done',read(c)!==undefined);});submit.disabled=!n;try{localStorage.setItem(LS,JSON.stringify(a));}catch(e){}}
+function update(){var a=collect(),n=Object.keys(a).length;count.textContent=n+' of '+cards.length+' open questions answered';cards.forEach(function(c){c.classList.toggle('done',read(c)!==undefined);});if(/^https?:$/.test(location.protocol))submit.disabled=!n;submit.textContent=n?'Submit '+n+' answer'+(n===1?'':'s'):'Submit answers';try{localStorage.setItem(LS,JSON.stringify(a));}catch(e){}}
 try{var saved=JSON.parse(localStorage.getItem(LS)||'{}');cards.forEach(function(c){if(saved[c.dataset.key]!==undefined)put(c,saved[c.dataset.key]);});}catch(e){}
 document.getElementById('questions').addEventListener('input',update);
 document.getElementById('questions').addEventListener('change',update);
 document.getElementById('questions').addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.usedef');if(!b)return;var c=b.closest('.q[data-key]'),t=c&&c.querySelector('input.free');if(!t)return;t.value=String(JSON.parse(c.dataset.default));update();t.focus();});
-$('.useall').onclick=function(){cards.forEach(function(c){if(read(c)===undefined)put(c,JSON.parse(c.dataset.default));});update();say('Every unanswered question now holds its default (the value kept). Change any you disagree with, then submit.');};
+$('.useall').onclick=function(){var n=0;cards.forEach(function(c){if(read(c)===undefined){put(c,JSON.parse(c.dataset.default));n++;}});update();say(n?n+' unanswered question'+(n===1?'':'s')+' now hold'+(n===1?'s':'')+' the default (the value kept). Change any you disagree with, then submit.':'Every question already has an answer.');};
 $('.clear').onclick=function(){cards.forEach(function(c){put(c,undefined);});update();say('');};
-function merged(a){var r=JSON.parse(JSON.stringify(ctx.rules||{version:1,answers:{}}));r.version=1;r.answers=r.answers||{};for(var k in a)r.answers[k]=a[k];return r;}
-function download(a){var blob=new Blob([JSON.stringify(merged(a),null,2)+'\\n'],{type:'application/json'});var u=URL.createObjectURL(blob);var l=document.createElement('a');l.href=u;l.download='vd-rules.json';document.body.appendChild(l);l.click();l.remove();setTimeout(function(){URL.revokeObjectURL(u);},1000);
-say('Downloaded vd-rules.json: the '+Object.keys((ctx.rules&&ctx.rules.answers)||{}).length+' answers of the run plus your '+Object.keys(a).length+'. Save it over '+(ctx.rulesPath||'vd-rules.json at the project root')+', then re-run ds.mjs. To save it directly, open this page with: node core/answer.mjs --out <this folder>','ok');}
-submit.onclick=function(){var a=collect();if(!served)return download(a);submit.disabled=true;say('Saving…');
+submit.onclick=function(){var a=collect();submit.disabled=true;say('Saving…');
 fetch('answers',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({answers:a})}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});}).then(function(x){
 if(x.ok){say('Saved '+x.j.saved+' answer(s) into '+x.j.path+' ('+x.j.total+' answers in the file; backup: '+x.j.backup+'). Re-run ds.mjs to apply them.','ok');try{localStorage.removeItem(LS);}catch(e){}}
-else say('Not saved: '+x.j.error,'err');}).catch(function(e){say('The answer server did not reply ('+e.message+'). Nothing was saved; start it again or use the download.','err');}).then(function(){submit.disabled=false;});};
-$('.dl').onclick=function(){download(collect());};
+else say('Not saved: '+x.j.error,'err');}).catch(function(e){say('The answer server did not reply ('+e.message+'). Nothing was saved: start it again (node core/answer.mjs --project <vd-project.json>) and submit again; your choices are kept.','err');}).then(function(){submit.disabled=false;});};
 update();
 })();`;
 
 function answerBar(questions, answer) {
   if (!questions.some(isOpen)) return '';
   const ctx = { rulesPath: (answer && answer.rulesPath) || null, rules: (answer && answer.rules) || { version: 1, answers: {} } };
-  return `<div id="answerbar"><span class="count"></span><button type="button" class="useall">Keep the value for the rest</button><button type="button" class="clear">Clear</button>` +
-    `<button type="button" class="dl">Download vd-rules.json</button><button type="button" class="submit primary"></button><div class="msg"></div></div>\n` +
-    `<script type="application/json" id="vd-answer-ctx">${JSON.stringify(ctx).replace(/</g, '\\u003c')}</script>\n<script>${ANSWER_JS}</script>` +
+  return `<div id="answerbar"><span class="count"></span>` +
+    `<button type="button" class="useall" title="Each unanswered question gets its default answer: the value stays as it is in the source">Use defaults for the rest</button>` +
+    `<button type="button" class="clear" title="Remove every answer picked on this page">Clear all</button>` +
+    `<button type="button" class="submit primary">Submit answers</button><div class="msg"></div></div>\n` +
+    `<script type="application/json" id="vd-answer-ctx">${JSON.stringify(ctx).replace(/</g, '\\u003c')}</script>\n<script>${ANSWER_JS}
+${NAV_JS}</script>` +
     fileLock('node core/answer.mjs --project <vd-project.json>', '#answerbar button,#questions input');
 }
 
@@ -573,15 +664,18 @@ export function renderDsReport({ tokens = {}, entries = [], questions = [], cove
   const ix = { ...indexTokens(tokens), open: openSet(entries) };
   const toc = [['questions', 'Questions'], ['colours', 'Colours'], ['spacing', 'Spacing'], ['radius', 'Radius'], ['type', 'Type'], ['shadows', 'Shadows'], ['changes', 'Changes'], ['coverage', 'Coverage']]
     .map(([id, l]) => `<a href="#${id}">${l}</a>`).join('');
+  // the tabs only matter while something is to answer (they come with the answer bar and its script)
+  const nOpen = questions.filter(isOpen).length;
+  const tabs = nOpen ? `<nav id="tabs" class="tabs" role="tablist" hidden><button type="button" role="tab" data-tab="answer">To answer <span class="n">${nOpen}</span></button>` +
+    '<button type="button" role="tab" data-tab="ref">Reference <span class="muted small">tokens, changes, coverage</span></button></nav>' : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Design system</title>
 ${fontLinks(ix)}
 <style>${CSS}</style></head><body>
-<h1>${esc(title)}</h1>
-<p class="muted small">${esc(generated)}</p>
+<header class="top"><h1>${esc(title)}</h1><span class="muted small">${esc(generated)}</span></header>
 <p class="verdict">${esc(dsVerdict({ tokens, entries, questions, coverage }))}</p>
-<nav class="toc">${toc}</nav>
+<div id="navbar">${tabs}<nav class="toc">${toc}</nav></div>
 ${HOWTO}
 ${renderQuestions(questions)}
 ${renderColours(ix)}
@@ -591,7 +685,7 @@ ${renderType(ix, samples || {})}
 ${renderShadows(ix)}
 ${renderChanges(entries, counts, crops)}
 ${renderCoverage(coverage)}
-${answerBar(questions, answer)}
+${answerBar(questions, answer) || `<script>${NAV_JS}</script>`}
 </body></html>
 `;
 }

@@ -657,7 +657,7 @@ export function componentsDraft(screens, opts = {}) {
     if (mo.length) d.variants = { variant: mo };
     out.classes[c] = d;
     const sc = [...e.screens].sort(cmpStr);
-    out.notes[`cls:${c}`] = `${e.roots} roots on ${sc.length} screen${sc.length === 1 ? '' : 's'} (${sc.join(', ')})` +
+    out.notes[`cls:${c}`] = `${e.roots} root${e.roots === 1 ? '' : 's'} on ${sc.length} screen${sc.length === 1 ? '' : 's'} (${sc.join(', ')})` +
       (e.extras.size ? `; seen with: ${[...e.extras].sort(cmpStr).join(', ')}` : '') +
       (KIND_HINT[c] ? `; kind suggested from the class name` : '');
   }

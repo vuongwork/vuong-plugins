@@ -582,13 +582,14 @@ test('server: GET /ids/shot/<code>.png serves the picture of a ledger screen onl
   } finally { await srv.close(); rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('sketch: W / H as arrays use the first entry (no NaN viewBox)', async () => {
+test('sketch: W / H as arrays use the first entry (no NaN viewBox); nothing to draw says so', async () => {
   const s = await setup();
   try {
     const L = readLedger(s.ids);
     const scr = { ...IR.screens[0], tree: { ...IR.screens[0].tree, kids: [] }, W: [360, 480], H: [800, 800] };
     const html = idsPage({ ledger: L, report: s.report, irScreens: [scr], cmd: 'c' });
-    assert.match(html, /<svg class="sketch" viewBox="0 0 360 800"/);
+    // nothing has a box: the sketch is one line that says so (width from W[0]), not an empty screen-high frame
+    assert.match(html, /<svg class="sketch" viewBox="0 0 360 60"[^>]*>.*No picture yet, and ir\.json has no layout boxes/);
     assert.doesNotMatch(html, /NaN/);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

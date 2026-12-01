@@ -18,7 +18,7 @@ Update with `/plugin marketplace update vuong-plugins`.
 ---
 
 <p align="center">
-  <img src="assets/vuong-logo.svg" alt="Vuong Pham logo" width="96">
+  <img src="assets/vuong-logo.svg" alt="Vuong Pham logo" width="200">
 </p>
 
 <p align="center">

@@ -265,6 +265,11 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       if (c.parent) c.parent._kids.splice(c.parent._kids.indexOf(c), 1);
       this._kids.push(c); c.parent = this; log.push(['append', this.id, c.id, c.width, c.height]);
     }
+    insertChild(i, c) {
+      this._ok(); c._ok();
+      if (c.parent) c.parent._kids.splice(c.parent._kids.indexOf(c), 1);
+      this._kids.splice(Math.max(0, Math.min(i, this._kids.length)), 0, c); c.parent = this;
+    }
   }
 
   class Frame extends Parent {
@@ -381,6 +386,14 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     set fills(v) { throw new Error('a group has no fills'); }
     get strokes() { return undefined; }
     set strokes(v) { throw new Error('a group has no strokes'); }
+  }
+
+  // a section (figma-layout.mjs): its children's x / y are relative to it; resizeWithoutConstraints leaves them in place;
+  // real Figma: a section lives on a page or in another section only
+  class Section extends Parent {
+    constructor() { super('SECTION'); this.name = 'Section'; this._born = true; }
+    resizeWithoutConstraints(w, h) { this._ok(); this.width = w; this.height = h; }
+    appendChild(c) { if (c.type === 'PAGE') throw new Error('a page cannot go in a section'); super.appendChild(c); }
   }
 
   class Page extends Parent {
@@ -613,6 +626,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     _pageSets: 0,
     createPage() { const p = new Page('Page ' + (root.children.length + 1)); root.children.push(p); return p; },
     createFrame: () => born(new Frame()),
+    createSection: () => born(new Section()),
     createText: () => born(new Text()),
     createNodeFromSvg(svg) {
       if (!/^<svg[\s>]/.test(svg) || /<invalid/.test(svg)) throw new Error('Failed to parse SVG');

@@ -2,7 +2,7 @@
 // Figma CLI (plan 3 Task 7). The script never calls Figma: it prepares `use_figma` calls, takes their results back, and
 // verifies the real Figma screens with the plan 1-2 verifier (README "Figma CLI").
 //
-//   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
+//   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--no-arrange] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
 //   --theme Dark=dark.html: the colour custom properties of that page's :root become the mode "Dark" of the Role
 //   collection (figma-vars.mjs themeColors); the default mode is then named Light
 //   node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | N]
@@ -22,7 +22,9 @@
 //   a vars result carries its 0-based `batch`). --force <screen> (repeatable or comma-separated) puts the screen in
 //   D.force: the runtime rebuilds it even when edited by hand; a screen named in --force is always sent (never kept,
 //   also when the same --force built the same data before). --prof sets D.prof in the screen batches: the runtime returns
-//   prof, ms per phase summed over the batch (ingest prints it and keeps it in state.batches[key].prof). Prints the estimate (use_figma calls = vars + screen
+//   prof, ms per phase summed over the batch (ingest prints it and keeps it in state.batches[key].prof). After the screen
+//   batches: the layout job layout.js (figma-layout.mjs: the frames into Mobile / Desktop sections, one per module;
+//   --no-arrange: none). Prints the estimate (use_figma calls = vars + screen
 //   batches still to send, get_screenshot calls = their screens, KB) and the batches for this run: in order, while
 //   use_figma + get_screenshot calls stay within --max-calls (default 40); it stops at a batch boundary
 //   (state.run.stopBefore) and warns when the whole plan needs more.
@@ -105,6 +107,7 @@ import { cmpState, openQuestions, failingScreens, readRebuild } from './gates.mj
 import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
 import { readLedger, writeLedger, releaseBuilt } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
+import { layoutCode, layoutPlan } from './figma-layout.mjs';
 
 const RUNTIME = readFileSync(new URL('./figma-runtime.js', import.meta.url), 'utf8');
 const shaOf = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -167,7 +170,7 @@ out.h=h(JSON.stringify(out));return out;
 }
 // the hash the loader adds to a screen batch result (over the result without h, in its key order)
 export const resultHash = (res) => { const { h, ...r } = res; return fnv(JSON.stringify(r)); };
-export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
+export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--no-arrange] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
        node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN|batch-NN|N]
        node core/figma.mjs shots --out <dir> [--ids <dir>] [--all] | ingest-shots --out <dir> --result <file> | shots-clean --out <dir>
        node core/figma.mjs scan --out <dir> [--ids <dir>] [--all] | ingest-scan --out <dir> --result <file>
@@ -375,7 +378,7 @@ const callsOf = (b) => ({ useFigma: 1, screenshot: b.kind === 'screens' ? b.scre
 
 async function plan(argv, log) {
   const o = args(argv, { ds: { type: 'string' }, out: { type: 'string' }, page: { type: 'string' }, 'max-calls': { type: 'string' }, force: { type: 'string', multiple: true }, redo: { type: 'boolean' }, prof: { type: 'boolean' },
-    'no-components': { type: 'boolean' }, 'cmp-page': { type: 'string' }, ids: { type: 'string' }, theme: { type: 'string', multiple: true } });
+    'no-components': { type: 'boolean' }, 'no-arrange': { type: 'boolean' }, 'cmp-page': { type: 'string' }, ids: { type: 'string' }, theme: { type: 'string', multiple: true } });
   if (!o.ds) throw new UsageError('--ds <ds.mjs output folder> is required');
   if (!o.out) throw new UsageError('--out <dir> is required');
   const maxCalls = num('max-calls', o['max-calls'], 40);
@@ -490,6 +493,19 @@ async function plan(argv, log) {
     st.order.push(b.key);
   }
   addKept();
+  // the layout job (figma-layout.mjs): after the screen batches, it moves the screen frames into sections (Mobile /
+  // Desktop, one per module). Pending while a screen batch is, or never sent with this layout; --no-arrange: none
+  if (!o['no-arrange']) {
+    const code = layoutCode(dsData.screens.map((s) => ({ screen: s.id, W: s.W })), { page, file: dsData.ir.file });
+    const hash = sha(code), p = pb.layout;
+    const screensLeft = st.order.some((k) => st.batches[k].kind === 'screens' && st.batches[k].status !== 'done');
+    if (p && p.status === 'done' && p.hash === hash && !screensLeft && !o.redo && has('layout', 'layout')) st.batches.layout = p;
+    else {
+      writeFileSync(join(F, 'layout.js'), code);
+      st.batches.layout = { kind: 'layout', file: 'layout.js', screens: [], bytes: Buffer.byteLength(code, 'utf8'), hash, status: 'pending' };
+    }
+    st.order.push('layout');
+  }
   for (const s of ids) {
     // a kept screen records this plan's hashes: one kept through hash0 must not keep its forced hash, or a later
     // --force of the same data would match it and be skipped
@@ -558,7 +574,8 @@ async function plan(argv, log) {
   const skippedDone = st.order.length - todo.length;
   const nc = st.order.filter((k) => st.batches[k].kind === 'cmp').length;
   const nIds = idsPlan.batches.length;
-  log(`plan: ${st.order.length} batches (${st.order.filter((k) => st.batches[k].kind === 'vars').length} vars, ${st.order.filter((k) => st.batches[k].kind === 'runtime').length} runtime, ${nc ? `${nc} component, ` : ''}${st.order.filter((k) => st.batches[k].kind === 'screens').length} screen${nIds ? `, ${nIds} ids` : ''}), ${ids.length} screens${skippedDone ? `; ${skippedDone} already done (kept)` : ''}`);
+  const nl = todo.includes('layout') ? 1 : 0;
+  log(`plan: ${st.order.length} batches (${st.order.filter((k) => st.batches[k].kind === 'vars').length} vars, ${st.order.filter((k) => st.batches[k].kind === 'runtime').length} runtime, ${nc ? `${nc} component, ` : ''}${st.order.filter((k) => st.batches[k].kind === 'screens').length} screen${nIds ? `, ${nIds} ids` : ''}${st.batches.layout ? ', 1 layout' : ''}), ${ids.length} screens${skippedDone ? `; ${skippedDone} already done (kept)` : ''}`);
   if (encoded.cmp) {
     let inst = 0;
     const w = (e) => { if (e.i !== undefined) inst++; (e.k || []).forEach(w); };
@@ -574,8 +591,9 @@ async function plan(argv, log) {
       log(`theme ${t.name}: ${t.set} role colours get a value in the Role mode "${t.name}"${t.noValue.length ? `; ${t.noValue.length} keep the default value (no --${t.noValue[0].replace(/^role\//, '')}${t.noValue.length > 1 ? ', …' : ''} in the page)` : ''}${t.noRole.length ? `; ${t.noRole.length} page colours match no role (${t.noRole.slice(0, 3).join(', ')}${t.noRole.length > 3 ? ', …' : ''})` : ''}`);
     }
   }
-  log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb - nIds} screen batches${nIds ? ` + ${nIds} ids` : ''}), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
+  log(`estimate: ${tot.useFigma} use_figma calls (${nv} vars + ${nr} runtime + ${ncb ? `${ncb} component + ` : ''}${tot.useFigma - nv - nr - ncb - nIds - nl} screen batches${nIds ? ` + ${nIds} ids` : ''}${nl ? ' + 1 layout' : ''}), ${tot.screenshot} get_screenshot calls, ${st.run.kb} KB to send`);
   if (nIds) log(`ids: ${idsPlan.batches.flatMap((b) => b.screens).join(', ')} get their official IDs (${idsPlan.batches.reduce((a, b) => a + b.data.jobs.reduce((c, j) => c + j.entries.length, 0), 0)} nodes) in ${nIds} ids batch${nIds > 1 ? 'es' : ''} (${idsPlan.batches.map((b) => b.bytes).join(' / ')} B)`);
+  if (nl) { const a = layoutPlan(dsData.screens.map((x) => ({ screen: x.id, W: x.W }))); log(`layout: the screen frames go into sections on page ${page}: ${a.map(([ar, g]) => `${ar} (${g.map(([n, c]) => `${n} ${c.length}`).join(', ')})`).join('; ')} (the layout job moves them, no screen is rebuilt; --no-arrange leaves them in a row)`); }
   if (idsPlan.waiting.length) log(`ids: ${idsPlan.waiting.join(', ')} get their IDs once built: ingest the screen batches, then plan again`);
   for (const w of idsPlan.warnings) log(`warning: ${w}`);
   for (const l of lost.lines) log(`warning: ${l}`);
@@ -654,6 +672,7 @@ const keyOf = (st, res, given) => {
     if (!st.batches[k]) throw new UsageError(`--batch ${g}: no such batch (${st.order.join(', ')})`);
     return k;
   }
+  if (isObj(res) && res.layout === 1 && st.batches.layout) return 'layout';
   if (isObj(res) && typeof res.runtime === 'string' && res.rtc && st.batches['runtime-cmp']) return 'runtime-cmp';
   if (isObj(res) && typeof res.runtime === 'string' && st.batches.runtime) return 'runtime';
   if (isObj(res) && isObj(res.cm) && Number.isInteger(res.batch)) return `cmp-${pad(res.batch)}`;
@@ -680,6 +699,7 @@ async function ingest(argv, log) {
   const bad = built ? [...validateScreenBatch(res, b, D), ...(b.kind === 'cmp' && !isObj(res.cm) ? ['cm is missing (not the result of a component batch)'] : [])]
     : b.kind === 'ids' ? validateIdsResult(res, D.jobs, b.n)
     : b.kind === 'runtime' ? (isObj(res) && res.runtime === b.hash ? [] : [`runtime is ${JSON.stringify(isObj(res) ? res.runtime : res)}, expected ${b.hash}`])
+    : b.kind === 'layout' ? (isObj(res) && res.layout === 1 && Number.isInteger(res.moved) && isArr(res.missing) && res.missing.every((x) => typeof x === 'string') ? [] : ['not a layout result ({ layout: 1, moved, missing, sections })'])
       : validateVarsBatch(res, b, st.order.filter((k) => st.batches[k].kind === 'vars').indexOf(key));
   // a screen batch result carries the hash the loader computed in Figma: a result retyped or cut on the way fails here
   if ((built || b.kind === 'ids') && !bad.length && res.h !== resultHash(res)) bad.push(res.h === undefined ? 'no result hash h (not the output of this batch\'s loader)' : `result hash h ${res.h} does not match its content (${resultHash(res)}): it was changed after Figma returned it; save the use_figma output verbatim`);
@@ -688,7 +708,12 @@ async function ingest(argv, log) {
   // a compact screen result (z: 1) is kept expanded, so later steps read plain nodes
   if (built && res.z === 1) writeFileSync(join(F, file), JSON.stringify(expandNodes(res, D)));
   else copyFileSync(resolve(o.result), join(F, file));
-  if (b.kind === 'runtime') {
+  if (b.kind === 'layout') {
+    // a screen not built yet is not an error: it is placed by the layout job of a later plan
+    b.status = res.error ? 'failed' : 'done'; b.result = file;
+    if (res.error) b.errors = [{ msg: String(res.error) }]; else delete b.errors;
+    log(`layout: ${b.status}; ${res.moved} screen frames in ${res.sections} sections${res.missing.length ? `; not on the page yet: ${res.missing.slice(0, 5).join(', ')}${res.missing.length > 5 ? ', ...' : ''}` : ''}${res.error ? `; ${res.error}` : ''}`);
+  } else if (b.kind === 'runtime') {
     b.status = 'done'; b.result = file;
     log(`${key}: done (${res.runtime}, ${res.bytes} chars installed)`);
   } else if (b.kind === 'cmp') {

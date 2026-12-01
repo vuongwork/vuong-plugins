@@ -169,15 +169,18 @@ PG=D.page||'Screens',pg=F.root.children.find(p=>p.name==PG)||(()=>{const p=F.cre
 await F.setCurrentPageAsync(pg);
 for(let i=0;i<12;i+=2)VF[PD[i]]=PD[i+1];
 CO.forEach((f,i)=>{VF['r'+i]=f;VF['b'+i]=SI[i]});
-// the first frame of the screen is replaced (after the new one is built) unless edited; other copies: extra, kept
+// the first frame of the screen is replaced (after the new one is built) unless edited; other copies: extra, kept.
+// Frames are looked for on the page and in its sections (figma-layout.mjs moves them there); a rebuilt frame takes the
+// old one's place in its section
+const SW=p=>p.children.flatMap(c=>c.type=='SECTION'?SW(c):[c]);
 const screen=async sc=>{
-const t0=NOW(),res={screen:sc.screen},M0=pg.children.filter(c=>gd(c,'screen')==sc.screen&&gd(c,'file')==sc.file),t=M0[0];
+const t0=NOW(),res={screen:sc.screen},M0=SW(pg).filter(c=>gd(c,'screen')==sc.screen&&gd(c,'file')==sc.file),t=M0[0];
 if(M0[1])res.extra=M0.slice(1).map(c=>c.id);
 if(t&&gd(t,'sig')&&gd(t,'sig')!=sig(t)&&gd(t,'sig')!=sig(t,1)&&(D.force||[]).indexOf(sc.screen)<0)return{...res,root:t.id,edited:true,sig:gd(t,'sig')};// no sig = interrupted build
 pt('sigOld',t0);const x=t?t.x:pg.children.reduce((m,c)=>Math.max(m,c.x+c.width+80),0),y=t?t.y:0,tb=NOW(),root=S.root=await mk(sc.T,null,sc);pt('build',tb);
 if(root){root.name=sc.screen;
 let tq=NOW();const L=S.late.reverse();for(const f of[ab,place])for(const l of L)try{f(l)}catch(z){fail(gd(l[0],'id'),z)}
-root.x=x;root.y=y;pt('late',tq);
+if(t&&t.parent!=pg)t.parent.insertChild(t.parent.children.indexOf(t),root);root.x=x;root.y=y;pt('late',tq);
 const box=()=>{const R=root.absoluteBoundingBox,m={};
 // a transformed node: its box before the transform (place() inverted), as the proxy measures it
 for(const[o,n,e,ov]of S.reg)if(!S.bad.has(o))try{const b=n.absoluteBoundingBox,t=!ov&&e.tf,T=t&&n.absoluteTransform;

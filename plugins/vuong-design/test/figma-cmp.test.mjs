@@ -660,7 +660,7 @@ test('plan with components.json: runtime-cmp and cmp batches before the screens;
   const h = cmpDs(), lines = [];
   assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: (m) => lines.push(m) }), 0);
   const st = rj(h.F, 'state.json');
-  assert.deepEqual(st.order.filter((k) => !k.startsWith('vars')), ['runtime', 'runtime-cmp', 'cmp-01', 'batch-01']);
+  assert.deepEqual(st.order.filter((k) => !k.startsWith('vars')), ['runtime', 'runtime-cmp', 'cmp-01', 'batch-01', 'layout']);
   assert.equal(st.batches['cmp-01'].kind, 'cmp');
   assert.ok(lines.some((l) => /^components: 4 variants of 3 components, 2 icon components, \d+ instances/.test(l)), lines.join('\n'));
   const fig = makeFakeFigma();

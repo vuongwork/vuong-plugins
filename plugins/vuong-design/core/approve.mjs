@@ -12,7 +12,7 @@
 //   GET  /allowlist -> { entries: [{ file, screen, node, width, kind }] } the approved entries of the file now, so the
 //                     page marks findings submitted since the report was made as saved
 //   POST /approve  -> body { approve: [{ file, screen, kind, node, width, reason? }], rebuild?: { screens: [raw screen
-//                     id], components: [name] }, fix?: n }, content-type application/json.
+//                     id], components: [name] }, fix?: n, dropKept?: [raw screen id] }, content-type application/json.
 //                     Each item must be an open finding of report.json (its allowlistDraft entry), and one the gate
 //                     can allowlist (pipeline.gate: never an unexplained norm root outside a real-Figma check, nor a
 //                     record-check or norm-layout root). The draft entry is saved with approved: true and the reason
@@ -30,10 +30,15 @@
 //                     <out>/rebuild.json = { v: 1, screens, components, at: ISO }, its lists joined with those of the
 //                     unused rebuild.json (written through .tmp after the allowlist; next.mjs turns it into figma.mjs
 //                     plan --force). Unused: no "used" key (figma.mjs plan sets it) and not older than report.json.
-//                     "fix" (findings the user fixes in Figma) is a count, written nowhere. Any error in any part: 400,
-//                     nothing written.
+//                     "fix" (findings the user fixes in Figma) is a count, written nowhere. "dropKept" (the page's button
+//                     "Rebuild anyway: drop the kept entries for <S>", a real-Figma check only): screens of "rebuild"
+//                     whose keeps saved on earlier Submits are no conflict; those figma-stage entries (the ones GET
+//                     /allowlist lists, on that screen of the report) are removed from the allowlist (every other entry
+//                     and key kept; saved the usual way, old file to .bak), then rebuild.json is written. A keep in the
+//                     same body stays a conflict; ds-stage entries and other screens are never touched. Any error in
+//                     any part: 400, nothing written.
 //                     Reply { saved, total, path, backup (null when the allowlist was not written), rebuild: <rebuild.json
-//                     path> | null, fix, next }: next = nextSteps(project).next (next.mjs) when started with a project,
+//                     path> | null, fix, dropped: [{ file, screen, node, width, kind }], next }: next = nextSteps(project).next (next.mjs) when started with a project,
 //                     else null (a failure there is logged, never fails the save).
 //   GET  /rebuild-info -> { lost: { [raw screen id]: [ID] }, pending: [raw screen id] }: the official IDs of nodes added
 //                     by hand in Figma that a rebuild of each screen of the report loses (figma.mjs forceLost on the
@@ -45,12 +50,16 @@
 // mergeApprovals({ file, report, approve, today, allowEmpty = false }) -> { file, saved, errors }: the pure merge (file =
 // the parsed allowlist file, an array or { allowlist: [...] }; report = the parsed report.json; allowEmpty: approve: []
 // is valid and saves 0).
-// mergeRebuild({ report, approve, rebuild, saved = [], pending = [] }) -> { rebuild: { screens, components } | null,
-// errors }: the checked rebuild list of the body (null when absent or empty). saved = kept entries of earlier Submits
-// [{ screen, node }], pending = the screens of the unused rebuild.json. Errors: "<S>: rebuilding the screen drops the
+// mergeRebuild({ report, approve, rebuild, saved = [], pending = [], dropKept }) -> { rebuild: { screens, components } |
+// null, errors }: the checked rebuild list of the body (null when absent or empty). saved = kept entries of earlier
+// Submits [{ screen, node }], pending = the screens of the unused rebuild.json, dropKept = screens of rebuild whose
+// saved keeps are dropped (no conflict for them; must be strings, screens of rebuild). Errors: "<S>: rebuilding the screen drops the
 // kept edit on <node>" (a rebuild screen kept in approve; "(kept on an earlier Submit, in the allowlist)" for saved),
 // "<S>: chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for <node>" (a
 // finding kept in approve on a pending screen).
+// dropKeptEntries({ file, report, screens }) -> { file, dropped }: the allowlist file without the figma-stage keeps saved
+// on those screens (the entries GET /allowlist lists for a real-Figma report, on a screen of the report); dropped = the
+// removed entries as { file, screen, node, width, kind }.
 // startApproveServer({ dir, allowlistPath, port, host, log, project }) -> { url, server, close }; project = the parsed
 // project file (readProject) for the reply's next step, or null.
 import { copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -104,11 +113,11 @@ export function mergeApprovals({ file, report, approve, today = new Date().toISO
 }
 
 // plan 8: the screens (and components) to rebuild from the HTML, chosen on the Figma approve page
-export function mergeRebuild({ report, approve, rebuild, saved = [], pending = [] }) {
+export function mergeRebuild({ report, approve, rebuild, saved = [], pending = [], dropKept }) {
   const keeps = Array.isArray(approve) ? approve.filter((a) => a && typeof a === 'object') : [];
   const early = keeps.filter((a) => pending.includes(a.screen))
     .map((a) => `${a.screen}: chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for ${a.node}`);
-  if (rebuild == null) return { rebuild: null, errors: early };
+  if (rebuild == null) return { rebuild: null, errors: dropKept == null ? early : [...early, '"dropKept" needs "rebuild"'] };
   const strings = (x) => Array.isArray(x) && x.every((k) => typeof k === 'string' && k);
   if (typeof rebuild !== 'object' || Array.isArray(rebuild) || !strings(rebuild.screens) || !(rebuild.components == null || strings(rebuild.components))) {
     return { rebuild: null, errors: ['"rebuild" must be { "screens": [screen], "components": [name] }'] };
@@ -116,8 +125,12 @@ export function mergeRebuild({ report, approve, rebuild, saved = [], pending = [
   const known = new Set(((report && report.screens) || []).map((s) => s.summary && s.summary.screen));
   const screens = [...new Set(rebuild.screens)], components = [...new Set(rebuild.components || [])];
   const errors = screens.filter((s) => !known.has(s)).map((s) => `${s}: not a screen of this report`);
+  const drop = dropKept == null ? [] : dropKept;
+  if (!(dropKept == null || strings(dropKept))) errors.push('"dropKept" must be a list of screens');
+  else for (const s of drop) if (!screens.includes(s)) errors.push(`${s}: "dropKept" is only for a screen rebuilt in this Submit`);
   for (const s of screens) {
     for (const a of keeps) if (a.screen === s) errors.push(`${s}: rebuilding the screen drops the kept edit on ${a.node}`);
+    if (drop.includes(s)) continue; // the user chose to drop the keeps saved earlier on this screen
     for (const e of saved) if (e.screen === s) errors.push(`${s}: rebuilding the screen drops the kept edit on ${e.node} (kept on an earlier Submit, in the allowlist)`);
   }
   errors.push(...early);
@@ -133,6 +146,20 @@ function savedEntries(raw, rep) {
   return (Array.isArray(raw) ? raw : raw.allowlist).filter((e) => e && e.approved === true && stageOf(e) === stage)
     .filter((e) => { const d = drafts.get([e.file, e.screen, e.kind, e.node, e.width].join('|')); return !d || entryCovers(e, d); })
     .map(({ file, screen, node, width, kind }) => ({ file, screen, node, width, kind }));
+}
+
+// plan 8 (Task 5b): "Rebuild anyway": the keeps saved on earlier Submits of a real-Figma report on these screens go
+const keyOf = (e) => [e.file, e.screen, e.kind, e.node, e.width].join('|');
+export function dropKeptEntries({ file, report, screens }) {
+  const list = Array.isArray(file) ? file : file.allowlist;
+  const rep = { screens: (report && report.screens) || [] };
+  if (!screens.length || !rep.screens.some((s) => s.report && s.report.figmaReal)) return { file, dropped: [] };
+  const on = new Set(rep.screens.map((s) => s.summary && `${s.summary.file}|${s.summary.screen}`));
+  const dropped = savedEntries(list, rep).filter((e) => screens.includes(e.screen) && on.has(`${e.file}|${e.screen}`));
+  if (!dropped.length) return { file, dropped };
+  const gone = new Set(dropped.map(keyOf));
+  const kept = list.filter((x) => !(x && x.approved === true && stageOf(x) === 'figma' && gone.has(keyOf(x))));
+  return { file: Array.isArray(file) ? kept : { ...file, allowlist: kept }, dropped };
 }
 
 // plan 8: rebuild.json not used yet (no "used": figma.mjs plan sets it) and not older than the report -> its lists
@@ -219,26 +246,31 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
           const on = new Set((report.screens || []).map((s) => s.summary && `${s.summary.file}|${s.summary.screen}`));
           const earlier = savedEntries(raw, { screens: report.screens || [] }).filter((e) => on.has(`${e.file}|${e.screen}`));
           const pend = pendingRebuild(dir);
-          const rb = mergeRebuild({ report, approve: body.approve, rebuild: body.rebuild, saved: earlier, pending: pend ? pend.screens : [] });
+          const rb = mergeRebuild({ report, approve: body.approve, rebuild: body.rebuild, saved: earlier, pending: pend ? pend.screens : [], dropKept: body.dropKept });
           errors.push(...rb.errors);
+          if (body.dropKept != null && !figmaReal) errors.push('"dropKept" is only for a check on real Figma');
           if (body.fix != null && !(Number.isInteger(body.fix) && body.fix >= 0)) errors.push('"fix" must be a count (0 or more)');
           if (errors.length) return reply(res, 400, { error: errors.join('; '), errors });
           const rbPath = join(dir, 'rebuild.json');
           if (rb.rebuild && pend) rb.rebuild = { screens: [...new Set([...pend.screens, ...rb.rebuild.screens])], components: [...new Set([...pend.components, ...rb.rebuild.components])] };
-          const backup = saved ? saveFile(allowlistPath, file) : null;
+          // Task 5b: the keeps saved earlier on the screens the user rebuilds anyway, removed in the same write
+          const dk = dropKeptEntries({ file, report, screens: rb.rebuild && Array.isArray(body.dropKept) ? body.dropKept : [] });
+          const out = dk.file, dropped = dk.dropped;
+          const backup = saved || dropped.length ? saveFile(allowlistPath, out) : null;
           if (rb.rebuild) {
             try {
               writeFileSync(`${rbPath}.tmp`, `${JSON.stringify({ v: 1, ...rb.rebuild, at: new Date().toISOString() }, null, 1)}\n`);
               renameSync(`${rbPath}.tmp`, rbPath);
             } catch (e) {
               try { unlinkSync(`${rbPath}.tmp`); } catch { /* not written */ }
-              const kept = saved ? ` (the allowlist was saved: ${saved} entr${saved === 1 ? 'y' : 'ies'} into ${allowlistPath})` : '';
+              const kept = backup || saved || dropped.length ? ` (the allowlist was saved: ${saved} entr${saved === 1 ? 'y' : 'ies'} added, ${dropped.length} dropped, in ${allowlistPath})` : '';
               return reply(res, 500, { error: `rebuild.json not written: ${e.message}${kept}` });
             }
           }
-          const total = (Array.isArray(file) ? file : file.allowlist).length;
+          const total = (Array.isArray(out) ? out : out.allowlist).length;
           const fix = body.fix || 0;
           if (saved) log(`saved ${saved} entr${saved === 1 ? 'y' : 'ies'} into ${allowlistPath}${backup ? ` (backup ${backup})` : ''}`);
+          if (dropped.length) log(`dropped ${dropped.length} kept entr${dropped.length === 1 ? 'y' : 'ies'} on ${[...new Set(dropped.map((e) => e.screen))].join(', ')} from ${allowlistPath} (backup ${backup || 'none'})`);
           if (rb.rebuild) log(`rebuild from the HTML: ${[...rb.rebuild.screens, ...rb.rebuild.components.map((c) => `cmp:${c}`)].join(', ')} into ${rbPath}`);
           if (fix) log(`${fix} finding${fix === 1 ? '' : 's'} to fix in Figma (nothing written)`);
           if (!saved && !rb.rebuild && !fix) log('nothing saved: no finding kept, rebuilt or to fix');
@@ -246,7 +278,7 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
           if (project) {
             try { const { nextSteps } = await import('./next.mjs'); next = nextSteps(project).next; } catch (e) { log(`next step not known: ${e.message}`); next = null; }
           }
-          return reply(res, 200, { saved, total, path: allowlistPath, backup: saved ? backup || 'none (new file)' : null, rebuild: rb.rebuild ? rbPath : null, fix, next });
+          return reply(res, 200, { saved, total, path: allowlistPath, backup: saved || dropped.length ? backup || 'none (new file)' : null, rebuild: rb.rebuild ? rbPath : null, fix, dropped, next });
         } catch (e) {
           return reply(res, 400, { error: e.message });
         }

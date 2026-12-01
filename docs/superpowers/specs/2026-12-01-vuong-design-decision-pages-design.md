@@ -41,6 +41,7 @@ Người dùng muốn: biết rõ mình cần làm gì, còn việc gì chưa l�
   3. **I will fix it in Figma** — không ghi gì; next.mjs nhắc chụp lại + quét + check.
 - Submit hợp lệ khi mỗi điểm có một lựa chọn (bỏ "Tick at least one"); thiếu lựa chọn thì báo như 3.1 kèm "Go to".
 - Xung đột: một màn vừa có điểm "Rebuild" vừa có điểm "Keep" → báo "S1: rebuilding the screen drops the kept edit on <node>" và không lưu đến khi người dùng đổi.
+- Xung đột với lựa chọn của lần Submit trước (người dùng chọn A, 2026-12-01): một màn đã có mục Keep lưu trong allowlist mà nay chọn Rebuild → thông báo xung đột có nút **"Rebuild anyway: drop the kept entries for S1"**; bấm nút đó (hành động chủ ý) thì server gỡ các mục Keep stage figma của màn đó khỏi allowlist (file cũ chép sang `.bak` như mọi lần lưu) rồi ghi lựa chọn Rebuild. Không bấm thì không ghi gì. Không bao giờ phải sửa allowlist bằng tay.
 - Lưu: allowlist như cũ cho (1); danh sách dựng lại vào `<figma out>/figma/rebuild.json` `{ v:1, screens:[...], components:[...], at }` cho (2); (3) không ghi.
 - `next.mjs` bước figma-approve: có rebuild.json mới hơn report → in `figma.mjs plan ... --force <màn>` (component: `--force cmp:<tên>`) rồi serve; có điểm "tự sửa" (không ghi gì, gate còn mở) → in lệnh serve `--shots --scan` rồi check, như hiện nay.
 - Sau `plan --force` cho đúng các màn đó, rebuild.json được đánh dấu đã dùng (không in lại).

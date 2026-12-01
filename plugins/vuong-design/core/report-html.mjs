@@ -28,8 +28,12 @@
 //   (kept on an earlier Submit, in the allowlist)") is named "S1: rebuilding the screen drops the kept edit on <node>",
 //   and a keep on a screen of the unused rebuild.json (GET /rebuild-info pending, or rebuilt by an earlier Submit of the
 //   page) "S1: chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for
-//   <node>"; nothing is sent (approve.mjs checks the same and is the authority). Body: { approve:
-//   [keep entries, with the repeats], rebuild?: { screens, components: [] }, fix?: n }; the reply's next step is shown.
+//   <node>"; nothing is sent (approve.mjs checks the same and is the authority). Task 5b: when a screen's only conflict
+//   is with keeps saved earlier, its first conflict line has button.drop-kept "Rebuild anyway: drop the kept entries for
+//   <S>": it Submits again with dropKept: [S] (approve.mjs removes those allowlist entries, backup .bak) and the message
+//   starts "Dropped N kept entr(y|ies) on <S> (backup <file>)." Body: { approve:
+//   [keep entries, with the repeats], rebuild?: { screens, components: [] }, fix?: n, dropKept?: [S] }; the reply's
+//   next step is shown.
 //   Choices survive a reload in localStorage 'vd-approve:<path>' ({ [anchor]: { v, r } }) until a Submit saves them.
 import { fileLock } from './page-lock.mjs';
 
@@ -523,7 +527,7 @@ body.only-open .item:not(.todo),body.only-open details.nothing-left,body.only-op
 .approve .aq{margin:2px 0;font-weight:600}.approve .qstate{font-weight:400;font-size:12px;margin-left:6px;color:var(--warn)}.approve.answered .qstate{color:var(--pass)}
 .approve .opts{display:flex;flex-direction:column;gap:2px}.approve label.opt{display:block}.approve label.opt .cons{display:block;margin-left:22px;font-weight:400;font-size:12px;color:var(--muted)}
 .approve .rebuild-warn{margin:0 0 4px 22px;color:var(--fail);font-weight:600}.approve .opts input.reason{margin-left:22px}
-#ap-gate:not([hidden]){flex-basis:100%;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);padding:6px 10px;max-height:40vh;overflow:auto}#ap-gate p{margin:2px 0}
+#ap-gate:not([hidden]){flex-basis:100%;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);padding:6px 10px;max-height:40vh;overflow:auto}#ap-gate p{margin:2px 0}#ap-gate button.drop-kept{margin-left:6px}
 #ap-msg code{display:block;margin-top:2px;user-select:all}
 .howto{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 12px;margin:10px 0}.howto ul{margin:6px 0;padding-left:20px}
 `;
@@ -545,6 +549,8 @@ function figmaApprovePage() {
   var boxes = [].slice.call(document.querySelectorAll('.approve[data-anchor]')), lost = {};
   // kept on an earlier Submit (the allowlist) and chosen to rebuild on an earlier Submit (the unused rebuild.json)
   var keptBefore = [], pending = [];
+  // Task 5b: screens whose earlier keeps the user chose to drop ("Rebuild anyway"), sent as dropKept
+  var dropKept = [];
   function all(el, sel) { return [].slice.call(el.querySelectorAll(sel)); }
   function say(t, err, cmd) { msg.textContent = t; msg.className = err ? 'err' : ''; if (cmd) { var c = document.createElement('code'); c.textContent = cmd; msg.appendChild(c); } }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
@@ -596,24 +602,35 @@ function figmaApprovePage() {
     });
     c.screens.forEach(function (s) {
       (kept[s] || []).forEach(function (k) { c.conflicts.push({ t: s + ': rebuilding the screen drops the kept edit on ' + k.node, b: k.b }); });
-      keptBefore.forEach(function (e) { if (e.screen === s) c.conflicts.push({ t: s + ': rebuilding the screen drops the kept edit on ' + e.node + ' (kept on an earlier Submit, in the allowlist)', b: rb[s] }); });
+      if (dropKept.indexOf(s) >= 0) return;
+      // only keeps saved earlier on this screen (none chosen in this Submit): the conflict offers "Rebuild anyway"
+      var drop = (kept[s] || []).length ? null : s;
+      keptBefore.forEach(function (e) { if (e.screen === s) c.conflicts.push({ t: s + ': rebuilding the screen drops the kept edit on ' + e.node + ' (kept on an earlier Submit, in the allowlist)', b: rb[s], drop: drop }); });
     });
     Object.keys(kept).forEach(function (s) {
       if (pending.indexOf(s) >= 0) kept[s].forEach(function (k) { c.conflicts.push({ t: s + ': chosen to rebuild on an earlier Submit (rebuild.json); choose Rebuild or I will fix it in Figma for ' + k.node, b: k.b }); });
     });
     return c;
   }
-  function line(t, b) {
+  function line(t, b, drop) {
     var p = document.createElement('p'), a = document.createElement('a');
     p.appendChild(document.createTextNode(t + ' ')); a.className = 'goto'; a.textContent = '→ Go to'; a.href = '#' + b.dataset.anchor;
-    p.appendChild(a); gate.appendChild(p);
+    p.appendChild(a);
+    if (drop) {
+      var k = document.createElement('button');
+      k.type = 'button'; k.className = 'drop-kept'; k.dataset.screen = drop; k.textContent = 'Rebuild anyway: drop the kept entries for ' + drop;
+      k.addEventListener('click', function () { if (dropKept.indexOf(drop) < 0) dropKept.push(drop); submit(); });
+      p.appendChild(document.createTextNode(' ')); p.appendChild(k);
+    }
+    gate.appendChild(p);
   }
   function showGate(c) {
     var by = {}, order = [];
     gate.textContent = '';
     c.missing.forEach(function (b) { var s = b.dataset.screen; if (!by[s]) { by[s] = []; order.push(s); } by[s].push(b); });
     order.forEach(function (s) { line(plural(by[s].length, 'finding') + ' not answered on ' + s + ': ' + by[s].map(nodeName).join(', '), by[s][0]); });
-    c.conflicts.forEach(function (x) { line(x.t, x.b); });
+    var offered = {};
+    c.conflicts.forEach(function (x) { line(x.t, x.b, x.drop && !offered[x.drop] ? x.drop : null); if (x.drop) offered[x.drop] = 1; });
     gate.hidden = !gate.firstChild;
   }
   function markDone(b, note) {
@@ -666,11 +683,13 @@ function figmaApprovePage() {
     boxes.forEach(function (b) { if (done(b)) return; all(b, 'input[type=radio]').forEach(function (r) { r.checked = false; }); show(b); });
     update();
   });
-  document.getElementById('ap-submit').addEventListener('click', function () {
+  document.getElementById('ap-submit').addEventListener('click', function () { submit(); });
+  function submit() {
     var c = collect();
     if (c.missing.length || c.conflicts.length) {
       showGate(c);
-      say(c.missing.length ? 'Not sent: every finding needs a choice (see the list above).' : 'Not sent: change one of the choices named above.', 1);
+      say(c.missing.length ? 'Not sent: every finding needs a choice (see the list above).'
+        : 'Not sent: change one of the choices named above' + (gate.querySelector('button.drop-kept') ? ', or rebuild anyway and drop the kept entries.' : '.'), 1);
       return;
     }
     gate.hidden = true;
@@ -679,6 +698,8 @@ function figmaApprovePage() {
     var body = { approve: c.approve };
     if (c.screens.length) body.rebuild = { screens: c.screens, components: [] };
     if (c.fix) body.fix = c.fix;
+    var drops = dropKept.filter(function (s) { return c.screens.indexOf(s) >= 0; });
+    if (drops.length) body.dropKept = drops;
     say('Saving...');
     fetch('./approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
@@ -690,10 +711,20 @@ function figmaApprovePage() {
           if (done(b) || !v) return;
           markDone(b, v === 'keep' ? ' saved in the allowlist (applies on the next check)' : v === 'rebuild' ? ' on the list to rebuild from the HTML (rebuild.json)' : ' you will fix it in Figma');
         });
-        keptBefore = keptBefore.concat(c.approve);
+        var gone = (j.dropped || []).map(function (e) { return e.screen; });
+        keptBefore = keptBefore.filter(function (e) { return gone.indexOf(e.screen) < 0; }).concat(c.approve);
+        boxes.forEach(function (b) {
+          var n = b.querySelector('.saved-note');
+          if (done(b) && gone.indexOf(b.dataset.screen) >= 0 && n && /allowlist/.test(n.textContent)) n.textContent = ' kept entry dropped: the screen is rebuilt from the HTML';
+        });
+        dropKept = [];
         c.screens.forEach(function (s) { if (pending.indexOf(s) < 0) pending.push(s); });
         try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ }
         update();
+        if (j.dropped && j.dropped.length) {
+          var on = gone.filter(function (s, i) { return gone.indexOf(s) === i; });
+          t.push('Dropped ' + j.dropped.length + ' kept entr' + (j.dropped.length === 1 ? 'y' : 'ies') + ' on ' + on.join(', ') + ' (backup ' + j.backup + ').');
+        }
         if (j.saved) t.push('Saved ' + j.saved + ' entries into ' + j.path + ' (' + j.total + ' in the file; backup ' + j.backup + ').');
         if (j.rebuild) t.push('Saved the screens to rebuild from the HTML (' + c.screens.join(', ') + ') into ' + j.rebuild + '.');
         if (j.fix) t.push((t.length ? 'You' : 'Nothing saved: you') + ' will fix ' + j.fix + ' in Figma.');
@@ -701,7 +732,7 @@ function figmaApprovePage() {
           : j.fix ? 'fix it in Figma, then take new shots, scan and run the check again' : 'run the check again with --allowlist ' + j.path;
         say(t.join(' ') + ' Next: ' + why, 0, j.next && j.next.cmd);
       }, function (e) { say('Not saved: ' + e.message, 1); });
-  });
+  }
   update();
   if (served) {
     // entries already in the allowlist file show as saved; the official hand IDs a rebuild loses fill the warnings

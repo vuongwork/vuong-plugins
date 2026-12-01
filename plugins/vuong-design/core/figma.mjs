@@ -72,7 +72,8 @@
 //   A --force that misses one: file unchanged, warning "rebuild.json also asks for <S> (not in --force)" (only while the file
 //   is pending; an older one, readRebuild state 'older', is left unchanged with no warning).
 //   A screen planned with --force records hash0 (its hash without the force) in state.json: the next plan without --force
-//   keeps it once built (not "changed since they were sent"); a state without hash0 compares by hash only.
+//   keeps it once built (not "changed since they were sent"); a state without hash0 compares by hash only. A kept screen
+//   gets this plan's hash and hash0, so a later --force of the same screen is planned again (not skipped).
 // serve (Figma bridge): sends the named batches (--send: comma-separated keys such as runtime,batch-01; `run` = the
 //   plan's this-run list; `pending` = every batch not done) through the local Figma Desktop plugin (figma-plugin/,
 //   figma-bridge.mjs) instead of use_figma, in plan order, and ingests each result as it arrives (the same checks as
@@ -467,7 +468,9 @@ async function plan(argv, log) {
   }
   addKept();
   for (const s of ids) {
-    if (keep.has(s)) { st.screens[s] = ps[s]; continue; }
+    // a kept screen records this plan's hashes: one kept through hash0 must not keep its forced hash, or a later
+    // --force of the same data would match it and be skipped
+    if (keep.has(s)) { st.screens[s] = { ...ps[s], hash: encoded.hashes[s], hash0: encoded.hashes0[s] }; continue; }
     if (ps[s] && (ps[s].status === 'done' || ps[s].status === 'skippedEdited') && !o.redo) changed.push(s);
     st.screens[s] = { batch: all.find((b) => b.screens.includes(s)).key, status: 'pending', hash: encoded.hashes[s], hash0: encoded.hashes0[s] };
   }

@@ -461,6 +461,17 @@ test('plan --force S then plan without --force: the rebuilt screen is kept, not 
   assert.equal(st.screens.s0.status, 'done');
   assert.ok(!st.run.send.some((x) => x.startsWith('batch-')), JSON.stringify(st.run.send));
   assert.ok(!q.lines.some((l) => /^changed since they were sent/.test(l)), q.lines.join('\n'));
+  // a second rebuild of the same screen (same data) is not skipped: force -> pending -> send -> plan -> kept
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'pending', 'plan --force again rebuilds s1');
+  assert.equal(st.screens.s0.status, 'done');
+  res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r3.json', res[st.screens.s1.batch])], { log: () => {} }), 0);
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'done', 'kept again after the second rebuild');
+  assert.ok(!st.run.send.some((x) => x.startsWith('batch-')), JSON.stringify(st.run.send));
   // a state written before hash0 existed keeps today's behaviour: s1 forced last time is sent again
   st.screens.s1.hash = 'old-forced-hash';
   delete st.screens.s1.hash0;

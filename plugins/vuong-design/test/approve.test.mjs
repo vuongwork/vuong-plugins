@@ -782,4 +782,16 @@ test('server (figma report): the keeps not saved after the rebuild was cancelled
     assert.ok(!existsSync(rb), 'the cancel was written');
     assert.equal(readFileSync(path, 'utf8'), al0);
   } finally { await srv.close(); }
+  // with a rebuild in the same body the cancel is not written before the keeps: a failed keep save says nothing about it
+  const two = await figServer();
+  const rb2 = join(two.dir, 'rebuild.json');
+  try {
+    assert.equal((await post(two.srv.url, { approve: [], rebuild: { screens: ['S1'] } })).status, 200);
+    const rb0 = readFileSync(rb2, 'utf8');
+    mkdirSync(`${two.path}.tmp`);
+    const r = await post(two.srv.url, { approve: [fitem('S1', 'n.1')], rebuild: { screens: ['S2'] }, dropRebuild: ['S1'] });
+    assert.equal(r.status, 400, JSON.stringify(r.j));
+    assert.doesNotMatch(r.j.error, /cancelled the rebuild/);
+    assert.equal(readFileSync(rb2, 'utf8'), rb0, 'rebuild.json not changed');
+  } finally { await two.srv.close(); }
 });

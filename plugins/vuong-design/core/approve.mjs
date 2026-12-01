@@ -45,7 +45,8 @@
 //                     rebuild.json first (other keys kept; written through .tmp; the file deleted when nothing is left;
 //                     a "rebuild" in the same body is joined with what is left), then the keeps are saved. Any error in
 //                     any part: 400, nothing written. Should the allowlist write then fail, the reply is 500 "cancelled
-//                     the rebuild of <S> already; the keeps were not saved: <message>" (rebuild.json stays changed).
+//                     the rebuild of <S> already; the keeps were not saved: <message>" (rebuild.json stays changed;
+//                     with a "rebuild" in the same body the cancel is not written first: 400, nothing written).
 //                     "rebuild", "fix" and "dropRebuild" are only for a figma.mjs check (a report screen with "figma",
 //                     or figmaReal): on a ds report each is refused (400, nothing written), as "dropKept" is.
 //                     Reply { saved, total, path, backup (null when the allowlist was not written), rebuild: <rebuild.json
@@ -314,7 +315,8 @@ export function startApproveServer({ dir, allowlistPath, port = 0, host = '127.0
             backup = saved || dropped.length ? saveFile(allowlistPath, out) : null;
           } catch (e) {
             // rebuild.json lost the cancelled ids already: say so, not "Not saved"
-            if (dr.drop.length) return reply(res, 500, { error: `cancelled the rebuild of ${dr.drop.join(', ')} already; the keeps were not saved: ${e.message}` });
+            // only when the cancel was written above (with a rebuild in the same body rebuild.json is written below)
+            if (dr.drop.length && !rb.rebuild) return reply(res, 500, { error: `cancelled the rebuild of ${dr.drop.join(', ')} already; the keeps were not saved: ${e.message}` });
             throw e;
           }
           if (rb.rebuild) {

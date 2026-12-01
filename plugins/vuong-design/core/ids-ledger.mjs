@@ -398,6 +398,16 @@ export function approve(ledger, answers = {}) {
     const items = L.pending;
     L.pending = [];
     place(L, items, matches);
+    // the other candidates of an answered match that have the node's very fingerprint would make the next ids run ask
+    // the same question again (every run matches by fingerprint): they forget it, so they are gone on the next run
+    const same = (a, b) => { const p = fpParts(a), q = fpParts(b); return !!p && !!q && JSON.stringify(p.slice(1)) === JSON.stringify(q.slice(1)); };
+    for (const it of items) {
+      if (!(it.node in matches)) continue;
+      for (const id of it.candidates) {
+        const e = L.nodes.find((x) => x.id === id);
+        if (e && e.node == null && e.status !== 'deleted' && same(e.fp, it.fp)) e.fp = '';
+      }
+    }
   }
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   for (const id of answers.deleted || []) {

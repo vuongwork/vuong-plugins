@@ -439,3 +439,20 @@ test('assignComponents: an official node ID and a proposed one both fit a templa
   assert.deepEqual(r.pending, []);
   assert.equal(r.nodes.find((x) => x.node === 'n.1.1.0').id, 'C-Button-01');
 });
+
+test('a match answered between two IDs with the same fingerprint stays answered on the next run; the other one is gone', () => {
+  const IMG = { id: '', kind: 'image', tag: 'img', cls: 'map-img', kids: [] };
+  const scr = () => ({ id: 'MAP01', tree: renumber(F('screen', [F('map', [T('h2', 'ttl', 'Map'), IMG])])) });
+  const L1 = clone(assign(proposeScreen(scr(), null), null).ledger);
+  for (const e of L1.nodes) e.status = 'official';
+  const a = byNode(L1, 'n.0.1');
+  a.node = null;
+  L1.nodes.push({ ...clone(a), id: 'MAP01-MA-09' });
+  const r1 = assign(proposeScreen(scr(), null), L1);
+  assert.deepEqual(r1.uncertain.map((u) => u.candidates), [[a.id, 'MAP01-MA-09']]);
+  const L2 = approve(r1.ledger, { matches: { 'n.0.1': a.id } });
+  const r2 = assign(proposeScreen(scr(), null), L2);
+  assert.deepEqual(r2.uncertain, []);
+  assert.equal(byNode(r2.ledger, 'n.0.1').id, a.id);
+  assert.deepEqual(r2.gone, ['MAP01-MA-09']);
+});

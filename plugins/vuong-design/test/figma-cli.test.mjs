@@ -480,3 +480,22 @@ test('plan --force S then plan without --force: the rebuilt screen is kept, not 
   assert.equal(readJson(h.F, 'state.json').screens.s1.status, 'pending');
   rmSync(h.d, { recursive: true, force: true });
 });
+
+test('plan --force S twice in a row (built in between): the second --force sends S again; the other screens stay kept', async () => {
+  const h = handDs();
+  await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} });
+  let res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r1.json', res['batch-01'])], { log: () => {} }), 0);
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  let st = readJson(h.F, 'state.json');
+  res = await sendAll(h.F);
+  assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, 'r2.json', res[st.screens.s1.batch])], { log: () => {} }), 0);
+  assert.equal(readJson(h.F, 'state.json').screens.s1.status, 'done');
+  // the same --force again, no plain plan in between: s1 is sent again
+  assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out, '--force', 's1'], { log: () => {} }), 0);
+  st = readJson(h.F, 'state.json');
+  assert.equal(st.screens.s1.status, 'pending');
+  assert.equal(st.screens.s0.status, 'done');
+  assert.ok(st.run.send.includes(st.screens.s1.batch), JSON.stringify(st.run.send));
+  rmSync(h.d, { recursive: true, force: true });
+});

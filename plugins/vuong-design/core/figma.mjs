@@ -18,7 +18,8 @@
 //   and writes the batches; vars batches first. A batch already 'done' with the same code is kept as is (not written
 //   again) unless --redo; numbering is stable for the same input (screen batches 1.., vars batches 1.. in file names;
 //   a vars result carries its 0-based `batch`). --force <screen> (repeatable or comma-separated) puts the screen in
-//   D.force: the runtime rebuilds it even when edited by hand. --prof sets D.prof in the screen batches: the runtime returns
+//   D.force: the runtime rebuilds it even when edited by hand; a screen named in --force is always sent (never kept,
+//   also when the same --force built the same data before). --prof sets D.prof in the screen batches: the runtime returns
 //   prof, ms per phase summed over the batch (ingest prints it and keeps it in state.batches[key].prof). Prints the estimate (use_figma calls = vars + screen
 //   batches still to send, get_screenshot calls = their screens, KB) and the batches for this run: in order, while
 //   use_figma + get_screenshot calls stay within --max-calls (default 40); it stops at a batch boundary
@@ -408,10 +409,11 @@ async function plan(argv, log) {
   try {
     encoded = encodeAll(dsData, { page, force: force.filter((f) => !f.startsWith('cmp:')), cmpPage });
     // a screen built (or kept as edited) from the same data is not sent again; one built with --force last time is
-    // compared without the force (hash0), unless this plan forces it again (a state without hash0: by hash only)
+    // compared without the force (hash0; a state without hash0: by hash only). A screen this plan names in --force is
+    // never kept: the rebuild is asked for, even when the same --force built the same data before
     keep = new Set(o.redo ? [] : ids.filter((s) => {
       const p = ps[s];
-      const same = p && (p.hash === encoded.hashes[s] || (!force.includes(s) && p.hash0 != null && p.hash0 === encoded.hashes0[s]));
+      const same = p && !force.includes(s) && (p.hash === encoded.hashes[s] || (p.hash0 != null && p.hash0 === encoded.hashes0[s]));
       return same && (p.status === 'done' || p.status === 'skippedEdited') && pb[p.batch] && has(p.batch, 'screens');
     }));
     const first = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;

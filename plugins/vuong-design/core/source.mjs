@@ -1,0 +1,390 @@
+// CLI that reads the Figma screens of a project (source.kind "figma") into <out>/source/ (plan 10 Task 4). No npm.
+// The jobs only read Figma (figma-read.mjs payloads, PNG export): nothing is created, set or stored in the file.
+// The model never reads read-*.json: it reads stdout (at most 15 lines) and read.json.
+//
+//  node core/source.mjs --project <vd-project.json> [--out <ds out>] [--route bridge|courier] [--ingest] [--only <name,…>]
+//
+//  - runSource(argv, deps = {}) -> Promise<{ code, lines }>; deps: startBridge (figma-bridge.mjs), log (progress, default
+//    stderr), pluginDir, bridgeOpts. <out> = --out, else the project's "out".
+//  - Screens: listScreensPayload(source.page) lists the page; source.screens (names) picks and orders them (a name not
+//    on the page is printed, exit 1; every frame of that name is taken), else every listed screen in page order.
+//    k = the screen's position in that list, 2 digits from 01.
+//  - Which screens are sent: --only <names> (comma separated, names of the picked screens; an unknown name is a usage
+//    error); else, when the last read.json has failed screens, only those; else all. A screen is sent anyway when its
+//    old files cannot be kept (no done entry with the same node id and k, or read-<k>.json missing / not that hash).
+//  - Route bridge (default): one bridge run (file = source.file): a list job, then per screen a read job (budget 8 s)
+//    and a shot job (PNG, scale 2). A read that comes back cut ({ cut: true }) is sent again at once with a larger
+//    budget (8 s, 30 s, 120 s); cut at 120 s -> the screen fails ("ran out of its time budget"). A failed read / shot
+//    fails its screen only: the other screens go on and are written.
+//  - Route courier: round 1 writes figma/list.js (+ courier.txt pairs, figma/state.json); --ingest: list.json ->
+//    read-<k>.js per screen sent; read-<k>.json (checkRead: a hash mismatch / bad file is refused, named, nothing written;
+//    a cut one gets a new read-<k>.js with the next budget, its result file removed) -> get_screenshot lines into
+//    figma/shot-<k>.png (get_screenshot gives a URL, fetched with curl; 1x: it caps at the node's size); last --ingest
+//    checks the PNGs and writes <out>/source as the bridge does.
+//  - Writes <out>/source/: read-<k>.json (the FRead, JSON.stringify of the checked result), images/<hash>.png (images of
+//    the reads; files no done read names are removed), shot-<k>.png, decl.json (figmaDecl of every done read, ruling R2),
+//    read.json { v: 1, at, file, page, screens: [{ k, id, node, name, hash, status: 'done' | 'failed', error? }] }
+//    (id = screen id of figma-source toScreen, ruling R3: toScreen is run on every done read in k order with one `taken`
+//    Set, a failed screen takes its id by the same rule; a read toScreen throws on fails with "convert: ..."; hash =
+//    SHA-1 of read-<k>.json). A failed screen's read / shot files are removed; files of a k no longer listed too.
+//  - stdout: a summary line, `failed: <name> (<error>)`, `changed: <name>` (done, the old read.json had a different
+//    hash for that node), `not found on page ...`, courier lines; last line `read.json: <path>`; 15 lines at most.
+//  - Exit 0 all done, 1 a screen failed / not found / a courier file refused, 2 usage (or no plugin connected).
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { checkRead, listScreensPayload, readScreenPayload } from './figma-read.mjs';
+import { classOf, figmaDecl, toScreen } from './figma-source.mjs';
+import { readProject, ProjectError } from './project-file.mjs';
+import { startBridge as realStartBridge } from './figma-bridge.mjs';
+import { installLines, installPlugin } from './figma-plugin-install.mjs';
+import { parseFigmaLink } from './sample-sources.mjs';
+import { isPng, render } from './sample.mjs';
+import { wrapLong } from './pipeline.mjs';
+
+const SELF = fileURLToPath(import.meta.url);
+const USAGE = 'usage: node core/source.mjs --project <vd-project.json> [--out <dir>] [--route bridge|courier] [--ingest] [--only <name,…>]';
+export const BUDGETS = [8000, 30000, 120000];
+
+class UsageError extends Error {}
+class FileProblem extends Error {}
+
+const pad = (n) => String(n).padStart(2, '0');
+const writeJson = (p, o) => writeFileSync(p, `${JSON.stringify(o, null, 2)}\n`);
+const sha1 = (buf) => createHash('sha1').update(buf).digest('hex');
+const first = (e) => String((e && e.message) || e).split('\n')[0];
+const cutMsg = () => `the read ran out of its time budget (${BUDGETS.at(-1) / 1000} s) ${BUDGETS.length} times: split the screen in Figma or read it alone with --only`;
+
+function parse(argv) {
+  let v;
+  try {
+    v = parseArgs({
+      args: argv, strict: true, allowPositionals: false,
+      options: { project: { type: 'string' }, out: { type: 'string' }, route: { type: 'string' }, ingest: { type: 'boolean' }, only: { type: 'string' } },
+    }).values;
+  } catch (e) { throw new UsageError(e.message); }
+  if (!v.project) throw new UsageError('--project <vd-project.json> is required');
+  const route = v.route || 'bridge';
+  if (route !== 'bridge' && route !== 'courier') throw new UsageError(`--route is bridge or courier (got "${route}")`);
+  const only = v.only === undefined ? null : v.only.split(',').map((s) => s.trim()).filter(Boolean);
+  if (only && !only.length) throw new UsageError('--only needs screen names');
+  if (v.ingest && only) throw new UsageError('--only goes with the first courier round, not --ingest');
+  let project;
+  try { project = readProject(v.project); } catch (e) { if (e instanceof ProjectError) throw new UsageError(e.message); throw e; }
+  if (!project.source || project.source.kind !== 'figma') throw new UsageError(`${project.path}: source.mjs reads a Figma source ("source": { "kind": "figma", ... }); this project has "html" (run ds.mjs)`);
+  const out = v.out ? resolve(v.out) : project.out;
+  if (!out) throw new UsageError(`"out" is missing in ${project.path} (or pass --out <dir>)`);
+  return { project, source: project.source, dir: join(out, 'source'), route, ingest: !!v.ingest, only };
+}
+
+// ---------------- shared: pick, plan, write, finish ----------------
+function checkList(obj) {
+  if (!obj || obj.v !== 1 || !Array.isArray(obj.screens) || obj.screens.some((s) => !s || typeof s.id !== 'string' || typeof s.name !== 'string')) throw new Error('not a screen list ({ v: 1, page, screens: [{ id, name, w, h }] })');
+  return obj;
+}
+
+// -> { picked: [{ k, node, name }], notFound: [name] }
+function pick(list, source) {
+  let chosen = list.screens;
+  const notFound = [];
+  if (source.screens) {
+    chosen = [];
+    for (const n of source.screens) {
+      const hit = list.screens.filter((s) => s.name === n);
+      if (!hit.length) notFound.push(n);
+      for (const s of hit) if (!chosen.includes(s)) chosen.push(s);
+    }
+  }
+  return { picked: chosen.map((s, i) => ({ k: pad(i + 1), node: s.id, name: s.name })), notFound };
+}
+
+function loadOld(dir) {
+  try { const d = JSON.parse(readFileSync(join(dir, 'read.json'), 'utf8')); return d && Array.isArray(d.screens) ? d : null; } catch { return null; }
+}
+
+// the old entry of a picked screen whose files can stay
+function keepable(dir, old, s) {
+  const e = old && old.screens.find((x) => x.node === s.node && x.k === s.k && x.status === 'done');
+  if (!e) return null;
+  const f = join(dir, `read-${s.k}.json`);
+  return existsSync(f) && existsSync(join(dir, `shot-${s.k}.png`)) && sha1(readFileSync(f)) === e.hash ? e : null;
+}
+
+// -> the k of the screens to send
+function plan(dir, old, picked, only) {
+  if (only) {
+    const unknown = only.filter((n) => !picked.some((s) => s.name === n));
+    if (unknown.length) throw new UsageError(`--only: not a screen of this source: ${unknown.join(', ')} (screens: ${picked.map((s) => s.name).join(', ')})`);
+  }
+  const failed = new Set((old ? old.screens : []).filter((e) => e.status === 'failed').map((e) => e.node));
+  const anyFailed = picked.some((s) => failed.has(s.node));
+  return picked.filter((s) => {
+    if (!keepable(dir, old, s)) return true;
+    if (only) return only.includes(s.name);
+    return anyFailed ? failed.has(s.node) : true;
+  }).map((s) => s.k);
+}
+
+function checkedRead(text, s) {
+  const obj = checkRead(typeof text === 'string' ? JSON.parse(text) : text);
+  if (obj.id !== s.node) throw new Error(`a read of node ${obj.id}, not of ${s.node}`);
+  return obj;
+}
+
+// read-<k>.json + images; -> the hash
+function writeRead(dir, s, obj) {
+  const text = JSON.stringify(obj);
+  writeFileSync(join(dir, `read-${s.k}.json`), text);
+  const im = join(dir, 'images');
+  for (const [h, b64] of Object.entries(obj.images || {})) {
+    mkdirSync(im, { recursive: true });
+    writeFileSync(join(im, `${h}.png`), Buffer.from(b64, 'base64'));
+  }
+  return sha1(Buffer.from(text));
+}
+
+// results: k -> { status: 'done', hash } | { status: 'failed', error } for the screens sent. Writes decl.json and
+// read.json, removes stale files. -> { code, lines }
+function finish(dir, source, page, picked, notFound, results, old, head = []) {
+  const at = new Date().toISOString();
+  const entries = picked.map((s) => {
+    const r = results[s.k];
+    if (r) return { k: s.k, node: s.node, name: s.name, ...(r.status === 'done' ? { hash: r.hash, status: 'done' } : { status: 'failed', error: r.error }) };
+    const e = keepable(dir, old, s);
+    return e ? { k: s.k, node: s.node, name: s.name, hash: e.hash, status: 'done' } : { k: s.k, node: s.node, name: s.name, status: 'failed', error: 'not read' };
+  });
+  // screen ids (R3): one `taken` Set over every screen in k order
+  const taken = new Set();
+  const reads = [];
+  entries.forEach((e, i) => {
+    let id = null;
+    if (e.status === 'done') {
+      try {
+        const read = JSON.parse(readFileSync(join(dir, `read-${e.k}.json`), 'utf8'));
+        id = toScreen(read, { index: i + 1, taken }).screen.id;
+        reads.push(read);
+      } catch (err) { e.status = 'failed'; e.error = `convert: ${first(err)}`; delete e.hash; }
+    }
+    if (!id) { const base = classOf(e.name).replace(/ /g, '-'); id = base && !taken.has(base) ? base : `s${i + 1}`; }
+    taken.add(id);
+    e.id = id;
+  });
+  // stale files: a k no longer listed, a failed screen, images no done read names
+  const ks = new Set(entries.filter((e) => e.status === 'done').map((e) => e.k));
+  for (const f of readdirSync(dir)) {
+    const m = f.match(/^(read|shot)-(\d+)\.(json|png)$/);
+    if (m && !ks.has(m[2])) rmSync(join(dir, f), { force: true });
+  }
+  const used = new Set(reads.flatMap((r) => Object.keys(r.images || {})));
+  if (existsSync(join(dir, 'images'))) for (const f of readdirSync(join(dir, 'images'))) if (!used.has(f.replace(/\.png$/, ''))) rmSync(join(dir, 'images', f), { force: true });
+  writeJson(join(dir, 'decl.json'), figmaDecl(reads));
+  const screens = entries.map(({ k, id, node, name, hash, status, error }) => ({ k, id, node, name, ...(hash ? { hash } : {}), status, ...(error ? { error } : {}) }));
+  writeJson(join(dir, 'read.json'), { v: 1, at, file: source.file, page, screens });
+
+  const done = screens.filter((e) => e.status === 'done');
+  const failed = screens.filter((e) => e.status === 'failed');
+  const sent = Object.keys(results).length;
+  const lines = [`read "${source.file}" page "${page}": ${screens.length} screen${screens.length === 1 ? '' : 's'}, ${done.length} done, ${failed.length} failed (${sent} read now, ${screens.length - sent} kept)`, ...head];
+  if (notFound.length) lines.push(`not found on page "${page}": ${notFound.join(', ')}`);
+  const warns = [...failed.map((e) => `failed: ${e.name} (${e.error})`)];
+  for (const e of done) {
+    const o = old && old.screens.find((x) => x.node === e.node && x.hash);
+    if (results[e.k] && o && o.hash !== e.hash) warns.push(`changed: ${e.name}`);
+  }
+  return { code: failed.length || notFound.length ? 1 : 0, lines: render(lines, warns, `read.json: ${join(dir, 'read.json')}`) };
+}
+
+// ---------------- route bridge ----------------
+async function runBridge(o, deps, log) {
+  const { dir, source } = o;
+  mkdirSync(dir, { recursive: true });
+  const old = loadOld(dir);
+  const queue = [{ key: 'list', kind: 'code', code: listScreensPayload(source.page ?? null) }];
+  let listed = null; // { page, picked, notFound, send }
+  let listError = null;
+  const results = {};
+  const pending = new Map(); // k -> checked read waiting for its shot
+  const readJob = (s, attempt) => ({ key: `read-${s.k}`, kind: 'code', code: readScreenPayload(s.node, { budgetMs: BUDGETS[attempt] }), s, attempt });
+  const failS = (s, error) => { results[s.k] = { status: 'failed', error }; pending.delete(s.k); };
+
+  const next = () => queue.shift() || null;
+  const onResult = (job, p) => {
+    if (job.key === 'list') {
+      try {
+        if (!p || !p.ok) throw new Error(`Figma error: ${(p && p.error) || 'no result'}`);
+        const list = checkList(JSON.parse(p.text));
+        const { picked, notFound } = pick(list, source);
+        const send = plan(dir, old, picked, o.only);
+        listed = { page: list.page, picked, notFound, send };
+        for (const k of send) queue.push(readJob(picked.find((s) => s.k === k), 0));
+        return { ok: true, msg: 'ok' };
+      } catch (e) {
+        listError = e;
+        return { ok: false, msg: first(e) };
+      }
+    }
+    const { s } = job;
+    if (job.kind === 'shot') {
+      if (!p || !p.ok) { failS(s, `shot: Figma error: ${(p && p.error) || 'no result'}`); return { ok: true, msg: 'failed' }; }
+      if (!isPng(p.png)) { failS(s, 'shot: not a PNG'); return { ok: true, msg: 'failed' }; }
+      const hash = writeRead(dir, s, pending.get(s.k));
+      writeFileSync(join(dir, `shot-${s.k}.png`), p.png);
+      pending.delete(s.k);
+      results[s.k] = { status: 'done', hash };
+      return { ok: true, msg: 'ok' };
+    }
+    if (!p || !p.ok) { failS(s, `Figma error: ${(p && p.error) || 'no result'}`); return { ok: true, msg: 'failed' }; }
+    let obj;
+    try { obj = checkedRead(p.text, s); } catch (e) { failS(s, first(e)); return { ok: true, msg: 'failed' }; }
+    if (obj.cut) {
+      if (job.attempt + 1 < BUDGETS.length) queue.unshift(readJob(s, job.attempt + 1));
+      else failS(s, cutMsg());
+      return { ok: true, msg: 'cut' };
+    }
+    pending.set(s.k, obj);
+    queue.unshift({ key: `shot-${s.k}`, kind: 'shot', root: s.node, scale: 2, s });
+    return { ok: true, msg: 'ok' };
+  };
+
+  let inst = null;
+  try { inst = installPlugin(deps.pluginDir ? { dir: deps.pluginDir } : {}); for (const l of installLines(inst)) log(l); } catch (e) { log(`could not copy the Figma plugin: ${e.message}`); }
+  const br = await (deps.startBridge || realStartBridge)({ version: inst && inst.version, next, onResult, log, total: null, file: source.file, ...(deps.bridgeOpts || {}) });
+  log(`waiting for the Figma Desktop plugin on http://localhost:${br.port}, Figma file "${source.file}"`);
+  const r = await br.done;
+  if (listError instanceof UsageError) throw listError;
+  const last = `read.json: ${join(dir, 'read.json')}`;
+  if (listError) return { code: 1, lines: [`figma job list failed: ${first(listError)}`, last] };
+  if (!listed) return { code: !r.jobs.length && /no plugin connected/.test(r.reason || '') ? 2 : 1, lines: [`figma read stopped: ${r.reason || 'unknown reason'}`, last] };
+  for (const k of listed.send) if (!results[k]) results[k] = { status: 'failed', error: `not read: ${r.reason || 'the run stopped'}` };
+  return finish(dir, source, listed.page, listed.picked, listed.notFound, results, old);
+}
+
+// ---------------- route courier ----------------
+const statePath = (F) => join(F, 'state.json');
+
+function courierPairs(F, pairs, o) {
+  writeFileSync(join(F, 'courier.txt'), `${pairs.map(([a, b]) => `${join(F, a)} -> ${join(F, b)}`).join('\n')}\n`);
+  const link = parseFigmaLink(o.source.link);
+  return [
+    `courier: agent vd-figma-courier, fileKey ${link ? link.fileKey : '?'}: send ${pairs.length} script(s) with use_figma, pairs (script -> result file) in ${join(F, 'courier.txt')}`,
+    `then run again: node ${SELF} --project ${o.project.path} --ingest`,
+  ];
+}
+
+function readFileJson(file, check) {
+  if (!existsSync(file)) throw new FileProblem(`missing file ${file}`);
+  let obj;
+  try { obj = JSON.parse(readFileSync(file, 'utf8')); } catch { throw new FileProblem(`${file}: not JSON (the result must be saved verbatim)`); }
+  try { return check(obj); } catch (e) { throw new FileProblem(`${file}: ${first(e)}`); }
+}
+
+const SHOT_GET = 'get_screenshot returns a URL: download it from Figma only, curl -f -L -o <path> "<url>", then run again with --ingest (1x: get_screenshot caps at the frame\'s size)';
+const shotLines = (F, st) => [...st.picked.filter((s) => st.send.includes(s.k) && !st.failed[s.k]).map((s) => `get_screenshot nodeId ${s.node} -> ${join(F, `shot-${s.k}.png`)}`), SHOT_GET];
+
+function courierRound1(o) {
+  const F = join(o.dir, 'figma');
+  rmSync(F, { recursive: true, force: true });
+  mkdirSync(F, { recursive: true });
+  writeFileSync(join(F, 'list.js'), wrapLong(listScreensPayload(o.source.page ?? null)));
+  writeJson(statePath(F), { v: 1, step: 'list', only: o.only });
+  return { code: 0, lines: render(courierPairs(F, [['list.js', 'list.json']], o), [], `read.json: ${join(o.dir, 'read.json')}`) };
+}
+
+function courierIngest(o) {
+  const { dir, source } = o;
+  const F = join(dir, 'figma');
+  const last = `read.json: ${join(dir, 'read.json')}`;
+  let st;
+  try { st = JSON.parse(readFileSync(statePath(F), 'utf8')); } catch { throw new UsageError(`no courier round in ${F}: run with --route courier first`); }
+  if (st.step === 'done') throw new UsageError('nothing to ingest: the courier read is done (run with --route courier to read again)');
+  const old = loadOld(dir);
+  const bySk = (k) => st.picked.find((s) => s.k === k);
+  const save = () => writeJson(statePath(F), st);
+  try {
+    if (st.step === 'list') {
+      const list = readFileJson(join(F, 'list.json'), checkList);
+      const { picked, notFound } = pick(list, source);
+      const send = plan(dir, old, picked, st.only);
+      Object.assign(st, { step: 'read', page: list.page, picked, notFound, send, attempt: Object.fromEntries(send.map((k) => [k, 0])), failed: {} });
+      for (const k of send) writeFileSync(join(F, `read-${k}.js`), wrapLong(readScreenPayload(bySk(k).node, { budgetMs: BUDGETS[0] })));
+      save();
+      if (!send.length) return finishCourier(o, st, old);
+      return { code: 0, lines: render(courierPairs(F, send.map((k) => [`read-${k}.js`, `read-${k}.json`]), o), [], last) };
+    }
+    if (st.step === 'read') {
+      const todo = st.send.filter((k) => !st.failed[k]);
+      const problems = [];
+      const cut = [];
+      for (const k of todo) {
+        try {
+          const r = readFileJson(join(F, `read-${k}.json`), (x) => checkedRead(x, bySk(k)));
+          if (r.cut) cut.push(k);
+        } catch (e) { if (e instanceof FileProblem) problems.push(e.message); else throw e; }
+      }
+      if (problems.length) return { code: 1, lines: render(problems, [], last) };
+      const again = [];
+      for (const k of cut) {
+        rmSync(join(F, `read-${k}.json`), { force: true });
+        if (st.attempt[k] + 1 < BUDGETS.length) {
+          st.attempt[k]++;
+          writeFileSync(join(F, `read-${k}.js`), wrapLong(readScreenPayload(bySk(k).node, { budgetMs: BUDGETS[st.attempt[k]] })));
+          again.push(k);
+        } else st.failed[k] = cutMsg();
+      }
+      if (again.length) { save(); return { code: 0, lines: render([`cut short: ${again.map((k) => bySk(k).name).join(', ')}: sent again with a larger time budget`, ...courierPairs(F, again.map((k) => [`read-${k}.js`, `read-${k}.json`]), o)], [], last) }; }
+      st.step = 'shots';
+      save();
+      if (st.send.every((k) => st.failed[k])) return finishCourier(o, st, old);
+      return { code: 0, lines: render(shotLines(F, st), [], last) };
+    }
+    // step shots
+    const want = st.send.filter((k) => !st.failed[k]);
+    const bad = want.filter((k) => existsSync(join(F, `shot-${k}.png`)) && !isPng(readFileSync(join(F, `shot-${k}.png`))));
+    if (bad.length) return { code: 1, lines: render(bad.map((k) => `${join(F, `shot-${k}.png`)}: not a PNG (download the URL get_screenshot returns: curl -f -L -o <path> "<url>")`), [], last) };
+    if (want.some((k) => !existsSync(join(F, `shot-${k}.png`)))) return { code: 0, lines: render(shotLines(F, { ...st, send: want.filter((k) => !existsSync(join(F, `shot-${k}.png`))) }), [], last) };
+    return finishCourier(o, st, old);
+  } catch (e) {
+    if (e instanceof FileProblem) return { code: 1, lines: render([e.message], [], last) };
+    throw e;
+  }
+}
+
+function finishCourier(o, st, old) {
+  const { dir } = o;
+  const F = join(dir, 'figma');
+  const results = {};
+  for (const k of st.send) {
+    if (st.failed[k]) { results[k] = { status: 'failed', error: st.failed[k] }; continue; }
+    const s = st.picked.find((x) => x.k === k);
+    const obj = readFileJson(join(F, `read-${k}.json`), (x) => checkedRead(x, s));
+    const hash = writeRead(dir, s, obj);
+    writeFileSync(join(dir, `shot-${k}.png`), readFileSync(join(F, `shot-${k}.png`)));
+    results[k] = { status: 'done', hash };
+  }
+  st.step = 'done';
+  writeJson(statePath(F), st);
+  return finish(dir, o.source, st.page, st.picked, st.notFound, results, old);
+}
+
+// ---------------- main ----------------
+export async function runSource(argv, deps = {}) {
+  const log = deps.log || ((m) => process.stderr.write(`${m}\n`));
+  try {
+    const o = parse(argv);
+    if (o.ingest) return courierIngest(o);
+    if (o.route === 'courier') return courierRound1(o);
+    return await runBridge(o, deps, log);
+  } catch (e) {
+    if (e instanceof UsageError) return { code: 2, lines: [`error: ${e.message}`, USAGE] };
+    throw e;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+  runSource(process.argv.slice(2)).then(({ code, lines }) => {
+    process.stdout.write(`${lines.join('\n')}\n`);
+    process.exit(code);
+  }, (e) => { process.stderr.write(`error: ${e.stack || e.message}\n`); process.exit(2); });
+}

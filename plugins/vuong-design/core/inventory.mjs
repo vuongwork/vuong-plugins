@@ -78,17 +78,21 @@
 //  - abs offsets (positions), background images and gradients, outline, text decoration: not tokenised in plan 2.
 //  - paints inside icon markup (icon.svg): only the root fill / stroke the proxy and Figma set are listed; 'none' is
 //    skipped. The svg root's `color` only reaches shapes through currentColor: it is listed (color use, prop
-//    'color', with the node's color variable) only when a painted shape of the markup (icon.svg, or the sprite
-//    symbol in screen.svgDefs, through groups and <use>; defs / gradients etc. not counted) has fill or stroke
-//    currentColor. Markup missing: not listed.
+//    'color', with the node's color variable) only when a shape of the markup (icon.svg, or the sprite symbol in
+//    screen.svgDefs, through groups and <use>; defs / gradients etc. not counted) has the EFFECTIVE fill or stroke
+//    (inherited down from the element that sets it) currentColor set BELOW the root. A root fill / stroke written
+//    currentColor on an inline svg is that root paint: no second use, the fill / stroke use carries the color
+//    variable when the node has no fill / stroke variable of its own. Markup missing: not listed.
 //  - M2-a: the svg root's fill when it is the CSS initial black (#000000) and no painted shape of the icon inherits
 //    it: the markup (icon.svg, or for a sprite icon the symbol in screen.svgDefs[icon.ref], R48 / R54) is parsed, and
 //    every fillable shape (path, rect, circle, ellipse, polygon, polyline, text), reached through groups and <use>
 //    (target in the markup or in svgDefs), has a fill of its own or of an ancestor below the root (attribute or
 //    inlined style; 'inherit' does not count; fill="none" does), or there is no fillable shape at all (lines only).
 //    Content of defs / clipPath / mask / pattern / marker / gradients is not painted except through <use>. A stroke
-//    icon (<g fill="none">) thus gives no black fill use. Markup missing (a sprite whose symbol was not captured), an
-//    unresolved <use>, or any other root fill colour: the use is kept.
+//    icon (<g fill="none">) thus gives no black fill use. Markup missing (a sprite whose symbol was not captured)
+//    or any other root fill colour: the use is kept. An unresolved <use> (or a <use> cycle) counts as a shape with
+//    no paint of its own (it inherits fill and stroke; the same rule for the currentColor check above): it keeps the
+//    root fill use unless the <use> or an ancestor sets its own fill.
 //  - duplicate run styles / colours inside one text node are listed once (a colour-only span does not add a type).
 //
 // Output order: uses sorted by screen, node id in tree order (DOM path; ::before and the sole text child first, then
@@ -173,78 +177,95 @@ function parseSvg(markup) {
 const SVG_SHAPES = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'text', 'tspan', 'textpath']);
 const SVG_HIDDEN = new Set(['defs', 'clippath', 'mask', 'pattern', 'marker', 'symbol', 'lineargradient', 'radialgradient', 'filter',
   'title', 'desc', 'metadata', 'style', 'script']);
-const ownFill = (el) => {
-  const st = /(?:^|;)\s*fill\s*:\s*([^;]+)/i.exec(el.attrs.style || '');
-  const v = st ? st[1] : el.attrs.fill;
-  return v !== undefined && !/^\s*(inherit)?\s*$/i.test(String(v).replace(/!important/i, ''));
-};
-// true when some fillable shape inherits the root fill, or when that cannot be told (unresolved <use>)
-function rootFillReaches(markup, defs) {
-  const ids = new Map();
-  const index = (el) => { if (el.attrs && el.attrs.id && !ids.has(el.attrs.id)) ids.set(el.attrs.id, el); el.kids.forEach(index); };
-  const top = parseSvg(markup);
-  index(top);
-  for (const k of Object.keys(defs || {}).sort(cmpStr)) index(parseSvg(defs[k]));
-  const active = new Set();
-  const walk = (el, inherits, instanced) => {
-    if (!instanced && SVG_HIDDEN.has(el.tag)) return false;
-    const inh = inherits && !ownFill(el);
-    if (SVG_SHAPES.has(el.tag) && inh) return true;
-    if (el.tag === 'use') {
-      const ref = String(el.attrs.href ?? el.attrs['xlink:href'] ?? '').replace(/^.*#/, '');
-      const t = ids.get(ref);
-      if (!t || active.has(t)) return true; // cannot tell: keep the use
-      active.add(t);
-      const r = walk(t, inh, true);
-      active.delete(t);
-      return r;
-    }
-    return el.kids.some((k) => walk(k, inh, false));
-  };
-  // the root (svg, or the instanced symbol of a sprite) carries the icon's own fill: start below it
-  return top.kids.some((r) => r.kids.some((k) => walk(k, !ownFill(r) || r.tag === 'svg', false)));
-}
-// true when a painted shape (reached as in rootFillReaches) or an ancestor below the root has fill or stroke
-// currentColor (attribute or inlined style, any case); the svg root's `color` then paints the icon
-const paintIsCurrent = (el, prop) => {
+const STROKE_SHAPES = new Set([...SVG_SHAPES, 'line']);
+// own fill / stroke of an element (attribute or inlined style): undefined when unset or 'inherit'
+const ownPaint = (el, prop) => {
   const st = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i').exec(el.attrs.style || '');
-  const v = st ? st[1] : el.attrs[prop];
-  return v !== undefined && /^\s*currentcolor\s*(!important)?\s*$/i.test(String(v));
+  const v = String((st ? st[1] : el.attrs[prop]) ?? '').replace(/!important/i, '').trim();
+  return v === '' || /^inherit$/i.test(v) ? undefined : v;
 };
-function paintsCurrentColor(markup, defs) {
+const isCurrent = (v) => v !== undefined && /^currentcolor$/i.test(v);
+// the markup that draws an icon: icon.svg, else the sprite symbol screen.svgDefs[icon.ref]; undefined when missing
+function svgMarkupOf(ic, screen) {
+  const m = ic.svg !== undefined ? ic.svg : ic.ref != null ? (screen.svgDefs || {})[ic.ref] : undefined;
+  return m === undefined || m === null ? undefined : m;
+}
+// ids of a screen's svgDefs (parsed once per screen; sorted keys, first id wins)
+const defsIds = new WeakMap();
+function defsIndex(screen) {
+  const defs = screen.svgDefs || {};
+  if (defsIds.has(defs)) return defsIds.get(defs);
   const ids = new Map();
-  const index = (el) => { if (el.attrs && el.attrs.id && !ids.has(el.attrs.id)) ids.set(el.attrs.id, el); el.kids.forEach(index); };
+  for (const k of Object.keys(defs).sort(cmpStr)) indexIds(parseSvg(defs[k]), ids);
+  defsIds.set(defs, ids);
+  return ids;
+}
+function indexIds(el, ids) { if (el.attrs && el.attrs.id && !ids.has(el.attrs.id)) ids.set(el.attrs.id, el); el.kids.forEach((k) => indexIds(k, ids)); }
+// One walker for the paints of an icon's markup. Each painted element below the root (svg, or the instanced symbol
+// of a sprite) gets its EFFECTIVE fill and stroke, each 'root' (inherited from the svg root: the captured
+// icon.fill / icon.stroke), 'current' (currentColor set below the root: the root's `color` paints it) or 'other';
+// visit(el, paint) returning true stops the walk (the result is then true). The root's own currentColor is the
+// root paint itself ('root'), so it is never counted twice. <use> targets resolve in the markup, then in svgDefs.
+// Hidden content (defs, clipPath, mask, gradients ...) is skipped except through <use>. An unresolved <use> (or a
+// cycle) is visited as a shape with no paint of its own: it paints with the inherited fill and stroke (both callers
+// keep the use when they cannot tell).
+function someSvgPaint(markup, screen, visit) {
   const top = parseSvg(markup);
-  index(top);
-  for (const k of Object.keys(defs || {}).sort(cmpStr)) index(parseSvg(defs[k]));
+  const local = new Map();
+  indexIds(top, local);
+  const defs = defsIndex(screen);
+  const find = (ref) => local.get(ref) ?? defs.get(ref);
   const active = new Set();
-  const walk = (el, instanced) => {
+  const step = (el, paint) => {
+    const next = { ...paint };
+    for (const prop of ['fill', 'stroke']) {
+      const v = ownPaint(el, prop);
+      if (v !== undefined) next[prop] = isCurrent(v) ? 'current' : 'other';
+    }
+    return next;
+  };
+  const walk = (el, paint, instanced) => {
     if (!instanced && SVG_HIDDEN.has(el.tag)) return false;
-    if (paintIsCurrent(el, 'fill') || paintIsCurrent(el, 'stroke')) return true;
+    const p = step(el, paint);
     if (el.tag === 'use') {
-      const t = ids.get(String(el.attrs.href ?? el.attrs['xlink:href'] ?? '').replace(/^.*#/, ''));
-      if (!t || active.has(t)) return false;
+      const t = find(String(el.attrs.href ?? el.attrs['xlink:href'] ?? '').replace(/^.*#/, ''));
+      if (!t || active.has(t)) return visit({ tag: 'use', attrs: {}, kids: [], unresolved: true }, p);
       active.add(t);
-      const r = walk(t, true);
+      const r = walk(t, p, true);
       active.delete(t);
       return r;
     }
-    return el.kids.some((k) => walk(k, false));
+    if (visit(el, p)) return true;
+    return el.kids.some((k) => walk(k, p, false));
   };
-  return top.kids.some((r) => walk(r, true));
+  return top.kids.some((r) => {
+    // the svg root's own paints are the captured root paints; a sprite symbol's own paints sit below the root
+    const start = r.tag === 'svg' ? { fill: 'root', stroke: 'root' } : step(r, { fill: 'root', stroke: 'root' });
+    return r.kids.some((k) => walk(k, start, false));
+  });
+}
+const fillable = (el) => el.unresolved || SVG_SHAPES.has(el.tag);
+const strokable = (el) => el.unresolved || STROKE_SHAPES.has(el.tag);
+// M2-a: true when some fillable shape inherits the root fill, or when that cannot be told (unresolved <use>)
+const rootFillReaches = (markup, screen) => someSvgPaint(markup, screen, (el, p) => fillable(el) && p.fill === 'root');
+// true when a shape paints with the root's `color` (effective fill or stroke currentColor set below the root)
+const paintsCurrentColor = (markup, screen) => someSvgPaint(markup, screen, (el, p) =>
+  (fillable(el) && p.fill === 'current') || (strokable(el) && p.stroke === 'current'));
+// the inline svg root's own fill / stroke written currentColor: the root fill / stroke use is the `color` paint
+function rootPaintIsCurrent(ic, prop) {
+  if (ic.svg === undefined || ic.svg === null) return false;
+  const r = parseSvg(ic.svg).kids.find((k) => k.tag === 'svg');
+  return !!r && isCurrent(ownPaint(r, prop));
 }
 function svgPaintsColor(ic, screen) {
-  const defs = screen.svgDefs || {};
-  const markup = ic.svg !== undefined ? ic.svg : ic.ref != null ? defs[ic.ref] : undefined;
-  return markup !== undefined && markup !== null && paintsCurrentColor(markup, defs);
+  const markup = svgMarkupOf(ic, screen);
+  return markup !== undefined && paintsCurrentColor(markup, screen);
 }
 function svgFillUnused(ic, screen) {
   const c = parseColor(String(ic.fill));
   if (c.unparsed !== undefined || toHex(c) !== '#000000') return false;
-  const defs = screen.svgDefs || {};
-  const markup = ic.svg !== undefined ? ic.svg : ic.ref != null ? defs[ic.ref] : undefined;
-  if (markup === undefined || markup === null) return false;
-  return !rootFillReaches(markup, defs);
+  const markup = svgMarkupOf(ic, screen);
+  return markup !== undefined && !rootFillReaches(markup, screen);
 }
 const KEEP_FONT = new Set(['version', 'version-failed', 'override-failed']);
 
@@ -380,8 +401,10 @@ function screenUses(screen, spec) {
       if (!sy) addLen('icon', 'height', sn.h, tok.height, { ...wide, fixed: sz[1] === 'FIXED', box, natural: natural('y') });
       const ic = sn.icon || {};
       if (ic.svg !== undefined || ic.ref !== undefined || ic.fill !== undefined || ic.stroke !== undefined) {
-        if (ic.fill && ic.fill !== 'none' && !svgFillUnused(ic, screen)) addColor('fill', ic.fill, tok.fill);
-        if (ic.stroke && ic.stroke !== 'none') addColor('stroke', ic.stroke, tok.stroke);
+        // a root fill / stroke written currentColor is the root `color`: it carries the color variable
+        const rootTok = (prop) => tok[prop] ?? (rootPaintIsCurrent(ic, prop) ? tok.color : undefined);
+        if (ic.fill && ic.fill !== 'none' && !svgFillUnused(ic, screen)) addColor('fill', ic.fill, rootTok('fill'));
+        if (ic.stroke && ic.stroke !== 'none') addColor('stroke', ic.stroke, rootTok('stroke'));
         if (ic.color && svgPaintsColor(ic, screen)) addColor('color', ic.color, tok.color);
       } else if (ic.color) addColor('color', ic.color, tok.color);
       if (ic.glyph !== undefined && sn.font && num(sn.font.fs) != null) {

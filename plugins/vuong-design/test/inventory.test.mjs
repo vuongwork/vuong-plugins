@@ -281,6 +281,9 @@ test('M2-a: an svg root fill that is the initial black and reaches no shape give
   assert.deepEqual(mk({ ...black, svg: '<svg><path d="M1 1" fill="inherit"></path></svg>' }), [['fill', '#000000'], ['stroke', '#26335c']]);
   // a sprite whose markup is missing, or no markup at all: kept (cannot tell)
   assert.deepEqual(mk({ ...black, ref: 'gone' }), [['fill', '#000000'], ['stroke', '#26335c']]);
+  // an unresolved <use> inherits: kept; one that sets its own fill does not take the root's
+  assert.deepEqual(mk({ ...black, svg: '<svg><use href="#gone"></use></svg>' }), [['fill', '#000000'], ['stroke', '#26335c']]);
+  assert.deepEqual(mk({ ...black, svg: '<svg><use href="#gone" fill="#123456"></use></svg>' }), [['stroke', '#26335c']]);
   // a root fill that is not the initial black is always listed
   assert.deepEqual(mk({ ...black, fill: 'rgb(37, 99, 235)', svg: '<svg><g fill="none"><path d="M1 1"></path></g></svg>' }), [['fill', '#2563eb'], ['stroke', '#26335c']]);
 });
@@ -313,6 +316,24 @@ test('an svg icon whose shapes paint with currentColor gives a colour use of the
   assert.deepEqual(mk({ ...star, ref: 'i-x' }, { 'i-x': '<symbol id="i-x"><path d="M1 1" fill="#123456"></path></symbol>' }), []);
   // a sprite whose markup was not captured: cannot tell, no colour use (the black root fill stays, M2-a)
   assert.deepEqual(mk(star), [['fill', '#000000', undefined]]);
+  // root written currentColor (Heroicons): the root stroke IS the colour paint: one stroke use carrying the color
+  // variable, no second `color` use for the same stroke
+  const hero = { color: 'rgb(245, 166, 35)', fill: 'none', stroke: 'rgb(245, 166, 35)', sw: '2px', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 6h16"></path></svg>' };
+  assert.deepEqual(mk(hero), [['stroke', '#f5a623', '--star']]);
+  // ... but a node's own stroke variable wins over the color variable
+  assert.deepEqual(mk(hero, undefined, { color: '--star', stroke: '--other' }).map((u) => u[0]), ['stroke']);
+  // currentColor on a group, overridden by every shape below: no shape paints with `color`
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><g fill="currentColor"><path d="M1 1" fill="#ff0000"></path></g></svg>' }), []);
+  // ... inherited by one shape: listed once
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><g fill="currentColor"><path d="M1 1" fill="#ff0000"></path><path d="M2 2"></path></g></svg>' }),
+    [['color', '#f5a623', '--star']]);
+  // a line has no fill: fill currentColor on it paints nothing; stroke currentColor does
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><line x1="0" y1="0" x2="1" y2="1" fill="currentColor"></line></svg>' }), []);
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><line x1="0" y1="0" x2="1" y2="1" stroke="currentColor"></line></svg>' }),
+    [['color', '#f5a623', '--star']]);
+  // an unresolved <use> is a shape with no paint of its own: it inherits currentColor from its group
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><g fill="currentColor"><use href="#gone"></use></g></svg>' }),
+    [['color', '#f5a623', '--star']]);
 });
 
 test('R70 / R71: radius uses carry the node box at A and pill when radius >= half the smaller side; icon uses carry the box', () => {

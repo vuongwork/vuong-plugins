@@ -2,6 +2,7 @@
 // from an inventory and the normalisation entries. Pure and deterministic: same inventory + entries + names -> the
 // same bytes (no clock; every list is sorted; the order of uses and screens does not matter).
 //
+// cssVarName(path) -> the CSS variable name of a token path (the rule of the css layer; token-vars.mjs uses it too)
 // buildTokens(inv, entries = [], names = {}) -> { tokens, css, map, warnings }
 //  - Values are the values AFTER normalisation: a use covered by an entry with status 'auto' or 'answered' takes the
 //    entry's `to` (type entries: fontSize -> size, lineHeight -> lineHeight); 'ask' entries keep `from`. Uses with no
@@ -73,6 +74,9 @@ const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const r2 = (v) => Math.round(v * 100) / 100;
 const r4 = (v) => Math.round(v * 10000) / 10000;
 const VD = 'vuong-design';
+// CSS variable name of a token path: the path without its tier, '.' -> '-', camelCase -> kebab-case
+// ('primitive.color.c01' -> '--color-c01'; a role's own variable is '--role-' + the same rule on the part after 'role.').
+export const cssVarName = (p) => '--' + p.split('.').slice(1).join('-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
 export const PILL_PX = 9999; // R70: radius.full
 const TYPE_VAR_KEYS = ['size', 'family', 'lineHeight', 'weight', 'letterSpacing']; // inventory type use `tokens` keys
 
@@ -502,7 +506,7 @@ export function buildTokens(inv, entries = [], names = {}) {
   }
 
   // ---- css ----
-  const cssName = (p) => '--' + fin(p).split('.').slice(1).join('-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const cssName = (p) => cssVarName(fin(p));
   const lines = [];
   for (const t of reg) {
     if (t.path.startsWith('role.')) continue;

@@ -4,7 +4,8 @@
 //   node core/export.mjs --project vd-project.json
 //   node core/export.mjs --out <figma.mjs --out folder> [--ids <ID ledger folder>] [--no-images]
 //
-// Writes <figma out>/figma/export/design-data.json (schemas/design-data.v1, checked before writing) and, per screen with
+// Writes <figma out>/figma/export/design-data.json (schemas/design-data.v1, checked before writing), tokens.json (a byte
+// copy of the ds folder's; ds.file = 'tokens.json', so the export folder is self-contained) and, per screen with
 // a shot (shot-<screen>.png of figma.mjs shots / serve --shots), <screen>.png: the shot with a label '<section>-<NN>' at
 // the top-left of every content node (no layout node, no screen or section root), only at the template of a list (copies
 // carry the template's ID). Labels are >= 12 px high when the image is shown 900 px wide and never overlap: a label that
@@ -24,7 +25,8 @@
 // questions are open (pending matches, IDs gone from the HTML, components; answer.mjs --ids); the last scan found hand
 // edits the ledger does not have yet (ids.mjs, then answer.mjs --ids); a screen is not built; an ids batch is planned
 // but not ingested, or official IDs are not written to Figma yet (figma.mjs plan, send the ids batch); a screen edited
-// by hand has no usable scan (figma.mjs scan).
+// by hand has no usable scan (figma.mjs scan); a node uses a CSS variable tokens.json cannot resolve (token-vars.mjs
+// varIndex / unresolvedVars; run ds.mjs). No tokens.json: no ds, no check.
 //
 // Data per screen (designData): source 'scan' when the screen was edited by hand (check / ingest reported it edited, its
 // ledger has nodes or list items added in Figma, its last scan found changes, or a node was moved in Figma), else
@@ -55,7 +57,7 @@
 // main(argv, { log, now, launchBrowser }) -> exit code (0 written, 1 refused / data check failed, 2 usage).
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { basename, extname, join, relative, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { readProject, projectDefaults } from './project-file.mjs';
@@ -67,6 +69,7 @@ import { classifyScan, handCounts } from './figma-ids.mjs';
 import { idsJobs } from './figma.mjs';
 import { readHandFiles } from './ids.mjs';
 import { checkSchema, loadSchema } from './schema-check.mjs';
+import { varIndex, unresolvedVars } from './token-vars.mjs';
 import { launchBrowser as defaultLaunch, SetupError } from './browser.mjs';
 import { timed } from './runs.mjs';
 
@@ -532,11 +535,16 @@ export async function main(argv, deps = {}) {
     const scans = Object.fromEntries(Object.entries(hands).filter(([k]) => !k.startsWith('_components') && handOk(k)));
     const exp = join(F, 'export');
     const tokFile = join(dsDir, 'tokens.json');
-    const ds = existsSync(tokFile) ? { file: relative(exp, tokFile).replace(/\\/g, '/'), hash: createHash('sha1').update(readFileSync(tokFile)).digest('hex').slice(0, 16) } : null;
+    const tokBytes = existsSync(tokFile) ? readFileSync(tokFile) : null;
+    const ds = tokBytes ? { file: 'tokens.json', hash: createHash('sha1').update(tokBytes).digest('hex').slice(0, 16) } : null;
     const name = project ? basename(project.dir) : basename(String(ir.file || 'project'), extname(String(ir.file || '')));
     const base = { ledger, decoded, scans, ir, edited, project: name || 'project', generatedAt: deps.now ? deps.now() : new Date().toISOString(), cmpFigma, ds };
     let data = designData(base);
     const fallback = data.screens.reduce((n, s) => n + s.nodes.filter((x) => x.figma === null).length, 0);
+    if (tokBytes) {
+      const miss = unresolvedVars(data, varIndex(readJson(tokFile, 'tokens.json')));
+      if (miss.length) { log(`export: not ready: ${plural(miss.length, 'CSS variable')} not in tokens.json: ${miss.slice(0, 6).map((m) => `${m.name} (${plural(m.nodes, 'node')})`).join(', ')}${miss.length > 6 ? ', ...' : ''}: run ${cmd('ds.mjs')}`); return 1; }
+    }
     const bad = [...checkSchema(loadSchema('design-data'), data), ...checkRefs(data)];
     if (bad.length) { log(`export: design-data.json not written: ${bad.length} problem${bad.length === 1 ? '' : 's'}: ${bad.slice(0, 4).join('; ')}${bad.length > 4 ? '; ...' : ''}`); return 1; }
 
@@ -545,6 +553,7 @@ export async function main(argv, deps = {}) {
     const file = join(exp, 'design-data.json');
     let text = dataText(data);
     writeFileSync(file, text);
+    if (tokBytes) writeFileSync(join(exp, 'tokens.json'), tokBytes);
     // the images of the previous export go (a screen code may contain '-': no prefix matching)
     for (const f of readdirSync(exp)) if (f.endsWith('.png')) rmSync(join(exp, f));
     const lines = [];

@@ -588,7 +588,7 @@ function figmaProject() {
   sn.w = 320; sn.h = 600; sn.sz = ['FIXED', 'HUG'];
   const files = [['ir.json', { file: 'ui.html', root: '.sc', widen: null, screens: [{ id: 's3', name: 'Fake screen', W: [320, 420], svgDefs: {}, tree: ir }] }],
     ['spec-norm-s3.json', sn], ['token-map.json', {}], ['report.json', { screens: [screen(true)] }], ['design-system.html', '<p>ds</p>'], ['questions.json', []],
-    ['tokens.json', { primitive: { color: { c01: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } } } } }]];
+    ['tokens.json', { primitive: { color: { c01: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } } } }, role: { 'size-body': { $type: 'dimension', $value: { alias: 'primitive.color.c01' }, $extensions: { 'vuong-design': { var: '--size-body' } } } } }]];
   for (const [f, b] of files) age(put(dsDir, f, b), 2000);
   return { d, ds: dsDir, path, out: join(d, 'fig'), F: join(d, 'fig', 'figma'), ids: join(d, 'ids'), fig: makeFakeFigma(), project: () => readProject(path) };
 }

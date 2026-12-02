@@ -95,6 +95,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, copyFileSyn
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, readAllowlist, runVerdict } from './layout.mjs';
+import { wrapLong } from './pipeline.mjs';
 import { encodeScreen, planBatches, newTables, OversizeError, batchData, compactIds, jsLiteral, fnv } from './figma-encode.mjs';
 import { varsPayload, varNames, varsPlan, themeColors } from './figma-vars.mjs';
 import { ordOf, decode, expandNodes, figmaProxy, shotAtDsf, proxyVsFigma, effectNodes, pngSize } from './figma-check.mjs';
@@ -104,7 +105,7 @@ import { cmpEncode } from './figma-cmp.mjs';
 import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
 import { cmpState, openQuestions, failingScreens, readRebuild } from './gates.mjs';
-import { idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
+import { SHOW_HIDDEN, idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
 import { readLedger, writeLedger, releaseBuilt } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
 import { layoutCode, layoutPlan } from './figma-layout.mjs';
@@ -158,8 +159,8 @@ return{runtime:'${RUNTIME_CMP_VERSION}',bytes:B.length,rtc:1};
 export function loaderCode(D) {
   const C = compactIds(D);
   const cmp = !!(D.K || D.cm);
-  return `const D=${jsLiteral(C)};
-const R=figma.root,G=k=>R.getSharedPluginData('${NS}',k),${FNV_JS};
+  return `const D=${wrapLong(jsLiteral(C))};
+${SHOW_HIDDEN}const R=figma.root,G=k=>R.getSharedPluginData('${NS}',k),${FNV_JS};
 if(G('rtv')!='${RUNTIME_VERSION}')return{batch:D.batch,stale:'${RUNTIME_VERSION}',have:G('rtv')};
 ${cmp ? `if(G('rtcv')!='${RUNTIME_CMP_VERSION}')return{batch:D.batch,stale:'${RUNTIME_CMP_VERSION}',have:G('rtcv'),rtc:1};
 ` : ''}if(h(JSON.stringify(D))!='${fnv(JSON.stringify(C))}')return{batch:D.batch,damaged:1};

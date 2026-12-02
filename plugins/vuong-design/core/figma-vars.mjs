@@ -46,11 +46,13 @@
 //   Primitive, is never written); theme modes are found by name on Role, created when missing (addMode).
 // Idempotent: found by name (variables within their collection); created when missing; values, scopes, description
 //   updated when they differ (colours within 1e-4); nothing is ever deleted.
+// (no list of created names / ids: nothing reads it, and a use_figma courier retypes every result byte: 38 KB of
+// 87 KB vars results on a 76-screen project, 2026-12-02)
 // BatchResult = { batch, collections: { created, updated, unchanged }, variables: {..}, textStyles: {..}, effectStyles: {..},
-//   created: { collections: [{ name, id }], variables, textStyles, effectStyles }, fontMissing: [{ style, family,
+//   fontMissing: [{ style, family,
 //   fontStyle, used }], errors: [{ kind, name, msg }], skipped: [{ path, reason }] (first batch only) }.
 //   An item that throws is listed in errors and the rest of the batch still runs.
-import { PAYLOAD_LIMIT } from './pipeline.mjs';
+import { PAYLOAD_LIMIT, LINE_MAX, wrapLong } from './pipeline.mjs';
 import { parseColor } from './color.mjs';
 
 const COLOR_SC = ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL', 'STROKE_COLOR', 'EFFECT_COLOR'];
@@ -244,7 +246,7 @@ const D = __DATA__;
 const F = figma, EPS = 0.0001, SC = ${JSON.stringify(SCOPE_SETS)};
 const cnt = () => ({ created: 0, updated: 0, unchanged: 0 });
 const R = { batch: D.n, collections: cnt(), variables: cnt(), textStyles: cnt(), effectStyles: cnt(),
-  created: { collections: [], variables: [], textStyles: [], effectStyles: [] }, fontMissing: [], errors: [] };
+  fontMissing: [], errors: [] };
 if (D.skipped) R.skipped = D.skipped;
 const near = (a, b) => Math.abs(a - b) <= EPS;
 // R99: a variable or text style value change reflows the hug frames and texts that use it (sizes and positions move):
@@ -277,7 +279,7 @@ const pre = async () => {
 };
 const err = (kind, name, x) => R.errors.push({ kind, name, msg: String((x && x.message) || x).slice(0, 200) });
 const tally = (k, name, made, changed, o) => {
-  if (made) { R[k].created++; R.created[k].push({ name, id: o.id }); } else if (changed) R[k].updated++; else R[k].unchanged++;
+  if (made) R[k].created++; else if (changed) R[k].updated++; else R[k].unchanged++;
 };
 const CL = new Map, VK = new Map, VN = new Map, seen = new Set;
 for (const c of await F.variables.getLocalVariableCollectionsAsync()) if (!CL.has(c.name)) CL.set(c.name, c);
@@ -405,7 +407,7 @@ export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, v
   const make = (n, group, skipped) => {
     const by = (k) => group.filter((g) => g[0] === k).map((g) => g[1]).join(',');
     const D = `{"n":${n},"cn":${JSON.stringify(cn)}${dm},"pg":${JSON.stringify(pages)},"v":[${by('v')}],"t":[${by('t')}],"e":[${by('e')}]${skipped.length ? ',"skipped":' + JSON.stringify(skipped) : ''}}`;
-    return pre + D + post;
+    return pre + wrapLong(D) + post;
   };
   const out = [];
   let group = [];
@@ -413,8 +415,10 @@ export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, v
   let size = bytes(make(0, [], plan.skipped));
   for (const it of items) {
     const b = bytes(it[1]) + 1;
-    if (group.length && size + b > limit) { flush(); size = bytes(make(out.length, [], [])); }
-    if (size + b > limit) throw new Error(`varsPayload: one item does not fit in ${limit} bytes: ${it[1].slice(0, 80)}`);
+    // + the line breaks wrapLong may add (one per LINE_MAX bytes)
+    const over = (x) => x + Math.ceil(x / LINE_MAX) > limit;
+    if (group.length && over(size + b)) { flush(); size = bytes(make(out.length, [], [])); }
+    if (over(size + b)) throw new Error(`varsPayload: one item does not fit in ${limit} bytes: ${it[1].slice(0, 80)}`);
     group.push(it); size += b;
   }
   flush();

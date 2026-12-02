@@ -193,7 +193,7 @@ test('rerun: nothing is added, nothing is updated; a changed value updates in pl
   assert.deepEqual(sum(r2, 'textStyles'), { created: 0, updated: 0, unchanged: 2 });
   assert.deepEqual(sum(r2, 'effectStyles'), { created: 0, updated: 0, unchanged: 1 });
   assert.deepEqual(r2[0].collections, { created: 0, updated: 0, unchanged: 2 });
-  assert.deepEqual(r2[0].created, { collections: [], variables: [], textStyles: [], effectStyles: [] });
+  assert.equal(r2[0].created, undefined); // no name / id list: nothing reads it, a courier retypes it
   // change: a colour, a space, a role target, a description, a text style, a shadow
   const t = small();
   t.primitive.color.c01 = { ...col('#112233'), $description: 'ink 2' };

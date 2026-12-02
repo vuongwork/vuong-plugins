@@ -33,11 +33,17 @@
 import { createHash } from 'node:crypto';
 import { sectionCode, formatId } from './ids-format.mjs';
 import { issuedIds, nextNodeId } from './ids-ledger.mjs';
+import { wrapLong } from './pipeline.mjs';
 
 export const IDS_LIMIT = 50000;
 const NS = 'vuongdesign';
 // the result lists at most MISS missing fids (the rest: screens[s].more, a count) and ERRS errors of ERRL characters
 const MISS = 50, ERRS = 10, ERRL = 100;
+// use_figma runs with figma.skipInvisibleInstanceChildren true (a Figma plugin starts with false): a hidden layer of an
+// instance (a BOOLEAN-hidden icon) is then left out of children and every child index after it shifts (use_figma
+// 2026-12-02: btn show-icon=false read 1 child of 2, 'no layer 1 in the instance'). Every script that walks instance
+// children starts with this.
+export const SHOW_HIDDEN = 'figma.skipInvisibleInstanceChildren=false;';
 const FNV_JS = 'h=s=>{let x=2166136261;for(let i=0;i<s.length;i++)x=Math.imul(x^s.charCodeAt(i),16777619);return(x>>>0).toString(36)}';
 const prefixOf = (vid, vi) => (vi ? `${vid} [${vi}]` : vid);
 const ent = (fid, vid, vi) => [fid, vid, vi, prefixOf(vid, vi)];
@@ -100,7 +106,7 @@ function compact(job) {
 export function idsPayload(jobs, n) {
   const D = { n, j: jobs.map(compact) };
   return `// vuong-design: official IDs onto the built nodes (figma.mjs ids batch)
-const D=${JSON.stringify(D)},NS='${NS}',${FNV_JS};
+const D=${wrapLong(JSON.stringify(D))},NS='${NS}',${FNV_JS};
 const out={ids:D.n,screens:{},errors:[]};let M=0;
 for(const[s,k,p,pf,E]of D.j){const r={k,n:0,missing:[]};out.screens[s]=r;let q=0;
 for(const[f0,v0,i='']of E){const f=typeof f0=='number'?pf+(q+=f0):f0,v=v0==''||v0[0]=='-'?p+v0:v0,pre=i?v+' ['+i+']':v;
@@ -281,7 +287,7 @@ export function ledgerFigma(L, entries, skip = new Set()) {
 export const SCAN_LIMIT = IDS_LIMIT;
 const TY = { FRAME: 'F', TEXT: 'T', INSTANCE: 'I', COMPONENT: 'C', COMPONENT_SET: 'S', GROUP: 'G', VECTOR: 'V', BOOLEAN_OPERATION: 'B', RECTANGLE: 'R', ELLIPSE: 'E', LINE: 'L', POLYGON: 'P', STAR: 'A', SECTION: 'X' };
 const YT = Object.fromEntries(Object.entries(TY).map(([k, v]) => [v, k]));
-const SCAN_JS = `const SCN=async(D)=>{const NS='${NS}',${FNV_JS},TY=${JSON.stringify(TY)},VX={VECTOR:1,BOOLEAN_OPERATION:1,GROUP:1,STAR:1,LINE:1,ELLIPSE:1,POLYGON:1},
+const SCAN_JS = `${SHOW_HIDDEN}const SCN=async(D)=>{const NS='${NS}',${FNV_JS},TY=${JSON.stringify(TY)},VX={VECTOR:1,BOOLEAN_OPERATION:1,GROUP:1,STAR:1,LINE:1,ELLIPSE:1,POLYGON:1},
 g=(n,k)=>n.getSharedPluginData(NS,k),R=Math.round,SC={scan:D.n,k:D.k,screens:[]};let SZ=0;
 const u8=x=>{let b=0;for(let i=0;i<x.length;i++){const c=x.charCodeAt(i);b+=c<128?1:c<2048?2:c>=55296&&c<56320?(i++,4):3}return b};
 for(const[s,RS,p,a]of D.s){try{const rs=[];for(const id of RS){const n=await figma.getNodeByIdAsync(id);if(n&&!n.removed)rs.push(n)}

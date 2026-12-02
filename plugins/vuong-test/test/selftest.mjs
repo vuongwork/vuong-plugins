@@ -1636,6 +1636,24 @@ section("run");
   check("run: server without portEnv → one after another (one shared port)", /runs one after another/.test(pn.out), pn.all);
 }
 
+// ── case IDs (core/case-id.mjs) ───────────────────────────────────────────────
+section("case-id");
+{
+  const { parseCaseId, anchorKind, nextCaseId } = await import(pathToFileURL(path.join(PLUGIN, "core/case-id.mjs")).href);
+  check("frame case", JSON.stringify(parseCaseId("TC-AUTH-01-M-03")) === JSON.stringify({ anchor: "AUTH-01-M", n: 3, ui: false }));
+  check("api case", parseCaseId("TC-API-ORD-CREATE-02").anchor === "API-ORD-CREATE");
+  check("3 digits above 99", parseCaseId("TC-PRICING-105").n === 105);
+  check("ui case", JSON.stringify(parseCaseId("TC-AUTH-01-M-UI")) === JSON.stringify({ anchor: "AUTH-01-M", n: null, ui: true }));
+  check("old / bad forms", ["X-001", "TC-AUTH", "TC-AUTH-1", "TC-AUTH-0001", "tc-AUTH-01"].every((x) => parseCaseId(x) === null));
+  check("3 digits below 100 is not valid (TC-X-005)", parseCaseId("TC-X-005") === null);
+  const F = new Set(["AUTH-01-M"]);
+  check("anchor kinds", anchorKind("AUTH-01-M", F) === "frame" && anchorKind("API-ORD-CREATE", F) === "api" && anchorKind("PRICING", F) === "scope" && anchorKind("AUTH-01-M", null) === "scope");
+  check("next number never reuses", nextCaseId("AUTH-01-M", ["TC-AUTH-01-M-01", "TC-AUTH-01-M-03", "TC-AUTH-01-M-UI"]) === "TC-AUTH-01-M-04");
+  check("first number", nextCaseId("PRICING", []) === "TC-PRICING-01");
+  check("next ignores other anchors and UI tail", nextCaseId("AUTH-01-M", ["TC-AUTH-01-M-UI", "TC-AUTH-01-M-02", "TC-AUTH-01-02-M-09", "TC-AUTH-01-M-105"]) === "TC-AUTH-01-M-106");
+  check("next after 99 uses 3 digits", nextCaseId("PRICING", ["TC-PRICING-99"]) === "TC-PRICING-100");
+}
+
 // ── node --check every script ─────────────────────────────────────────────────
 section("syntax");
 for (const dir of ["core", "kit", "hooks"]) {

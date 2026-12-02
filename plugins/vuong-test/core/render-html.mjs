@@ -2,6 +2,7 @@
 // results.json → one self-contained HTML report (screenshots embedded) (layout of a standard UT report).
 //
 //   node render-html.mjs W/results.json --out W/report/ [--name <label>] [--keep] [--no-next]
+// A failed case with `design` (collect.mjs) gets a "Design & code" block under the failed tests (report-design.mjs).
 // Then prints what to read now (next.mjs) for the work folder of results.json.
 //
 // Writes <out>/index.html (or <out>/<label>.html with --name), replaced on every run, so the latest report always
@@ -10,6 +11,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from
 import path from "node:path";
 import { casesWithStatus, printNext, isApproved } from "./parsers.mjs";
 import { STYLE } from "./report-style.mjs";
+import { designBlocks } from "./report-design.mjs";
 import { BRAND_HEAD, BRAND_FOOT, brandTitle } from "./brand.mjs";
 
 const argv = process.argv.slice(2);
@@ -49,6 +51,7 @@ const img = (p) => {
   return `<a class="shot"><img alt="${esc(path.basename(f))}" src="data:image/${ext};base64,${readFileSync(f).toString("base64")}"><span>${esc(path.basename(f))}</span></a>`;
 };
 
+const dgn = designBlocks(baseDir, esc);
 const m = R.meta;
 const metaRows = [
   ["Scope", m.scope],
@@ -170,7 +173,8 @@ const attention =
   (failedTests.length
     ? `<div class="group-title failed" id="failed">✗ Failed — ${failedTests.length} test(s), ${cSum.failed} case(s) · reviewed ${reviewed} / not reviewed ${cSum.failed - reviewed}</div><table class="tests">${testHead}<tbody>${failedTests
         .map((t) => `<tr><td class="status failed"><a href="#${anchor(t)}">${LABEL.failed}</a></td>${testCells(t)}<td class="dur">${ms(t.duration)}</td></tr>`)
-        .join("")}</tbody></table>`
+        .join("")}</tbody></table>` +
+      cases.filter((c) => c.status === "failed").map((c) => dgn.html(c)).join("")
     : "") +
   ["blocked", "notrun"]
     .map((k) => {
@@ -197,7 +201,7 @@ const covHtml = cov
   : '<p class="muted">No coverage data.</p>';
 
 const html = `<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Report${label ? ` — ${esc(label)}` : ""}</title>${BRAND_HEAD}<style>${STYLE}</style></head><body>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Report${label ? ` — ${esc(label)}` : ""}</title>${BRAND_HEAD}<style>${STYLE}${dgn.css()}</style></head><body>
 ${brandTitle(`Test Report <span class="muted">${esc(m.scope)}</span>`)}
 <table class="meta">${metaRows}</table>
 ${warnings}

@@ -15,7 +15,7 @@ import os from "node:os";
 import http from "node:http";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, deflateSync } from "node:zlib";
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const T = mkdtempSync(path.join(os.tmpdir(), "vt-selftest-"));
@@ -312,6 +312,46 @@ section("render-html");
   check("re-render replaces index.html, no new files", r4.code === 0 && readdirSync(path.join(T, "W2/report")).sort().join() === "fe.html,history,index.html", readdirSync(path.join(T, "W2/report")).join());
 }
 
+// Design & code block of a failed case (core/report-design.mjs): crop of the frame image + file:line list
+section("render-html design block");
+{
+  // valid PNG (white, blue rect at 2x of the node box) built here: no binary in the repo
+  const crc = (buf) => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; };
+  const chunk = (type, data) => { const t = Buffer.concat([Buffer.from(type), data]); const o = Buffer.alloc(8 + data.length + 4); o.writeUInt32BE(data.length, 0); t.copy(o, 4); o.writeUInt32BE(crc(t), 8 + data.length); return o; };
+  const pw = 780, ph = 1600, row = 1 + pw * 3, raw = Buffer.alloc(row * ph, 255);
+  for (let y = 0; y < ph; y++) { raw[y * row] = 0; for (let x = 0; x < pw; x++) { const blue = x >= 80 && x < 680 && y >= 1000 && y < 1100; if (blue) { raw[y * row + 1 + x * 3] = 30; raw[y * row + 2 + x * 3] = 90; } } }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(pw, 0); ihdr.writeUInt32BE(ph, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  mkdirSync(path.join(T, "dg/out"), { recursive: true });
+  mkdirSync(path.join(T, "dg/design"), { recursive: true });
+  writeFileSync(path.join(T, "dg/design/AUTH-01-M.png"), png);
+  writeFileSync(path.join(T, "dg/design/bad.png"), "not a png at all, just text bytes");
+  const base = readJson(path.join(T, "W/results.json"));
+  const mk = (design) => ({ ...base, cases: base.cases.map((c) => (c.id === "F-001" ? { ...c, design } : c)) });
+  const ent = (id, box, extra = {}) => ({ id, frame: "AUTH-01-M", size: { w: 390, h: 800 }, box, image: "../design/AUTH-01-M.png", ...extra });
+  const full = { frame: "AUTH-01-M", ids: [ent("AUTH-01-M-AU-06", { x: 40, y: 500, w: 300, h: 50 }), ent("AUTH-01-M-AU-07", { x: 40, y: 500, w: 300, h: 50 })],
+    code: { "AUTH-01-M-AU-06": { refs: [{ file: "src/a.vue", line: 3 }], more: 2 }, "AUTH-01-M-AU-07": { refs: [], more: 0 }, "<ONLY-CODE>": { refs: [{ file: "src/<b>.vue", line: 9 }], more: 0 } } };
+  const render = (name, design) => {
+    const rf = path.join(T, "dg/out", `${name}.json`); writeFileSync(rf, JSON.stringify(mk(design)));
+    const o = path.join(T, "dg/out", name);
+    const r = run("core/render-html.mjs", [rf, "--out", o]);
+    return { r, html: existsSync(path.join(o, "index.html")) ? readFileSync(path.join(o, "index.html"), "utf8") : "" };
+  };
+  const a = render("full", full);
+  const n = (re, s) => (s.match(re) || []).length;
+  check("design block: title, IDs, file:line, +k more", a.html.includes("Design &amp; code") && a.html.includes("AUTH-01-M-AU-06") && a.html.includes("src/a.vue:3") && /\+2 more/.test(a.html), a.r.all);
+  check("design block: one PNG data URI for two IDs of one frame", n(/data:image\/png;base64,/g, a.html) === 1, String(n(/data:image\/png;base64,/g, a.html)));
+  check("design block: texts escaped, code-only ID still listed", a.html.includes("src/&lt;b&gt;.vue:9") && !a.html.includes("src/<b>.vue"), "");
+  // scale 2 (780/390): background-size = frame width in px, offset = -box x/y
+  check("design block: crop positioned from box and size.w, red outline, square", /background-size:\s*[\d.]+px/.test(a.html) && /class="dcrop fr-0"/.test(a.html), a.html.slice(a.html.indexOf("class=\"dcrop") - 100, a.html.indexOf("class=\"dcrop") + 400));
+  for (const [name, d] of [["null", { ...full, ids: full.ids.map((e) => ({ ...e, image: null })) }], ["missing", { ...full, ids: full.ids.map((e) => ({ ...e, image: "../design/none.png" })) }], ["bad", { ...full, ids: full.ids.map((e) => ({ ...e, image: "../design/bad.png" })) }], ["nosize", { ...full, ids: full.ids.map((e) => ({ ...e, size: undefined })) }]]) {
+    const b = render(name, d);
+    check(`design block, image ${name}: block present, no crop, no crash`, b.r.code === 1 && b.html.includes("Design &amp; code") && b.html.includes("src/a.vue:3") && !b.html.includes("data:image/png") && !b.html.includes('class="dcrop'), b.r.all);
+  }
+  const none = render("nodesign", undefined);
+  check("no design → no block", none.r.code === 1 && !none.html.includes("Design &amp; code"), none.r.all);
+}
+
 // ── cleanup-list ──────────────────────────────────────────────────────────────
 section("cleanup-list");
 {
@@ -604,7 +644,7 @@ section("code-ref");
   const cs = (id) => R.cases.find((c) => c.id === id) || {};
   const d1 = cs("TC-AUTH-01-M-01").design || {};
   check("collect: failed case gets design + code", d1.code?.[ID]?.refs.length === 1 && d1.code[ID].refs[0].file === "src/a.vue" && d1.code[ID].refs[0].line === 2, JSON.stringify(d1));
-  check("collect: design.frame from anchor; ids[] frame/box/image (relative to results.json)", d1.frame === "AUTH-01-M" && d1.ids?.[0]?.id === ID && d1.ids[0].box.w === 3 && d1.ids[0].image === "../../design/AUTH-01-M.png", JSON.stringify(d1));
+  check("collect: design.frame from anchor; ids[] frame/box/image (relative to results.json)", d1.frame === "AUTH-01-M" && d1.ids?.[0]?.id === ID && d1.ids[0].box.w === 3 && d1.ids[0].size?.w === 390 && d1.ids[0].size?.h === 844 && d1.ids[0].image === "../../design/AUTH-01-M.png", JSON.stringify(d1));
   const d2 = cs("TC-AUTH-01-M-02").design || {};
   check("collect: frame code in UI column → frame entry with screen size; kit uiIds searched", d2.ids?.[0]?.box?.w === 390 && d2.code?.["FROM-KIT-1"]?.refs[0].file === "src/b.vue", JSON.stringify(d2));
   check("collect: image null when the file is missing", cs("TC-AUTH-02-M-UI").design?.ids?.[0]?.image === null, JSON.stringify(cs("TC-AUTH-02-M-UI").design));

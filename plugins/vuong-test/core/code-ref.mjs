@@ -66,9 +66,10 @@ export function codeRefs(ids, roots, { attr = "data-vd-id", max = 5, base = root
 
 /**
  * Adds `design` to the FAILED cases of results.json that have at least one design ID to search (the case's UI column +
- * `uiIds` of its tests): { frame, ids: [{ id, frame, box, image }], code: { [id]: { refs, more } } }.
+ * `uiIds` of its tests): { frame, ids: [{ id, frame, size, box, image }], code: { [id]: { refs, more } } }.
  *   frame = the case anchor when it is a frame of design-data, else the frame of the first ID found in design-data, else null.
- *   ids   = searched IDs present in design-data (a frame code gives the screen size as box); image = the screen image
+ *   ids   = searched IDs present in design-data (a frame code gives the screen size as box); size = {w,h} of its
+ *           screen (the report scales the crop by it); image = the screen image
  *           (`image` field, else <frame>.png, next to design-data.json) relative to `resultsDir`, null when missing.
  *   code  = codeRefs for every searched ID (also IDs not in design-data). Source dirs and attribute come from the
  *           test.config.json `ui` block (defaults ["src"], "data-vd-id"), dirs relative to the repo root.
@@ -98,10 +99,10 @@ export function addDesign(cases, tests, W, resultsDir) {
     if (!index) return null;
     if (index.ids.has(id)) {
       const n = index.ids.get(id);
-      return { id, frame: n.frame, box: n.box };
+      return { id, frame: n.frame, size: screen(n.frame)?.size ?? null, box: n.box };
     }
     const s = index.frames.has(id) && screen(id);
-    return s ? { id, frame: id, box: { x: 0, y: 0, w: s.size?.w ?? null, h: s.size?.h ?? null } } : null;
+    return s ? { id, frame: id, size: s.size ?? null, box: { x: 0, y: 0, w: s.size?.w ?? null, h: s.size?.h ?? null } } : null;
   };
   const image = (frame) => {
     const f = path.join(dd.dir, screen(frame)?.image || `${frame}.png`);

@@ -30,7 +30,8 @@
 //      inst    = { main (component name), set (component set name, when in one), props: { [name]: value }, remote? (true) }
 //      svg     = key in svgs: VECTOR, BOOLEAN_OPERATION, STAR, POLYGON, a partial-arc ELLIPSE, and an icon container: a FRAME /
 //                GROUP / COMPONENT / INSTANCE (never the screen) with no visible fill, stroke or effect of its own whose
-//                visible subtree is only vector leaves (those types and LINE) under such containers; an auto-layout one with
+//                visible subtree is only vector leaves (those types and LINE; a full ELLIPSE / RECTANGLE without an image
+//                fill too, when the subtree has at least one other vector leaf) under such containers; an auto-layout one with
 //                >= 2 children is not one (its layout is kept, each child is read). No size cap: a vector-only subtree of
 //                any size is one picture (the HTML path makes any inline <svg> one node). A node with paint of its own
 //                (a button, a switch track) is never collapsed: its vector-only child is the icon. Children of an svg node
@@ -141,12 +142,17 @@ const BOX = ['FRAME', 'GROUP', 'COMPONENT', 'INSTANCE'];
 const shown = (ps) => Array.isArray(ps) && ps.some((p) => p.visible !== false);
 const ownPaint = (n) => shown(n.fills) || shown(n.strokes) || (Array.isArray(n.effects) && n.effects.some((e) => e.visible !== false));
 const vecLeaf = (n) => LEAF.includes(n.type) || (n.type === 'ELLIPSE' && partialArc(n));
-const vecOnly = (n) => {
+// a full ELLIPSE / RECTANGLE (no image fill) counts as a vector leaf inside an icon that has a real vector leaf
+// (clock, info, radio); a container of such shapes only is a box, not an icon
+const shapeLeaf = (n) => (n.type === 'ELLIPSE' || n.type === 'RECTANGLE') && !(Array.isArray(n.fills) && n.fills.some((p) => p.visible !== false && p.type === 'IMAGE'));
+const vecTree = (n) => {
   if (!BOX.includes(n.type) || ownPaint(n) || !Array.isArray(n.children)) return false;
   const kids = n.children.filter((c) => c.visible !== false);
   if (!kids.length || (kids.length >= 2 && typeof n.layoutMode === 'string' && n.layoutMode !== 'NONE')) return false;
-  return kids.every((c) => vecLeaf(c) || vecOnly(c));
+  return kids.every((c) => vecLeaf(c) || shapeLeaf(c) || vecTree(c));
 };
+const anyVec = (n) => Array.isArray(n.children) && n.children.some((c) => c.visible !== false && (vecLeaf(c) || anyVec(c)));
+const vecOnly = (n) => vecTree(n) && anyVec(n);
 // raster rule (ruling R5, amends R1): what a browser cannot paint alone: isMask, BOOLEAN_OPERATION, a node blend mode
 // other than NORMAL / PASS_THROUGH, a fill blend mode, a SOLID fill above a gradient / image fill. Never the screen
 // root, never a node with a TEXT below it (its structure is kept; figma-source notes the paint). Stacked solid fills

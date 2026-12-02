@@ -46,6 +46,12 @@ test('readScreenPayload: tree, layout, segments, instance, svg, nothing written'
   const before = fig._log.length;
   const code = readScreenPayload(home.id);
   assert.ok(!/figma\.create|setPluginData|setSharedPluginData|appendChild|\.mainComponent\b/.test(code));
+  // final review M8: no setter call, remove / resize, and no assignment to a node (the walk's node names) or to figma
+  // except the runtime flag skipInvisibleInstanceChildren
+  const WRITE = /\.set[A-Z]\w*\(|\.remove\(|\.resize\(|\.insertChild\(|\b(n|root|pg|f|m|ch|c|parent|im)\.\w+\s*(=(?!=)|\+=|-=)|\bfigma\.(?!skipInvisibleInstanceChildren\b)\w+\s*=(?!=)/;
+  for (const c of [code, listScreensPayload(null)]) assert.doesNotMatch(c, WRITE);
+  assert.match('n.name = "x"', WRITE);
+  assert.match('figma.currentPage = p', WRITE);
   const r = await run(code, fig);
   assert.doesNotThrow(() => checkRead(r));
   assert.equal(fig._log.length, before);
@@ -393,4 +399,22 @@ test('R5: a blend / mask / paint-blend / solid-over-gradient node with text belo
   assert.ok(npb.raster in r.images);
   assert.ok(nov.raster in r.images);
   assert.equal(nun.raster, undefined);
+});
+
+// ---- final review M3: a full ellipse / rectangle inside a vector-only icon stays part of it ----
+test('M3: paintless frame > [ellipse (stroke), vector] is one svg; a paintless frame > painted rectangle alone is not', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const clock = kid(s, fig.createFrame()); clock.name = 'ic-clock'; clock.resize(24, 24); clock.fills = [];
+  const ring = kid(clock, fig.createEllipse()); ring.resize(20, 20); ring.fills = []; ring.strokes = [solid(0, 0, 0)];
+  kid(clock, fig.createVector());
+  const box = kid(s, fig.createFrame()); box.name = 'Holder'; box.fills = [];
+  const rect = kid(box, fig.createEllipse()); rect.type = 'RECTANGLE'; rect.fills = [solid(1, 0, 0)]; // the fake has no createRectangle
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const [nc, nb] = r.root.kids;
+  assert.ok(nc.svg in r.svgs);
+  assert.equal(nc.kids, undefined);
+  assert.equal(nb.svg, undefined);
+  assert.equal(nb.kids[0].type, 'RECTANGLE');
 });

@@ -22,25 +22,22 @@
 //     target (with normalize): normalize(items) as runFile calls it (all screens at once, items { screen, inferred,
 //       modelled }); the target is kept as returned: no settleHug (no proxy measured the HUG sizes; Figma sizes them
 //       when it builds).
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { toScreen } from './figma-source.mjs';
+import { sha1 } from './figma-carrier.mjs';
+import { pngSize } from './figma-check.mjs';
 
 export const FIGMA_SKIP = 'verify: not applicable (Figma source)';
 export class FigmaSourceError extends Error {}
 
 const AGAIN = 'run source.mjs again';
-const sha1 = (b) => createHash('sha1').update(b).digest('hex');
 
-// { w, h } of a PNG (IHDR), or null
-export function pngSize(buf) {
-  if (!buf || buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47 || buf.toString('ascii', 12, 16) !== 'IHDR') return null;
-  return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
-}
+// { w, h } of a PNG (figma-check pngSize), or null
+const sizeOf = (buf) => { try { const [w, h] = pngSize(buf); return { w, h }; } catch { return null; } };
 
 function shotInfo(file, buf, W, H) {
-  const s = pngSize(buf);
+  const s = sizeOf(buf);
   if (!s) return { shot: { file, w: null, h: null, scale: null }, note: `${file} is not a PNG: the screen picture may not show` };
   const scale = [2, 1].find((k) => s.w === W * k && s.h === H * k) ?? null;
   return { shot: { file, ...s, scale }, note: scale ? null : `${file} is ${s.w} × ${s.h} px, the screen ${W} × ${H} px (neither 1x nor 2x): the picture is used as it is` };

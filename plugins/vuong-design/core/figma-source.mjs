@@ -7,7 +7,7 @@
 //   screen = { id, name, W: [w, w], oneWidth: true, tree: INode, vars, svgDefs, fontsRendered, fontSubs: [], darkMode,
 //              figma: { nodeIds: { [irId]: figma node id }, vars: { [variable name]: { id, collection } } } }
 //     figma.vars (ruling R4): the Figma identity of each entry of vars, so the tokens built from them stay these variables.
-//     id (ruling R3) = classOf(name) with spaces -> '-', unless empty or in `taken` (a Set of the ids the other screens
+//     id (ruling R3, screenIdOf(name, index, taken)) = classOf(name) with spaces -> '-', unless empty or in `taken` (a Set of the ids the other screens
 //       use: uniqueness across screens is the caller's job), then `s<index>`.
 //     INode = { id, kind: frame | text | icon | image, tag, cls, rA, rB (= rA, one width), paint, font?, runs?, icon?,
 //               src? fit? pos? alt? (images), tok? }; ids 'n', 'n.0', 'n.0.1' (kids numbered after dropped nodes).
@@ -33,13 +33,17 @@
 // figmaDecl(reads) -> { classes: { [setClass]: { name, kind, variants: { [axis]: [class] } } }, origin: 'figma' }
 //   one entry per component set that has an instance in the reads (sorted keys); vd-components.json `classes` shape.
 //
+// screenIdOf(name, index, taken) -> the R3 screen id (toScreen's; source.mjs gives a failed screen its id with it).
+// foldOverlay(RNode) -> RNode: the border overlay fold of the mapping below (exported for its tests).
+//
 // Mapping (Figma -> IR / spec):
 //  - kind / tag / t: TEXT -> text span 'T' (no characters: an empty frame); a node with `raster` (ruling R5: mask,
 //    boolean, blend, a fill blend, a solid above a gradient / image; never the root, never over text) -> image img 'I'
 //    of that PNG (the read has no kids for it: baked in; paint {});
 //    `svg` -> icon svg 'V'; a leaf whose only fill is an image -> image img 'I'; an instance -> tag by its set (main)
 //    name: textarea; select | dropdown -> select; input | field | textfield -> input; button | btn -> button; else div;
-//    everything else frame div 'F'. A LINE becomes a frame as tall as its stroke, filled with the stroke colour.
+//    everything else frame div 'F'. A LINE becomes a frame as tall as its stroke, filled with the stroke colour; a LINE
+//    turned 90 / 270 deg a bar as wide as its stroke, from its start point (90 up, 270 down; no rotation note).
 //    A node of 0 x 0 is dropped.
 //  - cls: classOf(layer name); a TEXT named by its characters (read txt.autoName, else name = characters) has none.
 //    An instance: its set class (slug of the set name, spaces -> '-': one class; main
@@ -250,9 +254,10 @@ function textNamed(n) {
 // a border overlay: the topmost child, a FRAME / RECTANGLE at 0, 0 of the parent's size, stretched both ways (absolute
 // in an auto-layout parent), solid strokes only (no fill, effect, kids, opacity, blend, rotation; the parent's radius),
 // over a parent without strokes. The builder draws a per-side border so (strokeOverlay); a designer's own is the same.
-// -> the parent with the overlay's strokes and without that child (the caller marks the spec strokeOverlay)
+// -> the parent with the overlay's strokes (sw, sa, dash, stroke-weight bindings) and without that child (the caller marks
+// the spec strokeOverlay)
 const near = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.5;
-function foldOverlay(n) {
+export function foldOverlay(n) {
   const kids = n.kids || [];
   const c = kids[kids.length - 1];
   if (!c || n.type === 'TEXT' || (n.strokes || []).length) return n;
@@ -266,7 +271,9 @@ function foldOverlay(n) {
   if (!ok) return n;
   const out = { ...n, strokes: c.strokes, kids: kids.slice(0, -1) };
   for (const k of ['sw', 'sa', 'dash']) if (c[k] !== undefined) out[k] = c[k]; else delete out[k];
-  if (c.bound && c.bound.strokes) out.bound = { ...(n.bound || {}), strokes: c.bound.strokes };
+  // stroke paint variables ride in strokes[].var; the stroke-weight bindings move with them
+  const wb = Object.entries(c.bound || {}).filter(([k]) => /^stroke(Top|Right|Bottom|Left)?Weight$/.test(k));
+  if (wb.length) out.bound = { ...(n.bound || {}), ...Object.fromEntries(wb) };
   return out;
 }
 
@@ -286,8 +293,12 @@ export function toScreen(read, { index = 0, taken } = {}) {
     const n = foldOverlay(n0);
     const lay0 = n.layout || {};
     const name = n.name;
-    const x = ox + n.x, y = oy + n.y;
-    let w = n.w, h = n.h;
+    // a LINE turned a quarter (90 / 270 deg: exact) is a vertical bar from its start point; Figma's rotation is
+    // counter-clockwise, so 90 runs up from (x, y) and -90 / 270 down
+    const quarter = n.type === 'LINE' && n.h < 0.01 && typeof n.rot === 'number' && Math.abs((((n.rot % 180) + 180) % 180) - 90) < 0.01;
+    const nx = n.x, ny = quarter && Math.sin((n.rot * Math.PI) / 180) > 0 ? n.y - n.w : n.y;
+    const x = ox + nx, y = oy + ny;
+    let w = quarter ? 0 : n.w, h = quarter ? n.w : n.h;
     const fills = n.fills || [], strokes = n.strokes || [];
     const solidFill = fills.find((p) => p.type === 'SOLID');
     const solids = fills.filter((p) => p.type === 'SOLID');
@@ -325,6 +336,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
       ir.kind = 'text'; ir.tag = 'span'; sn.t = 'T';
     }
     if (n.type === 'LINE' && h < 0.01 && solidStroke) h = sw[0] || 1;
+    if (quarter && solidStroke) w = sw[0] || 1;
 
     // geometry
     ir.rA = [r2(x), r2(y), r2(w), r2(h)];
@@ -345,7 +357,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
     if (typeof lay0.maxW === 'number') sn.max = lay0.maxW;
     if (parentLay !== undefined && (!parentLay || lay0.pos === 'ABSOLUTE')) {
       const cons = n.cons || {};
-      const abs = { x: r2(n.x), y: r2(n.y), c: CH[cons.h] || 'L' };
+      const abs = { x: r2(nx), y: r2(ny), c: CH[cons.h] || 'L' };
       const cy = CV[cons.v];
       if (cy) abs.cy = cy;
       sn.abs = abs;
@@ -394,7 +406,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
     if (lay0.clip && (sn.t === 'F' || sn.t === 'V')) paint.clip = true;
     if (!raster && n.blend) { unsup.push({ prop: 'blend', value: n.blend }); note(`blend mode ${n.blend} not carried: ${name}`); }
     if (!raster && n.mask) { unsup.push({ prop: 'mask', value: 'isMask' }); note(`mask not carried: ${name}`); }
-    if (n.rot) { unsup.push({ prop: 'rotation', value: `${n.rot}deg` }); note(`rotation not carried: ${name}`); }
+    if (n.rot && !quarter) { unsup.push({ prop: 'rotation', value: `${n.rot}deg` }); note(`rotation not carried: ${name}`); }
     if (unsup.length) paint.unsupported = unsup;
 
     // icon
@@ -515,8 +527,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
   }
   // style names on tok (text / effect styles) are not variables: they have no entry in vars
 
-  const base = one(classOf(read.name));
-  const id = base && !(taken && taken.has(base)) ? base : `s${index}`;
+  const id = screenIdOf(read.name, index, taken);
   const fontsRendered = {};
   for (const f of [...fonts].sort()) fontsRendered[f] = f;
   const screen = {
@@ -525,6 +536,12 @@ export function toScreen(read, { index = 0, taken } = {}) {
     figma: { nodeIds, vars: varMeta },
   };
   return { screen, spec, notes, absFrames };
+}
+
+// ruling R3: the screen id of a frame name; source.mjs (a failed screen) and pipeline-figma use this rule only
+export function screenIdOf(name, index, taken) {
+  const base = one(classOf(name));
+  return base && !(taken && taken.has(base)) ? base : `s${index}`;
 }
 
 export function figmaDecl(reads) {

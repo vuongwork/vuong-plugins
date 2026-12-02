@@ -34,13 +34,13 @@
 //  - stdout: a summary line, `failed: <name> (<error>)`, `changed: <name>` (done, the old read.json had a different
 //    hash for that node), `not found on page ...`, courier lines; last line `read.json: <path>`; 15 lines at most.
 //  - Exit 0 all done, 1 a screen failed / not found / a courier file refused, 2 usage (or no plugin connected).
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkRead, listScreensPayload, readScreenPayload } from './figma-read.mjs';
-import { classOf, figmaDecl, toScreen } from './figma-source.mjs';
+import { figmaDecl, screenIdOf, toScreen } from './figma-source.mjs';
+import { sha1 } from './figma-carrier.mjs';
 import { readProject, ProjectError } from './project-file.mjs';
 import { startBridge as realStartBridge } from './figma-bridge.mjs';
 import { installLines, installPlugin } from './figma-plugin-install.mjs';
@@ -58,7 +58,6 @@ class FileProblem extends Error {}
 
 const pad = (n) => String(n).padStart(2, '0');
 const writeJson = (p, o) => writeFileSync(p, `${JSON.stringify(o, null, 2)}\n`);
-const sha1 = (buf) => createHash('sha1').update(buf).digest('hex');
 const first = (e) => String((e && e.message) || e).split('\n')[0];
 const cutMsg = () => `the read ran out of its time budget (${BUDGETS.at(-1) / 1000} s) ${BUDGETS.length} times: split the screen in Figma or read it alone with --only`;
 
@@ -178,7 +177,7 @@ function finish(dir, source, page, picked, notFound, results, old, head = []) {
         reads.push(read);
       } catch (err) { e.status = 'failed'; e.error = `convert: ${first(err)}`; delete e.hash; }
     }
-    if (!id) { const base = classOf(e.name).replace(/ /g, '-'); id = base && !taken.has(base) ? base : `s${i + 1}`; }
+    if (!id) id = screenIdOf(e.name, i + 1, taken);
     taken.add(id);
     e.id = id;
   });

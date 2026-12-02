@@ -401,3 +401,33 @@ test('R5: a blend / mask node that kept its kids (text below) notes the paint an
   assert.ok(r.notes.includes('blend mode MULTIPLY not carried: Glow'));
   assert.ok(r.notes.includes('mask not carried: Clip'));
 });
+
+// ---- final review M1: the R3 screen id rule lives in one function ----
+test('M1: screenIdOf is the id toScreen gives (slug, spaces -> "-", else s<index> when empty or taken)', async () => {
+  const { screenIdOf } = await import('../core/figma-source.mjs');
+  assert.equal(screenIdOf('Log in / Main', 3, new Set()), 'log-in-main');
+  assert.equal(screenIdOf('Frame 12', 3, new Set()), 's3');
+  assert.equal(screenIdOf('Home', 4, new Set(['home'])), 's4');
+  assert.equal(conv([], { name: 'Log in / Main', opts: { index: 3, taken: new Set() } }).screen.id, screenIdOf('Log in / Main', 3, new Set()));
+});
+
+// ---- final review M4: a LINE turned 90 / 270 deg is a vertical bar ----
+test('M4: rotated LINE (90 up from its start, -90 / 270 down) -> vertical bar, no rotation note; 45 deg still noted', () => {
+  const line = (rot, name) => N('LINE', name, { x: 10, y: 50, w: 40, h: 0, rot, strokes: [solid(0, 0, 0)], sw: [1, 1, 1, 1] });
+  const r = conv([N('FRAME', 'Box', { w: 200, h: 200, layout: { mode: 'NONE' }, kids: [line(90, 'Up'), line(-90, 'Down'), line(270, 'Down2'), line(45, 'Slant')] })]);
+  const k = r.screen.tree.kids[0].kids;
+  assert.deepEqual(k.slice(0, 3).map((n) => n.rA), [[10, 10, 1, 40], [10, 50, 1, 40], [10, 50, 1, 40]]);
+  assert.deepEqual(r.spec.kids[0].kids[0].abs, { x: 10, y: 10, c: 'L' });
+  assert.equal(r.spec.kids[0].kids[0].paint.bg, 'rgb(0, 0, 0)');
+  assert.deepEqual(r.notes.filter((x) => /rotation/.test(x)), ['rotation not carried: Slant']);
+});
+
+// ---- final review M9: folding an overlay keeps its stroke-weight variable bindings on the parent ----
+test('M9: foldOverlay moves the overlay stroke-weight bindings to the parent (other parent bindings kept)', async () => {
+  const { foldOverlay } = await import('../core/figma-source.mjs');
+  const parent = row([overlay({ bound: { strokeBottomWeight: 'V:w', strokeTopWeight: 'V:t', opacity: 'V:o' } })], { bound: { paddingTop: 'V:p' } });
+  const f = foldOverlay(parent);
+  assert.equal(f.kids.length, 0);
+  assert.deepEqual(f.bound, { paddingTop: 'V:p', strokeBottomWeight: 'V:w', strokeTopWeight: 'V:t' });
+  assert.deepEqual(foldOverlay(row([overlay()])).bound, undefined);
+});

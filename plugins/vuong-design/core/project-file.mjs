@@ -10,7 +10,8 @@
 //   "out": "build/vd-ds",            // ds.mjs output folder
 //   "ids": "ids",                    // the ID ledger folder (ids.mjs); default <project folder>/ids
 //   "rules": "vd-rules.json", "names": "vd-names.json", "allowlist": "vd-allowlist.json", "components": "vd-components.json",
-//   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens" },
+//   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens", "route": "bridge" },
+//                                    // route "courier" (no Figma Desktop): plan makes ~400 KB batches (figma.mjs --batch-kb)
 //   "themes": { "Dark": "screens-dark.html" }   // more pages of the same screens in another theme: each one's :root
 //                                              // colours become a mode of the Figma Role collection (figma.mjs --theme)
 // }
@@ -37,7 +38,7 @@ const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'a
 const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components']);
 const NUM = ['viewport', 'widenBy'];
 const DEFAULT_FILES = { rules: 'vd-rules.json', allowlist: 'vd-allowlist.json' };
-const FIGMA = { out: 'path', file: 'string', page: 'string' };
+const FIGMA = { out: 'path', file: 'string', page: 'string', route: ['bridge', 'courier'] };
 
 export function readProject(path) {
   const abs = resolve(path);
@@ -66,6 +67,7 @@ export function readProject(path) {
       for (const [fk, fv] of Object.entries(v)) {
         if (!FIGMA[fk]) throw new ProjectError(`${abs}: unknown key "figma.${fk}" (known: ${Object.keys(FIGMA).join(', ')})`);
         if (typeof fv !== 'string' || !fv.trim()) throw new ProjectError(`${abs}: "figma.${fk}" must be a non-empty string`);
+        if (Array.isArray(FIGMA[fk]) && !FIGMA[fk].includes(fv)) throw new ProjectError(`${abs}: "figma.${fk}" must be ${FIGMA[fk].map((x) => `"${x}"`).join(' or ')}`);
         out.figma[fk] = FIGMA[fk] === 'path' ? resolve(dir, fv) : fv;
       }
     } else if (k === 'themes') {

@@ -31,7 +31,8 @@ test('readProject resolves paths against its folder and refuses unknown keys, ba
   assert.equal(p.root, '.screen');
   assert.equal(p.figma.out, join(d, 'build', 'fig'));
   assert.equal(p.figma.file, 'My file');
-  for (const bad of [{ version: 2, html: 'a' }, { version: 1 }, { version: 1, html: 'a', rools: 'x' }, { version: 1, html: 'a', viewport: '390' }, { version: 1, html: 'a', figma: { outt: 'x' } }, { version: 1, html: '' }]) {
+  assert.equal(readProject(put(d, 'r.json', { version: 1, html: 'a', figma: { out: 'f', route: 'courier' } })).figma.route, 'courier');
+  for (const bad of [{ version: 1, html: 'a', figma: { route: 'mcp' } }, { version: 2, html: 'a' }, { version: 1 }, { version: 1, html: 'a', rools: 'x' }, { version: 1, html: 'a', viewport: '390' }, { version: 1, html: 'a', figma: { outt: 'x' } }, { version: 1, html: '' }]) {
     assert.throws(() => readProject(put(d, 'bad.json', bad)), ProjectError, JSON.stringify(bad));
   }
   assert.throws(() => readProject(join(d, 'none.json')), /not found/);
@@ -145,6 +146,16 @@ test('next: the Figma steps follow once every screen passes: plan, send, shots, 
   let n = nextSteps(s.project()).next;
   assert.equal(n.id, 'figma-send');
   assert.match(n.cmd, /serve --out .* --file Design --send pending --shots/);
+  // the courier route plans bigger batches: a plan of 50 KB batches is made again with --batch-kb 400, and kept after
+  const cp = readProject(put(s.d, 'pc.json', { version: 1, html: 'ui.html', out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', figma: { out: 'fig', file: 'Design', route: 'courier' } }));
+  n = nextSteps(cp).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.match(JSON.stringify(nextSteps(cp).steps), /50 KB batches, the courier route takes 400 KB/);
+  assert.match(n.cmd, / --batch-kb 400/);
+  age(put(F, 'state.json', { idsDir: IDS_DIR, batchKb: 400, batches: { 'batch-01': { status: 'pending' } }, screens: { s0: { status: 'pending' } } }), 3000);
+  assert.equal(nextSteps(cp).next.id, 'figma-send');
+  assert.equal(nextSteps(s.project()).next.id, 'figma-plan', 'and back to the bridge: 50 KB again');
+  state('pending', 3000);
   state('done', 3000);
   assert.equal(nextSteps(s.project()).next.id, 'figma-shots');
   age(put(F, 'shot-s0.png', 'png'), 3100);

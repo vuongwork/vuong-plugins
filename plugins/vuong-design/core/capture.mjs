@@ -33,7 +33,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { launchBrowser } from './browser.mjs';
-import { defaultFontMap } from './font-map.mjs';
+import { defaultFontMap, isIconFont as isIconFamily, ICON_FONT_SOURCE } from './font-map.mjs';
 import { resolveFamily } from './figma-model.mjs';
 
 const MIN_SAFE_DELTA = 24;
@@ -90,7 +90,7 @@ export function chooseWiden(W, bps, requested = 120) {
 
 // ---------------- in-page measurement (serialised into the page; must be self-contained) ----------------
 
-function measurePage({ rootSel, widenSel, extras, nameOf, vars: wantVars }) {
+function measurePage({ rootSel, widenSel, extras, nameOf, vars: wantVars, iconFont }) {
   let roots;
   try { roots = [...document.querySelectorAll(rootSel)]; } catch (e) { return { badSelector: String(e.message || e) }; }
   if (!roots.length) return { count: 0 };
@@ -607,7 +607,9 @@ function measurePage({ rootSel, widenSel, extras, nameOf, vars: wantVars }) {
   };
   const font = (cs, el) => ({ ff: cs.fontFamily, fs: cs.fontSize, fw: cs.fontWeight, fst: cs.fontStyle, lh: lhPx(cs), ls: cs.letterSpacing,
     c: cs.color, td: el ? tdOf(el, cs) : cs.textDecorationLine, tt: cs.textTransform, ta: cs.textAlign, ws: cs.whiteSpace });
-  const isIconFont = (cs) => /Material (Symbols|Icons)/i.test(cs.fontFamily);
+  // same test as font-map isIconFont, rebuilt here because this function runs in the page (no imports)
+  const iconRe = new RegExp(iconFont, 'i');
+  const isIconFont = (cs) => cs.fontFamily.split(',').some((f) => iconRe.test(f.trim().replace(/^["']|["']$/g, '').trim()));
   const isInlineNoBox = (el) => {
     const cs = getComputedStyle(el);
     return cs.display === 'inline' && cs.visibility === 'visible' && !hasBox(cs) && pad(cs).every((v) => v === 0) && !el.dataset.pseudo &&
@@ -1084,7 +1086,6 @@ async function applyOverride({ rootSel, map, links, faces, timeoutMs, probeText 
   return failed;
 }
 
-const ICON_FAMILY = /Material (Symbols|Icons)/i;
 
 // In page: which families have a web face (@font-face rule or font link) in this document
 function webFacesIn({ fams }) {
@@ -1126,7 +1127,7 @@ async function overrideFonts(page, rootSel, fo) {
   const map = {}; const subOf = {}; const keep = {};
   for (const list of Object.keys(rendered)) {
     const r = resolveFamily(fo.fontMap, list, rendered[list]);
-    if (r.sub) { map[list] = r.ff; subOf[list] = r.sub; } else if (r.ff && !ICON_FAMILY.test(r.ff)) keep[list] = r.ff;
+    if (r.sub) { map[list] = r.ff; subOf[list] = r.sub; } else if (r.ff && !String(r.ff).split(',').some(isIconFamily)) keep[list] = r.ff;
   }
   const targets = [...new Set(Object.values(map))];
   // R41: a family Figma has must render from its Google Fonts face (the face the proxy and Figma use), not from a
@@ -1343,7 +1344,7 @@ export async function captureScreens(htmlPath, opts = {}) {
   const abs = resolve(htmlPath);
   if (!existsSync(abs)) throw new Error(`không đọc được file HTML: ${abs}`);
   const url = pathToFileURL(abs).href;
-  const args = { rootSel: root, widenSel: widen || null, nameOf: nameOf || null, extras: null, vars: true };
+  const args = { rootSel: root, widenSel: widen || null, nameOf: nameOf || null, extras: null, vars: true, iconFont: ICON_FONT_SOURCE };
 
   const browser = await launchBrowser();
   try {

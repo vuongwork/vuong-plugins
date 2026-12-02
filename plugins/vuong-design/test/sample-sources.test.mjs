@@ -185,3 +185,44 @@ test('expandSource: txt-html writes page files; txt-css, html, doc, image, dir, 
   const u = expandSource(put(d, 'x.psd'), work);
   assert.deepEqual(u.notes, ['cannot read this type yet: .psd; export it as HTML or a screenshot']);
 });
+
+test('detectKind: large prose .txt is classified fast (linear CSS check)', () => {
+  const d = tmp();
+  const f = put(d, 'big.txt', 'Calm colours and generous spacing, please. '.repeat(7000));
+  const t0 = Date.now();
+  assert.equal(detectKind(f), 'doc');
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+  const g = put(d, 'braces.txt', '{ '.repeat(100000));
+  const t1 = Date.now();
+  assert.equal(detectKind(g), 'doc');
+  assert.ok(Date.now() - t1 < 1000);
+});
+
+test('splitHtmlTxt: label is the last comment before the page; a truncated tail keeps inner comments', () => {
+  const r = splitHtmlTxt('<!-- first -->\nhere is the next one:\n<!-- B -->\n<!DOCTYPE html><html></html>');
+  assert.equal(r[0].label, 'B');
+  const r2 = splitHtmlTxt('<html><body>a <!-- c1 --> keep <!-- next -->\n<html><body>b</body></html>');
+  assert.equal(r2.length, 2);
+  assert.ok(r2[0].html.includes('keep') && r2[0].html.includes('c1'));
+  assert.ok(!r2[0].html.includes('next'));
+  assert.equal(r2[1].label, 'next');
+});
+
+test('expandSource: bad sources become notes, not exceptions', () => {
+  const d = tmp();
+  const work = join(d, 'work');
+  const url = expandSource('https://example.com/x', work);
+  assert.equal(url.kind, 'unknown');
+  assert.equal(url.notes.length, 1);
+  for (const name of ['missing.html', 'missing.zip', 'missing.txt', 'missing.png']) {
+    const r = expandSource(join(d, name), work);
+    assert.equal(r.notes.length, 1, name);
+    assert.match(r.notes[0], /not found/);
+    assert.deepEqual(r.pages, []);
+  }
+  const bad = put(d, 'bad.zip', 'not a zip at all');
+  const z = expandSource(bad, work);
+  assert.equal(z.kind, 'zip');
+  assert.equal(z.notes.length, 1);
+  assert.match(z.notes[0], /cannot read .*bad\.zip: zip/);
+});

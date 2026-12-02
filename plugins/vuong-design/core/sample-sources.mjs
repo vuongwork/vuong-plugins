@@ -47,17 +47,31 @@ export function parseFigmaLink(s) {
 
 const HTML_DOC = /<!doctype\s+html|<html[\s>]/i;
 const HTML_FRAGMENT = /<(div|section|main|body|header|footer|nav|form|ul|table|style)[\s>]/i;
-const CSS_RULE = /[^{}]+\{[^{}]*:[^{}]*\}/;
 const CSS_THEME = /:root|(^|[\s{;])--[\w-]+\s*:/;
+
+// Linear scan for a 'selector { prop: value }' block (a regex with [^{}]+ is quadratic on prose without braces).
+function hasCssRule(text) {
+  let open = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 123) open = i; // {
+    else if (c === 125 && open >= 0) { // }
+      if (text.slice(open + 1, i).includes(':') && /\S/.test(text.slice(Math.max(0, open - 200), open))) return true;
+      open = -1;
+    }
+  }
+  return false;
+}
 
 function classifyText(text) {
   if (HTML_DOC.test(text) || HTML_FRAGMENT.test(text)) return 'txt-html';
-  if (CSS_THEME.test(text) || CSS_RULE.test(text)) return 'txt-css';
+  if (CSS_THEME.test(text) || hasCssRule(text)) return 'txt-css';
   return 'doc';
 }
 
 export function detectKind(src) {
   if (parseFigmaLink(src)) return 'figma';
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(src)) return 'unknown';
   const ext = extname(src).toLowerCase();
   if (ext === '.zip') return 'zip';
   let st = null;
@@ -93,15 +107,16 @@ export function splitHtmlTxt(text) {
   starts.forEach((s, i) => {
     const limit = i + 1 < starts.length ? starts[i + 1].pos : text.length;
     const before = text.slice(prevEnd, s.pos);
-    const lm = before.match(/<!--([\s\S]*?)-->\s*$/);
-    const label = lm && lm[1].trim() ? lm[1].trim() : `page ${i + 1}`;
+    const ci = before.lastIndexOf('<!--');
+    const lbl = ci >= 0 && before.slice(ci).trimEnd().endsWith('-->') ? before.slice(ci + 4, before.trimEnd().length - 3).trim() : '';
+    const label = lbl || `page ${i + 1}`;
     let seg = text.slice(s.pos, limit);
     const close = [...seg.matchAll(/<\/html\s*>/gi)].pop();
     if (close) {
       seg = seg.slice(0, close.index + close[0].length);
     } else {
-      const nl = i + 1 < starts.length ? seg.match(/<!--[\s\S]*?-->\s*$/) : null;
-      if (nl) seg = seg.slice(0, nl.index);
+      const ti = i + 1 < starts.length ? seg.lastIndexOf('<!--') : -1;
+      if (ti >= 0 && seg.slice(ti).trimEnd().endsWith('-->')) seg = seg.slice(0, ti);
     }
     pages.push({ label, html: seg.trim() });
     prevEnd = s.pos + seg.length;
@@ -165,7 +180,9 @@ export function sourceId(kind, src) {
 
 export function expandSource(src, workDir) {
   const kind = detectKind(src);
-  const id = sourceId(kind, src);
+  const isLink = /^[a-z][a-z0-9+.-]*:\/\//i.test(src);
+  let id;
+  try { id = sourceId(kind, src); } catch { id = sha8('unreadable:', String(src)); }
   const out = { id, kind, pages: [], themeFiles: [], docs: [], images: [], notes: [] };
   const scratch = join(resolve(workDir), id, 'src');
   const fromDir = (dir) => {
@@ -180,10 +197,23 @@ export function expandSource(src, workDir) {
     }
   };
   if (kind === 'figma') return out;
+  if (isLink) {
+    out.notes.push(`cannot read ${src}: only Figma links are supported as links`);
+    return out;
+  }
+  if (!existsSync(src)) {
+    out.notes.push(`cannot read ${src}: not found`);
+    return out;
+  }
   const abs = resolve(src);
   if (kind === 'zip') {
     rmSync(scratch, { recursive: true, force: true });
-    extractZip(abs, scratch);
+    try {
+      extractZip(abs, scratch);
+    } catch (e) {
+      out.notes.push(`cannot read ${src}: ${e.message}`);
+      return out;
+    }
     fromDir(scratch);
   } else if (kind === 'dir') {
     fromDir(abs);

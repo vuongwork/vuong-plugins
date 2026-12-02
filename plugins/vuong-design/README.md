@@ -782,6 +782,41 @@ AI workflow with the bridge:
 2. Ask the user to open the plugin in the target file, then run `figma.mjs serve --out <dir> --file <its name> --send <the agreed batches> [--shots]`. It prints one line per job and a summary.
 3. `figma.mjs check --out <dir> [--mutate]`.
 
+## UI sample (`core/sample.mjs`)
+
+Plan 9 (spec `docs/superpowers/specs/2026-12-02-vuong-design-ui-sample-design.md`). `spec-to-html` asks whether the project has a UI sample (a look to copy); `sample.mjs` reads it into numbers, screenshots and documents so the model never has to read the sample's HTML or code. The script measures; the model looks at the screenshots and decides.
+
+```
+node PLUGIN/core/sample.mjs --out build/vd-sample --main <source> [--extra <source>]... [--figma-file <name>] [--route bridge|courier] [--shots N]
+node PLUGIN/core/sample.mjs --out build/vd-sample --ingest      # courier route: next round
+node PLUGIN/core/sample.mjs --out build/vd-sample               # status: each source unchanged | changed
+```
+
+- **Sources** (the kind is found from the path or the content; a `.txt` is whatever was pasted, so its content decides: HTML pages, a markup fragment, CSS-looking text, or a plain document):
+  - a Figma link (`figma.com/design/<key>/...`), at most one per run;
+  - a zip (unpacked into `<out>/sample/<id>/src`, read as a folder);
+  - a folder of code: pages (`.html`, up to 6) are measured, theme files (`.css`/`.scss`/`.less`, `tailwind.config.*`, `theme.*`, up to 40) are read as text only (never imported or run; no build, no `npm install`), documents (`.md`) are copied, root images are shots;
+  - an `.html` file; a `.txt` with one or several pasted pages; a document (`.md`, a design-system document); an image.
+- **Output** in `<out>/sample/`: `sample.json` (sources with role `main` / `extra`, `stats`, `shots`, `docs`, `fonts` with `inFigma`, `notes`, `status`), `<id>/stats.json` (top 16 rows of text colours, fills, strokes, fonts, type scale, radii, gaps, paddings, shadows, tracking, screen widths), `<id>/shot-NN.png`, `<id>/doc-NN.md`. The `<id>` is the first 8 characters of the SHA-1 of the content (the Figma file key for Figma), never the file name, so the same content is not read twice (`reused`; a Figma source cannot be checked). stdout is 15 lines at most; the last is the `sample.json` path. Exit 0 ok, 1 a read failed, 2 usage. A font Figma does not have (by `core/font-map.mjs`) prints as `font not in Figma: <family>`; icon fonts (Material Symbols) are left out of the font table.
+- **HTML and zip** run in local Chromium with JS on (a Tailwind CDN page draws nothing without it), at 390 and 1280 px. The network is limited to `cdn.tailwindcss.com`, `fonts.googleapis.com` and `fonts.gstatic.com` (plus `file:` and `data:`); any other request is blocked and listed in the source's notes. A WebSocket is answered inside Playwright and closed, never connected (`routeWebSocket`; a Playwright older than 1.48 lacks it, and the page is then not rendered at all), and its origin is listed the same way; service workers are blocked; WebRTC is removed from the page before its scripts run and Chromium starts with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, so no STUN / TURN packet leaves. Chromium for samples also starts with `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE <each allowed host>` (built from the allowlist) and `--dns-prefetch-disable`: no other name or IP is resolved, so `dns-prefetch` / `preconnect` links and DNS names cannot carry data out. Zip safety: the whole zip is refused, nothing written, when an entry has an absolute name, a drive letter, a `..` segment or is a symlink, or when it holds more than 2000 files or 200 MB unpacked; only stored and deflated entries are read.
+- **Figma, route bridge** (default, needs `--figma-file <name of the open file>` and Figma Desktop with the plugin of [Figma bridge](#figma-bridge) open in that file): one bridge run. The Figma file is only read, never written. One job (`sampleStatsPayload`) walks every page that has children on one shared 8 s budget and returns the statistics plus at most 12 screen candidates (id, page, size; no names); a page job runs only for a page that job did not reach (a note says how many went to this second round; it returns that page's screen candidates too), then a PNG of up to 3 picked screens from all candidates (the biggest frames, skipping pages named like component / cover / archive; none found: a note). The old files of the source are replaced only when the whole run succeeded. Every result is checked by its hash; a failed job stops the run and is named.
+- **Figma, route courier** (`--route courier`, no Figma Desktop needed; read-only like the bridge, so it does not use the carrier of `figma.mjs`): round 1 writes `figma/sample.js`; the printed line names `figma/courier.txt`, the pairs (script -> result file) for the `vd-figma-courier` agent, which sends each with `use_figma` by retyping and saves the result verbatim (no upload, no download, nothing written into the Figma file). Run `--ingest` again: it reads `sample.json`, and only when pages were left it writes `page-NN.js` and reads `page-NN.json`; then it prints one `get_screenshot nodeId <id> -> <path>` line per screen; `get_screenshot` returns a URL, downloaded from Figma only with `curl -f -L -o <path> "<url>"`, and a last `--ingest` finishes the source. A missing, changed (hash) or non-PNG file is named.
+
+Measured 2026-12-02 (local Chromium; Figma: one file of 13,549 nodes). Each line is what it measured; the numbers are not summed:
+
+| What | Measured |
+|---|---|
+| zip sample (2 pages + 1 design-system document) | 8.0 s |
+| `.txt` with the same pages pasted (`code.txt`) | 6.8 s; 533 nodes, the same stats as the zip |
+| `use_figma` page jobs (time in Figma) | 0.8 s + 5.8 s |
+| single read-only job (time in Figma) | 6.7 s |
+| courier, single job: one round | 55.1 s, 61.6k subagent tokens (the agent reads the script whole) |
+| courier: 3 `get_screenshot` shots + download | about 14 s (13.7 s and 14.3 s in two runs) |
+| courier, the earlier two-round form | 174.4 s whole run |
+| bridge: single read-only job + 3 shots | 8.6 s from plugin connect to done (14.6 s whole run, incl. 6.0 s waiting for the plugin to connect); stats identical to the courier run |
+
+The Figma node counts of the bridge and `use_figma` can differ because `use_figma` skips hidden children of instances. Before the icon font was left out, Material Symbols showed up in the HTML font table (154 characters).
+
 ## IDs
 
 Plan 6 (spec `docs/superpowers/specs/2026-11-30-vuong-design-ids-design.md`). Every node of every screen gets an ID that stays when the HTML changes, goes into Figma (layer name and plugin data) and into `design-data.json`, so a document, the Figma file and the code can name the same node.

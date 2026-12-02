@@ -921,6 +921,7 @@ test('next (Figma source): source.route courier: first round, then --ingest whil
     assert.equal(n.next.id, 'source');
     assert.match(srcArgs(n.next.cmd), /^--project \S+ --ingest$/);
     assert.match(n.steps[0].note, /courier read in progress/);
+    assert.match(n.steps[0].note, /start again: .*source\.mjs\S* --project \S+ --route courier$/);
   }
   put(F, 'state.json', { v: 2, step: 'done' });
   const rd = put(join(d, 'ds', 'source'), 'read.json', { v: 1, screens: [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'done' }] });

@@ -166,7 +166,7 @@ export function nextSteps(p) {
     const st = p.source.route === 'courier' ? readJson(join(p.out, 'source', 'figma', 'state.json')) : null;
     const busy = !!st && ['list', 'read', 'shots'].includes(st.step);
     const cmd = p.source.route !== 'courier' ? srcCmd : `${srcCmd} ${busy ? '--ingest' : '--route courier'}`;
-    if (!step('source', !busy && !!rd && !failed, busy ? `courier read in progress (step ${st.step})` : !rd ? 'Figma screens not read yet' : failed ? `${plural(failed, 'screen', 'screens')} failed to read` : `${plural(rd.screens.length, 'screen', 'screens')} read (${readPath})`, cmd,
+    if (!step('source', !busy && !!rd && !failed, busy ? `courier read in progress (step ${st.step}); if it was abandoned, start again: ${srcCmd} --route courier` : !rd ? 'Figma screens not read yet' : failed ? `${plural(failed, 'screen', 'screens')} failed to read` : `${plural(rd.screens.length, 'screen', 'screens')} read (${readPath})`, cmd,
       busy ? 'go on with the courier read: send what the last source.mjs run printed, then run this' : !rd ? 'read the Figma screens (only a read: nothing is written to the Figma file)' : 'read the failed screens again (the others are kept)')) return { steps, next };
   } else if (!step('html', existsSync(p.html), existsSync(p.html) ? p.html : `${p.html} does not exist`, null,
     `write the source page ${p.html} (in Claude: "use the spec-to-html skill on <spec>"), or point "html" in ${p.path} at it`)) return { steps, next };

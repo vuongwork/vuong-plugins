@@ -667,7 +667,7 @@ srv.close();
     check("kit: VT_CASES runs only those cases, the others' results kept", /0\/1 passed/.test(sub.r.stdout) && !/K-001/.test(sub.r.stdout) && sub.by("K-001").status === "passed" && sub.by("K-003").status === "blocked", sub.all);
 
     // core/page-map.mjs: a page served by a child process (page-map runs as its own process meanwhile)
-    const pmHtml = `<!doctype html><title>PM</title><body><button id="save">Save</button><button data-part="am">AM</button>
+    const pmHtml = `<!doctype html><title>PM</title><body><button id="save">Save</button><button data-vd-id="AUTH-01-M-AU-06" data-testid="go">Go</button><button data-part="am">AM</button>
 <button>Dup</button><button>Dup</button><label for="q">Query</label><input id="q" name="q"><select name="kind"><option value="a">A</option></select>
 <div id="dlg" hidden><div style="position:fixed;top:0;left:0;width:200px;height:100px"><button id="yes">Yes</button></div></div>
 <script>fetch('/api/x',{method:'POST'}).then(()=>document.title='WROTE').catch(()=>{})</script></body>`;
@@ -693,8 +693,9 @@ process.stdin.on("data", () => { console.log("WRITES " + writes.length); process
     ps.stdin.write("x\n");
     await new Promise((r) => ps.on("close", r));
     const pmMd = existsSync(pmOut) ? readFileSync(pmOut, "utf8") : "";
-    check("page-map: id / data-* / name selectors, label, select options", pm.code === 0 && /\| #save \| button \| Save \|/.test(pmMd) && /button\[data-part="am"\]/.test(pmMd) && /#q \| input\[text\] \| Query/.test(pmMd) && /select\[name="kind"\].*options: a/.test(pmMd), pm.o + pmMd);
-    check("page-map: duplicate text marked (×n), hidden container with 0×0 box flagged", /button:has-text\("Dup"\) \(×2\)/.test(pmMd) && /#dlg \|.*hidden, 0×0 box when shown/.test(pmMd) && /#yes \| button \| Yes \| hidden \|/.test(pmMd), pmMd);
+    check("page-map: id / data-* / name selectors, label, select options", pm.code === 0 && /\| #save \|\s*\| button \| Save \|/.test(pmMd) && /button\[data-part="am"\]/.test(pmMd) && /#q \|\s*\| input\[text\] \| Query/.test(pmMd) && /select\[name="kind"\].*options: a/.test(pmMd), pm.o + pmMd);
+    check("page-map: duplicate text marked (×n), hidden container with 0×0 box flagged", /button:has-text\("Dup"\) \(×2\)/.test(pmMd) && /#dlg \|.*hidden, 0×0 box when shown/.test(pmMd) && /#yes \|\s*\| button \| Yes \| hidden \|/.test(pmMd), pmMd);
+    check("page-map: UI ID column; design ID selector wins over data-testid", /\| Selector \| UI ID \| Element \| Text \/ label \| State \|/.test(pmMd) && /\| \[data-vd-id="AUTH-01-M-AU-06"\] \| AUTH-01-M-AU-06 \|/.test(pmMd), pmMd);
     check("page-map: read-only (POST aborted)", /WRITES 0/.test(psOut) && /## \. — PM/.test(pmMd), psOut + pmMd);
   }
 }
@@ -947,6 +948,16 @@ section("import-cases / export-cases");
   check("import-cases: vague expected marked, data-sheet hint", /\| SCR1-2 \|[^\n]*⚠ not concrete/.test(md) && /\| SCR1-3 \|[^\n]*see test data/.test(md), md);
   const lc = run("core/lint-cases.mjs", [path.join(W3, "cases.md")]);
   check("lint-cases rejects ⚠ not concrete and Layer/Writes ?", lc.code === 1 && /SCR1-2: Expected from the tester's file is not concrete/.test(lc.out) && /SCR1-1: layer "\?"/.test(lc.out), lc.out);
+  // default idFormat (config has none): TC-<scope>-<NN>, all-digit no padded to 2 digits, valid for parseCaseId
+  const cfgDef = path.join(C, "test.config.def.json");
+  const tplDef = { ...JSON.parse(readFileSync(cfgFile, "utf8")).caseTemplates[0] };
+  delete tplDef.idFormat;
+  writeFileSync(cfgDef, JSON.stringify({ caseTemplates: [tplDef] }));
+  const imD = run("core/import-cases.mjs", [testerFile, "--scope", "AUTH-01-M", "--out", path.join(W3, "cases-def.md"), "--config", cfgDef]);
+  const mdD = existsSync(path.join(W3, "cases-def.md")) ? readFileSync(path.join(W3, "cases-def.md"), "utf8") : "";
+  const { parseCaseId } = await import(pathToFileURL(path.join(PLUGIN, "core/case-id.mjs")).href);
+  check("import-cases: default idFormat → TC-<scope>-<NN>, valid case ID", imD.code === 0 && /\| TC-AUTH-01-M-01 \|/.test(mdD) && /\| TC-AUTH-01-M-03 \|/.test(mdD) && parseCaseId("TC-AUTH-01-M-03")?.n === 3, imD.all + mdD);
+  check("import-cases: explicit idFormat keeps the old form", /\| SCR1-1 \|/.test(md) && !/\| TC-/.test(md), md);
   check("import-cases: refuses to overwrite without --force", run("core/import-cases.mjs", [testerFile, "--scope", "SCR1", "--out", path.join(W3, "cases.md"), "--config", cfgFile]).code === 2);
   check("import-cases: no template → exit 2 with hint", /no caseTemplates entry/.test(run("core/import-cases.mjs", [testerFile, "--scope", "SCR1", "--out", path.join(W3, "c2.md")]).err));
   j("tcf/W/e2e.json", { tests: [{ name: "[SCR1-1] list", status: "passed", shots: ["/x/SCR1-1-end.png"] }, { name: "[SCR1-3] save", status: "failed", error: "no toast" }] });

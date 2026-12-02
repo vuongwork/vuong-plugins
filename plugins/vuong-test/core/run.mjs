@@ -372,7 +372,7 @@ if (opt.pageMap) {
   let p = null;
   try {
     if (server) p = await startServer(server);
-    r = spawnSync(process.execPath, [path.join(PLUGIN, "core", "page-map.mjs"), "--base", stackEnv.BASE_URL, "--paths", opt.pageMap, "--out", path.join(W, opt.files?.length === 1 ? `page-map-${path.basename(opt.files[0]).replace(/\.[^.]+$/, "")}.md` : "page-map.md")], { cwd: ROOT, stdio: "inherit", env: stackEnv });
+    r = spawnSync(process.execPath, [path.join(PLUGIN, "core", "page-map.mjs"), "--base", stackEnv.BASE_URL, "--paths", opt.pageMap, "--id-attr", cfg.ui?.idAttr || "data-vd-id", "--out", path.join(W, opt.files?.length === 1 ? `page-map-${path.basename(opt.files[0]).replace(/\.[^.]+$/, "")}.md` : "page-map.md")], { cwd: ROOT, stdio: "inherit", env: stackEnv });
   } catch (e) {
     console.error(`[run] ${e.message}`);
   } finally {

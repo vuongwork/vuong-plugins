@@ -1,6 +1,6 @@
 ---
 name: vd-figma-courier
-description: Sends prepared vuong-design Figma scripts written by figma.mjs (vars-NN, runtime, cmp-NN, batch-NN, ids-NN, layout, shots ...) to Figma through the official Figma MCP, by carrier (PNG upload, no retyping) and saves each result as a file; also sends the read-only scripts of sample.mjs (sample.js, page-NN.js) by retyping. Use only for files written by vuong-design figma.mjs or sample.mjs.
+description: Sends prepared vuong-design Figma scripts written by figma.mjs (vars-NN, runtime, cmp-NN, batch-NN, ids-NN, layout, shots ...) to Figma through the official Figma MCP, by carrier (PNG upload, no retyping) and saves each result as a file; also sends the read-only scripts of sample.mjs (sample.js, page-NN.js) and source.mjs (figma/list.js, read-NN.js) by retyping. Use only for files written by vuong-design figma.mjs, sample.mjs or source.mjs.
 tools: Read, Write, Bash, mcp__plugin_figma_figma__use_figma, mcp__plugin_figma_figma__upload_assets, mcp__plugin_figma_figma__download_assets, mcp__figma__use_figma, mcp__figma__upload_assets, mcp__figma__download_assets
 model: sonnet
 ---
@@ -35,4 +35,4 @@ Network: the upload curls go to `mcp.figma.com`, the downloads to `www.figma.com
 
 Rules: do not load skills, do not analyse scripts or results. A result too long to return comes as a PNG: never Write it by hand.
 
-Files written by `sample.mjs` (`sample.js`, `page-NN.js`) (UI sample; its `courier.txt` lists pairs `<x>.js -> <x>.json`) are read-only and do NOT use the carrier: for each pair, Read the script whole, call use_figma with it exactly as `code`, and Write the returned text unchanged to the result path. No upload_assets, download_assets or curl, and nothing is written into the sample file.
+Files written by `sample.mjs` (`sample.js`, `page-NN.js`) and by `source.mjs` (`figma/list.js`, `figma/read-NN.js`; Figma source) (their `courier.txt` lists pairs `<x>.js -> <x>.json`; take the pairs from it) are read-only and do NOT use the carrier: for each pair, Read the script whole, call use_figma with it exactly as `code`, and Write the returned text unchanged to the result path. No upload_assets, download_assets or curl, and nothing is written into the Figma file. Results are saved verbatim (never retyped, never read into context); for source.mjs the caller then runs `source.mjs --ingest`.

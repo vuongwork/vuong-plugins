@@ -98,3 +98,79 @@ test('directory entries are not returned; corrupt zip throws', () => {
   assert.deepEqual(extractZip(zip, dest), ['d/f']);
   assert.throws(() => listZip(Buffer.from('not a zip at all')), /zip/i);
 });
+
+// Crafted zips: patch fields of a well-formed archive.
+function craft(entries, patch) {
+  const buf = makeZip(entries);
+  const cd = buf.indexOf(Buffer.from([0x50, 0x4b, 1, 2]));
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+  patch(buf, { cd, eocd });
+  const root = mkdtempSync(join(tmpdir(), 'vd-zip-'));
+  const zip = join(root, 'c.zip');
+  writeFileSync(zip, buf);
+  return { zip, dest: join(root, 'out') };
+}
+
+for (const [label, entries] of [
+  ['duplicate name', [{ name: 'a.txt', data: '1' }, { name: 'a.txt', data: '2' }]],
+  ['duplicate after normalising', [{ name: 'a.txt', data: '1' }, { name: './a.txt', data: '2' }]],
+  ['file then directory of the same name', [{ name: 'ok.txt', data: '0' }, { name: 'a', data: '1' }, { name: 'a/b', data: '2' }]],
+  ['directory file entry before the file', [{ name: 'a/b', data: '2' }, { name: 'a', data: '1' }]],
+  ['name that is the base directory', [{ name: 'ok.txt', data: '0' }, { name: '.', data: 'x' }]],
+]) {
+  test(`conflict (${label}) throws and writes nothing`, () => {
+    const { zip, dest } = setup(entries);
+    assert.throws(() => extractZip(zip, dest), /zip entry not allowed/);
+    assert.ok(empty(dest));
+  });
+}
+
+test('real size larger than declared is refused (inflate cap) and writes nothing', () => {
+  const { zip, dest } = craft(
+    [{ name: 'ok.txt', data: 'fine' }, { name: 'bomb.txt', data: 'a'.repeat(100000) }],
+    (b, { cd }) => {
+      const second = b.indexOf(Buffer.from([0x50, 0x4b, 1, 2]), cd + 4);
+      b.writeUInt32LE(10, second + 24);
+    });
+  assert.throws(() => extractZip(zip, dest), /bomb\.txt/);
+  assert.ok(empty(dest));
+});
+
+test('real size smaller than declared (size mismatch) is refused', () => {
+  const { zip, dest } = craft([{ name: 'm.txt', data: 'hello' }], (b, { cd }) => b.writeUInt32LE(50, cd + 24));
+  assert.throws(() => extractZip(zip, dest), /size mismatch: m\.txt/);
+  assert.ok(empty(dest));
+});
+
+test('stored entry whose compressed size differs from size is a mismatch', () => {
+  const { zip, dest } = craft([{ name: 's.txt', data: 'hello', method: 0 }], (b, { cd }) => b.writeUInt32LE(3, cd + 24));
+  assert.throws(() => extractZip(zip, dest), /size mismatch: s\.txt/);
+});
+
+test('encrypted entry is refused naming it', () => {
+  const { zip, dest } = craft([{ name: 'e.txt', data: 'x' }], (b, { cd }) => b.writeUInt16LE(b.readUInt16LE(cd + 8) | 1, cd + 8));
+  assert.throws(() => extractZip(zip, dest), /encrypted: e\.txt/);
+  assert.ok(empty(dest));
+});
+
+test('zip64 archive is refused', () => {
+  const { zip, dest } = craft([{ name: 'z.txt', data: 'x' }], (b, { eocd }) => b.writeUInt16LE(0xffff, eocd + 10));
+  assert.throws(() => extractZip(zip, dest), /zip64/);
+});
+
+test('truncated compressed data is refused naming the entry', () => {
+  const { zip, dest } = craft([{ name: 't.txt', data: 'abc '.repeat(500) }], (b, { cd }) => b.writeUInt32LE(2, cd + 20));
+  assert.throws(() => extractZip(zip, dest), /t\.txt/);
+  assert.ok(empty(dest));
+});
+
+test('bad local header is refused naming the entry', () => {
+  const { zip, dest } = craft([{ name: 'l.txt', data: 'x' }], (b) => b.writeUInt32LE(0, 0));
+  assert.throws(() => extractZip(zip, dest), /bad local header: l\.txt/);
+  assert.ok(empty(dest));
+});
+
+test('local header offset outside the file is refused', () => {
+  const { zip, dest } = craft([{ name: 'o.txt', data: 'x' }], (b, { cd }) => b.writeUInt32LE(0x7fffffff, cd + 42));
+  assert.throws(() => extractZip(zip, dest), /o\.txt/);
+});

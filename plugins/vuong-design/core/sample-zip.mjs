@@ -84,7 +84,7 @@ export function extractZip(zipPath, destDir, limits = ZIP_LIMITS) {
 
   const base = resolve(destDir);
   const staged = [];
-  let total = 0;
+  const seen = new Set();
   for (const e of files) {
     const o = e.offset;
     if (o + 30 > buf.length || buf.readUInt32LE(o) !== 0x04034b50) throw new Error(`zip: bad local header: ${e.name}`);
@@ -99,12 +99,18 @@ export function extractZip(zipPath, destDir, limits = ZIP_LIMITS) {
       }
     }
     if (data.length !== e.size) throw new Error(`zip: size mismatch: ${e.name}`);
-    total += data.length;
-    if (total > limits.maxBytes) throw new Error(`zip too large: more than ${limits.maxBytes} bytes`);
     const rel = posix.normalize(e.name);
     const abs = resolve(base, ...rel.split('/'));
     if (abs !== base && !abs.startsWith(base + sep)) throw new Error(`zip entry not allowed: ${e.name}`);
-    staged.push({ rel, abs, data });
+    if (rel === '.' || seen.has(rel)) throw new Error(`zip entry not allowed: ${e.name}`);
+    seen.add(rel);
+    staged.push({ rel, abs, data, name: e.name });
+  }
+  // A file that is also a directory of another entry would fail halfway through writing.
+  for (const s of staged) {
+    for (let i = s.rel.indexOf('/'); i >= 0; i = s.rel.indexOf('/', i + 1)) {
+      if (seen.has(s.rel.slice(0, i))) throw new Error(`zip entry not allowed: ${s.name}`);
+    }
   }
   for (const s of staged) {
     mkdirSync(dirname(s.abs), { recursive: true });

@@ -117,10 +117,15 @@ section("lint-cases");
   check("new IDs + UI column: clean", r.code === 0 && !/ERROR|IDs not in the/.test(r.out), r.all);
   r = lint("errs.md", [row("TC-AUTH-01-M-02", "e2e", "AUTH-01-M-ZZ-09"), row("TC-AUTH-09-M-01", "e2e", "AUTH-01-M"), row("TC-AUTH-01-M-03", "e2e", "—")]);
   check("UI ID not in design-data → error", /ERROR case TC-AUTH-01-M-02: UI "AUTH-01-M-ZZ-09" is not in design-data\.json/.test(r.out) && r.code === 1, r.all);
-  check("frame anchor not in design-data → error", /case TC-AUTH-09-M-01: frame AUTH-09-M is not in design-data\.json/.test(r.out), r.all);
+  check("frame anchor not in design-data → error", /case TC-AUTH-09-M-01: frame AUTH-09-M is not in design-data\.json \(if AUTH-09-M is a scope, not a frame, rename it\)/.test(r.out), r.all);
   check("frame case with empty UI → error", /case TC-AUTH-01-M-03: UI empty — name the frame or the nodes the case uses/.test(r.out), r.all);
   r = lint("old.md", [row("A-001", "e2e", ""), row("A-002", "e2e", ""), row("A-003", "e2e", ""), row("A-004", "e2e", ""), row("TC-AUTH-01-M-01", "e2e", "AUTH-01-M")]);
   check("old IDs → one warning for the file (3 examples), exit 0", (r.out.match(/IDs not in the TC-<anchor>-<NN> form/g) || []).length === 1 && /\(A-001, A-002, A-003, …\)/.test(r.out) && r.code === 0, r.all);
+  // the shipped template (with its sample rows) lints clean against a design-data with frame AUTH-01-M
+  const tplText = readFileSync(path.join(PLUGIN, "templates/cases.md"), "utf8");
+  r = run("core/lint-cases.mjs", [w("lc/ui/tpl-cases.md", tplText), "--no-next"]);
+  check("template cases.md: 0 lint errors against design-data with frame AUTH-01-M", !/ERROR/.test(r.out), r.all);
+  check("template: UI explanation exempts the TC-<frame>-UI case", /except the `TC-<frame>-UI` case/.test(tplText), "");
   const bare = uiMd("lc/nodesign/cases.md", [row("TC-AUTH-01-M-01", "e2e", "")]);
   w("lc/nodesign/test.config.json", "{}");
   r = run("core/lint-cases.mjs", [bare, "--no-next"]);
@@ -343,7 +348,9 @@ section("render-html design block");
   check("design block: one PNG data URI for two IDs of one frame", n(/data:image\/png;base64,/g, a.html) === 1, String(n(/data:image\/png;base64,/g, a.html)));
   check("design block: texts escaped, code-only ID still listed", a.html.includes("src/&lt;b&gt;.vue:9") && !a.html.includes("src/<b>.vue"), "");
   // scale 2 (780/390): background-size = frame width in px, offset = -box x/y
-  check("design block: crop positioned from box and size.w, red outline, square", /background-size:\s*[\d.]+px/.test(a.html) && /class="dcrop fr-0"/.test(a.html), a.html.slice(a.html.indexOf("class=\"dcrop") - 100, a.html.indexOf("class=\"dcrop") + 400));
+  check("design block: crop positioned from box and size.w, red outline, square", /class="dcrop fr-0" style="width:324px;height:74px;background-size:390px auto;background-position:-28px -488px"/.test(a.html), a.html.slice(a.html.indexOf("class=\"dcrop") - 100, a.html.indexOf("class=\"dcrop") + 400));
+  const out = render("outside", { ...full, ids: [ent("AUTH-01-M-AU-06", { x: 500, y: 900, w: 30, h: 30 })] });
+  check("design block: box outside the frame → no crop, no negative size, block kept", out.r.code === 1 && out.html.includes("src/a.vue:3") && !out.html.includes('class="dcrop') && !/-\d+(\.\d+)?px;height/.test(out.html), out.r.all);
   for (const [name, d] of [["null", { ...full, ids: full.ids.map((e) => ({ ...e, image: null })) }], ["missing", { ...full, ids: full.ids.map((e) => ({ ...e, image: "../design/none.png" })) }], ["bad", { ...full, ids: full.ids.map((e) => ({ ...e, image: "../design/bad.png" })) }], ["nosize", { ...full, ids: full.ids.map((e) => ({ ...e, size: undefined })) }]]) {
     const b = render(name, d);
     check(`design block, image ${name}: block present, no crop, no crash`, b.r.code === 1 && b.html.includes("Design &amp; code") && b.html.includes("src/a.vue:3") && !b.html.includes("data:image/png") && !b.html.includes('class="dcrop'), b.r.all);
@@ -650,6 +657,20 @@ section("code-ref");
   check("collect: image null when the file is missing", cs("TC-AUTH-02-M-UI").design?.ids?.[0]?.image === null, JSON.stringify(cs("TC-AUTH-02-M-UI").design));
   check("collect: passed case has no design block", !("design" in cs("TC-AUTH-01-M-03")));
   check("collect: failed case with no ID has no design block", !("design" in cs("TC-PRICING-01")));
+
+  // ui.sourceDirs default: src when the repo has it, else the repo root
+  w("ns/test.config.json", "{}");
+  w("ns/app/views/a.vue", `<template>\n<button data-vd-id="${ID}">Go</button>\n</template>`);
+  j("ns/design/design-data.json", { screens: [{ code: "AUTH-01-M", size: { w: 390, h: 844 }, nodes: [{ id: ID, kind: "button", box: { x: 1, y: 2, w: 3, h: 4 } }] }] });
+  w("ns/W/cases.md", head + table([...CASE_HEAD, "UI"], [mk("TC-AUTH-01-M-01", ID)]) + "\n");
+  j("ns/W/e2e/e2e-results.json", { tests: [bad("TC-AUTH-01-M-01")] });
+  const outNs = path.join(T, "ns/W/out/results.json");
+  const rn = run("core/collect.mjs", ["--cases", path.join(T, "ns/W/cases.md"), "--out", outNs, "--e2e-dir", path.join(T, "ns/W/e2e"), "--root", path.join(T, "ns")]);
+  const refNs = rn.code === 0 ? readJson(outNs).cases[0].design?.code?.[ID]?.refs?.[0] : null;
+  check("collect: no src/ in the repo → ID found under another folder (default = repo root)", refNs?.file === "app/views/a.vue" && refNs.line === 2, rn.all + JSON.stringify(refNs));
+  // non-array screens / nodes in design-data must not break collect or the index
+  const { designIndex } = await import(pathToFileURL(path.join(PLUGIN, "core/design-data.mjs")).href);
+  check("designIndex: non-array screens / nodes → empty, no throw", designIndex({ screens: "x" }).frames.size === 0 && designIndex({ screens: [{ code: "A", nodes: {} }] }).ids.size === 0 && designIndex({ screens: [{ code: "A", nodes: {} }] }).frames.has("A") && designIndex(null).frames.size === 0);
 }
 
 // ── kit/e2e-kit.mjs (optional, needs Playwright) ─────────────────────────────
@@ -1045,8 +1066,9 @@ section("import-cases / export-cases");
   const im = run("core/import-cases.mjs", [testerFile, "--scope", "SCR1", "--out", path.join(W3, "cases.md"), "--config", cfgFile]);
   const md = existsSync(path.join(W3, "cases.md")) ? readFileSync(path.join(W3, "cases.md"), "utf8") : "";
   check("import-cases: one case per numbered row, IDs with scope", im.code === 0 && /\| SCR1-1 \|/.test(md) && /\| SCR1-3 \|/.test(md) && !/\| SCR1-\* /.test(md), im.all + md);
-  check("import-cases: group row carries flow + context, origin kept", /\| SCR1-1 \| \? \| Open screen \| \[Display\] list shows rows \| 3 rows \| tester file \/ Cases!D4 \| \? \| \? \| Cases!4 \|/.test(md), md);
+  check("import-cases: group row carries flow + context, origin kept", /\| SCR1-1 \| \? \| {2}\| Open screen \| \[Display\] list shows rows \| 3 rows \| tester file \/ Cases!D4 \| \? \| \? \| Cases!4 \|/.test(md), md);
   check("import-cases: vague expected marked, data-sheet hint", /\| SCR1-2 \|[^\n]*⚠ not concrete/.test(md) && /\| SCR1-3 \|[^\n]*see test data/.test(md), md);
+  check("import-cases: header has an empty UI column after Layer, as the template", /\| ID \| Layer \| UI \| Flow \|/.test(md), md);
   const lc = run("core/lint-cases.mjs", [path.join(W3, "cases.md")]);
   check("lint-cases rejects ⚠ not concrete and Layer/Writes ?", lc.code === 1 && /SCR1-2: Expected from the tester's file is not concrete/.test(lc.out) && /SCR1-1: layer "\?"/.test(lc.out), lc.out);
   // default idFormat (config has none): TC-<scope>-<NN>, all-digit no padded to 2 digits, valid for parseCaseId
@@ -1592,6 +1614,23 @@ section("cases-page");
   const areaAttr = /data-area="([^"]*)"/.exec(html)?.[1];
   check("cases-page: area filter value is one whole token of data-area (Flow cells have spaces)", !!areaOpt && areaOpt.includes(" ") && areaAttr.split("|").includes(areaOpt) && /dataset\.area\.split\("\|"\)/.test(html), `${areaOpt} / ${areaAttr}`);
   await s.close();
+
+  // the gate lints with design-data too (same as lint-cases.mjs): a UI ID that is not in the design blocks Approve
+  const nd = (id, kind) => ({ id, kind, status: "official", parent: null, name: id, figma: null, box: { x: 0, y: 0, w: 10, h: 10 } });
+  w("cpage/ui/test.config.json", "{}");
+  j("cpage/ui/design/design-data.json", { schemaVersion: 1, project: "demo", generatedAt: "2026-12-02", components: [], screens: [{ code: "AUTH-01-M", name: "Login", scr: "S1", source: "build", sections: [], loops: [], size: { w: 390, h: 800 }, image: "AUTH-01-M.png", nodes: [nd("AUTH-01-M", "screen")] }] });
+  const UIW = path.join(T, "cpage/ui/W");
+  mkdirSync(UIW, { recursive: true });
+  writeFileSync(path.join(UIW, "flows.md"), flows);
+  const uiCases = path.join(UIW, "cases.md");
+  writeFileSync(uiCases, casesMd([["TC-AUTH-01-M-01", "e2e", "E1/B1 name empty", "Save with empty name", "ERR-1 shown", "SRS.xlsx › Screen!E2", "none: empty form", "N", "AUTH-01-M-ZZ-09"], ["TC-AUTH-01-M-02", "e2e", "E2 Export", "export", "file written", "SRS.xlsx › Screen!E3", "none: form", "N", ""]], { approved: false }).replace("| Writes |\n|---|---|---|---|---|---|---|---|", "| Writes | UI |\n|---|---|---|---|---|---|---|---|---|"));
+  s = await start(uiCases, fixed);
+  html = await (await fetch(s.url)).text();
+  const shaUi = /data-sha="([0-9a-f]+)"/.exec(html)?.[1];
+  r = await post(s.url, { name: "Tester", sha: shaUi });
+  jr = await r.json();
+  check("cases-page: gate reports the UI ID error and the empty UI of a frame case → 400", r.status === 400 && jr.reasons.some((x) => /UI "AUTH-01-M-ZZ-09" is not in design-data/.test(x)) && jr.reasons.some((x) => /TC-AUTH-01-M-02: UI empty/.test(x)), JSON.stringify(jr));
+  await s.close();
 }
 
 section("collect: BLOCKED at approval");
@@ -1782,6 +1821,7 @@ section("case-id");
   check("3 digits above 99", parseCaseId("TC-PRICING-105").n === 105);
   check("ui case", JSON.stringify(parseCaseId("TC-AUTH-01-M-UI")) === JSON.stringify({ anchor: "AUTH-01-M", n: null, ui: true }));
   check("old / bad forms", ["X-001", "TC-AUTH", "TC-AUTH-1", "TC-AUTH-0001", "tc-AUTH-01"].every((x) => parseCaseId(x) === null));
+  check("anchor chars outside ids.v1 TC are not valid", ["TC-ORDER_LIST-01", "TC-A B-01", "TC-x.y-02"].every((x) => parseCaseId(x) === null));
   check("3 digits below 100 is not valid (TC-X-005)", parseCaseId("TC-X-005") === null);
   const F = new Set(["AUTH-01-M"]);
   check("anchor kinds", anchorKind("AUTH-01-M", F) === "frame" && anchorKind("API-ORD-CREATE", F) === "api" && anchorKind("PRICING", F) === "scope" && anchorKind("AUTH-01-M", null) === "scope");
@@ -1824,13 +1864,22 @@ section("test-cases-json");
   check("tcj: trace tc-ref flags only the API that does not exist in the fixture", tcRows.length === 1 && /API-ORD-CREATE/.test(tcRows[0]), tr.all);
   const rd = run("contracts/ready.mjs", ["auth", "--root", path.join(T, REPO)]);
   check("tcj: ready.mjs reports no TC row for the frame case", !/TC-AUTH-01-M-01/.test(rd.out), rd.all);
-  // merge: another module's case stays, same id replaced
+  // merge: this scope's entries are rebuilt from cases.md, other modules stay, an id owned by another module is refused
   const cur = readJson(outFile);
-  cur.cases.push({ id: "TC-OTHER-01", module: "billing", title: "x", refs: ["REQ-7"] }, { id: "TC-PRICING-01", module: "old", title: "old", refs: ["REQ-9"] });
+  cur.cases.push({ id: "TC-OTHER-01", module: "billing", title: "x", refs: ["REQ-7"] }, { id: "TC-PRICING-01", module: "auth", title: "old", refs: ["REQ-9"] }, { id: "TC-GONE-01", module: "auth", title: "removed from cases.md", refs: ["REQ-9"] });
   j(`${REPO}/test/test-cases.json`, cur);
   r = run("core/test-cases-json.mjs", [casesFile]);
   const d2 = readJson(outFile);
-  check("tcj: merge keeps another module's case and replaces the same id", r.code === 0 && d2.cases.some((c) => c.id === "TC-OTHER-01" && c.module === "billing") && d2.cases.filter((c) => c.id === "TC-PRICING-01").length === 1 && d2.cases.find((c) => c.id === "TC-PRICING-01").module === "auth");
+  check("tcj: merge keeps another module's case and replaces the same id", r.code === 0 && d2.cases.some((c) => c.id === "TC-OTHER-01" && c.module === "billing") && d2.cases.filter((c) => c.id === "TC-PRICING-01").length === 1 && d2.cases.find((c) => c.id === "TC-PRICING-01").title === "Price");
+  check("tcj: a case removed from cases.md leaves the file (same module)", !d2.cases.some((c) => c.id === "TC-GONE-01"), JSON.stringify(d2.cases.map((c) => c.id)));
+  const own = readJson(outFile);
+  own.cases.push({ id: "TC-AUTH-01-M-01", module: "billing", title: "other scope", refs: ["REQ-7"] });
+  own.cases = own.cases.filter((c) => !(c.id === "TC-AUTH-01-M-01" && c.module === "auth"));
+  j(`${REPO}/test/test-cases.json`, own);
+  const beforeClash = readFileSync(outFile, "utf8");
+  r = run("core/test-cases-json.mjs", [casesFile]);
+  check("tcj: id owned by another module → clash lines, exit 1, nothing written", r.code === 1 && /id clash: TC-AUTH-01-M-01 belongs to module billing/.test(r.out + r.err) && readFileSync(outFile, "utf8") === beforeClash, r.all);
+  j(`${REPO}/test/test-cases.json`, d2);
   r = run("core/test-cases-json.mjs", [casesFile, "--out", path.join(T, REPO, "sub/dir/tc.json")]);
   check("tcj: --out creates the parent dir", r.code === 0 && existsSync(path.join(T, REPO, "sub/dir/tc.json")), r.all);
   const before = readFileSync(outFile, "utf8");

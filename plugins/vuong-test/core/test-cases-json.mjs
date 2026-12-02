@@ -9,7 +9,9 @@
 // - refs, deduped, in this order: the frame's `scr` (anchor is a frame of design-data with `scr`), the anchor when it is an API-… ID,
 //   then every AC-/REQ- ID of the Source cell (ID_TOKEN; other prefixes are ignored there).
 // - A case with no ref is not written; it is listed on stdout (`no ref: <id> — add AC-/REQ- to Source`). Exit stays 0.
-// - Merge: entries of the same id are replaced, all others kept (other modules too); output sorted by id, 2-space JSON + newline.
+// - Merge: every existing entry of this module (= scope) is dropped first, so a case removed or renamed in cases.md leaves the file;
+//   entries of other modules are kept. A new ID that already belongs to another module is a clash: one line per ID
+//   (`id clash: <id> belongs to module <m>`), exit 1, nothing written. Output sorted by id, 2-space JSON + newline.
 //   A malformed existing file → one-line error, exit 1, file untouched.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -68,7 +70,13 @@ for (const c of spec.cases) {
   written.push({ id: c.id, module: spec.scope, title: c.flow, refs });
 }
 
-const byId = new Map(doc.cases.map((c) => [c.id, c]));
+const byId = new Map(doc.cases.filter((c) => c.module !== spec.scope).map((c) => [c.id, c]));
+const clashes = written.filter((c) => byId.has(c.id));
+if (clashes.length) {
+  for (const c of clashes) console.log(`id clash: ${c.id} belongs to module ${byId.get(c.id).module}`);
+  console.error("test-cases.json not written: rename the cases above (an ID belongs to one module)");
+  process.exit(1);
+}
 for (const c of written) byId.set(c.id, c);
 doc.cases = [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 mkdirSync(path.dirname(target), { recursive: true });

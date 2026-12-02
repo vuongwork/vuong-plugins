@@ -9,6 +9,7 @@
 //   isMissingFrame(anchor, index) -> boolean          true when a case anchor looks like a frame code of this design but is not in it:
 //                                                     not API-*, not a frame, >= 2 "-" segments, and its first segment equals the
 //                                                     first segment of some frame (AUTH-09-M when AUTH-01-M exists). TC-PRICING-01 stays a scope.
+//   A non-array `screens` / `nodes` counts as empty (a broken export must not lose the whole report).
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_PATHS } from "../contracts/contracts-lib.mjs";
@@ -34,10 +35,11 @@ export function designIndex(data) {
   const frames = new Set();
   const ids = new Map();
   const scrOf = new Map();
-  for (const s of data?.screens || []) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  for (const s of list(data?.screens)) {
     frames.add(s.code);
     if (s.scr) scrOf.set(s.code, s.scr);
-    for (const n of s.nodes || []) {
+    for (const n of list(s.nodes)) {
       if (n.status === "dropped") continue;
       ids.set(n.id, { frame: s.code, box: n.box, kind: n.kind });
     }

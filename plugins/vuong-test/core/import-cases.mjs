@@ -10,7 +10,7 @@
 // A row whose `no` cell equals groupMarker is a group heading: its flow / steps text carries to the cases
 // below. A row whose `no` is a number (or any other value) is a case. Rows without `no` are skipped.
 // Each case keeps its origin (`Sheet!row`) so export-cases.mjs can write the result back into the same row.
-// Layer and Writes are left "?" (decided in step 4); an Expected that is not concrete is marked
+// Layer and Writes are left "?" (decided in step 4); the UI column (as templates/cases.md) is left empty (step 4 fills it); an Expected that is not concrete is marked
 // "⚠ not concrete" (lint-cases fails until it is replaced by a value with a spec source, or set to assumption).
 // Never writes next to the source.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
@@ -122,7 +122,7 @@ for (const sh of sheets) {
   }
 }
 
-const head = ["ID", "Layer", "Flow", "Steps", "Expected", "Source", "Data", "Writes", "Origin"];
+const head = ["ID", "Layer", "UI", "Flow", "Steps", "Expected", "Source", "Data", "Writes", "Origin"];
 const md = [
   `# Cases — ${opt.scope}`,
   "",
@@ -138,7 +138,7 @@ const md = [
   "",
   `| ${head.join(" | ")} |`,
   `|${head.map(() => "---").join("|")}|`,
-  ...cases.map((c) => `| ${c.id} | ? | ${c.flow} | ${c.steps} | ${c.expected} | ${c.source} | ${c.data} | ? | ${c.origin} |`),
+  ...cases.map((c) => `| ${c.id} | ? |  | ${c.flow} | ${c.steps} | ${c.expected} | ${c.source} | ${c.data} | ? | ${c.origin} |`),
   "",
   "## Not covered",
   "",

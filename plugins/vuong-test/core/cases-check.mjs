@@ -41,7 +41,7 @@ export function lintCases(file, { requireApproval = false, design } = {}) {
     const pid = parseCaseId(c.id || "");
     if (c.id && !pid) oldIds.push(c.id);
     if (index && pid) {
-      if (isMissingFrame(pid.anchor, index)) errors.push(`${at}: frame ${pid.anchor} is not in design-data.json`);
+      if (isMissingFrame(pid.anchor, index)) errors.push(`${at}: frame ${pid.anchor} is not in design-data.json (if ${pid.anchor} is a scope, not a frame, rename it)`);
       else if (anchorKind(pid.anchor, index.frames) === "frame" && !pid.ui && !c.ui.length)
         errors.push(`${at}: UI empty — name the frame or the nodes the case uses`);
     }

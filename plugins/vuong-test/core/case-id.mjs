@@ -1,11 +1,12 @@
 // Case ID rule: TC-<anchor>-<NN> (NN = 2 digits, 3 digits from 100 up) or TC-<anchor>-UI (one `ui` case per frame).
+// anchor = segments of letters/digits joined by "-" (the ids.v1 `TC` form: no "_", ".", space); other IDs are old IDs (lint warns once).
 // Pure module, no imports. Owns the rule only; lint, import, report and test-cases.json import it.
 //
 //   parseCaseId(id)            -> { anchor, n, ui } | null   null when id is not TC-<anchor>-<NN|UI> (a 3-digit number below 100 is null)
 //   anchorKind(anchor, frames) -> 'frame' | 'api' | 'scope'  frames = Set of frame codes from design-data, or null (then never 'frame')
 //   nextCaseId(anchor, ids)    -> string                     next free number for that anchor; ignores UI tails and other anchors;
 //                                                            never reuses a number (pass dropped-case IDs too)
-const CASE_RE = /^TC-(.+)-(\d{2,3}|UI)$/;
+const CASE_RE = /^TC-([0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)-(\d{2,3}|UI)$/;
 
 export function parseCaseId(id) {
   const m = CASE_RE.exec(String(id));

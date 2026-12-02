@@ -5,7 +5,8 @@
 //   Per ID: the ID (monospace), frame code, a crop of the frame image with a red outline on the node, then its file:line list (`+k more`).
 //   The frame image is embedded ONCE per frame (a CSS rule with the data URI, class fr-N); the crop is background-position /
 //   background-size from `box` and `size.w`; scale = PNG width (IHDR bytes 16-19) / size.w. `image` is relative to the folder of
-//   results.json (baseDir). No crop (block still lists the IDs and code lines) when the image is null, missing, not a PNG or `size` / `box` is missing.
+//   results.json (baseDir). No crop (block still lists the IDs and code lines) when the image is null, missing, not a PNG, `size` / `box` is
+//   missing or the box lies outside the frame.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -45,6 +46,7 @@ export function designBlocks(baseDir, esc) {
     const y0 = Math.max(0, y - PAD);
     const x1 = Math.min(sw, x + w + PAD);
     const y1 = Math.min(sh, y + h + PAD);
+    if (!(x1 > x0 && y1 > y0)) return ""; // box outside the frame: no crop
     const k = Math.min(1, MAXW / (x1 - x0), MAXH / (y1 - y0));
     const px = (v) => `${+(v * k).toFixed(2)}px`;
     return (

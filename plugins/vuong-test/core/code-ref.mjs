@@ -7,6 +7,9 @@
 //   `attr={"ID"}` or `attr: "ID"` (attr may itself be quoted, as an object key). `file` is relative to `base` (the repo root), forward slashes. refs are capped at `max`
 //   per ID, `more` counts the rest. Unreadable files and missing roots are skipped silently.
 //
+//   sourceDirs(root, ui)  -> string[]   dirs to search, relative to the repo root: test.config.json `ui.sourceDirs`, else ["src"] when
+//                                       <root>/src exists, else [""] (the repo root). The one place of that default.
+//
 //   addDesign(cases, tests, W, resultsDir) -> cases   failed cases get `design` (see the function); used by collect.mjs.
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -18,6 +21,12 @@ import { repoRoot } from "./source-paths.mjs";
 const EXT = new Set([".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".html", ".astro", ".cshtml", ".jsp", ".erb"]);
 const SKIP = new Set(["node_modules", ".git", "dist", "build", "out", "coverage", "test-work", ".next", ".nuxt"]);
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Dirs (relative to the repo root) searched for design IDs: ui.sourceDirs, else `src` when it exists, else the repo root. */
+export function sourceDirs(root, ui = {}) {
+  if (Array.isArray(ui.sourceDirs) && ui.sourceDirs.length) return ui.sourceDirs;
+  return existsSync(path.join(root, "src")) ? ["src"] : [""];
+}
 
 export function codeRefs(ids, roots, { attr = "data-vd-id", max = 5, base = roots[0] } = {}) {
   const out = new Map(ids.map((id) => [id, { refs: [], more: 0 }]));
@@ -72,7 +81,7 @@ export function codeRefs(ids, roots, { attr = "data-vd-id", max = 5, base = root
  *           screen (the report scales the crop by it); image = the screen image
  *           (`image` field, else <frame>.png, next to design-data.json) relative to `resultsDir`, null when missing.
  *   code  = codeRefs for every searched ID (also IDs not in design-data). Source dirs and attribute come from the
- *           test.config.json `ui` block (defaults ["src"], "data-vd-id"), dirs relative to the repo root.
+ *           test.config.json `ui` block (defaults: sourceDirs() above, "data-vd-id").
  * One tree pass for all failed cases together. `cases` is returned as new objects.
  */
 export function addDesign(cases, tests, W, resultsDir) {
@@ -94,7 +103,7 @@ export function addDesign(cases, tests, W, resultsDir) {
   const index = dd ? designIndex(dd.data) : null;
   const screen = (frame) => dd?.data.screens?.find((s) => s.code === frame);
   const all = [...new Set(failed.flatMap(idsOf))];
-  const code = codeRefs(all, (ui.sourceDirs || ["src"]).map((d) => path.resolve(root, d)), { attr, base: root });
+  const code = codeRefs(all, sourceDirs(root, ui).map((d) => path.resolve(root, d)), { attr, base: root });
   const entry = (id) => {
     if (!index) return null;
     if (index.ids.has(id)) {

@@ -14,10 +14,10 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | TC-AUTH-01-M-01 | e2e | AUTH-01-M-AU-06 | E1 New / B1 Ref No empty | negative | high | | New → Save with empty header | error ERR-001 "mandatory" for Ref No | SRS_v3.xlsx › Screen!E28 (R4) | none: empty form | N |
 | TC-PRICING-01 | ut | — | B7 total = price × qty | positive | medium | | `calcTotal(price=2, qty=25)` | 50 | assumption | — | N |
-| TC-AUTH-01-M-02 | manual | — | E4 install over | regression | high | | 1. Install build N over build N-1 <br>2. Open, unlock with the old password | update accepted, data from step 0 unchanged | decision D3 | device with N-1 and real data, backup copied off the device | N |
+| TC-AUTH-01-M-02 | manual | AUTH-01-M | E4 install over | regression | high | | 1. Install build N over build N-1 <br>2. Open, unlock with the old password | update accepted, data from step 0 unchanged | decision D3 | device with N-1 and real data, backup copied off the device | N |
 
 ID: `TC-<anchor>-<NN>` — anchor = the design frame code (`AUTH-01-M`), `API-…` for an API, else the scope; `NN` 2 digits (3 above 99); one `ui` case per frame may end `-UI`.
-UI: design IDs (frame code or node IDs from `design-data.json`) the case checks, comma separated; `—` when none; required for a case of a design frame (lint checks them).
+UI: design IDs (frame code or node IDs from `design-data.json`) the case checks, comma separated; `—` when none; required for a case of a design frame, except the `TC-<frame>-UI` case (lint checks them).
 Layer: `ut` · `mount` · `it` (integration) · `api` · `e2e` · `manual` (run by a person from the runbook).
 Type, Priority, Pre: optional columns. Type `positive` · `negative` · `edge` · `security` · `regression`.
 Priority `high` (blocks use or loses data) · `medium` (wrong but there is a way around) · `low` (display, convenience).

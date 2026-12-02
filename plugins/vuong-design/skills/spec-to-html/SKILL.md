@@ -34,7 +34,8 @@ missing, the fix is `npx playwright install chromium`, once per machine; if that
      `--route courier`: run the printed `then run again: ... --ingest` line after each round; the agent
      `vd-figma-courier` sends the pairs listed in the `courier.txt` the output names, with the `fileKey` printed (by
      retyping; reading only, nothing is written into the sample file);
-     the images come from `get_screenshot` saved to the paths printed (PNG as is).
+     the images come from `get_screenshot`: it returns a URL; download it from Figma only with
+     `curl -f -L -o <path> "<url>"` to the path printed.
    - Read only: stdout, `sample.json`, the sources' `stats.json`, their `doc-NN.md`, and the `shot-NN.png` of the main
      source (the extra ones when needed). Never read the sample's HTML or code.
 1. Tokens. Read `PLUGIN/DESIGN.md` first (design direction; the project's own design system or brand wins over it).
@@ -42,7 +43,8 @@ missing, the fix is `npx playwright install chromium`, once per machine; if that
    - With a UI sample (step 0): the sample is the project's design system and stands above `DESIGN.md` (except its
      principles 3-6, which are about structure). A given `tokens.css` still wins. A design-system document of the
      sample (YAML tokens) beats the measured numbers where they agree. Look at the main source's shots for the idea,
-     take values from `stats.json`. The token table gets a column "source" (main / extra / added for spec). Add
+     take values from `stats.json`. Take only the look (colours, type, spacing, radii, shadows, the design idea); never
+     the sample's layout, components or screens — structure comes from the spec. The token table gets a column "source" (main / extra / added for spec). Add
      deviations from the sample as comment lines: a font not in Figma (the replacement from `core/font-map.mjs`), a style
      PROFILE forbids and what replaces it, main vs extra conflicts (main wins). A dark palette is only noted (dark pages
      are `themes` in `vd-project.json`).

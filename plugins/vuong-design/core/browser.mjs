@@ -109,13 +109,14 @@ export function findChromium() {
   );
 }
 
-export async function launchBrowser() {
+// args: extra Chromium switches (the UI sample passes SAMPLE_CHROMIUM_ARGS of sample-html.mjs)
+export async function launchBrowser({ args = [] } = {}) {
   const modPath = findPlaywright();
   const executablePath = findChromium();
   const mod = createRequire(modPath)(modPath);
   const chromium = mod.chromium || (mod.default && mod.default.chromium);
   try {
-    return await chromium.launch({ headless: true, executablePath });
+    return await chromium.launch({ headless: true, executablePath, ...(args.length ? { args } : {}) });
   } catch (e) {
     // a process sandbox (Claude Code's bash sandbox, a container without user namespaces) refuses Chromium's sockets
     if (SANDBOX_RE.test(String(e && e.message))) throw new SetupError(`Chromium could not start: ${String(e.message).split('\n')[0]}`, SANDBOX_HINT);

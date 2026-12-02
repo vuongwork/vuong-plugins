@@ -321,3 +321,15 @@ test('sample job: the budget runs out inside page 2 -> page 2 is left whole, tot
   assert.doesNotThrow(() => checkResult(one));
   assert.deepEqual(pageNotes([one]), [], 'the single job is not a "cut" page: its note is the round-2 count in sample.mjs');
 });
+
+test('page job: returns its screens (max 12, { id, page, w, h }, no names, same rule as the sample job)', async () => {
+  const many = [];
+  for (let i = 0; i < 15; i++) many.push(mkf(`4:${i}`, 400 + i, 800));
+  many.push(mkf('4:99', 200, 800), mkf('4:98', 500, 900, { name: '_hidden' }));
+  const out = await run(pageStatsPayload('1:1'), fakePages([{ name: 'Screens', kids: many }]));
+  assert.doesNotThrow(() => checkResult(JSON.parse(JSON.stringify(out))));
+  assert.equal(out.screens.length, 12);
+  for (const s of out.screens) { assert.deepEqual(Object.keys(s).sort(), ['h', 'id', 'page', 'w']); assert.equal(s.page, 'Screens'); }
+  assert.equal(out.screens[0].id, '4:14');
+  assert.ok(!out.screens.some((s) => s.id === '4:99' || s.id === '4:98'));
+});

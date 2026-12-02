@@ -86,3 +86,61 @@ test('notes is empty for a normal page', { skip }, async () => {
   const f = page('g.html', `<!doctype html><p>x</p>`);
   assert.deepEqual((await measureHtml(browser, f, { widths: [390] })).notes, []);
 });
+
+// ---- network: WebSocket, WebRTC (STUN) and service workers never leave the machine (Playwright's route() does not see them) ----
+async function withServers(fn) {
+  const http = await import('node:http');
+  const dgram = await import('node:dgram');
+  const hits = [];
+  const srv = http.createServer((req, res) => { hits.push(`http ${req.url}`); res.end('x'); });
+  srv.on('upgrade', (req, sock) => { hits.push(`ws ${req.url}`); sock.destroy(); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const udp = dgram.createSocket('udp4');
+  udp.on('message', () => hits.push('udp'));
+  await new Promise((r) => udp.bind(0, '127.0.0.1', r));
+  try { return await fn({ port: srv.address().port, udpPort: udp.address().port, hits }); } finally { srv.close(); udp.close(); }
+}
+
+test('a WebSocket never reaches its server and its origin is listed in blocked', { skip }, async () => {
+  await withServers(async ({ port, hits }) => {
+    const f = page('ws.html', `<!doctype html><div>hi</div><script>try { new WebSocket('ws://127.0.0.1:${port}/ws?secret=1'); } catch (e) {}</script>`);
+    const r = await measureHtml(browser, f, { widths: [390], idleMs: 1500 });
+    await new Promise((res) => setTimeout(res, 300));
+    assert.deepEqual(hits, [], JSON.stringify(hits));
+    assert.ok(r.blocked.includes(`ws://127.0.0.1:${port}`), JSON.stringify(r.blocked));
+  });
+});
+
+test('WebRTC: a STUN request never leaves (no UDP packet arrives)', { skip }, async () => {
+  await withServers(async ({ udpPort, hits }) => {
+    const f = page('rtc.html', `<!doctype html><div>hi</div><script>(async () => { try {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udpPort}' }] });
+      pc.createDataChannel('x'); await pc.setLocalDescription(await pc.createOffer());
+    } catch (e) {} })();</script>`);
+    await measureHtml(browser, f, { widths: [390], idleMs: 1500 });
+    await new Promise((res) => setTimeout(res, 1500));
+    assert.deepEqual(hits, [], JSON.stringify(hits));
+  });
+});
+
+test('a Playwright without routeWebSocket: the sample is not rendered (no unprotected run)', async () => {
+  let pages = 0;
+  const ctx = { route: async () => {}, newPage: async () => { pages++; throw new Error('must not open a page'); }, close: async () => {}, addInitScript: async () => {} };
+  const fake = { newContext: async () => ctx };
+  const { measureHtml: m } = await import('../core/sample-html.mjs');
+  await assert.rejects(m(fake, page('h.html', '<p>x</p>'), { widths: [390] }), /routeWebSocket/);
+  assert.equal(pages, 0);
+});
+
+test('newContext blocks service workers', async () => {
+  let opts;
+  const ctx = { route: async () => {}, routeWebSocket: async () => {}, addInitScript: async () => {}, newPage: async () => { throw new Error('stop'); }, close: async () => {} };
+  const { measureHtml: m } = await import('../core/sample-html.mjs');
+  await m({ newContext: async (o) => { opts = o; return ctx; } }, page('i.html', '<p>x</p>'), { widths: [390] }).catch(() => {});
+  assert.equal(opts.serviceWorkers, 'block');
+});
+
+test('sample Chromium args turn off non-proxied WebRTC UDP', async () => {
+  const { SAMPLE_CHROMIUM_ARGS } = await import('../core/sample-html.mjs');
+  assert.ok(SAMPLE_CHROMIUM_ARGS.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
+});

@@ -16,9 +16,11 @@
 //    no measurable page -> static theme files; documents and images are copied. Blocked / failed hosts, cut-short renders,
 //    expand notes and Figma time-budget notes all go to the source's notes and print as warning lines.
 //  - Figma, route bridge (default; needs --figma-file): one bridge run: ONE job reads every page (sampleStatsPayload), a page job only for
-//    pages it left (8 s budget), shots of the picked screens (scale 1). Every result passes checkResult; a failed job stops the run and is named.
+//    pages it left (8 s budget), then shots of the screens picked from the candidates of all those jobs (scale 1; none: a note). Every
+//    result passes checkResult; a failed job stops the run and is named, and the source's old files stay (written only on success).
 //  - Figma, route courier: round 1 writes figma/sample.js (read-only, sent by retyping) and status figma-pending; --ingest:
-//    sample.json -> stats (pages it left: page-NN.js first, then page-NN.json), prints the get_screenshot list; last --ingest sees all images -> done. A missing file or a
+//    sample.json -> stats (pages it left: page-NN.js first, then page-NN.json), prints the get_screenshot list (from the screens of the
+//    sample and page results; get_screenshot returns a URL, fetched with curl -f -L -o); last --ingest sees all images -> done. A missing file or a
 //    hash that does not match is named. The courier pairs are listed in <id>/figma/courier.txt.
 //  - stdout: one line per source `<role> <kind> <id>: <nodes> nodes, <shots> shots, <docs> docs[, ...]`, other lines (courier
 //    instructions), warning lines (cut with `… N more`), last line `sample.json: <path>`; 15 lines at most.
@@ -27,7 +29,7 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { detectKind, expandSource, parseFigmaLink, sourceId } from './sample-sources.mjs';
-import { measureHtml } from './sample-html.mjs';
+import { measureHtml, SAMPLE_CHROMIUM_ARGS } from './sample-html.mjs';
 import { readStaticTheme } from './sample-static.mjs';
 import { mergeStats } from './sample-stats.mjs';
 import { checkResult, pageNotes, sampleStatsPayload, pageStatsPayload, pickScreens, screensAsPages, statsFromPages } from './sample-figma.mjs';
@@ -144,23 +146,27 @@ async function readFigmaBridge(src, role, ctx) {
   const id = sourceId('figma', src);
   const dir = join(ctx.dir, id);
   mkdirSync(dir, { recursive: true });
-  cleanOld(dir);
   const limit = role === 'main' ? ctx.shots : 1;
   const queue = [{ key: 'sample', kind: 'code', code: sampleStatsPayload() }];
   let sampleRes = null;
   const pageRes = [];
-  const shots = [];
+  const pngs = []; // [key, png]: written only when the whole run succeeded, so a failed re-read keeps the old files
+  let picked = 0;
   let failure = null;
   const fail = (key, msg) => { failure = { key, msg }; return { ok: false, msg }; };
+  // shots wait for the page jobs: a page left to round 2 may hold the screens
+  const queueShots = () => {
+    const pick = pickScreens(screensAsPages(sampleRes, ...pageRes), limit);
+    picked = pick.length;
+    pick.forEach((s, i) => queue.push({ key: `shot-${pad(i + 1)}`, kind: 'shot', root: s.id, scale: 1 }));
+  };
 
   const next = () => queue.shift() || null;
   const onResult = (job, p) => {
     if (!p || !p.ok) return fail(job.key, `Figma error: ${(p && p.error) || 'no result'}`);
     if (job.kind === 'shot') {
       if (!isPng(p.png)) return fail(job.key, 'not a PNG');
-      const to = join(dir, `${job.key}.png`);
-      writeFileSync(to, p.png);
-      shots.push(`${id}/${job.key}.png`);
+      pngs.push([job.key, p.png]);
       return { ok: true, msg: 'ok' };
     }
     let obj;
@@ -172,10 +178,11 @@ async function readFigmaBridge(src, role, ctx) {
       if (obj.k !== 'sample') return fail(job.key, 'not a sample result');
       sampleRes = obj;
       (obj.left || []).forEach((id, i) => queue.push({ key: `page-${pad(i + 1)}`, kind: 'code', code: pageStatsPayload(id) }));
-      pickScreens(screensAsPages(obj), limit).forEach((s, i) => queue.push({ key: `shot-${pad(i + 1)}`, kind: 'shot', root: s.id, scale: 1 }));
+      if (!(obj.left || []).length) queueShots();
     } else {
       if (obj.k !== 'page') return fail(job.key, 'not a page result');
       pageRes.push(obj);
+      if (pageRes.length === (sampleRes.left || []).length) queueShots();
     }
     return { ok: true, msg: 'ok' };
   };
@@ -188,12 +195,20 @@ async function readFigmaBridge(src, role, ctx) {
   if (failure) return { failed: `figma job ${failure.key} failed: ${failure.msg}`, code: 1 };
   if (!r.ok) return { failed: `figma read stopped: ${r.reason || 'unknown reason'}`, code: !r.jobs.length && /no plugin connected/.test(r.reason || '') ? 2 : 1 };
 
+  cleanOld(dir); // only now: a failed run above keeps the old files that the old sample.json names
+  const shots = pngs.map(([key, png]) => { writeFileSync(join(dir, `${key}.png`), png); return `${id}/${key}.png`; });
   const notes = figmaNotes(sampleRes, pageRes);
+  if (!picked) notes.push(NO_SHOT);
   const stats = statsFromPages([sampleRes, ...pageRes]);
   if (stats.nodes) writeJson(join(dir, 'stats.json'), stats);
-  else notes.push('nothing readable in this Figma file (no page with frames)');
+  else notes.push(NOTHING_FIGMA);
   return { entry: entryOf(role, 'figma', id, src, { stats: stats.nodes ? `${id}/stats.json` : null, shots, fonts: stats.nodes ? fontsOf(stats) : [], notes }) };
 }
+
+const NOTHING_FIGMA = 'nothing readable in this Figma file (no page with content)';
+const NO_SHOT = 'no screenshot: no screen found (a top-level frame at least 320 wide)';
+// get_screenshot returns a URL, not an image
+const SHOT_GET = 'get_screenshot returns a URL: download it from Figma only, curl -f -L -o <path> "<url>", then run again with --ingest';
 
 // time-budget notes of the single job and the pages it left for round 2
 function figmaNotes(sampleRes, pageRes) {
@@ -244,9 +259,9 @@ function ingestStep(s, ctx) {
   if (s.pick) { // last step: the screenshots
     const missing = s.pick.filter((p) => !existsSync(join(dir, p.file)));
     const bad = s.pick.filter((p) => existsSync(join(dir, p.file)) && !isPng(readFileSync(join(dir, p.file))));
-    if (bad.length) return { lines: bad.map((p) => `${join(dir, p.file)}: not a PNG (save the get_screenshot image as is)`), code: 1 };
+    if (bad.length) return { lines: bad.map((p) => `${join(dir, p.file)}: not a PNG (download the URL get_screenshot returns: curl -f -L -o <path> "<url>")`), code: 1 };
     if (!missing.length) { s.shots = s.pick.map((p) => `${s.id}/${p.file}`); return done(); }
-    return { lines: [...missing.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), 'save each image there, then run again with --ingest'], code: 0 };
+    return { lines: [...missing.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), SHOT_GET], code: 0 };
   }
   let sampleRes;
   try { sampleRes = readChecked(join(F, 'sample.json')); if (sampleRes.k !== 'sample') throw new FileProblem(`${join(F, 'sample.json')}: not a sample result`); } catch (e) { if (e instanceof FileProblem) return { lines: [e.message], code: 1 }; throw e; }
@@ -272,11 +287,11 @@ function ingestStep(s, ctx) {
     writeJson(join(dir, 'stats.json'), stats);
     s.stats = `${s.id}/stats.json`;
     s.fonts = fontsOf(stats);
-  } else s.notes.push('nothing readable in this Figma file (no page with frames)');
-  const pick = pickScreens(screensAsPages(sampleRes), limit).map((p, i) => ({ id: p.id, name: p.name, file: `shot-${pad(i + 1)}.png` }));
-  if (!pick.length) return done();
+  } else s.notes.push(NOTHING_FIGMA);
+  const pick = pickScreens(screensAsPages(sampleRes, ...results), limit).map((p, i) => ({ id: p.id, name: p.name, file: `shot-${pad(i + 1)}.png` }));
+  if (!pick.length) { s.notes.push(NO_SHOT); return done(); }
   s.pick = pick;
-  return { lines: [...pick.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), 'save each image there, then run again with --ingest'], code: 0 };
+  return { lines: [...pick.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), SHOT_GET], code: 0 };
 }
 
 // ---------------- output ----------------
@@ -381,7 +396,7 @@ async function run(o, deps, log) {
   const ctx = {
     dir, shots: o.shots, figmaFile: o.figmaFile, deps, log,
     async getBrowser() {
-      if (!browser) { const { launchBrowser } = await import('./browser.mjs'); browser = await launchBrowser(); ownBrowser = true; }
+      if (!browser) { const { launchBrowser } = await import('./browser.mjs'); browser = await launchBrowser({ args: SAMPLE_CHROMIUM_ARGS }); ownBrowser = true; }
       return browser;
     },
   };

@@ -2,7 +2,11 @@
 // shared stats schema (core/sample-stats.mjs).
 //
 //  - ALLOW_HOSTS: the only https hosts a sample may load from (Tailwind CDN, Google Fonts); file: and data: pass too.
-//    Every other request is aborted and its origin listed in `blocked`.
+//    Every other request is aborted and its origin listed in `blocked`. route() does not see WebSockets, so every WebSocket is
+//    answered inside Playwright (routeWebSocket, closed; never connected to its server) and its origin listed in `blocked`; a
+//    Playwright without routeWebSocket (< 1.48) refuses to render. Service workers are blocked; RTCPeerConnection /
+//    RTCDataChannel / WebTransport are removed before any page script runs (STUN / TURN never leave), and SAMPLE_CHROMIUM_ARGS
+//    (for launchBrowser) also turns off non-proxied WebRTC UDP.
 //  - SAMPLE_WIDTHS = [390, 1280]: one browser context per width; SHOT_MAX_H = 4000: screenshots are cut at this height.
 //  - measureHtml(browser, file, { widths, shotDir, shotName }) -> { stats, shots, blocked, failed, notes }
 //      stats   Stats (source 'measured'), widths merged with mergeStats. Counted per visible element (size > 0, not
@@ -22,6 +26,12 @@ import { ICON_FONT_SOURCE, firstFamily, isIconFont } from './font-map.mjs';
 export const ALLOW_HOSTS = ['cdn.tailwindcss.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 export const SAMPLE_WIDTHS = [390, 1280];
 export const SHOT_MAX_H = 4000;
+export const SAMPLE_CHROMIUM_ARGS = ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp'];
+
+// runs in every frame before the page's scripts: no WebRTC and no WebTransport (Playwright cannot route either)
+const NO_RTC = `for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate', 'RTCSessionDescription', 'WebTransport']) {
+  try { Object.defineProperty(globalThis, k, { value: undefined, configurable: false, writable: false }); } catch (e) {}
+}`;
 
 const originOf = (url) => { try { return new URL(url).origin; } catch { return url; } };
 
@@ -129,8 +139,11 @@ export async function measureHtml(browser, file, { widths = SAMPLE_WIDTHS, shotD
   const notes = [];
   if (shotDir) mkdirSync(shotDir, { recursive: true });
   for (const w of widths) {
-    const ctx = await browser.newContext({ javaScriptEnabled: true, viewport: { width: w, height: 900 } });
+    const ctx = await browser.newContext({ javaScriptEnabled: true, viewport: { width: w, height: 900 }, serviceWorkers: 'block' });
     try {
+      if (typeof ctx.routeWebSocket !== 'function') throw new Error('this Playwright has no routeWebSocket (needs 1.48 or newer): the sample is not rendered, a WebSocket could leave the machine');
+      await ctx.routeWebSocket(/.*/, (ws) => { blocked.add(originOf(ws.url())); ws.close(); });
+      await ctx.addInitScript(NO_RTC);
       await ctx.route('**/*', (route) => {
         const u = route.request().url();
         if (allowed(u)) return route.continue();

@@ -4,7 +4,8 @@
 //  - pagesPayload() -> string: returns { k: 'pages', pages: [{ id, name, n, frames: [{ id, name, w, h }] }], cut, h }. frames = top-level
 //    FRAME / COMPONENT / COMPONENT_SET; a SECTION is never a screen, its child frames (SECTIONs at any depth) are listed instead; n = direct children of the page. Reading
 //    children of a page needs the page loaded, so every page is loaded (nothing is walked); after 8 s it stops, cut: true.
-//  - pageStatsPayload(pageId) -> string: returns { k: 'page', page, counts, nodes, chars, ms, h }. counts = tables of [[value, n]]
+//  - pageStatsPayload(pageId) -> string: returns { k: 'page', page, counts, nodes, chars, screens, ms, h }; screens as in the sample job
+//    ([{ id, page (name), w, h }], biggest first, at most 12, no names), so a page left to round 2 still gives shot candidates. counts = tables of [[value, n]]
 //    (not cut), values RAW: SOLID colours only 'r,g,b,a' (0..255, a 0..1 rounded 0.01; paint opacity folded into a), type 'size|lh|style'
 //    (lh = px or 'AUTO', style = Figma style name), radius / gap / pad / tracking px as unit-less strings ('8', '8 16'; tracking
 //    in percent keeps '%'), shadow '[inset ]x y blur spread r,g,b,a' (one per layer), colorVar = variable name, font =
@@ -14,7 +15,8 @@
 //  - sampleStatsPayload() -> string: ONE job over every page with children (the walk of pageStatsPayload, one copy) on one shared 8 s
 //    budget: returns { k: 'sample', counts (cut to 3 x TOP_N raw rows per key), nodes, chars, screens: [{ id, page (name), w, h }] (at most 12, no
 //    names, pages named like components kept out when others have screens), done: [pageId], left: [pageId] (not reached when the budget
-//    ran out, or cut mid-walk: that page is merged nowhere; read them whole with pageStatsPayload), cut (= left is not empty), ms, h }. Counts are per page first and merged only when the page finished. screensAsPages(res) turns screens into pickScreens input. Payloads only read.
+//    ran out, or cut mid-walk: that page is merged nowhere; read them whole with pageStatsPayload), cut (= left is not empty), ms, h }. Counts are per page first and merged only when the page finished. screensAsPages(...results) turns the screens of
+//    the sample job and of the page jobs into pickScreens input. Payloads only read.
 //  - All payloads set figma.skipInvisibleInstanceChildren = true and end with `return {...o, h: H(JSON.stringify(o))}`, H = fnv of
 //    figma-encode.mjs (its source is embedded, one copy); checkResult(obj) -> obj throws when h does not match.
 //  - pickScreens(pages, n) -> [{ id, name, w, h, page }]: skips pages named like component / cover / archive / playground / _x / -x
@@ -128,7 +130,8 @@ await page.loadAsync();
 read();
 const counts = {};
 for (const k of Object.keys(C)) counts[k] = [...C[k]];
-return done({ k: 'page', page: ${JSON.stringify(String(pageId))}, counts, nodes, chars, cut, ms: Date.now() - t0 });
+const screens = cand.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, ${MAX_CAND});
+return done({ k: 'page', page: ${JSON.stringify(String(pageId))}, counts, nodes, chars, screens, cut, ms: Date.now() - t0 });
 `;
 }
 
@@ -190,10 +193,10 @@ export function pageNotes(results) {
   return results.filter((r) => r && r.cut && r.k !== 'sample').map((r) => (r.k === 'pages' ? 'page list: stopped after 8 s, some pages are missing' : `page ${r.page}: stopped after 8 s, the numbers cover only the part read (${r.nodes} nodes)`));
 }
 
-// the screens of a 'sample' result ([{ id, page: page name, w, h }]) as pages for pickScreens (no frame names are kept)
-export function screensAsPages(res) {
+// the screens of 'sample' / 'page' results ([{ id, page: page name, w, h }]) as pages for pickScreens (no frame names are kept)
+export function screensAsPages(...results) {
   const by = new Map();
-  for (const s of (res && res.screens) || []) {
+  for (const s of results.flatMap((res) => (res && res.screens) || [])) {
     if (!by.has(s.page)) by.set(s.page, { id: s.page, name: s.page, frames: [] });
     by.get(s.page).frames.push({ id: s.id, name: '', w: s.w, h: s.h });
   }

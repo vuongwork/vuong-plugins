@@ -39,17 +39,20 @@ const PNG = (() => { const b = Buffer.alloc(33); b.writeUInt32BE(0x89504e47, 0);
 const COUNTS = { font: [['Comic Neue X', 20]], fill: [['255,255,255,1', 3]] };
 const SCREENS = [{ id: '2:1', page: 'Home', w: 390, h: 800 }, { id: '2:2', page: 'Components', w: 600, h: 900 }];
 const sampleResult = (over = {}) => done({ k: 'sample', counts: COUNTS, nodes: 5, chars: 20, screens: SCREENS, done: ['1:1'], left: [], cut: false, ms: 5, ...over });
-const pageResult = (page, nodes = 5) => done({ k: 'page', page, counts: COUNTS, nodes, chars: 20, cut: false, ms: 5 });
-function fakeBridge(seen, tamper = false, sample = sampleResult()) {
+const pageResult = (page, nodes = 5, screens = []) => done({ k: 'page', page, counts: COUNTS, nodes, chars: 20, cut: false, ms: 5, screens });
+// the screens page ('1:2', 'Screens') ran out of the first job's budget: only its page job knows its screens
+const PAGE_SCREENS = { '1:2': [{ id: '3:1', page: 'Screens', w: 390, h: 844 }] };
+function fakeBridge(seen, tamper = false, sample = sampleResult(), failKey = null) {
   return async ({ next, onResult }) => {
     const jobs = [];
     let ok = true, reason;
     for (let j; (j = next());) {
       seen.push(j);
       let p;
-      if (j.kind === 'shot') p = { ok: true, png: PNG };
+      if (j.key === failKey) p = { ok: false, error: 'plugin closed' };
+      else if (j.kind === 'shot') p = { ok: true, png: PNG };
       else if (j.key === 'sample') p = { ok: true, text: JSON.stringify(tamper ? { ...sample, nodes: 6 } : sample) };
-      else p = { ok: true, text: JSON.stringify(pageResult(j.code.match(/"(\d+:\d+)"/)[1])) };
+      else { const id = j.code.match(/"(\d+:\d+)"/)[1]; p = { ok: true, text: JSON.stringify(pageResult(id, 5, PAGE_SCREENS[id] || [])) }; }
       const r = await onResult(j, p);
       jobs.push({ key: j.key, ok: r.ok });
       if (!r.ok) { ok = false; reason = r.msg; break; }
@@ -169,7 +172,9 @@ test('Figma bridge: pages left by the budget get one page job each, merged, with
   const seen = [];
   const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen, false, sampleResult({ left: ['1:2', '1:3'], cut: true })) });
   assert.equal(r.code, 0, r.lines.join('\n'));
-  assert.deepEqual(seen.map((j) => j.key), ['sample', 'page-01', 'page-02', 'shot-01']);
+  // shots wait for the page jobs; page 1:2 adds its screen 3:1 to the sample job's 2:1
+  assert.deepEqual(seen.map((j) => j.key), ['sample', 'page-01', 'page-02', 'shot-01', 'shot-02']);
+  assert.deepEqual(seen.slice(3).map((j) => j.root), ['3:1', '2:1']);
   assert.ok(seen[1].code.includes('"1:2"') && seen[2].code.includes('"1:3"'));
   const s = json(sampleFile(out)).sources[0];
   assert.equal(json(join(out, 'sample', s.stats)).nodes, 15);
@@ -190,7 +195,30 @@ test('Figma bridge: a file with nothing readable gets a note and no shots', asyn
   assert.equal(r.code, 0, r.lines.join('\n'));
   const s = json(sampleFile(out)).sources[0];
   assert.equal(s.stats, null);
-  assert.ok(s.notes.some((n) => /nothing readable/.test(n)));
+  assert.ok(s.notes.includes('nothing readable in this Figma file (no page with content)'), s.notes.join('|'));
+  assert.ok(s.notes.some((n) => /no screenshot/.test(n)), s.notes.join('|'));
+});
+
+test('Figma bridge: the budget runs out on the screens page -> the shot still comes from that page', async () => {
+  const out = join(tmp(), 'out');
+  const seen = [];
+  const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen, false, sampleResult({ screens: [], left: ['1:2'], cut: true })) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.deepEqual(seen.map((j) => j.key), ['sample', 'page-01', 'shot-01']);
+  assert.equal(seen[2].root, '3:1');
+  assert.equal(json(sampleFile(out)).sources[0].shots.length, 1);
+});
+
+test('Figma bridge: a failed re-read after a good one: sample.json never names files that do not exist', async () => {
+  const out = join(tmp(), 'out');
+  const ok = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge([]) });
+  assert.equal(ok.code, 0, ok.lines.join('\n'));
+  for (const failKey of ['shot-01', 'sample']) {
+    const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge([], false, sampleResult(), failKey) });
+    assert.equal(r.code, 1, r.lines.join('\n'));
+    const s = json(sampleFile(out)).sources[0];
+    for (const f of [s.stats, ...s.shots].filter(Boolean)) assert.ok(existsSync(join(out, 'sample', f)), `${failKey}: ${f} is named but missing`);
+  }
 });
 
 test('Figma courier: round 1 writes sample.js only (retype pair), stats + screenshots, then done', async () => {
@@ -268,6 +296,20 @@ test('Figma courier: pages left by the budget get page-NN.js, their results are 
   const fin = json(sampleFile(out)).sources[0];
   assert.equal(json(join(out, 'sample', fin.stats)).nodes, 15);
   assert.ok(fin.notes.some((n) => /2 pages? went to a second round/.test(n)), fin.notes.join('|'));
+});
+
+test('Figma courier: the budget runs out on the screens page -> the get_screenshot line comes from that page', async () => {
+  const out = join(tmp(), 'out');
+  await run(['--out', out, '--main', LINK, '--route', 'courier']);
+  const s = json(sampleFile(out)).sources[0];
+  const F = join(out, 'sample', s.id, 'figma');
+  writeFileSync(join(F, 'sample.json'), JSON.stringify(sampleResult({ screens: [], left: ['1:2'], cut: true })));
+  await run(['--out', out, '--ingest']);
+  writeFileSync(join(F, 'page-01.json'), JSON.stringify(pageResult('1:2', 5, PAGE_SCREENS['1:2'])));
+  const r = await run(['--out', out, '--ingest']);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => /^get_screenshot nodeId 3:1 -> /.test(l)), r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => l.includes('curl -f -L -o') && /URL/.test(l)), r.lines.join('\n'));
 });
 
 test('warning lines are cut with "… N more"', async () => {

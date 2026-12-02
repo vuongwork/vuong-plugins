@@ -65,6 +65,14 @@ test('empty list, unreadable and value-less files -> null', () => {
   assert.equal(readStaticTheme([put('empty.css', '.a{display:block}')], dir), null);
 });
 
+test('pasted css in a .txt or extension-less file is read as css', () => {
+  for (const name of ['x.txt', 'pasted']) {
+    const s = readStaticTheme([put(name, ':root{--a:#fff}')], dir);
+    assert.ok(has(s.fill, '#ffffff', 1));
+    assert.deepEqual(s.colorVar, [['--a', 1]]);
+  }
+});
+
 test('merges several files', () => {
   const s = readStaticTheme([put('c1.css', '.a{border-radius:4px}'), put('c2.css', '.a{border-radius:4px}')], dir);
   assert.ok(has(s.radius, '4', 2));

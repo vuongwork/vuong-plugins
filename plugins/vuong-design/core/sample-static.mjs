@@ -3,7 +3,7 @@
 //
 //  - readStaticTheme(files, baseDir) -> Stats (source 'static') | null. files: paths relative to baseDir (or absolute).
 //    null when the list is empty or no file gave any value. Unreadable files and other extensions are skipped.
-//  - .css / .scss / .sass / .less / .styl, read declaration by declaration (weight 1 per occurrence):
+//  - .css / .scss / .sass / .less / .styl (also .txt and extension-less: pasted CSS), read declaration by declaration (weight 1 per occurrence):
 //      colour literals (#hex, rgb(), hsl() ...) -> fill; a custom property / $var / @var holding a colour also
 //      -> colorVar (its name); font-family -> font (first family; icon fonts and generic families skipped);
 //      font-size (+ line-height, font-weight) of one block -> type; border-radius -> radius (each distinct value);
@@ -210,10 +210,12 @@ export function readStaticTheme(files, baseDir = '.') {
   const c = newCounts();
   for (const f of files || []) {
     const ext = extname(f).toLowerCase();
-    if (!CSS_EXT.has(ext) && !JS_EXT.has(ext)) continue;
+    // .txt and extension-less files reach here as pasted CSS (sample-sources 'txt-css'): read as CSS text
+    const asCss = CSS_EXT.has(ext) || ext === '.txt' || ext === '';
+    if (!asCss && !JS_EXT.has(ext)) continue;
     let raw;
     try { raw = readFileSync(resolve(baseDir, f), 'utf8'); } catch { continue; }
-    if (CSS_EXT.has(ext)) readCss(c, raw, ext); else readTheme(c, raw);
+    if (asCss) readCss(c, raw, ext); else readTheme(c, raw);
   }
   const s = toStats(c, { source: 'static' });
   return Object.keys(s).some((k) => Array.isArray(s[k])) ? s : null;

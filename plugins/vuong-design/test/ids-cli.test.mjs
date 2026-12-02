@@ -300,3 +300,10 @@ test('preview: dropping a list shows its new IDs, undropping shows the retired o
     assert.deepEqual(snap(), before, 'no file written or touched');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
+
+test('runIdsOn refuses a screen whose code looks like a contract ID', async () => {
+  const { runIdsOn } = await import('../core/ids.mjs');
+  const ir = { screens: [second('AUTH-01'), second('SCR-02')] };
+  assert.throws(() => runIdsOn({ ir, components: null, old: { screens: {}, components: { components: [] } } }),
+    /screen 'SCR-02' gives the code 'SCR-02', which starts with the contract prefix 'SCR-'/);
+});

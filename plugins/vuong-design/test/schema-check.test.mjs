@@ -118,7 +118,7 @@ test('plugin copy of schemas is byte-identical to the repo-root schemas', () => 
   const root = new URL('../../../schemas/', import.meta.url);
   const copy = new URL('../schemas/', import.meta.url);
   const names = readdirSync(copy).filter((f) => f.endsWith('.json'));
-  assert.deepEqual(names, ['design-data.v1.schema.json']);
+  assert.deepEqual(names, ['design-data.v1.schema.json', 'ids.v1.schema.json']);
   for (const n of names) assert.ok(readFileSync(new URL(n, root)).equals(readFileSync(new URL(n, copy))), n);
 });
 

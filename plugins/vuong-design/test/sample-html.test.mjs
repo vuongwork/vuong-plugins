@@ -30,7 +30,7 @@ test('fonts without icon fonts, fills and radius from computed styles', { skip }
   assert.equal(stats.font.some(([k]) => /Material Symbols/i.test(k)), false);
   assert.ok(has(stats.fill, '#00288e'));
   assert.ok(has(stats.stroke, '#112233'));
-  const r = has(stats.radius, '9999px');
+  const r = has(stats.radius, '9999');
   assert.ok(r && r[1] > 0);
   assert.ok(has(stats.gap, '8'));
   assert.ok(has(stats.pad, '8 16'));
@@ -58,4 +58,29 @@ test('screenshots per width', { skip }, async () => {
   assert.equal(shots.length, 2);
   assert.ok(existsSync(join(shotDir, 'page-390.png')));
   assert.ok(existsSync(join(shotDir, 'page-1280.png')));
+});
+
+test('gap is counted once per box; tracking by characters; % radius keeps its unit', { skip }, async () => {
+  const f = page('e.html', `<!doctype html><style>body{margin:0}
+    .a{display:flex;gap:8px;border-radius:50%;width:20px;height:20px}
+    .b{display:flex;gap:4px 12px;width:20px;height:20px}
+    .t{letter-spacing:0.2px}</style>
+    <div class="a"><i>.</i><i>.</i></div><div class="b"><i>.</i><i>.</i></div><p class="t">abcde</p><p>plain</p>`);
+  const { stats } = await measureHtml(browser, f, { widths: [390] });
+  assert.deepEqual(stats.gap.slice().sort(), [['12', 1], ['4', 1], ['8', 1]]);
+  assert.deepEqual(stats.tracking, [['0.2', 5]]);
+  assert.ok(has(stats.radius, '50%'));
+});
+
+test('a stuck page returns within the budget with a note', { skip }, async () => {
+  const f = page('f.html', `<!doctype html><p>x</p><script>while(true){}</script>`);
+  const t0 = Date.now();
+  const r = await measureHtml(browser, f, { widths: [390], gotoMs: 1500, evalMs: 1500, idleMs: 1500 });
+  assert.ok(Date.now() - t0 < 15000, `took ${Date.now() - t0} ms`);
+  assert.ok(r.notes.length >= 1, JSON.stringify(r.notes));
+});
+
+test('notes is empty for a normal page', { skip }, async () => {
+  const f = page('g.html', `<!doctype html><p>x</p>`);
+  assert.deepEqual((await measureHtml(browser, f, { widths: [390] })).notes, []);
 });

@@ -4,12 +4,13 @@
 //  - ALLOW_HOSTS: the only https hosts a sample may load from (Tailwind CDN, Google Fonts); file: and data: pass too.
 //    Every other request is aborted and its origin listed in `blocked`.
 //  - SAMPLE_WIDTHS = [390, 1280]: one browser context per width; SHOT_MAX_H = 4000: screenshots are cut at this height.
-//  - measureHtml(browser, file, { widths, shotDir, shotName }) -> { stats, shots, blocked, failed }
+//  - measureHtml(browser, file, { widths, shotDir, shotName }) -> { stats, shots, blocked, failed, notes }
 //      stats   Stats (source 'measured'), widths merged with mergeStats. Counted per visible element (size > 0, not
-//              visibility:hidden): fill, stroke (top border colour), radius (border-top-left-radius, e.g. '9999px'),
-//              gap / pad of flex / grid boxes (px numbers, no unit), shadow, and text (direct text nodes only, weight =
+//              visibility:hidden): fill, stroke (top border colour), radius (border-top-left-radius; unit-less px '9999', '%' kept: '50%'),
+//              gap (once per box when row = column gap) / pad of flex / grid boxes (px, no unit), tracking (letter-spacing px, by chars), shadow, and text (direct text nodes only, weight =
 //              characters: textColor, font = first family minus icon fonts, type), screenW.
 //      shots   <shotDir>/<shotName>-<w>.png per width (only when shotDir is given).
+//      notes   one line per cut-short render (load / network idle / fonts / measuring / screenshot timeouts); never throws for those
 //      blocked origins that were aborted (no duplicates); failed origins whose request failed for another reason.
 //  The page function returns raw computed values only; colours, type keys and counting happen here in Node.
 import { mkdirSync } from 'node:fs';
@@ -56,7 +57,7 @@ function collect({ iconFont }) {
       const fams = cs.fontFamily.split(',').map(cleanFam);
       out.texts.push({
         chars, color: cs.color, family: fams[0], icon: fams.some((f) => iconRe.test(f)),
-        size: cs.fontSize, lh: cs.lineHeight, weight: cs.fontWeight, italic: cs.fontStyle === 'italic',
+        size: cs.fontSize, lh: cs.lineHeight, ls: cs.letterSpacing, weight: cs.fontWeight, italic: cs.fontStyle === 'italic',
       });
     }
   }
@@ -76,8 +77,10 @@ function count(raw, width) {
   for (const e of raw.els) {
     bump(c, 'fill', normColor(e.bg));
     if (e.bs !== 'none' && parseFloat(e.bw) > 0) bump(c, 'stroke', normColor(e.bc));
-    if (parseFloat(e.rad) > 0) bump(c, 'radius', e.rad);
-    for (const g of [e.rg, e.cg]) if (g && g !== 'normal' && parseFloat(g) > 0) bump(c, 'gap', px(g));
+    if (parseFloat(e.rad) > 0) bump(c, 'radius', /%$/.test(e.rad) ? e.rad : px(e.rad));
+    // one count per box when both gaps are equal, both when they differ
+    const gaps = e.rg === e.cg ? [e.rg] : [e.rg, e.cg];
+    for (const g of gaps) if (g && g !== 'normal' && parseFloat(g) > 0) bump(c, 'gap', px(g));
     if (/[1-9]/.test(e.pad || '')) bump(c, 'pad', pxList(e.pad));
     if (e.sh && e.sh !== 'none') bump(c, 'shadow', e.sh);
   }
@@ -86,18 +89,27 @@ function count(raw, width) {
     bump(c, 'textColor', normColor(t.color), t.chars);
     const fam = firstFamily(t.family);
     if (!t.icon && !isIconFont(fam)) bump(c, 'font', fam, t.chars);
+    if (t.ls && t.ls !== 'normal' && parseFloat(t.ls) !== 0) bump(c, 'tracking', px(t.ls), t.chars);
     bump(c, 'type', typeKey({ size: t.size, lineHeight: t.lh, weight: t.weight }) + (t.italic ? ' italic' : ''), t.chars);
   }
   bump(c, 'screenW', String(width));
   return c;
 }
 
-export async function measureHtml(browser, file, { widths = SAMPLE_WIDTHS, shotDir = null, shotName = 'page' } = {}) {
+// Rejects-free race: resolves to the promise's value, or to TIMEOUT after ms (the page may be stuck in a script).
+const TIMEOUT = Symbol('timeout');
+const within = (p, ms) => {
+  let t;
+  return Promise.race([p.catch(() => TIMEOUT), new Promise((r) => { t = setTimeout(() => r(TIMEOUT), ms); })]).finally(() => clearTimeout(t));
+};
+
+export async function measureHtml(browser, file, { widths = SAMPLE_WIDTHS, shotDir = null, shotName = 'page', gotoMs = 20000, idleMs = 15000, evalMs = 5000 } = {}) {
   const url = pathToFileURL(resolve(file)).href;
   const blocked = new Set();
   const failed = new Set();
   const shots = [];
   const parts = [];
+  const notes = [];
   if (shotDir) mkdirSync(shotDir, { recursive: true });
   for (const w of widths) {
     const ctx = await browser.newContext({ javaScriptEnabled: true, viewport: { width: w, height: 900 } });
@@ -113,19 +125,21 @@ export async function measureHtml(browser, file, { widths = SAMPLE_WIDTHS, shotD
         const o = originOf(req.url());
         if (!blocked.has(o) && /^https?:/.test(req.url())) failed.add(o);
       });
-      await page.goto(url, { waitUntil: 'load' });
-      await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-      await page.evaluate(() => document.fonts.ready).catch(() => {});
-      const raw = await page.evaluate(collect, { iconFont: ICON_FONT_SOURCE });
+      const nav = await within(page.goto(url, { waitUntil: 'load', timeout: gotoMs }), gotoMs + 1000);
+      if (nav === TIMEOUT) { notes.push(`${w}px: page did not finish loading in ${gotoMs / 1000} s (script stuck or very slow), not measured`); continue; }
+      if (await within(page.waitForLoadState('networkidle', { timeout: idleMs }), idleMs + 1000) === TIMEOUT) notes.push(`${w}px: network not idle after ${idleMs / 1000} s, measured as rendered`);
+      if (await within(page.evaluate(() => document.fonts.ready), evalMs) === TIMEOUT) notes.push(`${w}px: fonts not ready after ${evalMs / 1000} s, measured as rendered`);
+      const raw = await within(page.evaluate(collect, { iconFont: ICON_FONT_SOURCE }), evalMs);
+      if (raw === TIMEOUT) { notes.push(`${w}px: measuring the page took longer than ${evalMs / 1000} s, not measured`); continue; }
       parts.push(toStats(count(raw, w), { source: 'measured' }));
       if (shotDir) {
         const p = join(shotDir, `${shotName}-${w}.png`);
-        await page.screenshot({ path: p, fullPage: true, clip: { x: 0, y: 0, width: w, height: Math.min(Math.max(raw.height, 1), SHOT_MAX_H) } });
-        shots.push(p);
+        const shot = await within(page.screenshot({ path: p, fullPage: true, clip: { x: 0, y: 0, width: w, height: Math.min(Math.max(raw.height, 1), SHOT_MAX_H) } }), evalMs);
+        if (shot === TIMEOUT) notes.push(`${w}px: screenshot took longer than ${evalMs / 1000} s, skipped`); else shots.push(p);
       }
-    } finally { await ctx.close(); }
+    } finally { await within(ctx.close(), 5000); }
   }
   // a host that was blocked in one context is not "failed" in another
   for (const o of blocked) failed.delete(o);
-  return { stats: mergeStats(parts), shots, blocked: [...blocked], failed: [...failed] };
+  return { stats: mergeStats(parts), shots, blocked: [...blocked], failed: [...failed], notes };
 }

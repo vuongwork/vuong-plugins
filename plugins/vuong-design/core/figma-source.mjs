@@ -360,6 +360,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
         const lh = !s.lh || s.lh.unit === 'AUTO' ? 'normal' : s.lh.unit === 'PERCENT' ? r2((s.lh.value / 100) * size) : r2(s.lh.value);
         const lsv = !s.ls || s.ls.unit === 'AUTO' ? 0 : s.ls.unit === 'PERCENT' ? r2((s.ls.value / 100) * size) : r2(s.ls.value);
         const c = s.fill && s.fill.type === 'SOLID' ? rgb(s.fill.color, s.fill.opacity ?? 1) : 'rgb(0, 0, 0)';
+        if (s.fill && s.fill.type !== 'SOLID' && !unsup.some((u) => u.prop === 'text fill' && u.value === s.fill.type)) { unsup.push({ prop: 'text fill', value: s.fill.type }); note(`text fill ${s.fill.type} drawn black: ${name}`); }
         if (s.case === 'SMALL_CAPS' || s.case === 'SMALL_CAPS_FORCED') { unsup.push({ prop: 'font-variant-caps', value: s.case }); note(`small caps not carried: ${name}`); }
         fonts.add(s.font.family);
         return {
@@ -432,7 +433,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
   spec.model = 'figma';
 
   // variables: all local ones, value in the default mode, uses in this screen
-  const uses = {};
+  const uses = Object.create(null);
   const count = (n) => { for (const v of Object.values(n.tok || {})) uses[v] = (uses[v] || 0) + 1; (n.kids || []).forEach(count); };
   count(tree);
   const valueOf = (v) => {
@@ -445,7 +446,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
   };
   const vars = {};
   for (const v of [...(file.vars || [])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.id < b.id ? -1 : 1))) {
-    if (vars[v.name]) { note(`variable name used twice, first kept: ${v.name}`); continue; }
+    if (Object.hasOwn(vars, v.name)) { note(`variable name used twice, first kept: ${v.name}`); continue; }
     vars[v.name] = { value: valueOf(v), uses: uses[v.name] || 0 };
   }
   // style names on tok (text / effect styles) are not variables: they have no entry in vars
@@ -463,7 +464,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
 }
 
 export function figmaDecl(reads) {
-  const acc = {};
+  const acc = Object.create(null);
   const walk = (n) => {
     if (n.type === 'INSTANCE' && isObj(n.inst) && n.inst.set) {
       const c = setClassOf(n.inst);

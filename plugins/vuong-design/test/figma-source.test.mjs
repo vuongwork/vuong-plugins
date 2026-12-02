@@ -275,3 +275,17 @@ test('a real read of the fake Figma converts', async () => {
   assert.deepEqual(out.screen.tree.kids.map((k) => [k.kind, k.tag]), [['text', 'span'], ['frame', 'button']]);
   assert.ok(out.screen.tree.kids[1].cls.split(' ').includes('is-disabled'));
 });
+
+test('figmaDecl / vars: names that are Object.prototype members do not break', () => {
+  const set = (name) => N('INSTANCE', name, { inst: { main: 'Size=L', set: name, props: { Size: 'L' } } });
+  const d = figmaDecl([read(screenOf([set('Constructor'), set('toString')]))]);
+  assert.deepEqual(Object.keys(d.classes).sort(), ['constructor', 'tostring']);
+  const r = conv([], { file: { vars: [{ id: 'V:1', name: 'constructor', type: 'FLOAT', value: 4 }] } });
+  assert.deepEqual(r.screen.vars.constructor, { value: '4px', uses: 0 });
+  assert.ok(!r.notes.some((n) => /used twice/.test(n)));
+});
+test('text: a non-solid text fill is drawn black and noted', () => {
+  const r = conv([N('TEXT', 'Grad', { segs: [{ chars: 'x', font: { family: 'Inter', style: 'Regular' }, size: 16, weight: 400, lh: { unit: 'AUTO' }, ls: { unit: 'AUTO' }, deco: 'NONE', case: 'ORIGINAL', fill: { type: 'GRADIENT_LINEAR', stops: [] }, style: '' }] })]);
+  assert.ok(r.notes.some((n) => /text fill GRADIENT_LINEAR/.test(n)));
+  assert.deepEqual(r.spec.kids[0].paint.unsupported, [{ prop: 'text fill', value: 'GRADIENT_LINEAR' }]);
+});

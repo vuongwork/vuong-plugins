@@ -37,6 +37,7 @@ import { defaultFontMap, isAvailable } from './font-map.mjs';
 import { wrapLong } from './pipeline.mjs';
 
 const MAX_LINES = 15;
+const SELF = fileURLToPath(import.meta.url);
 const USAGE = 'usage: node core/sample.mjs --out <dir> [--main <src>] [--extra <src>]... [--figma-file <name>] [--route bridge|courier] [--ingest] [--shots N]';
 
 class UsageError extends Error {}
@@ -205,16 +206,16 @@ function courierRound1(src, role, ctx) {
   mkdirSync(F, { recursive: true });
   writeFileSync(join(F, 'pages.js'), wrapLong(pagesPayload()));
   const entry = entryOf(role, 'figma', id, src, { status: 'figma-pending' });
-  return { entry, lines: courierPairs(F, [['pages.js', 'pages.json']], parseFigmaLink(src).fileKey) };
+  return { entry, lines: courierPairs(F, [['pages.js', 'pages.json']], parseFigmaLink(src).fileKey, resolve(ctx.dir, '..')) };
 }
 
 // the pairs for the vd-figma-courier agent, written to courier.txt; one line says where
-function courierPairs(F, pairs, fileKey) {
+function courierPairs(F, pairs, fileKey, out) {
   const body = pairs.map(([a, b]) => `${join(F, a)} -> ${join(F, b)}`);
   writeFileSync(join(F, 'courier.txt'), `${body.join('\n')}\n`);
   return [
     `courier: agent vd-figma-courier, fileKey ${fileKey}: send ${pairs.length} script(s) with use_figma, pairs (script -> result file) in ${join(F, 'courier.txt')}`,
-    'then run again: node core/sample.mjs --out <out> --ingest',
+    `then run again: node ${SELF} --out ${out} --ingest`,
   ];
 }
 
@@ -234,6 +235,8 @@ function ingestStep(s, ctx) {
 
   if (s.pick) { // last step: the screenshots
     const missing = s.pick.filter((p) => !existsSync(join(dir, p.file)));
+    const bad = s.pick.filter((p) => existsSync(join(dir, p.file)) && !isPng(readFileSync(join(dir, p.file))));
+    if (bad.length) return { lines: bad.map((p) => `${join(dir, p.file)}: not a PNG (save the get_screenshot image as is)`), code: 1 };
     if (!missing.length) { s.shots = s.pick.map((p) => `${s.id}/${p.file}`); return done(); }
     return { lines: [...missing.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), 'save each image there, then run again with --ingest'], code: 0 };
   }
@@ -247,7 +250,7 @@ function ingestStep(s, ctx) {
   const name = (i, ext) => join(F, `page-${pad(i + 1)}.${ext}`);
   if (!existsSync(name(0, 'js'))) { // round 2: one script per page
     pages.forEach((p, i) => writeFileSync(name(i, 'js'), wrapLong(pageStatsPayload(p.id))));
-    return { lines: courierPairs(F, pages.map((_, i) => [`page-${pad(i + 1)}.js`, `page-${pad(i + 1)}.json`]), parseFigmaLink(s.src).fileKey), code: 0 };
+    return { lines: courierPairs(F, pages.map((_, i) => [`page-${pad(i + 1)}.js`, `page-${pad(i + 1)}.json`]), parseFigmaLink(s.src).fileKey, resolve(ctx.dir, '..')), code: 0 };
   }
   const results = [];
   const problems = [];

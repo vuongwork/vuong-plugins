@@ -1,7 +1,8 @@
 // core/sample.mjs: the UI sample CLI. Browser cases run when VD_PLAYWRIGHT_FROM is set; Figma goes through a fake bridge.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { runSample } from '../core/sample.mjs';
@@ -183,6 +184,10 @@ test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + scree
   assert.equal(s.status, 'figma-pending');
   const F = join(out, 'sample', s.id, 'figma');
   assert.ok(existsSync(join(F, 'pages.js')));
+  const instr = r1.lines.find((l) => /^then run again: /.test(l));
+  const script = fileURLToPath(new URL('../core/sample.mjs', import.meta.url));
+  assert.equal(instr, `then run again: node ${script} --out ${out} --ingest`);
+  assert.ok(isAbsolute(script) && !instr.includes('<out>'));
 
   const miss = await run(['--out', out, '--ingest']);
   assert.notEqual(miss.code, 0);
@@ -211,6 +216,11 @@ test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + scree
   assert.equal(json(sampleFile(out)).sources[0].status, 'figma-pending');
 
   const png = shotLine.split(' -> ')[1];
+  writeFileSync(png, 'not an image');
+  const badPng = await run(['--out', out, '--ingest']);
+  assert.notEqual(badPng.code, 0);
+  assert.ok(badPng.lines.some((l) => l.includes(png) && /not a PNG/.test(l)), badPng.lines.join('\n'));
+  assert.equal(json(sampleFile(out)).sources[0].status, 'figma-pending');
   writeFileSync(png, PNG);
   const r4 = await run(['--out', out, '--ingest']);
   assert.equal(r4.code, 0, r4.lines.join('\n'));
@@ -231,4 +241,10 @@ test('warning lines are cut with "… N more"', async () => {
   assert.equal(r.lines.length, 15);
   assert.ok(r.lines.includes('… 7 more'), r.lines.join('\n'));
   assert.ok(r.lines.at(-1).startsWith('sample.json:'));
+});
+
+test('courier agent names the sample.mjs files (pages.js, page-NN.js)', () => {
+  const t = readFileSync(new URL('../agents/vd-figma-courier.md', import.meta.url), 'utf8');
+  assert.match(t, /pages\.js/);
+  assert.match(t, /page-NN\.js/);
 });

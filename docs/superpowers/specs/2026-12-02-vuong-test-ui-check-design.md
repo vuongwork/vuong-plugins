@@ -296,7 +296,8 @@ Mục đích: từ một case, nhất là case FAIL, đi thẳng được tới 
 
 ## 12. Để lại cho người làm
 
-- `--color-star` thiếu trong `tokens.json`: tìm nguyên nhân trước khi sửa `varOf`.
+- `--color-star` thiếu trong `tokens.json`: đã sửa. Nguyên nhân: path trong sprite có `fill="currentColor"`, còn `color` của svg root không được inventory ghi lại. Inventory nay ghi một `color` cho svg icon có shape tô bằng `currentColor`.
+- Sau A và B, trên dự án đo còn 12 fail giả, chưa có entry allowlist (theo §6.2): 6 node của PLC-01F-D lệch dw/dx 3,32 đến 3,65 px (PLC-01F-D-SH-49 dw 3,65; SH-L17 dw 3,65; SH-L18 dx 3,65; SH-L21 dx 3,32; SH-L24 dw 3,32; SH-L25 dx 3,32) và 1 list copy PLC-01F-D-SH-L33 [2] dw 3,34. 5 node layout lệch dh −50 px (PLC-03-M-MC-L51, PLC-03-D-SH-L43, PLC-03V-D-SH-L45, COL-03-M-SH-L08, COL-03-D-DI-L07): nguyên nhân khác, cần tìm trước khi làm lớp ui.
 - 14 ID không tìm thấy trong DOM ở §3: xem có phải node giả (pseudo `b`/`a`) không. Nếu đúng thì `ui.check` bỏ qua loại đó.
 - Nếu `fake` của kit không trả được hết request của một app (websocket, SSE), ghi vào `references/stacks/playwright.md`, không tự gọi backend thật.
 

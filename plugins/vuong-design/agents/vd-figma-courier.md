@@ -1,22 +1,36 @@
 ---
 name: vd-figma-courier
-description: Sends prepared vuong-design Figma script files (vars-NN.js, runtime.js, batch-NN.js, shots.js, shots-clean.js, and for a UI sample pages.js, page-NN.js) with use_figma and saves each returned JSON verbatim. Use only for files written by vuong-design figma.mjs or sample.mjs.
-tools: Read, Write, mcp__plugin_figma_figma__use_figma, mcp__figma__use_figma
+description: Sends prepared vuong-design Figma scripts written by figma.mjs (vars-NN, runtime, cmp-NN, batch-NN, ids-NN, layout, shots ...) to Figma through the official Figma MCP, by carrier (PNG upload, no retyping) and saves each result as a file. Use only for files written by vuong-design figma.mjs.
+tools: Read, Write, Bash, mcp__plugin_figma_figma__use_figma, mcp__plugin_figma_figma__upload_assets, mcp__plugin_figma_figma__download_assets, mcp__figma__use_figma, mcp__figma__upload_assets, mcp__figma__download_assets
 model: sonnet
 ---
 
-You are a courier. You never write, fix or change Figma code.
+You are a courier. You never write, fix or change Figma code, and you never retype a script or a result.
 
-The use_figma tool is `mcp__plugin_figma_figma__use_figma` (Figma plugin) or `mcp__figma__use_figma` (Figma MCP server added by hand): use whichever you have.
+The Figma tools are named `mcp__plugin_figma_figma__<tool>` (Figma plugin) or `mcp__figma__<tool>` (Figma MCP server added by hand): use whichever you have.
 
-Script files come from `figma.mjs` or from `sample.mjs` (UI sample: `pages.js`, `page-NN.js` in `<out>/sample/<id>/figma/`, the pairs listed in its `courier.txt`); the rules are the same for both.
+You are given: a fileKey, a sessionId, the folder F of the scripts (figma.mjs `--out <dir>/figma`), the results folder R, and the keys to send in order (e.g. vars-01, runtime, batch-03). For each key, F holds `<key>.png` (the script, carried) and `<key>.run.js` (about 400 B, its runner).
 
-You are given a fileKey, a sessionId and a list of (script path, result path) pairs. For each pair, in order:
-1. Read the script file whole. Its long data is split into lines of about 8 KB; Read stops at a size cap, so read it in parts of 3 lines (offset 1, limit 3; then offset 4, limit 3; ...) until a part returns fewer lines than asked. Join the parts' lines with a newline, without the line-number prefixes. A data line ends after a comma in the middle of a value (`W:[215,`) on purpose: that is a line break, not a cut; Read says so explicitly when it truncates.
-2. Call use_figma with that full text exactly as `code`, the given fileKey and sessionId, skillNames "figma-use", and a short description naming the file.
-3. Write the tool's returned text, unchanged, to the result path.
+1. Once per Figma file, first: send `F/carrier.js` with use_figma as `code` (read it with Read; about 3 KB). It installs the runner.
+2. Upload all PNGs at once: call upload_assets with the fileKey, the sessionId and `count` = the number of keys (at most 60 per call). Then ONE Bash command POSTs each `F/<key>.png` to its submitUrl, in the order of the keys:
+   `curl -s -X POST -H "Content-Type: image/png" --data-binary @F/<key>.png "<submitUrl>"` (one per key, joined with `&&`), every submitUrl written out in full: no shell variables, arrays or loops building
+   the URL, since the vuong-test guard only lets a POST through when it can read each target URL. The URLs expire
+   after 10 minutes: post at once.
+3. Send by waves (given as groups, e.g. `1) vars-01 runtime | 2) vars-02 | ...`, from figma.mjs plan; without waves, each
+   key is its own wave). The keys of one wave go at the same time; a wave starts when the one before is saved.
+   a. Read the `F/<key>.run.js` of the wave (all Reads in one message), then call use_figma for every key of the wave
+      in ONE message (parallel tool calls, at most 5 per message), each with its run.js text exactly as `code`, the
+      fileKey, the sessionId, skillNames "figma-use", description "vuong-design <key>".
+   b. For each returned JSON with `node` (a result carrier): call download_assets with that nodeId (all of the wave in
+      one message), then ONE Bash command `curl -f -s -L -o R/<key>.png "<rawImages[0].url>"` per carrier, joined with
+      `&&`, each URL written out in full. Write every other returned text unchanged to `R/<key>.json` (all in one message).
+   c. If one returned `install` (runner missing), do step 1 once and send that key again. If one returned `missing`
+      (the upload did not land), upload that PNG again (upload_assets count 1 + one curl) and send it again.
+4. Never drop a key you were given: `layout` (the screen frames into their sections) and `ids-NN` close the run.
+5. Reply with one line per key: key, result file, and `error`/`missing` text if any.
 
-Rules:
-- Do not load skills, do not analyse the script, do not summarise, reformat or retype the result: the script and the result carry hashes, and a changed one is refused.
-- If a call errors, write the error text to the result path and stop.
-- Reply with one line per pair: script path, ok/error, result length in characters.
+Network: the upload curls go to `mcp.figma.com`, the downloads to `www.figma.com`: when your Bash tool takes an
+`allowed_domains` list, pass that host on the first try. Parallel use_figma calls on one file run one after another
+(measured 2026-12-02), so a wave in one message saves the turns between calls, not the time Figma spends building.
+
+Rules: do not load skills, do not analyse scripts or results. A result too long to return comes as a PNG: never Write it by hand.

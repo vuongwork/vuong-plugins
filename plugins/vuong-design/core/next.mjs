@@ -234,7 +234,7 @@ export function nextSteps(p) {
   const idsArg = ` --ids ${q(idsDir)}`;
   const themes = Object.entries(p.themes || {});
   // every plan command next.mjs prints (plain, a rebuild, --force) carries the same page, ID folder, components and themes
-  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
+  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${p.figma.route === 'courier' ? ' --batch-kb 400' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
   const planCmd = fig(planArgs);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run
@@ -245,6 +245,8 @@ export function nextSteps(p) {
   if (themeNew.length) { step('figma-plan', false, `theme ${themeNew.join(', ')} changed since the plan`, planCmd, 'plan again (the variables batch goes again with the theme colours)'); return { steps, next }; }
   // the ids batches are planned from the ledger folder the plan recorded (plan --ids): another folder = plan again
   if (!st.idsDir || resolve(FD, st.idsDir) !== resolve(idsDir)) { step('figma-plan', false, `planned without the project's ID ledger folder ${idsDir}`, planCmd, 'plan again with the ID ledger folder (nothing built is sent again)'); return { steps, next }; }
+  const wantKb = p.figma.route === 'courier' ? 400 : 50;
+  if ((st.batchKb || 50) !== wantKb) { step('figma-plan', false, `planned with ${st.batchKb || 50} KB batches, the ${p.figma.route || 'bridge'} route takes ${wantKb} KB`, planCmd, 'plan again (nothing built is sent again)'); return { steps, next }; }
   step('figma-plan', true, 'planned');
   const batches = Object.values(st.batches || {});
   const pending = batches.filter((b) => b.status !== 'done' && b.kind !== 'ids').length;

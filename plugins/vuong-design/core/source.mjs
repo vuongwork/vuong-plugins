@@ -5,7 +5,7 @@
 //  node core/source.mjs --project <vd-project.json> [--out <ds out>] [--only <name,…>]
 //
 //  - runSource(argv, deps = {}) -> Promise<{ code, lines }>; deps: startBridge (figma-bridge.mjs), log (progress, default
-//    stderr), pluginDir, bridgeOpts, courierRead (tests only, see route courier). <out> = --out, else the project's "out".
+//    stderr), pluginDir, bridgeOpts. <out> = --out, else the project's "out".
 //  - Screens: listScreensPayload(source.page) lists the page; source.screens (names) picks and orders them (a name not
 //    on the page is printed, exit 1; every frame of that name is taken), else every listed screen in page order.
 //    k = the screen's position in that list, 2 digits from 01.
@@ -17,14 +17,15 @@
 //    the read is written) and a shot job (PNG, scale 2). A read that comes back cut ({ cut: true }) is sent again at once with a larger
 //    budget (8 s, 30 s, 120 s); cut at 120 s -> the screen fails ("ran out of its time budget"). A failed read / shot
 //    fails its screen only: the other screens go on and are written.
-//  - Route courier: refused on the CLI (`--route courier` or `--ingest`: exit 2, COURIER_REFUSED; final review I2: a
-//    read result is ~113 KB per screen, more than a model can save verbatim; the carrier read, which writes a temporary
-//    page into the user's file, waits for the user's decision). The code below stays for that read, reached only with
-//    deps.courierRead. Round 1 writes figma/list.js (+ courier.txt pairs, figma/state.json); --ingest: list.json ->
-//    read-<k>.js per screen sent; read-<k>.json (checkRead: a hash mismatch / bad file is refused, named, nothing written;
-//    a cut one gets a new read-<k>.js with the next budget, its result file removed) -> get_screenshot lines into
-//    figma/shot-<k>.png (get_screenshot gives a URL, fetched with curl; 1x: it caps at the node's size); last --ingest
-//    checks the PNGs and writes <out>/source as the bridge does.
+//  - Route courier (a model agent sends the scripts with the Figma MCP use_figma, by carrier: figma-carrier.mjs; F =
+//    <out>/source/figma, R = F/results; a result is saved as a typed .json or as the carrier result .png):
+//    round 1 (--route courier) warns when F/state.json is unfinished, clears F, writes carrier.js, src-clean.js and
+//    src-list (list with the file block); --ingest at list: R/src-list -> src-read-<k> for every screen sent (budget 8 s,
+//    no file block, all keys in one wave); at read: every read is checked (missing / hash mismatch: named, exit 1,
+//    nothing written; a cut one gets a new script with the next budget, its old .json / .png removed), then
+//    get_screenshot lines into F/shot-<k>.png (curl of the URL; 1x); at shots: PNG check, then <out>/source is written
+//    as the bridge does (withFile puts the stored file block back); last lines: send F/src-clean.js (removes this
+//    read's result frames), read.json.
 //  - Writes <out>/source/: read-<k>.json (the FRead, JSON.stringify of the checked result), images/<hash>.png (images of
 //    the reads; <8 hex>.png files no done read names are removed, other files are left alone; a read whose images /
 //    svgs keys are not 8 hex characters is refused), shot-<k>.png, decl.json (figmaDecl of every done read, ruling R2),
@@ -41,17 +42,15 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkRead, listScreensPayload, readScreenPayload, withFile } from './figma-read.mjs';
 import { figmaDecl, screenIdOf, toScreen } from './figma-source.mjs';
-import { sha1 } from './figma-carrier.mjs';
+import { sha1, writeScript, readResult, carrierInstallCode, carriersCleanCode } from './figma-carrier.mjs';
 import { readProject, ProjectError } from './project-file.mjs';
 import { startBridge as realStartBridge } from './figma-bridge.mjs';
 import { installLines, installPlugin } from './figma-plugin-install.mjs';
 import { parseFigmaLink } from './sample-sources.mjs';
 import { isPng, render } from './sample.mjs';
-import { wrapLong } from './pipeline.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const USAGE = 'usage: node core/source.mjs --project <vd-project.json> [--out <dir>] [--only <name,…>]';
-export const COURIER_REFUSED = 'Figma source by courier needs the carrier read (not built yet); use the bridge (Figma Desktop)';
 export const BUDGETS = [8000, 30000, 120000];
 
 class UsageError extends Error {}
@@ -277,39 +276,59 @@ async function runBridge(o, deps, log) {
 }
 
 // ---------------- route courier ----------------
+// scripts and long results travel by carrier (figma-carrier.mjs): X.png carries the script, the result comes back as
+// a typed .json or a carrier result .png in F/results; shots stay on get_screenshot
 const statePath = (F) => join(F, 'state.json');
+const resDir = (F) => join(F, 'results');
 
-function courierPairs(F, pairs, o) {
-  writeFileSync(join(F, 'courier.txt'), `${pairs.map(([a, b]) => `${join(F, a)} -> ${join(F, b)}`).join('\n')}\n`);
+// the saved result of a key: { res, text } | null (neither .json nor .png)
+function resultOf(R, key) {
+  for (const ext of ['json', 'png']) {
+    const f = join(R, `${key}.${ext}`);
+    if (!existsSync(f)) continue;
+    try { return { ...readResult(f, `result ${key}`), file: f }; } catch (e) { if (e.usage) throw new FileProblem(e.message); throw e; }
+  }
+  return null;
+}
+const need = (R, key) => {
+  const r = resultOf(R, key);
+  if (!r) throw new FileProblem(`missing result ${join(R, key)}.json (or .png): save what use_figma returned for ${key}`);
+  return r;
+};
+const checked = (r, fn) => { try { return fn(r.res); } catch (e) { throw new FileProblem(`${r.file}: ${first(e)}`); } };
+
+function courierLines(F, keys, o) {
   const link = parseFigmaLink(o.source.link);
   return [
-    `courier: agent vd-figma-courier, fileKey ${link ? link.fileKey : '?'}: send ${pairs.length} script(s) with use_figma, pairs (script -> result file) in ${join(F, 'courier.txt')}`,
+    `courier: agent vd-figma-courier, fileKey ${link ? link.fileKey : '?'}: scripts ${F}, results ${resDir(F)}, carrier.js first, keys: ${keys.join(' ')} (${keys.length} use_figma calls)`,
     `then run again: node ${SELF} --project ${o.project.path} --ingest`,
   ];
 }
 
-function readFileJson(file, check) {
-  if (!existsSync(file)) throw new FileProblem(`missing file ${file}`);
-  let obj;
-  try { obj = JSON.parse(readFileSync(file, 'utf8')); } catch { throw new FileProblem(`${file}: not JSON (the result must be saved verbatim)`); }
-  try { return check(obj); } catch (e) { throw new FileProblem(`${file}: ${first(e)}`); }
-}
-
 const SHOT_GET = 'get_screenshot returns a URL: download it from Figma only, curl -f -L -o <path> "<url>", then run again with --ingest (1x: get_screenshot caps at the frame\'s size)';
 const shotLines = (F, st) => [...st.picked.filter((s) => st.send.includes(s.k) && !st.failed[s.k]).map((s) => `get_screenshot nodeId ${s.node} -> ${join(F, `shot-${s.k}.png`)}`), SHOT_GET];
+const readScript = (F, s, attempt) => writeScript(join(F, `src-read-${s.k}.js`), readScreenPayload(s.node, { budgetMs: BUDGETS[attempt], file: false }));
 
 function courierRound1(o) {
   const F = join(o.dir, 'figma');
+  const warns = [];
+  try {
+    const was = JSON.parse(readFileSync(statePath(F), 'utf8'));
+    if (was && was.step !== 'done') warns.push(`a courier read was unfinished (step ${was.step}): started again, its files are cleared`);
+  } catch { /* none */ }
   rmSync(F, { recursive: true, force: true });
-  mkdirSync(F, { recursive: true });
-  writeFileSync(join(F, 'list.js'), wrapLong(listScreensPayload(o.source.page ?? null)));
-  writeJson(statePath(F), { v: 1, step: 'list', only: o.only });
-  return { code: 0, lines: render(courierPairs(F, [['list.js', 'list.json']], o), [], `read.json: ${join(o.dir, 'read.json')}`) };
+  mkdirSync(resDir(F), { recursive: true });
+  writeFileSync(join(F, 'carrier.js'), carrierInstallCode());
+  writeFileSync(join(F, 'src-clean.js'), carriersCleanCode('src-'));
+  writeScript(join(F, 'src-list.js'), listScreensPayload(o.source.page ?? null, { file: true }));
+  writeJson(statePath(F), { v: 2, step: 'list', only: o.only });
+  return { code: 0, lines: render(courierLines(F, ['src-list'], o), warns, `read.json: ${join(o.dir, 'read.json')}`) };
 }
 
 function courierIngest(o) {
   const { dir, source } = o;
   const F = join(dir, 'figma');
+  const R = resDir(F);
   const last = `read.json: ${join(dir, 'read.json')}`;
   let st;
   try { st = JSON.parse(readFileSync(statePath(F), 'utf8')); } catch { throw new UsageError(`no courier round in ${F}: run with --route courier first`); }
@@ -319,14 +338,16 @@ function courierIngest(o) {
   const save = () => writeJson(statePath(F), st);
   try {
     if (st.step === 'list') {
-      const list = readFileJson(join(F, 'list.json'), checkList);
+      const r = need(R, 'src-list');
+      const list = checked(r, checkList);
+      if (!list.file || !Array.isArray(list.file.vars)) throw new FileProblem(`${r.file}: the screen list has no file block`);
       const { picked, notFound } = pick(list, source);
       const send = plan(dir, old, picked, st.only);
-      Object.assign(st, { step: 'read', page: list.page, picked, notFound, send, attempt: Object.fromEntries(send.map((k) => [k, 0])), failed: {} });
-      for (const k of send) writeFileSync(join(F, `read-${k}.js`), wrapLong(readScreenPayload(bySk(k).node, { budgetMs: BUDGETS[0] })));
+      Object.assign(st, { step: 'read', page: list.page, picked, notFound, send, fileBlock: { file: list.file, notes: list.notes }, attempt: Object.fromEntries(send.map((k) => [k, 0])), failed: {} });
+      for (const k of send) readScript(F, bySk(k), 0);
       save();
       if (!send.length) return finishCourier(o, st, old);
-      return { code: 0, lines: render(courierPairs(F, send.map((k) => [`read-${k}.js`, `read-${k}.json`]), o), [], last) };
+      return { code: 0, lines: render(courierLines(F, send.map((k) => `src-read-${k}`), o), [], last) };
     }
     if (st.step === 'read') {
       const todo = st.send.filter((k) => !st.failed[k]);
@@ -334,21 +355,17 @@ function courierIngest(o) {
       const cut = [];
       for (const k of todo) {
         try {
-          const r = readFileJson(join(F, `read-${k}.json`), (x) => checkedRead(x, bySk(k)));
+          const r = checked(need(R, `src-read-${k}`), (x) => checkedRead(x, bySk(k)));
           if (r.cut) cut.push(k);
         } catch (e) { if (e instanceof FileProblem) problems.push(e.message); else throw e; }
       }
       if (problems.length) return { code: 1, lines: render(problems, [], last) };
       const again = [];
       for (const k of cut) {
-        rmSync(join(F, `read-${k}.json`), { force: true });
-        if (st.attempt[k] + 1 < BUDGETS.length) {
-          st.attempt[k]++;
-          writeFileSync(join(F, `read-${k}.js`), wrapLong(readScreenPayload(bySk(k).node, { budgetMs: BUDGETS[st.attempt[k]] })));
-          again.push(k);
-        } else st.failed[k] = cutMsg();
+        for (const ext of ['json', 'png']) rmSync(join(R, `src-read-${k}.${ext}`), { force: true });
+        if (st.attempt[k] + 1 < BUDGETS.length) { st.attempt[k]++; readScript(F, bySk(k), st.attempt[k]); again.push(k); } else st.failed[k] = cutMsg();
       }
-      if (again.length) { save(); return { code: 0, lines: render([`cut short: ${again.map((k) => bySk(k).name).join(', ')}: sent again with a larger time budget`, ...courierPairs(F, again.map((k) => [`read-${k}.js`, `read-${k}.json`]), o)], [], last) }; }
+      if (again.length) { save(); return { code: 0, lines: render([`cut short: ${again.map((k) => bySk(k).name).join(', ')}: sent again with a larger time budget`, ...courierLines(F, again.map((k) => `src-read-${k}`), o)], [], last) }; }
       st.step = 'shots';
       save();
       if (st.send.every((k) => st.failed[k])) return finishCourier(o, st, old);
@@ -373,14 +390,18 @@ function finishCourier(o, st, old) {
   for (const k of st.send) {
     if (st.failed[k]) { results[k] = { status: 'failed', error: st.failed[k] }; continue; }
     const s = st.picked.find((x) => x.k === k);
-    const obj = readFileJson(join(F, `read-${k}.json`), (x) => checkedRead(x, s));
+    const r = need(resDir(F), `src-read-${k}`);
+    const obj = withFile(checked(r, (x) => checkedRead(x, s)), st.fileBlock);
     const hash = writeRead(dir, s, obj);
     writeFileSync(join(dir, `shot-${k}.png`), readFileSync(join(F, `shot-${k}.png`)));
     results[k] = { status: 'done', hash };
   }
   st.step = 'done';
   writeJson(statePath(F), st);
-  return finish(dir, o.source, st.page, st.picked, st.notFound, results, old);
+  const done = finish(dir, o.source, st.page, st.picked, st.notFound, results, old);
+  // the clean line goes before the last line (read.json: ...)
+  done.lines.splice(done.lines.length - 1, 0, `send ${join(F, 'src-clean.js')} with use_figma (removes this read's result frames)`);
+  return done;
 }
 
 // ---------------- main ----------------
@@ -388,7 +409,6 @@ export async function runSource(argv, deps = {}) {
   const log = deps.log || ((m) => process.stderr.write(`${m}\n`));
   try {
     const o = parse(argv);
-    if ((o.ingest || o.route === 'courier') && !deps.courierRead) return { code: 2, lines: [`error: ${COURIER_REFUSED}`, USAGE] };
     if (o.ingest) return courierIngest(o);
     if (o.route === 'courier') return courierRound1(o);
     return await runBridge(o, deps, log);

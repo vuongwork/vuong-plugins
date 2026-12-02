@@ -175,7 +175,7 @@ async function readFigmaBridge(src, role, ctx) {
     if (job.key === 'pages') {
       if (obj.k !== 'pages') return fail(job.key, 'not a page list');
       pagesRes = obj;
-      obj.pages.filter((pg) => pg.frames.length).forEach((pg, i) => queue.push({ key: `page-${pad(i + 1)}`, kind: 'code', code: pageStatsPayload(pg.id) }));
+      obj.pages.filter((pg) => pg.n > 0).forEach((pg, i) => queue.push({ key: `page-${pad(i + 1)}`, kind: 'code', code: pageStatsPayload(pg.id) }));
       pickScreens(obj.pages, limit).forEach((s, i) => queue.push({ key: `shot-${pad(i + 1)}`, kind: 'shot', root: s.id, scale: 1 }));
     } else {
       if (obj.k !== 'page') return fail(job.key, 'not a page result');
@@ -262,7 +262,7 @@ function ingestStep(s, ctx) {
   }
   let pagesRes;
   try { pagesRes = readChecked(F, 'pages'); } catch (e) { if (e instanceof FileProblem) return { lines: [e.message], code: 1 }; throw e; }
-  const pages = pagesRes.pages.filter((p) => p.frames.length);
+  const pages = pagesRes.pages.filter((p) => p.n > 0);
   if (!pages.length) {
     s.notes = [...pageNotes([pagesRes]), 'nothing readable in this Figma file (no page with frames)'];
     return done();

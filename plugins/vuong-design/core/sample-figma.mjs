@@ -1,8 +1,8 @@
 // Reads a Figma file as a UI sample (plan 9). Two payloads run inside Figma (the body of an async function taking `figma`: the
 // local bridge or the official MCP use_figma); Node checks and merges what they return into the shared stats (sample-stats.mjs).
 //
-//  - pagesPayload() -> string: returns { k: 'pages', pages: [{ id, name, frames: [{ id, name, w, h }] }], cut, h }. frames = top-level
-//    FRAME / COMPONENT / COMPONENT_SET; a SECTION is never a screen, its child frames (one level) are listed instead. Reading
+//  - pagesPayload() -> string: returns { k: 'pages', pages: [{ id, name, n, frames: [{ id, name, w, h }] }], cut, h }. frames = top-level
+//    FRAME / COMPONENT / COMPONENT_SET; a SECTION is never a screen, its child frames (SECTIONs at any depth) are listed instead; n = direct children of the page. Reading
 //    children of a page needs the page loaded, so every page is loaded (nothing is walked); after 8 s it stops, cut: true.
 //  - pageStatsPayload(pageId) -> string: returns { k: 'page', page, counts, nodes, chars, ms, h }. counts = tables of [[value, n]]
 //    (not cut), values RAW: SOLID colours only 'r,g,b,a' (0..255, a 0..1 rounded 0.01; paint opacity folded into a), type 'size|lh|style'
@@ -10,7 +10,7 @@
 //    in percent keeps '%'), shadow '[inset ]x y blur spread r,g,b,a' (one per layer), colorVar = variable name, font =
 //    family. Hidden nodes (and their subtrees) are not counted, icon-font text segments are dropped in Figma, `mixed` radius
 //    counts each distinct non-zero corner, gap counts itemSpacing once per auto-layout frame (+ counterAxisSpacing of a wrap
-//    frame when it differs). screenW = width of screens (top-level frames, or frames in a SECTION; a SECTION is not counted itself) >= 320 wide. The walk stops after 8 s: cut: true (statsFromPages -> pageNotes). Normalisation happens only in Node (statsFromPages), with padKey / shadowKey shared with the HTML reader.
+//    frame when it differs). screenW = width of screens (top-level frames, or frames in SECTIONs at any depth; a SECTION is not counted itself) >= 320 wide. The walk stops after 8 s: cut: true (statsFromPages -> pageNotes). Normalisation happens only in Node (statsFromPages), with padKey / shadowKey shared with the HTML reader.
 //  - Both payloads set figma.skipInvisibleInstanceChildren = true and end with `return {...o, h: H(JSON.stringify(o))}`, H = fnv of
 //    figma-encode.mjs (its source is embedded, one copy); checkResult(obj) -> obj throws when h does not match.
 //  - pickScreens(pages, n) -> [{ id, name, w, h, page }]: skips pages named like component / cover / archive / playground / _x / -x
@@ -35,11 +35,9 @@ for (const pg of figma.root.children) {
   await pg.loadAsync();
   const frames = [];
   const add = (f) => frames.push({ id: f.id, name: f.name, w: Math.round(f.width), h: Math.round(f.height) });
-  for (const f of pg.children) {
-    if (KIND.includes(f.type)) add(f);
-    else if (f.type === 'SECTION') for (const g of f.children) if (KIND.includes(g.type)) add(g);
-  }
-  pages.push({ id: pg.id, name: pg.name, frames });
+  const scan = (list) => { for (const f of list) { if (KIND.includes(f.type)) add(f); else if (f.type === 'SECTION') scan(f.children); } };
+  scan(pg.children);
+  pages.push({ id: pg.id, name: pg.name, n: pg.children.length, frames });
 }
 return done({ k: 'pages', pages, cut });
 `;
@@ -109,11 +107,11 @@ const walk = (n) => {
   }
   if ('children' in n) for (const c of n.children) walk(c);
 };
-const screen = (f) => { if (['FRAME', 'COMPONENT', 'COMPONENT_SET'].includes(f.type) && f.visible !== false && f.width >= 320) bump('screenW', px(f.width)); };
-for (const f of page.children) {
-  if (f.type === 'SECTION') { if (f.visible !== false) for (const g of f.children) screen(g); } else screen(f);
-  walk(f);
-}
+const screen = (f) => {
+  if (f.type === 'SECTION') { if (f.visible !== false) for (const g of f.children) screen(g); }
+  else if (['FRAME', 'COMPONENT', 'COMPONENT_SET'].includes(f.type) && f.visible !== false && f.width >= 320) bump('screenW', px(f.width));
+};
+for (const f of page.children) { screen(f); walk(f); }
 const counts = {};
 for (const k of Object.keys(C)) counts[k] = [...C[k]];
 return done({ k: 'page', page: ${JSON.stringify(String(pageId))}, counts, nodes, chars, cut, ms: Date.now() - t0 });

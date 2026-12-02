@@ -156,3 +156,21 @@ test('time budget: a long walk returns cut: true (inside the hash) and a note', 
   assert.doesNotThrow(() => checkResult(out));
   assert.match(pageNotes([out])[0], /stopped after 8 s/);
 });
+
+test('nested SECTIONs (SECTION > SECTION > FRAME) are walked at any depth; n counts direct children', async () => {
+  const mk = (id, w) => frame([], { id, name: 'S' + id, width: w, height: 800 });
+  const inner = (kids) => ({ type: 'SECTION', id: '9:1', name: 'AUTH', visible: true, children: kids });
+  const outer = { type: 'SECTION', id: '9:2', name: 'Mobile', visible: true, children: [inner([mk('2:1', 390)])] };
+  const outer2 = { type: 'SECTION', id: '9:3', name: 'Desktop', visible: true, children: [inner([inner([mk('2:2', 1352)])])] };
+  const list = await run(pagesPayload(), fakeFigma([outer, outer2]));
+  assert.deepEqual(list.pages[0].frames.map((f) => [f.id, f.w]), [['2:1', 390], ['2:2', 1352]]);
+  assert.equal(list.pages[0].n, 2);
+  assert.doesNotThrow(() => checkResult(JSON.parse(JSON.stringify(list))));
+  const out = await run(pageStatsPayload('1:1'), fakeFigma([outer, outer2]));
+  assert.deepEqual(out.counts.screenW.sort(), [['1352', 1], ['390', 1]]);
+  assert.equal(out.counts.fill.length, 1);
+  // a page of non-frames: no frames, but n > 0; an empty page: n 0
+  const grp = await run(pagesPayload(), fakeFigma([{ type: 'GROUP', id: '4:1', name: 'g', visible: true, children: [] }]));
+  assert.deepEqual([grp.pages[0].frames.length, grp.pages[0].n], [0, 1]);
+  assert.equal((await run(pagesPayload(), fakeFigma([]))).pages[0].n, 0);
+});

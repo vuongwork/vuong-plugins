@@ -76,8 +76,11 @@
 //    abs.cy LR / TB / SCALE): a `left: 0; right: 0` overlay is as wide as its card at each width, not an authored size;
 //    the same for an icon (svg) axis: no icon width / height use, so no SRC_SQUASH question on it.
 //  - abs offsets (positions), background images and gradients, outline, text decoration: not tokenised in plan 2.
-//  - paints inside icon markup (icon.svg) and the svg root's `color` (only reaches shapes through currentColor in
-//    the markup): only the root fill / stroke the proxy and Figma set are listed; 'none' is skipped.
+//  - paints inside icon markup (icon.svg): only the root fill / stroke the proxy and Figma set are listed; 'none' is
+//    skipped. The svg root's `color` only reaches shapes through currentColor: it is listed (color use, prop
+//    'color', with the node's color variable) only when a painted shape of the markup (icon.svg, or the sprite
+//    symbol in screen.svgDefs, through groups and <use>; defs / gradients etc. not counted) has fill or stroke
+//    currentColor. Markup missing: not listed.
 //  - M2-a: the svg root's fill when it is the CSS initial black (#000000) and no painted shape of the icon inherits
 //    it: the markup (icon.svg, or for a sprite icon the symbol in screen.svgDefs[icon.ref], R48 / R54) is parsed, and
 //    every fillable shape (path, rect, circle, ellipse, polygon, polyline, text), reached through groups and <use>
@@ -200,6 +203,40 @@ function rootFillReaches(markup, defs) {
   };
   // the root (svg, or the instanced symbol of a sprite) carries the icon's own fill: start below it
   return top.kids.some((r) => r.kids.some((k) => walk(k, !ownFill(r) || r.tag === 'svg', false)));
+}
+// true when a painted shape (reached as in rootFillReaches) or an ancestor below the root has fill or stroke
+// currentColor (attribute or inlined style, any case); the svg root's `color` then paints the icon
+const paintIsCurrent = (el, prop) => {
+  const st = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i').exec(el.attrs.style || '');
+  const v = st ? st[1] : el.attrs[prop];
+  return v !== undefined && /^\s*currentcolor\s*(!important)?\s*$/i.test(String(v));
+};
+function paintsCurrentColor(markup, defs) {
+  const ids = new Map();
+  const index = (el) => { if (el.attrs && el.attrs.id && !ids.has(el.attrs.id)) ids.set(el.attrs.id, el); el.kids.forEach(index); };
+  const top = parseSvg(markup);
+  index(top);
+  for (const k of Object.keys(defs || {}).sort(cmpStr)) index(parseSvg(defs[k]));
+  const active = new Set();
+  const walk = (el, instanced) => {
+    if (!instanced && SVG_HIDDEN.has(el.tag)) return false;
+    if (paintIsCurrent(el, 'fill') || paintIsCurrent(el, 'stroke')) return true;
+    if (el.tag === 'use') {
+      const t = ids.get(String(el.attrs.href ?? el.attrs['xlink:href'] ?? '').replace(/^.*#/, ''));
+      if (!t || active.has(t)) return false;
+      active.add(t);
+      const r = walk(t, true);
+      active.delete(t);
+      return r;
+    }
+    return el.kids.some((k) => walk(k, false));
+  };
+  return top.kids.some((r) => walk(r, true));
+}
+function svgPaintsColor(ic, screen) {
+  const defs = screen.svgDefs || {};
+  const markup = ic.svg !== undefined ? ic.svg : ic.ref != null ? defs[ic.ref] : undefined;
+  return markup !== undefined && markup !== null && paintsCurrentColor(markup, defs);
 }
 function svgFillUnused(ic, screen) {
   const c = parseColor(String(ic.fill));
@@ -345,6 +382,7 @@ function screenUses(screen, spec) {
       if (ic.svg !== undefined || ic.ref !== undefined || ic.fill !== undefined || ic.stroke !== undefined) {
         if (ic.fill && ic.fill !== 'none' && !svgFillUnused(ic, screen)) addColor('fill', ic.fill, tok.fill);
         if (ic.stroke && ic.stroke !== 'none') addColor('stroke', ic.stroke, tok.stroke);
+        if (ic.color && svgPaintsColor(ic, screen)) addColor('color', ic.color, tok.color);
       } else if (ic.color) addColor('color', ic.color, tok.color);
       if (ic.glyph !== undefined && sn.font && num(sn.font.fs) != null) {
         add('icon', 'fontSize', { value: num(sn.font.fs), raw: sn.font.fs }, { token: tok.fontSize });

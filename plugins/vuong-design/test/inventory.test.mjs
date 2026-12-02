@@ -285,6 +285,36 @@ test('M2-a: an svg root fill that is the initial black and reaches no shape give
   assert.deepEqual(mk({ ...black, fill: 'rgb(37, 99, 235)', svg: '<svg><g fill="none"><path d="M1 1"></path></g></svg>' }), [['fill', '#2563eb'], ['stroke', '#26335c']]);
 });
 
+test('an svg icon whose shapes paint with currentColor gives a colour use of the root `color` (and its variable)', () => {
+  const mk = (icon, svgDefs, tok = { color: '--star' }) => {
+    const fx = fixture();
+    fx.screen.vars['--star'] = { value: '#f5a623', uses: 1 };
+    fx.screen.tree.kids[1].kids[2].icon = icon;
+    fx.screen.tree.kids[1].kids[2].tok = tok;
+    fx.spec.kids[1].kids[2].icon = icon;
+    if (svgDefs) fx.screen.svgDefs = svgDefs;
+    return of(inventory([fx]), '0.1.2', 'color').map((u) => [u.prop, u.value, u.token]);
+  };
+  const star = { ref: 'i-star', color: 'rgb(245, 166, 35)', fill: 'rgb(0, 0, 0)', stroke: 'none', sw: '1px' };
+  // a sprite (the measured --color-star case): the symbol's path fills with currentColor; the root's black fill
+  // reaches no shape (M2-a) and the root stroke is none, so before this rule the icon had no colour use at all
+  const defs = { 'i-star': '<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6z" fill="currentColor"></path></symbol>' };
+  assert.deepEqual(mk(star, defs), [['color', '#f5a623', '--star']]);
+  // stroke="currentColor" (inlined style, any case) and an inline svg
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><path d="M1 1" fill="none" style="stroke: CurrentColor"></path></svg>' }),
+    [['color', '#f5a623', '--star']]);
+  // reached through <use> into svgDefs
+  assert.deepEqual(mk({ ...star, ref: 'i-a' }, { 'i-a': '<symbol id="i-a"><use href="#i-b"></use></symbol>', 'i-b': '<symbol id="i-b"><path d="M1 1" fill="currentColor"></path></symbol>' }),
+    [['color', '#f5a623', '--star']]);
+  // no variable on the node: the use is still listed, without a token
+  assert.deepEqual(mk(star, defs, {}), [['color', '#f5a623', undefined]]);
+  // currentColor only inside defs / gradients that nothing uses, or no currentColor at all: no colour use
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><defs><linearGradient id="g"><stop stop-color="currentColor"></stop></linearGradient></defs><path d="M1 1" fill="#123456"></path></svg>' }), []);
+  assert.deepEqual(mk({ ...star, ref: 'i-x' }, { 'i-x': '<symbol id="i-x"><path d="M1 1" fill="#123456"></path></symbol>' }), []);
+  // a sprite whose markup was not captured: cannot tell, no colour use (the black root fill stays, M2-a)
+  assert.deepEqual(mk(star), [['fill', '#000000', undefined]]);
+});
+
 test('R70 / R71: radius uses carry the node box at A and pill when radius >= half the smaller side; icon uses carry the box', () => {
   const fx = fixture();
   fx.spec.kids[0].paint = { ...fx.spec.kids[0].paint, radius: ['40px', '39.9px', '99px', '8px'] }; // card 358 x 80

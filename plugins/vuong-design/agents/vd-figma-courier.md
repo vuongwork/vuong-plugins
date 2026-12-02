@@ -35,4 +35,6 @@ Network: the upload curls go to `mcp.figma.com`, the downloads to `www.figma.com
 
 Rules: do not load skills, do not analyse scripts or results. A result too long to return comes as a PNG: never Write it by hand.
 
-Files written by `sample.mjs` (`sample.js`, `page-NN.js`) (UI sample; its `courier.txt` lists pairs `<x>.js -> <x>.json`) are read-only and do NOT use the carrier: for each pair, Read the script whole, call use_figma with it exactly as `code`, and Write the returned text unchanged to the result path. No upload_assets, download_assets or curl, and nothing is written into the sample file.
+Files written by `sample.mjs` (`sample.js`, `page-NN.js`; its `courier.txt` lists pairs `<x>.js -> <x>.json`; take the pairs from it) are read-only and do NOT use the carrier: for each pair, Read the script whole, call use_figma with it exactly as `code`, and Write the returned text unchanged to the result path. No upload_assets, download_assets or curl, and nothing is written into the Figma file.
+
+A Figma source (`source.mjs`) is not read by courier: a screen read is about 113 KB, more than can be saved verbatim, and the carrier read is not built yet. `source.mjs --route courier` refuses; the source is read through the bridge (Figma Desktop).

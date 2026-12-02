@@ -5,7 +5,7 @@
 // inventory(screens: [{ screen: IR screen, spec: modelled SNode root }]) -> { uses: Use[], vars }
 //
 // Use = { screen, node, cat, prop, value, raw, role, token?, tokenMismatch?, tokens?, flex?, unparsed?, noise?, rel?, run?,
-//         rawCandidates?, sizes?, fixed?, natural?, img?, box?, pill? }
+//         rawCandidates?, sizes?, oneWidth?, fixed?, natural?, img?, box?, pill? }
 //  - screen: IR screen id (name when id is missing); node: SNode id (= source INode id unless synthetic).
 //  - cat / prop:
 //      color   bg | borderT|R|B|L (border colour per side) | color (text: node colour and each distinct run colour)
@@ -49,7 +49,8 @@
 //    token (capture's border tokens are colours). Shadow / opacity / type tokens are passed through unchecked.
 //  - sizes (R65 input): [wA, hA, wB, hB] measured at widths A and B (IR rA / rB; rB missing = rA) on icon width /
 //    height uses and image size uses. Capture records no declared CSS size, so none is carried (normalize derives
-//    it, R65). fixed: on icon width / height uses, whether that spec axis is FIXED. img: true on image size uses.
+//    it, R65). On a screen with oneWidth (Figma source, one width only) no sizes are written: those uses carry
+//    oneWidth: true instead and normalize skips the A/B rules for them (counts.oneWidthSkipped). fixed: on icon width / height uses, whether that spec axis is FIXED. img: true on image size uses.
 //  - natural (R74): on an icon width / height use whose spec axis is not FIXED (infer made a squashed item FILL)
 //    and whose IR node is a flex item on that main axis that cannot grow (flex.g 0) but may shrink (flex.s > 0):
 //    capture's flex.n, the item's main size with shrinking disabled (measured at width A), i.e. the size the source
@@ -90,7 +91,7 @@
 // Output order: uses sorted by screen, node id in tree order (DOM path; ::before and the sole text child first, then
 // synthetic groups, then children by index, ::after last), cat, prop, run, then value. vars = the screens' vars merged
 // by name, keys sorted: { value (first screen by id), uses (sum), screens, values? ({screen: value}, only when the
-// value differs between screens) }.
+// value differs between screens), figma? ({ id, collection }: a Figma variable, from screen.figma.vars) }.
 import { parseColor, toHex } from './color.mjs';
 import { firstFamily } from './font-map.mjs';
 
@@ -274,7 +275,9 @@ function screenUses(screen, spec) {
     const addColor = (prop, raw, token, extra = {}) => add('color', prop, { ...colorValue(raw), raw }, { token, ...extra });
     const addLen = (cat, prop, v, token, extra = {}) => { if (typeof v === 'number' && v !== 0) add(cat, prop, { value: v, raw: pxRaw(v) }, { token, ...extra }); };
     const rA = ir && Array.isArray(ir.rA) ? ir.rA : null, rB = ir && Array.isArray(ir.rB) ? ir.rB : rA;
-    const sizes = rA ? [rA[2], rA[3], rB[2], rB[3]] : undefined;
+    // plan 10: a one-width screen (Figma source, measured once) has no second width: no sizes, the use says oneWidth
+    // so normalize skips the rules that compare A and B (R65) instead of guessing from one measurement
+    const wide = screen.oneWidth ? { oneWidth: true } : { sizes: rA ? [rA[2], rA[3], rB[2], rB[3]] : undefined };
 
     // ---- paint ----
     const p = sn.paint || {};
@@ -322,7 +325,7 @@ function screenUses(screen, spec) {
     const sx = !!(sn.abs && stretch(sn.abs.c)), sy = !!(sn.abs && stretch(sn.abs.cy));
     if ((sn.t === 'F' || sn.t === 'I') && !sn.syn && !isRoot && Array.isArray(sn.sz)) {
       // R96: leaf = a frame without children (a dot, a box, a badge with no child): its size is a component detail
-      const im = sn.t === 'I' ? { sizes, img: true } : { leaf: !(sn.kids && sn.kids.length) || undefined };
+      const im = sn.t === 'I' ? { ...wide, img: true } : { leaf: !(sn.kids && sn.kids.length) || undefined };
       if (sn.sz[0] === 'FIXED' && !(sn.abs && stretch(sn.abs.c))) addLen('size', 'width', sn.w, tok.width, im);
       if (sn.sz[1] === 'FIXED' && !(sn.abs && stretch(sn.abs.cy))) addLen('size', 'height', sn.h, tok.height, im);
     }
@@ -336,8 +339,8 @@ function screenUses(screen, spec) {
       const natural = (ax) => (sz[ax === 'x' ? 0 : 1] !== 'FIXED' && fl && fl.ax === ax && fl.g === 0 && fl.s > 0 && typeof fl.n === 'number' && fl.n > 0 ? fl.n : undefined);
       // R80 too: an svg stretched with its parent (a map `width: 100%` in an absolute `left: 0; right: 0` box) is drawn at
       // its box at each width, never squashed from a declared size
-      if (!sx) addLen('icon', 'width', sn.w, tok.width, { sizes, fixed: sz[0] === 'FIXED', box, natural: natural('x') });
-      if (!sy) addLen('icon', 'height', sn.h, tok.height, { sizes, fixed: sz[1] === 'FIXED', box, natural: natural('y') });
+      if (!sx) addLen('icon', 'width', sn.w, tok.width, { ...wide, fixed: sz[0] === 'FIXED', box, natural: natural('x') });
+      if (!sy) addLen('icon', 'height', sn.h, tok.height, { ...wide, fixed: sz[1] === 'FIXED', box, natural: natural('y') });
       const ic = sn.icon || {};
       if (ic.svg !== undefined || ic.ref !== undefined || ic.fill !== undefined || ic.stroke !== undefined) {
         if (ic.fill && ic.fill !== 'none' && !svgFillUnused(ic, screen)) addColor('fill', ic.fill, tok.fill);
@@ -398,6 +401,9 @@ export function inventory(screens) {
     for (const name of Object.keys(screen.vars || {}).sort(cmpStr)) {
       const v = screen.vars[name];
       const e = acc[name] ||= { value: v.value, uses: 0, screens: [], per: {} };
+      // plan 10 (R4): a Figma variable (figma-source screen.figma.vars) keeps its identity { id, collection }
+      const fm = screen.figma && screen.figma.vars && Object.hasOwn(screen.figma.vars, name) ? screen.figma.vars[name] : null;
+      if (fm && !e.figma) e.figma = { id: fm.id, collection: fm.collection };
       e.uses += v.uses || 0;
       e.screens.push(sid);
       e.per[sid] = v.value;

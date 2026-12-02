@@ -49,7 +49,8 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 |---|---|---|
 | `version` | all | `1` (required) |
 | `about` | none | free text |
-| `html` | layout, ds | the source page (required) |
+| `html` | layout, ds | the source page (required unless `source`; exactly one of the two) |
+| `source` | source, ds, next | `{ "kind": "figma", "file", "link", "page"?, "screens"? }`: Figma screens as the input instead of `html` ([Figma source](#figma-source)) |
 | `root`, `widen`, `name` | layout, ds | as `--root`, `--widen`, `--name`; leave them out for a page in the input profile |
 | `viewport`, `widenBy` | layout, ds | as `--viewport`, `--widen-by` (px) |
 | `webFonts` | layout, ds | `false` = `--no-webfonts` |
@@ -62,6 +63,60 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 | `themes` | next, figma plan (via next) | `{ "Dark": "screens-dark.html" }`: other pages of the same screens in another theme. Each page's `:root` colour custom properties (`--color-ink` ...) become a mode of the Figma Role collection (`role/color-ink` gets the Dark value); the default mode is renamed Light. Switch a page or frame to the mode in Figma. Only the first mode of a collection gets the token values, so a mode added by hand is never overwritten |
 
 `next.mjs` never runs a step. It reads what the steps wrote and compares file times: a page, rules, names or allowlist file newer than `report.json` means ds must run again, and a ds report newer than the Figma `state.json` means plan must run again. The ids step is not a file time: next.mjs runs the ids step in memory and compares with the ledger on disk (94-172 ms per call on the 20-screen corpus; `next.mjs` itself 0.34-0.35 s). Then it prints the first step not done, with its command; the steps done before the last two are named on one line, so stdout stays within 15 lines. The ids step also waits while hand edits found by the last scan have no answer in the ledger (e.g. a node added by hand and deleted in Figma). A pending `rebuild.json` makes it print `figma.mjs plan … --force <screen> [--force cmp:<name>]` for the screens and components chosen on the approve page, before the Figma check even when that is out of date (a Submit with a Keep and a Rebuild saves the allowlist too): rebuild, send, then check. The file records the report it was chosen on (`report`); a later check keeps it pending while one of its screens still fails there (a `report.json` that cannot be read keeps it pending too, and the line names the error). It is not acted on once none of them fails (a file without `report`: once it is older than the last check), and that, or an unreadable file, gets a line asking to choose again on the page. A failing screen with nothing to approve (an unexplained norm root, a data finding, an unchecked node) stops it with the reason: the HTML or the plugin must change.
+
+## Figma source
+
+Figma screens as the input instead of an HTML page (part 1 of plan 10). Same flow: `source.mjs` reads the screens, then `ds` -> `cmp` -> `ids`. No browser step and no A/B size check (nothing to capture or verify against). Building and editing in Figma from such a project comes with part 2: `next.mjs` and `figma.mjs` print that sentence (`FIGMA_PART2`) after the ids step.
+
+```json
+{ "version": 1, "out": "build/vd-ds", "rules": "vd-rules.json", "allowlist": "vd-allowlist.json", "components": "vd-components.json",
+  "source": { "kind": "figma", "file": "<Figma file name>", "link": "<figma.com/design URL>", "page": "Screens", "screens": ["Login", "Home"] } }
+```
+
+`file`, `link` (a figma.com `/design/` or `/file/` URL) and `kind` are required; `page` and `screens` (frame names, in order) are optional (default: every top-level frame >= 320 px wide of the current page, sections included). `next.mjs` prints `source.mjs --project vd-project.json` as the first step; read again whenever the Figma screens changed (only missing / failed screens or `--only <names>` are sent; a screen whose node hash changed prints `changed: <name>`).
+
+```
+node core/source.mjs --project <vd-project.json> [--out <ds out>] [--only <name,...>]
+```
+
+- **bridge** (default): one bridge run on `source.file` (plugin "vuong-design bridge" open in Figma Desktop): a list job, then per screen a read job and a PNG shot (scale 2). A read cut by its time budget is sent again with 8 s, 30 s, 120 s. The file's variables and styles come once, with the list job, not with every read (on the measured test file they were 94.8 KB of each ~113 KB read: the 6 reads below go from 678 KB to about 204 KB); each `read-NN.json` still holds them.
+- **courier: not available yet.** `--route courier` (and `--ingest`) exits 2: "Figma source by courier needs the carrier read (not built yet); use the bridge (Figma Desktop)". A read result is about 113 KB per screen (676 KB / 6 screens above), more than a model can save verbatim; a carrier-based read would write a temporary page into the user's file, which waits for the user's decision. Until then a Figma source needs Figma Desktop.
+- **Read-only**: the jobs only read (no `create*`, no `set*`, no plugin data). Nothing is written to the Figma file.
+- Output `<out>/source/`: `read-NN.json` (never read by the model), `shot-NN.png`, `images/`, `decl.json`, `read.json`. stdout is at most 15 lines.
+- **Failed screens**: `read.json` marks them `failed`, stdout names them and the cause, exit 1 and `next.mjs` stays at the source step; run `source.mjs` again (the screens read are kept). `ds` reports them as `sourceFailed` in `report.json`.
+
+Mapping, in short:
+- Figma variables are the official tokens and are reused, never duplicated (R4): the role token path is 1:1 with the variable name (split on `/`; a leading `role/` is dropped, as the HTML path names them; a collision gets `-2`); `$extensions` keeps `{ var, collection, id }`, and a later Figma build binds to the variable, never creates it or sets its value.
+- Icons: a node whose visible subtree is only vector leaves under containers with no paint of their own (fill, stroke, effect) is one icon, at any size; a node with paint of its own (button, switch track) is never collapsed.
+- A one-side or per-side border drawn as an overlay child (stretched, parent size, strokes only) folds into the parent's border (`strokeOverlay`).
+- A layer name that is a spec id (`n.0.11.5`, as the whole name or last word) or an auto text name is not a class; Figma default names (`Frame 12`) are not classes either. Variant classes come only from component sets.
+- Raster (PNG of the node, not rebuilt; R5): mask, boolean operation, a node or fill blend mode other than normal, a solid fill above a gradient / image fill, and only for a node with no text below it (its subtree is then not read). The screen itself is never one. A node with text below keeps its structure; the paint it cannot carry is noted and listed in `paint.unsupported`.
+- 2 or more solid fills (a base colour plus a tint) become one background colour, composited exactly (alpha over, bottom first: `a = as + ad(1 - as)`, `c = (cs·as + cd·ad(1 - as)) / a`).
+- One width only: the A/B size rules are skipped for these screens (`counts.oneWidthSkipped`) instead of guessing.
+
+Measured round trip (2026-12-02, Figma Desktop, bridge): `templates/starter.html` (6 screens) built into a test file by the HTML path (12/12 jobs, 26.9 s in Figma, 92.4 KB sent, `figma check` 6/6 pass, 31/31 variants), then a second project with `source` on that page read it back.
+
+| | first pass | after the reader fix |
+|---|---|---|
+| read, bridge | 6/6, 11.9 s, ~680 KB | 6/6, 13.6 s, 676 KB |
+| ds | run | 6/6 pass, 0.22 s |
+| cmp / ids | run | 20 components; ledger 6 of 7 files, 35 unclear matches |
+| nodes (spec-norm per node, HTML build vs Figma read) | 200, 172 same, 3 only in HTML, 17 only in Figma | 203, 192 same, 0 / 0; 11 differ in paint only (sizes within 1 px: 203) |
+| primitive tokens (colour 8, space 21, size 11, radius 4, border 1, shadow 2, font 13, typography 8) | identical, except size 16 vs 11 | identical values in every group |
+| roles | 37 `role.role.*` | 68 from Figma vs 52 from HTML, 38 same names |
+| components | 30 vs 21 | 20 vs 21 |
+
+The reader fix (b35640c) removed all 3 + 17 unmatched nodes: icons read as frames, a FAB and a switch track swallowed as icons, the border overlay read as an extra child, spec-id layer names turned into classes, `role.role.` paths. The remaining representation differences, none a reader defect:
+- 8 borders: a zero-width side is `none` + `currentColor` in the HTML build, `solid` + the stroke colour in the read; visible sides and `strokeOverlay` equal.
+- 3 background alphas: 0.45 vs 0.451 (scrims): the builder sends 8-bit `#RRGGBBAA` (0.45 -> 115/255), the read gives what Figma holds.
+- Tokens only in the Figma read (19): primitive-collection variables the build bound to nodes become role tokens named after the variable. Type / effect styles take the Figma style name (`type-t14-400`, `shadow-s01` vs `size-body`, `shadow-card`). A variant class is `<axis>-<value>` (`trow-variant-default-border-width` vs `trow-border-width`); variant values are named `variant-default`, `is-on` vs `default`, `on`. Icon strokes of the built svg layers have no class (`div-svg-stroke`).
+- Components: same names except `nav-item`, skipped on the read (3 different child signatures: one variant holds the drawn svg frame, the other two hold icon instances).
+
+Known limits:
+- Two Figma variables with the same name in two collections bind to one at build.
+- Nested Figma roles are not picked as the focus / error colour by `states.mjs`.
+- `nav-item` is lost on read-back of a vuong-design build (builder detail: svg layers named by id).
+- `link` is required although the bridge targets the file by name.
 
 ## Setup
 

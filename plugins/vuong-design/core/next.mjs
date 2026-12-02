@@ -6,6 +6,12 @@
 //
 // Steps, in order (the first one not done is the next):
 //   html        the source page exists (else: write it, e.g. with the spec-to-html skill)
+//   source      (instead of html, a project with "source": { kind: 'figma' }) <out>/source/read.json exists and no screen in
+//               it failed (else: source.mjs --project, the bridge read, which reads only the missing / failed screens;
+//               never --route courier, which source.mjs refuses until the carrier read exists). The ds step then
+//               takes read.json as its page: ds is out of date when read.json is newer than report.json, and its note
+//               always says to read the Figma screens again when they changed. Part 1 ends after the ids step: a Figma
+//               source prints FIGMA_PART2 (project-file.mjs) as the last step and no figma.mjs command
 //   ds          <out>/report.json and design-system.html exist and are newer than the page, the rules, names and
 //               allowlist files (else: ds.mjs --project)
 //   questions   no open question in <out>/questions.json (else: answer.mjs --project, then ds again)
@@ -57,7 +63,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readProject, projectDefaults } from './project-file.mjs';
+import { readProject, projectDefaults, sourceKind, FIGMA_PART2 } from './project-file.mjs';
 import { costLine, costSummary, projectRuns } from './runs.mjs';
 import { cmpState, isOpenQuestion, statesDecision, rulesDsKey, allowlistSameForDs, readRebuild } from './gates.mjs';
 import { runIds, readHandFiles } from './ids.mjs';
@@ -148,23 +154,33 @@ export function nextSteps(p) {
     return done;
   };
 
-  if (!step('html', existsSync(p.html), existsSync(p.html) ? p.html : `${p.html} does not exist`, null,
+  const isFigma = sourceKind(p) === 'figma';
+  const srcCmd = tool('source.mjs', proj);
+  const readPath = p.out ? join(p.out, 'source', 'read.json') : null;
+  if (isFigma) {
+    if (!p.out) { step('source', false, '"out" is missing in the project file', null, `add "out": "<ds output folder>" to ${p.path}`); return { steps, next }; }
+    const rd = readJson(readPath);
+    const failed = rd && Array.isArray(rd.screens) ? rd.screens.filter((x) => x.status === 'failed').length : 0;
+    if (!step('source', !!rd && !failed, !rd ? 'Figma screens not read yet' : failed ? `${plural(failed, 'screen', 'screens')} failed to read` : `${plural(rd.screens.length, 'screen', 'screens')} read (${readPath})`, srcCmd,
+      !rd ? 'read the Figma screens (only a read: nothing is written to the Figma file)' : 'read the failed screens again (the others are kept)')) return { steps, next };
+  } else if (!step('html', existsSync(p.html), existsSync(p.html) ? p.html : `${p.html} does not exist`, null,
     `write the source page ${p.html} (in Claude: "use the spec-to-html skill on <spec>"), or point "html" in ${p.path} at it`)) return { steps, next };
 
   if (!p.out) { step('ds', false, '"out" is missing in the project file', null, `add "out": "<ds output folder>" to ${p.path}`); return { steps, next }; }
+  const reread = isFigma ? ` | if you changed the Figma screens, read them again: ${srcCmd}` : '';
   const repPath = join(p.out, 'report.json');
   const rep = readJson(repPath);
   const dsHtml = join(p.out, 'design-system.html');
-  const inputs = [['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist]].filter(([, f]) => f && existsSync(f));
+  const inputs = [isFigma ? ['the Figma read', readPath] : ['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist]].filter(([, f]) => f && existsSync(f));
   // R101: a rules file changed only in its states section (answer.mjs --states) is not a ds input change
   const sameForDs = (n, f) => (n === 'the rules' && rep.args && rep.args.rulesKey && rep.args.rulesKey === rulesDsKey(f)) ||
     (n === 'the allowlist' && allowlistSameForDs(rep, f));
   const newer = rep ? inputs.filter(([n, f]) => mtime(f) > mtime(repPath) && !sameForDs(n, f)).map(([n]) => n) : [];
   const dsCmd = tool('ds.mjs', proj);
-  if (!rep || !existsSync(dsHtml)) { step('ds', false, 'not run yet', dsCmd, 'build the design system (about 10 s per screen)'); return { steps, next }; }
-  if (newer.length) { step('ds', false, `${newer.join(', ')} changed since the last run`, dsCmd, `run ds again: ${newer.join(', ')} changed since the last run`); return { steps, next }; }
+  if (!rep || !existsSync(dsHtml)) { step('ds', false, `not run yet${reread}`, dsCmd, 'build the design system (about 10 s per screen)'); return { steps, next }; }
+  if (newer.length) { step('ds', false, `${newer.join(', ')} changed since the last run${reread}`, dsCmd, `run ds again: ${newer.join(', ')} changed since the last run`); return { steps, next }; }
   const g = gateState(rep);
-  step('ds', true, `${g.total - g.failing}/${plural(g.total, 'screen', 'screens')} pass (${new Date(mtime(repPath)).toLocaleString()})`);
+  step('ds', true, `${g.total - g.failing}/${plural(g.total, 'screen', 'screens')} pass (${new Date(mtime(repPath)).toLocaleString()})${reread}`);
 
   const questions = readJson(join(p.out, 'questions.json')) || [];
   const open = questions.filter(isOpenQuestion).length;
@@ -226,6 +242,8 @@ export function nextSteps(p) {
   if (!step('ids', ist.state === 'done', ist.note, tool('answer.mjs', `${proj} --ids`),
     `answer what waits on the ID page (${ist.state === 'wait' ? ist.wait.slice(0, 3).join(', ') : ''}${ist.state === 'wait' && ist.wait.length > 3 ? ', ...' : ''}), then Submit (proposed IDs become official, retired ones are never given again; only official IDs go to Figma)`)) return { steps, next };
 
+  // part 1 of the Figma source ends here: building and editing in Figma is part 2
+  if (isFigma) { step('figma', false, FIGMA_PART2, null, FIGMA_PART2); return { steps, next }; }
   if (!p.figma || !p.figma.out) return { steps, next };
   const F = p.figma.out;
   const FD = join(F, 'figma'); // figma.mjs writes everything into <out>/figma/

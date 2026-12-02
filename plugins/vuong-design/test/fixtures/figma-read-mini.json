@@ -1,0 +1,628 @@
+[
+ {
+  "v": 1,
+  "id": "10:1",
+  "name": "Home",
+  "w": 375,
+  "h": 812,
+  "file": {
+   "vars": [
+    {
+     "id": "VariableID:1:1",
+     "name": "color/primary",
+     "collection": "Colors",
+     "mode": "Light",
+     "type": "COLOR",
+     "value": {
+      "r": 0.1451,
+      "g": 0.3882,
+      "b": 0.9216,
+      "a": 1
+     }
+    },
+    {
+     "id": "VariableID:1:2",
+     "name": "space/md",
+     "collection": "Space",
+     "mode": "Mode 1",
+     "type": "FLOAT",
+     "value": 16
+    }
+   ],
+   "textStyles": [
+    {
+     "id": "S:aa",
+     "name": "type/body"
+    }
+   ],
+   "effectStyles": [],
+   "collections": [
+    {
+     "name": "Colors",
+     "modes": [
+      "Light",
+      "Dark"
+     ]
+    },
+    {
+     "name": "Space",
+     "modes": [
+      "Mode 1"
+     ]
+    }
+   ]
+  },
+  "root": {
+   "id": "10:1",
+   "name": "Home",
+   "type": "FRAME",
+   "x": 0,
+   "y": 0,
+   "w": 375,
+   "h": 812,
+   "layout": {
+    "mode": "VERTICAL",
+    "p": [
+     16,
+     16,
+     16,
+     16
+    ],
+    "gap": 12,
+    "wrap": false,
+    "pa": "MIN",
+    "ca": "MIN",
+    "clip": true
+   },
+   "fills": [
+    {
+     "type": "SOLID",
+     "color": {
+      "r": 1,
+      "g": 1,
+      "b": 1
+     }
+    }
+   ],
+   "bound": {
+    "paddingTop": "VariableID:1:2"
+   },
+   "kids": [
+    {
+     "id": "10:2",
+     "name": "Title",
+     "type": "TEXT",
+     "x": 16,
+     "y": 16,
+     "w": 343,
+     "h": 24,
+     "layout": {
+      "sh": "FILL",
+      "sv": "HUG"
+     },
+     "textStyle": "S:aa",
+     "txt": {
+      "ah": "LEFT",
+      "av": "TOP",
+      "auto": "HEIGHT"
+     },
+     "segs": [
+      {
+       "chars": "Hello ",
+       "font": {
+        "family": "Inter",
+        "style": "Regular"
+       },
+       "size": 16,
+       "weight": 400,
+       "lh": {
+        "unit": "PIXELS",
+        "value": 24
+       },
+       "ls": {
+        "unit": "PIXELS",
+        "value": 0
+       },
+       "deco": "NONE",
+       "case": "ORIGINAL",
+       "fill": {
+        "type": "SOLID",
+        "color": {
+         "r": 0.0667,
+         "g": 0.0941,
+         "b": 0.1529
+        }
+       },
+       "style": ""
+      },
+      {
+       "chars": "there",
+       "font": {
+        "family": "Inter",
+        "style": "Bold"
+       },
+       "size": 16,
+       "weight": 700,
+       "lh": {
+        "unit": "PIXELS",
+        "value": 24
+       },
+       "ls": {
+        "unit": "PIXELS",
+        "value": 0
+       },
+       "deco": "NONE",
+       "case": "ORIGINAL",
+       "fill": {
+        "type": "SOLID",
+        "color": {
+         "r": 0.0667,
+         "g": 0.0941,
+         "b": 0.1529
+        }
+       },
+       "style": ""
+      }
+     ]
+    },
+    {
+     "id": "10:3",
+     "name": "Card",
+     "type": "FRAME",
+     "x": 16,
+     "y": 52,
+     "w": 343,
+     "h": 120,
+     "layout": {
+      "mode": "NONE",
+      "sh": "FILL",
+      "sv": "FIXED",
+      "clip": false
+     },
+     "fills": [
+      {
+       "type": "SOLID",
+       "color": {
+        "r": 0.9804,
+        "g": 0.9804,
+        "b": 0.9804
+       }
+      }
+     ],
+     "strokes": [
+      {
+       "type": "SOLID",
+       "color": {
+        "r": 0.898,
+        "g": 0.9059,
+        "b": 0.9216
+       }
+      }
+     ],
+     "sw": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "sa": "INSIDE",
+     "radius": [
+      12,
+      12,
+      12,
+      12
+     ],
+     "effects": [
+      {
+       "type": "DROP_SHADOW",
+       "x": 0,
+       "y": 2,
+       "blur": 6,
+       "spread": 0,
+       "color": {
+        "r": 0,
+        "g": 0,
+        "b": 0,
+        "a": 0.1
+       }
+      }
+     ],
+     "kids": [
+      {
+       "id": "10:4",
+       "name": "Arrow",
+       "type": "VECTOR",
+       "x": 16,
+       "y": 16,
+       "w": 24,
+       "h": 24,
+       "strokes": [
+        {
+         "type": "SOLID",
+         "color": {
+          "r": 0.0667,
+          "g": 0.0941,
+          "b": 0.1529
+         }
+        }
+       ],
+       "sw": [
+        2,
+        2,
+        2,
+        2
+       ],
+       "svg": "1a2b3c4d"
+      },
+      {
+       "id": "10:5",
+       "name": "Photo",
+       "type": "RECTANGLE",
+       "x": 56,
+       "y": 16,
+       "w": 88,
+       "h": 88,
+       "cons": {
+        "h": "MAX",
+        "v": "MIN"
+       },
+       "fills": [
+        {
+         "type": "IMAGE",
+         "scale": "FILL",
+         "hash": "5e6f7a8b"
+        }
+       ],
+       "img": {
+        "hash": "5e6f7a8b",
+        "scale": "FILL"
+       },
+       "radius": [
+        44,
+        44,
+        44,
+        44
+       ]
+      }
+     ]
+    },
+    {
+     "id": "10:6",
+     "name": "Button",
+     "type": "INSTANCE",
+     "x": 16,
+     "y": 0,
+     "w": 120,
+     "h": 44,
+     "layout": {
+      "mode": "HORIZONTAL",
+      "p": [
+       12,
+       16,
+       12,
+       16
+      ],
+      "gap": 8,
+      "wrap": false,
+      "pa": "CENTER",
+      "ca": "CENTER",
+      "sh": "HUG",
+      "sv": "FIXED"
+     },
+     "fills": [
+      {
+       "type": "SOLID",
+       "color": {
+        "r": 0.1451,
+        "g": 0.3882,
+        "b": 0.9216
+       },
+       "var": "VariableID:1:1"
+      }
+     ],
+     "radius": [
+      8,
+      8,
+      8,
+      8
+     ],
+     "inst": {
+      "main": "Size=L, State=Default",
+      "set": "Button",
+      "props": {
+       "Size": "L",
+       "State": "Default"
+      }
+     },
+     "kids": [
+      {
+       "id": "10:6;1",
+       "name": "Label",
+       "type": "TEXT",
+       "x": 16,
+       "y": 10,
+       "w": 88,
+       "h": 24,
+       "layout": {
+        "sh": "HUG",
+        "sv": "HUG"
+       },
+       "txt": {
+        "ah": "CENTER",
+        "av": "CENTER",
+        "auto": "WIDTH_AND_HEIGHT"
+       },
+       "segs": [
+        {
+         "chars": "Continue",
+         "font": {
+          "family": "Inter",
+          "style": "Regular"
+         },
+         "size": 16,
+         "weight": 400,
+         "lh": {
+          "unit": "PIXELS",
+          "value": 24
+         },
+         "ls": {
+          "unit": "PIXELS",
+          "value": 0
+         },
+         "deco": "NONE",
+         "case": "ORIGINAL",
+         "fill": {
+          "type": "SOLID",
+          "color": {
+           "r": 1,
+           "g": 1,
+           "b": 1
+          }
+         },
+         "style": ""
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "svgs": {
+   "1a2b3c4d": "<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M4 12h16\" stroke=\"#111827\" stroke-width=\"2\"/></svg>"
+  },
+  "images": {
+   "5e6f7a8b": "iVBORw0KGgo="
+  },
+  "notes": []
+ },
+ {
+  "v": 1,
+  "id": "20:1",
+  "name": "Log in",
+  "w": 375,
+  "h": 812,
+  "file": {
+   "vars": [
+    {
+     "id": "VariableID:1:1",
+     "name": "color/primary",
+     "collection": "Colors",
+     "mode": "Light",
+     "type": "COLOR",
+     "value": {
+      "r": 0.1451,
+      "g": 0.3882,
+      "b": 0.9216,
+      "a": 1
+     }
+    },
+    {
+     "id": "VariableID:1:2",
+     "name": "space/md",
+     "collection": "Space",
+     "mode": "Mode 1",
+     "type": "FLOAT",
+     "value": 16
+    }
+   ],
+   "textStyles": [
+    {
+     "id": "S:aa",
+     "name": "type/body"
+    }
+   ],
+   "effectStyles": [],
+   "collections": [
+    {
+     "name": "Colors",
+     "modes": [
+      "Light",
+      "Dark"
+     ]
+    },
+    {
+     "name": "Space",
+     "modes": [
+      "Mode 1"
+     ]
+    }
+   ]
+  },
+  "root": {
+   "id": "20:1",
+   "name": "Log in",
+   "type": "FRAME",
+   "x": 0,
+   "y": 0,
+   "w": 375,
+   "h": 812,
+   "layout": {
+    "mode": "VERTICAL",
+    "p": [
+     16,
+     16,
+     16,
+     16
+    ],
+    "gap": 12,
+    "wrap": false,
+    "pa": "MIN",
+    "ca": "MIN",
+    "clip": true
+   },
+   "fills": [
+    {
+     "type": "SOLID",
+     "color": {
+      "r": 1,
+      "g": 1,
+      "b": 1
+     }
+    }
+   ],
+   "bound": {
+    "paddingTop": "VariableID:1:2"
+   },
+   "kids": [
+    {
+     "id": "20:2",
+     "name": "Button",
+     "type": "INSTANCE",
+     "x": 16,
+     "y": 0,
+     "w": 120,
+     "h": 44,
+     "layout": {
+      "mode": "HORIZONTAL",
+      "p": [
+       12,
+       16,
+       12,
+       16
+      ],
+      "gap": 8,
+      "wrap": false,
+      "pa": "CENTER",
+      "ca": "CENTER",
+      "sh": "HUG",
+      "sv": "FIXED"
+     },
+     "fills": [
+      {
+       "type": "SOLID",
+       "color": {
+        "r": 0.1451,
+        "g": 0.3882,
+        "b": 0.9216
+       },
+       "var": "VariableID:1:1"
+      }
+     ],
+     "radius": [
+      8,
+      8,
+      8,
+      8
+     ],
+     "inst": {
+      "main": "Size=M, State=Disabled",
+      "set": "Button",
+      "props": {
+       "Size": "M",
+       "State": "Disabled"
+      }
+     },
+     "kids": [
+      {
+       "id": "20:2;1",
+       "name": "Label",
+       "type": "TEXT",
+       "x": 16,
+       "y": 10,
+       "w": 88,
+       "h": 24,
+       "layout": {
+        "sh": "HUG",
+        "sv": "HUG"
+       },
+       "txt": {
+        "ah": "CENTER",
+        "av": "CENTER",
+        "auto": "WIDTH_AND_HEIGHT"
+       },
+       "segs": [
+        {
+         "chars": "Sign in",
+         "font": {
+          "family": "Inter",
+          "style": "Regular"
+         },
+         "size": 16,
+         "weight": 400,
+         "lh": {
+          "unit": "PIXELS",
+          "value": 24
+         },
+         "ls": {
+          "unit": "PIXELS",
+          "value": 0
+         },
+         "deco": "NONE",
+         "case": "ORIGINAL",
+         "fill": {
+          "type": "SOLID",
+          "color": {
+           "r": 1,
+           "g": 1,
+           "b": 1
+          }
+         },
+         "style": ""
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "20:3",
+     "name": "Blob",
+     "type": "FRAME",
+     "x": 16,
+     "y": 68,
+     "w": 64,
+     "h": 64,
+     "layout": {
+      "mode": "NONE",
+      "sh": "FIXED",
+      "sv": "FIXED"
+     },
+     "fills": [
+      {
+       "type": "SOLID",
+       "color": {
+        "r": 1,
+        "g": 0,
+        "b": 0
+       }
+      },
+      {
+       "type": "SOLID",
+       "color": {
+        "r": 0,
+        "g": 0,
+        "b": 1
+       },
+       "opacity": 0.5
+      }
+     ],
+     "raster": "9c8d7e6f"
+    }
+   ]
+  },
+  "svgs": {},
+  "images": {
+   "9c8d7e6f": "iVBORw0KGgo="
+  },
+  "notes": []
+ }
+]

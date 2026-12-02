@@ -44,6 +44,15 @@
 //      that collides (same path, a token / group overlap, or the same CSS variable name) gets -2 ... on its last
 //      segment and a FIGMA_VAR_RENAMED warning; it stays that variable (figma-vars.mjs reads var / collection / id).
 //    component: empty (plan 3 fills it).
+//    untokenised (plan 11 fix): tokens.$extensions['vuong-design'].untokenised = { '--var': { value, reason } }, sorted
+//      by name, omitted when empty: every CSS variable seen on a use that got no token (token / tokenMismatch / type
+//      tokens of the uses, and inventory `dropped`) that no token stands for (token-vars.mjs varIndex of these tokens;
+//      a variable with a token anywhere is never listed). value = the variable at :root (inventory vars, a string),
+//      else the CSS of the use / drop; reason (the first of): 'zero' (padding / gap / radius / size 0),
+//      'zero-width-border', 'space-between', 'noise', 'unparsed' (50%, color-mix() ...), 'mismatch' (the variable's
+//      value is not the use's: rem, calc ...), 'no-use' (a node variable no use carries), 'no-token'. varIndex knows
+//      them (path 'untokenised'), so export does not refuse a variable the design system saw; vuong-test compares the
+//      app's CSS with value.
 //  - map: { [useKey]: token path } for every use with a token: the role token when the use's role has one and the
 //    use's value is the role's value, else the primitive (a use never resolves to a token of another value).
 //    useKey = `${screen}|${node}|${cat}|${prop}` plus `|${run}` when the use has a run.
@@ -69,6 +78,7 @@
 //  - warnings: [{ code, path?, message }] sorted by code then path.
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
+import { varIndex } from './token-vars.mjs'; // a cycle (token-vars imports cssVarName): both only call each other in functions
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -243,6 +253,35 @@ export function tokenMap(inv, tokens, entries = [], names = {}) {
   // sorted at every level
   const sort = (o) => Object.fromEntries(Object.keys(o).sort(cmpStr).map((k) => [k, typeof o[k] === 'object' ? sort(o[k]) : o[k]]));
   return sort(out);
+}
+
+// the CSS variables of uses (token / tokenMismatch / tokens) and of inventory drops that `known` (varIndex of the built
+// tokens) lacks -> { [name]: { value, reason } }, sorted by name. value = the variable at :root (inv.vars), else the CSS
+// of the use or drop; reason = the first of UNTOK_REASONS among the variable's uses and drops.
+const UNTOK_REASONS = ['zero', 'zero-width-border', 'space-between', 'noise', 'unparsed', 'mismatch', 'no-use', 'no-token'];
+function untokenised(inv, uses, known) {
+  const seen = new Map(); // name -> { reasons: Set, raws: [] }
+  const note = (name, reason, raw) => {
+    if (!name || known.has(name)) return;
+    const e = seen.get(name) || { reasons: new Set(), raws: [] };
+    e.reasons.add(reason);
+    if (raw !== undefined && raw !== null && raw !== '') e.raws.push(String(raw));
+    seen.set(name, e);
+  };
+  for (const u of uses) {
+    const reason = u.unparsed ? 'unparsed' : u.flex ? 'space-between' : u.noise ? 'noise' : null;
+    if (u.tokenMismatch) note(u.tokenMismatch, reason || 'mismatch', u.raw);
+    for (const name of [u.token, ...Object.values(u.tokens || {})]) note(name, reason || 'no-token', u.raw);
+  }
+  for (const d of (inv && inv.dropped) || []) note(d.var, d.reason, d.raw);
+  const vars = (inv && inv.vars) || {};
+  const out = {};
+  for (const name of [...seen.keys()].sort(cmpStr)) {
+    const e = seen.get(name), v = vars[name] && vars[name].value;
+    const reason = UNTOK_REASONS.find((r) => e.reasons.has(r)) || [...e.reasons].sort(cmpStr)[0];
+    out[name] = { value: typeof v === 'string' && v.trim() !== '' ? v : [...e.raws].sort(cmpStr)[0] ?? '', reason };
+  }
+  return out;
 }
 
 export function buildTokens(inv, entries = [], names = {}) {
@@ -520,6 +559,10 @@ export function buildTokens(inv, entries = [], names = {}) {
     lines.push(`  --role-${cssName(t.path).slice(2)}: var(${cssName(t.$value.alias)});`);
   }
   const css = `:root {\n${lines.join('\n')}\n}\n`;
+
+  // ---- untokenised (plan 11 fix): variables seen on uses that got no token ----
+  const untok = untokenised(inv, uses, varIndex(tokens));
+  if (Object.keys(untok).length) tokens.$extensions = { [VD]: { untokenised: untok } };
 
   warnings.sort((a, b) => cmpStr(a.code, b.code) || cmpStr(a.path || '', b.path || ''));
   return { tokens, css, map, warnings };

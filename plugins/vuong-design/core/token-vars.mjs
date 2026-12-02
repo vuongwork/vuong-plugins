@@ -4,6 +4,8 @@
 //   Primitive and component tokens: cssVarName(path) (the rule of the css layer in tokens.mjs). Role tokens: their own
 //   '--role-<name>' variable and every variable their $extensions['vuong-design'] carries: var, each value of vars,
 //   each entry of aliases.
+//   Plan 11 fix: every name of the root $extensions['vuong-design'].untokenised (tokens.mjs: a variable the ds saw on
+//   a use that got no token) maps to the pseudo-path 'untokenised'.
 // unresolvedVars(data, index) -> [{ name, nodes }]   variables in data.screens[].nodes[].tokens (every group) that the
 //   index lacks, with the number of nodes using each; sorted by nodes descending, then name.
 import { cssVarName } from './tokens.mjs';
@@ -28,6 +30,8 @@ export function varIndex(tokens) {
       for (const v of ext.aliases || []) add(v, path);
     } else add(cssVarName(path), path);
   }
+  const vd = tokens && tokens.$extensions && tokens.$extensions['vuong-design'];
+  for (const name of Object.keys((vd && vd.untokenised) || {})) add(name, 'untokenised');
   return idx;
 }
 

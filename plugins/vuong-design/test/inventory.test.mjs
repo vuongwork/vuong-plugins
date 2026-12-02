@@ -417,3 +417,21 @@ test('R84: with authored insets (screen.ins) a padding none of them is derived; 
   assert.equal(of(inventory([f]), '0.3.g0', 'space', 'paddingR')[0].derived, true);
   assert.equal(of(inventory([fixture()]), '0.0', 'space', 'paddingR')[0].derived, undefined);
 });
+
+test('plan 11 fix: a variable on a use the inventory drops is listed in dropped with the CSS it stood for and why', () => {
+  const fx = fixture();
+  Object.assign(fx.screen.vars, { '--space-0': { value: '0px', uses: 1 }, '--gap-0': { value: '0', uses: 1 }, '--r0': { value: '0px', uses: 1 }, '--edge': { value: 'rgb(1, 2, 3)', uses: 1 } });
+  fx.screen.tree.kids[3].tok = { paddingT: '--space-0', gap: '--gap-0' }; // 0.3: padding 0, gap 0
+  fx.screen.tree.kids[2].tok = { radius: '--r0', borderB: '--edge', fill: '--ghost' }; // 0.2: radius 0, a 0-width border, a fill it does not have
+  fx.spec.kids[2].paint = { ...fx.spec.kids[2].paint, radius: ['0px', '0px', '0px', '0px'], border: [null, null, { w: 0, style: 'none', color: 'rgb(1, 2, 3)' }, null] };
+  const inv = inventory([fx]);
+  assert.deepEqual(inv.dropped, [
+    { screen: 'home', node: '0.2', prop: 'borderB', var: '--edge', raw: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+    { screen: 'home', node: '0.2', prop: 'fill', var: '--ghost', reason: 'no-use' },
+    { screen: 'home', node: '0.2', prop: 'radius', var: '--r0', raw: '0px', reason: 'zero' },
+    { screen: 'home', node: '0.3', prop: 'gap', var: '--gap-0', raw: '0px', reason: 'zero' },
+    { screen: 'home', node: '0.3', prop: 'paddingT', var: '--space-0', raw: '0px', reason: 'zero' },
+  ]);
+  // nothing dropped: no key
+  assert.equal('dropped' in inventory([fixture()]), false);
+});

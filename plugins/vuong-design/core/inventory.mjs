@@ -3,6 +3,14 @@
 // deterministic: no browser, no clock; the output does not depend on the order of screens or of kids.
 //
 // inventory(screens: [{ screen: IR screen, spec: modelled SNode root }]) -> { uses: Use[], vars }
+//   dropped (plan 11 fix, only when not empty): [{ screen, node, prop, var, raw?, reason }] the CSS variables of IR
+//   nodes (tok) that no Use carries, so tokens.mjs can list them as untokenised instead of leaving them unresolvable:
+//   reason 'zero' (a padding / gap / radius / size of 0: raw '0px', prop = the tok prop, counterGap under 'gap'),
+//   'zero-width-border' (a border colour on a side of width 0: raw = that colour), 'no-use' (any other tok entry of a
+//   modelled node whose variable no Use of the node carries: a FILL axis size, a paint 'none', a run with its own
+//   value ...). Once per node, prop and variable; a variable dropped with a reason is not listed again as 'no-use'.
+//   Sorted by screen, node (tree order), prop, var. Uses that stay (unparsed, noise, space-between) keep their
+//   token / tokenMismatch: tokens.mjs reads those from the uses.
 //
 // Use = { screen, node, cat, prop, value, raw, role, token?, tokenMismatch?, tokens?, flex?, unparsed?, noise?, rel?, run?,
 //         rawCandidates?, sizes?, oneWidth?, fixed?, natural?, img?, box?, pill? }
@@ -288,7 +296,7 @@ function sigOf(n) {
 function screenUses(screen, spec) {
   const sid = screen.id ?? screen.name;
   const { node: irNode, parent: irParent } = indexIR(screen.tree);
-  const uses = [];
+  const uses = [], dropped = [];
   const vars = screen.vars || {};
   // R64: attach a token only when the variable's value is the use's value
   const lenTok = (token, v) => {
@@ -321,6 +329,13 @@ function screenUses(screen, spec) {
     const tok = (ir && ir.tok) || {};
     const sig = sn.syn ? `syn:${sn.syn}` : sigOf(ir);
     const parentSig = sn.syn ? sigOf(sourceOf(sn.id)) : sigOf(ir ? irParent.get(ir.id) : null);
+    const first = uses.length, dropKeys = new Set();
+    // a variable of the IR node whose use is dropped here (no Use carries it): listed with the CSS it stood for
+    const drop = (prop, name, reason, raw) => {
+      if (!name || dropKeys.has(`${prop}|${name}`)) return;
+      dropKeys.add(`${prop}|${name}`);
+      dropped.push({ screen: sid, node: sn.id, prop, var: name, ...(raw !== undefined ? { raw } : {}), reason });
+    };
     const add = (cat, prop, v, extra = {}) => {
       const u = { screen: sid, node: sn.id, cat, prop, ...v, role: `${cat}|${prop}|${sig}|${parentSig}` };
       if (NOISE_CATS.has(cat) && typeof v.value === 'number' && Math.abs(v.value) < NOISE_PX) u.noise = true; // R67
@@ -331,7 +346,10 @@ function screenUses(screen, spec) {
       uses.push(u);
     };
     const addColor = (prop, raw, token, extra = {}) => add('color', prop, { ...colorValue(raw), raw }, { token, ...extra });
-    const addLen = (cat, prop, v, token, extra = {}) => { if (typeof v === 'number' && v !== 0) add(cat, prop, { value: v, raw: pxRaw(v) }, { token, ...extra }); };
+    const addLen = (cat, prop, v, token, extra = {}) => {
+      if (typeof v === 'number' && v !== 0) add(cat, prop, { value: v, raw: pxRaw(v) }, { token, ...extra });
+      else if (v === 0) drop(prop === 'counterGap' ? 'gap' : prop, token, 'zero', '0px');
+    };
     const rA = ir && Array.isArray(ir.rA) ? ir.rA : null, rB = ir && Array.isArray(ir.rB) ? ir.rB : rA;
     // plan 10: a one-width screen (Figma source, measured once) has no second width: no sizes, the use says oneWidth
     // so normalize skips the rules that compare A and B (R65) instead of guessing from one measurement
@@ -341,14 +359,14 @@ function screenUses(screen, spec) {
     const p = sn.paint || {};
     if (p.bg) addColor('bg', p.bg, tok.bg);
     if (Array.isArray(p.border)) p.border.forEach((b, i) => {
-      if (!b || !(b.w > 0)) return;
+      if (!b || !(b.w > 0)) { if (b) drop('border' + SIDE[i], tok['border' + SIDE[i]], 'zero-width-border', b.color); return; }
       add('border', 'border' + SIDE[i], { value: b.w, raw: `${b.w}px ${b.style}` });
       addColor('border' + SIDE[i], b.color, tok['border' + SIDE[i]]);
     });
     if (Array.isArray(p.radius)) p.radius.forEach((r, i) => {
-      if (r === '0px' || r == null) return;
+      if (r == null) return;
       const ok = /^-?[\d.]+px$/.test(String(r).trim());
-      if (ok && num(r) === 0) return;
+      if (r === '0px' || (ok && num(r) === 0)) { drop('radius', tok.radius, 'zero', String(r)); return; }
       const box = typeof sn.w === 'number' && typeof sn.h === 'number' ? [sn.w, sn.h] : undefined;
       const pill = ok && box && isPillRadius(num(r), box[0], box[1]) ? true : undefined;
       add('radius', 'radius' + CORNER[i], ok ? { value: num(r), raw: r } : { value: null, raw: r }, { token: tok.radius, unparsed: ok ? undefined : true, box, pill });
@@ -443,10 +461,15 @@ function screenUses(screen, spec) {
       });
     }
 
+    // any other variable of the node no Use carries (a size of a FILL axis, a paint 'none', a run with its own value ...)
+    const carried = new Set();
+    for (const u of uses.slice(first)) for (const x of [u.token, u.tokenMismatch, ...Object.values(u.tokens || {})]) if (x) carried.add(x);
+    for (const prop of Object.keys(tok).sort(cmpStr)) if (!carried.has(tok[prop]) && ![...dropKeys].some((k) => k.endsWith(`|${tok[prop]}`))) drop(prop, tok[prop], 'no-use');
+
     (sn.kids || []).forEach((k) => visit(k, false));
   };
   if (spec) visit(spec, true);
-  return uses;
+  return { uses, dropped };
 }
 
 const cmpVal = (a, b) => cmpStr(JSON.stringify(a.value ?? null) + '|' + a.raw, JSON.stringify(b.value ?? null) + '|' + b.raw);
@@ -455,7 +478,9 @@ const cmpUse = (a, b) => cmpStr(String(a.screen), String(b.screen)) || cmpNodeId
 
 export function inventory(screens) {
   const list = [...(screens || [])].sort((a, b) => cmpStr(String(a.screen.id ?? a.screen.name), String(b.screen.id ?? b.screen.name)));
-  const uses = list.flatMap(({ screen, spec }) => screenUses(screen, spec)).sort(cmpUse);
+  const per = list.map(({ screen, spec }) => screenUses(screen, spec));
+  const uses = per.flatMap((x) => x.uses).sort(cmpUse);
+  const dropped = per.flatMap((x) => x.dropped).sort((a, b) => cmpStr(String(a.screen), String(b.screen)) || cmpNodeId(a.node, b.node) || cmpStr(a.prop, b.prop) || cmpStr(a.var, b.var));
   const acc = {};
   for (const { screen } of list) {
     const sid = String(screen.id ?? screen.name);
@@ -476,5 +501,5 @@ export function inventory(screens) {
     if (new Set(Object.values(per)).size > 1) e.values = per;
     vars[name] = e;
   }
-  return { uses, vars };
+  return dropped.length ? { uses, vars, dropped } : { uses, vars };
 }

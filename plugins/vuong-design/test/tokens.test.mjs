@@ -418,3 +418,37 @@ test('vars / aliases do not change the bytes of tokens without variables', () =>
   const s2 = JSON.stringify(buildTokens(fixture(), entries).tokens);
   assert.ok(!s2.includes('"vars"') && !s2.includes('"aliases"'));
 });
+
+test('plan 11 fix: untokenised lists every variable seen on a use with no token (value + reason), never one with a token', () => {
+  seq = 0;
+  const inv = {
+    uses: [
+      use('color', 'bg', '#dce6e0', 'div.rule|div.in', { node: '0.1', token: '--line' }),
+      use('radius', 'radiusTL', null, 'div.av|div.in', { node: '0.2', raw: '50%', unparsed: true, tokenMismatch: '--round' }),
+      use('space', 'gap', undefined, 'div.row|div.in', { node: '0.3', flex: 'sb', tokenMismatch: '--gap-auto' }),
+      use('space', 'paddingT', 0.3, 'div.x|div.in', { node: '0.4', noise: true, tokenMismatch: '--hair' }),
+      use('space', 'paddingL', 12, 'div.x|div.in', { node: '0.4', tokenMismatch: '--pad-rem' }),
+    ],
+    vars: { '--line': { value: 'rgb(220, 230, 224)' }, '--round': { value: '50%' }, '--gap-auto': { value: '8px' }, '--hair': { value: '' }, '--pad-rem': { value: '0.75rem' }, '--space-0': { value: '0px' } },
+    dropped: [
+      { screen: 's1', node: '0.5', prop: 'paddingT', var: '--space-0', raw: '0px', reason: 'zero' },
+      { screen: 's1', node: '0.5', prop: 'borderB', var: '--edge', raw: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+      { screen: 's1', node: '0.5', prop: 'borderT', var: '--line', raw: '#dce6e0', reason: 'zero-width-border' }, // has a token elsewhere
+    ],
+  };
+  const { tokens } = buildTokens(inv);
+  assert.deepEqual(tokens.$extensions, { 'vuong-design': { untokenised: {
+    '--edge': { value: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+    '--gap-auto': { value: '8px', reason: 'space-between' },
+    '--hair': { value: '0.3px', reason: 'noise' },
+    '--pad-rem': { value: '0.75rem', reason: 'mismatch' },
+    '--round': { value: '50%', reason: 'unparsed' },
+    '--space-0': { value: '0px', reason: 'zero' },
+  } } });
+  assert.deepEqual(Object.keys(tokens.$extensions['vuong-design'].untokenised), Object.keys(tokens.$extensions['vuong-design'].untokenised).sort());
+  // deterministic: another order of uses and drops gives the same bytes
+  const again = buildTokens({ ...inv, uses: [...inv.uses].reverse(), dropped: [...inv.dropped].reverse() }).tokens;
+  assert.equal(JSON.stringify(again), JSON.stringify(tokens));
+  // nothing untokenised: no $extensions at the root
+  assert.equal('$extensions' in buildTokens({ uses: inv.uses.slice(0, 1), vars: inv.vars }).tokens, false);
+});

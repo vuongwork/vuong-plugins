@@ -690,12 +690,19 @@ process.stdin.on("data", () => { console.log("WRITES " + writes.length); process
       c.stderr.on("data", (d) => (o += d));
       c.on("close", (code) => res({ code, o }));
     });
+    const pmOut2 = path.join(T, "kit", "page-map-attr.md");
+    await new Promise((res) => {
+      const c = spawnAsync(process.execPath, [path.join(PLUGIN, "core/page-map.mjs"), "--base", `http://127.0.0.1:${pmPort}`, "--out", pmOut2, "--id-attr", "data-x-id", "--from", path.resolve(from)], { stdio: "pipe" });
+      c.on("close", res);
+    });
     ps.stdin.write("x\n");
     await new Promise((r) => ps.on("close", r));
     const pmMd = existsSync(pmOut) ? readFileSync(pmOut, "utf8") : "";
     check("page-map: id / data-* / name selectors, label, select options", pm.code === 0 && /\| #save \|\s*\| button \| Save \|/.test(pmMd) && /button\[data-part="am"\]/.test(pmMd) && /#q \|\s*\| input\[text\] \| Query/.test(pmMd) && /select\[name="kind"\].*options: a/.test(pmMd), pm.o + pmMd);
     check("page-map: duplicate text marked (×n), hidden container with 0×0 box flagged", /button:has-text\("Dup"\) \(×2\)/.test(pmMd) && /#dlg \|.*hidden, 0×0 box when shown/.test(pmMd) && /#yes \|\s*\| button \| Yes \| hidden \|/.test(pmMd), pmMd);
     check("page-map: UI ID column; design ID selector wins over data-testid", /\| Selector \| UI ID \| Element \| Text \/ label \| State \|/.test(pmMd) && /\| \[data-vd-id="AUTH-01-M-AU-06"\] \| AUTH-01-M-AU-06 \|/.test(pmMd), pmMd);
+    const pmMd2 = existsSync(pmOut2) ? readFileSync(pmOut2, "utf8") : "";
+    check("page-map: header names the design ID attribute (default and --id-attr)", /UI ID = `data-vd-id` value/.test(pmMd) && /UI ID = `data-x-id` value/.test(pmMd2) && !/\$\{/.test(pmMd), pmMd2.slice(0, 300));
     check("page-map: read-only (POST aborted)", /WRITES 0/.test(psOut) && /## \. — PM/.test(pmMd), psOut + pmMd);
   }
 }

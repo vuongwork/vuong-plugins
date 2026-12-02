@@ -234,7 +234,7 @@ test('courier: list and reads by carrier, shots by get_screenshot, clean last; b
   assert.ok(!FORBIDDEN.test(readFileSync(join(F, 'src-list.js'), 'utf8')));
   assert.ok(readFileSync(join(F, 'src-list.js'), 'utf8').includes('getLocalVariablesAsync'), 'the list carries the file block');
   assert.ok(r1.lines.includes(`then run again: node ${script} --project ${p} --ingest`), r1.lines.join('\n'));
-  assert.match(r1.lines[0], /^courier: agent vd-figma-courier, fileKey AbCdEf0123456789xyZ: scripts .*, results .*, carrier\.js first, keys: src-list \(1 use_figma calls\)$/);
+  assert.match(r1.lines[0], /^courier: agent vd-figma-courier, fileKey AbCdEf0123456789xyZ: scripts .*, results .*, carrier\.js first if not installed \(\+1\), keys: src-list \(1 use_figma call\)$/);
   assert.ok(r1.lines.length <= 15);
 
   const miss = await run(['--project', p, '--ingest']);
@@ -275,7 +275,7 @@ test('courier: list and reads by carrier, shots by get_screenshot, clean last; b
   const r4 = await run(['--project', p, '--ingest']);
   assert.equal(r4.code, 0, r4.lines.join('\n'));
   assert.ok(r4.lines.length <= 15);
-  assert.equal(r4.lines.at(-2), `send ${join(F, 'src-clean.js')} with use_figma (removes this read's result frames)`);
+  assert.equal(r4.lines.at(-2), `send ${join(F, 'src-clean.js')} with use_figma (removes this read's result frames) (1 use_figma call)`);
   assert.equal(r4.lines.at(-1), `read.json: ${join(src, 'read.json')}`);
   const rd = json(join(src, 'read.json'));
   assert.deepEqual(rd.screens.map((s) => [s.k, s.id, s.status]), [['01', 'home', 'done'], ['02', 'log-in', 'done']]);
@@ -386,4 +386,50 @@ test('R3: screen ids stay stable on a partial rerun (--only the first of two sam
   const r = await run(['--project', p, '--only', 'Home'], { startBridge: fakeBridge({ seen, reads, list }) });
   assert.equal(r.code, 0, r.lines.join('\n'));
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => [s.id, s.status]), [['home', 'done'], ['s2', 'done']]);
+});
+
+test('courier: the last round keeps stdout at 15 lines with ~14 changed: warnings; clean line and read.json stay last', async () => {
+  const n = 15;
+  const mk = (rename) => {
+    const reads = {}, list = [];
+    for (let i = 0; i < n; i++) {
+      const r = clone(FIX[0]); r.id = `${100 + i}:1`; r.root.id = r.id; r.root.name = rename ? `v2 ${i}` : `S${i}`;
+      const { file, sum, ...rest } = r;
+      reads[r.id] = withSum({ ...rest, used: [] }); list.push({ id: r.id, name: `S${i}`, w: 375, h: 812 });
+    }
+    return { reads, list };
+  };
+  const { p, src } = project();
+  const a = mk(false);
+  await run(['--project', p], { startBridge: fakeBridge({ reads: a.reads, list: a.list }) }); // old read.json
+  const b = mk(true);
+  const F = join(src, 'figma'), R = join(F, 'results');
+  await run(['--project', p, '--route', 'courier']);
+  putPng(R, 'src-list', { v: 1, page: 'Screens', screens: b.list, file: FIX[0].file, notes: [] });
+  await run(['--project', p, '--ingest']);
+  for (const k of Object.keys(b.reads)) putPng(R, `src-read-${String(Object.keys(b.reads).indexOf(k) + 1).padStart(2, '0')}`, b.reads[k]);
+  await run(['--project', p, '--ingest']);
+  for (let i = 1; i <= n; i++) writeFileSync(join(F, `shot-${String(i).padStart(2, '0')}.png`), PNG);
+  const r = await run(['--project', p, '--ingest']);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(r.lines.filter((l) => /^changed:|more$/.test(l)).length >= 10, r.lines.join('\n'));
+  assert.ok(r.lines.length <= 15, `${r.lines.length} lines`);
+  assert.equal(r.lines.at(-2), `send ${join(F, 'src-clean.js')} with use_figma (removes this read's result frames) (1 use_figma call)`);
+  assert.equal(r.lines.at(-1), `read.json: ${join(src, 'read.json')}`);
+});
+
+test('courier: a bad .json beside a good .png: the good one is used; both bad: both named', async () => {
+  const { p, src } = project();
+  const { R } = await toReads(p, src);
+  const lean = (id) => { const { file, sum, ...rest } = clone(READS()[id]); return withSum({ ...rest, used: [] }); };
+  writeFileSync(join(R, 'src-read-01.json'), JSON.stringify({ ...lean('10:1'), name: 'Changed' }));
+  putPng(R, 'src-read-02', lean('20:1'));
+  putPng(R, 'src-read-01', { ...lean('10:1'), name: 'Also changed' });
+  const bad = await run(['--project', p, '--ingest']);
+  assert.equal(bad.code, 1);
+  const l = bad.lines.join('\n');
+  assert.ok(l.includes(join(R, 'src-read-01.json')) && l.includes(join(R, 'src-read-01.png')) && /remove the wrong one/.test(l), l);
+  putPng(R, 'src-read-01', lean('10:1'));
+  const ok = await run(['--project', p, '--ingest']);
+  assert.equal(ok.code, 0, ok.lines.join('\n'));
 });

@@ -157,7 +157,7 @@ function writeRead(dir, s, obj) {
 
 // results: k -> { status: 'done', hash } | { status: 'failed', error } for the screens sent. Writes decl.json and
 // read.json, removes stale files. -> { code, lines }
-function finish(dir, source, page, picked, notFound, results, old, head = []) {
+function finish(dir, source, page, picked, notFound, results, old, head = [], tail = null) {
   const at = new Date().toISOString();
   const entries = picked.map((s) => {
     const r = results[s.k];
@@ -203,7 +203,11 @@ function finish(dir, source, page, picked, notFound, results, old, head = []) {
     const o = old && old.screens.find((x) => x.node === e.node && x.hash);
     if (results[e.k] && o && o.hash !== e.hash) warns.push(`changed: ${e.name}`);
   }
-  return { code: failed.length || notFound.length ? 1 : 0, lines: render(lines, warns, `read.json: ${join(dir, 'read.json')}`) };
+  const lastLine = `read.json: ${join(dir, 'read.json')}`;
+  // `tail` (the courier clean line) sits just before the last line and counts in the 15 lines: render it as the last
+  // line behind a placeholder head line, then put the real last line after it
+  const out = tail ? [...render([...lines, '\0'], warns, tail).filter((l) => l !== '\0'), lastLine] : render(lines, warns, lastLine);
+  return { code: failed.length || notFound.length ? 1 : 0, lines: out };
 }
 
 // ---------------- route bridge ----------------
@@ -281,26 +285,24 @@ async function runBridge(o, deps, log) {
 const statePath = (F) => join(F, 'state.json');
 const resDir = (F) => join(F, 'results');
 
-// the saved result of a key: { res, text } | null (neither .json nor .png)
-function resultOf(R, key) {
-  for (const ext of ['json', 'png']) {
-    const f = join(R, `${key}.${ext}`);
-    if (!existsSync(f)) continue;
-    try { return { ...readResult(f, `result ${key}`), file: f }; } catch (e) { if (e.usage) throw new FileProblem(e.message); throw e; }
+// the saved result of a key (R/<key>.json and/or R/<key>.png) that passes `fn` -> { v, file }; with both files saved
+// the one that passes wins; when none does, the problem names every file (remove the wrong one)
+function need(R, key, fn = (x) => x) {
+  const files = ['json', 'png'].map((e) => join(R, `${key}.${e}`)).filter((f) => existsSync(f));
+  if (!files.length) throw new FileProblem(`missing result ${join(R, key)}.json (or .png): save what use_figma returned for ${key}`);
+  const bad = [];
+  for (const f of files) {
+    try { return { v: fn(readResult(f, `result ${key}`).res), file: f }; } catch (e) {
+      if (e.usage) bad.push(e.message); else bad.push(`${f}: ${first(e)}`);
+    }
   }
-  return null;
+  throw new FileProblem(files.length > 1 ? `${bad.join('; ')} (both ${key}.json and ${key}.png are saved and neither is right: remove the wrong one)` : bad[0]);
 }
-const need = (R, key) => {
-  const r = resultOf(R, key);
-  if (!r) throw new FileProblem(`missing result ${join(R, key)}.json (or .png): save what use_figma returned for ${key}`);
-  return r;
-};
-const checked = (r, fn) => { try { return fn(r.res); } catch (e) { throw new FileProblem(`${r.file}: ${first(e)}`); } };
 
 function courierLines(F, keys, o) {
   const link = parseFigmaLink(o.source.link);
   return [
-    `courier: agent vd-figma-courier, fileKey ${link ? link.fileKey : '?'}: scripts ${F}, results ${resDir(F)}, carrier.js first, keys: ${keys.join(' ')} (${keys.length} use_figma calls)`,
+    `courier: agent vd-figma-courier, fileKey ${link ? link.fileKey : '?'}: scripts ${F}, results ${resDir(F)}, carrier.js first if not installed (+1), keys: ${keys.join(' ')} (${keys.length} use_figma call${keys.length === 1 ? '' : 's'})`,
     `then run again: node ${SELF} --project ${o.project.path} --ingest`,
   ];
 }
@@ -338,9 +340,7 @@ function courierIngest(o) {
   const save = () => writeJson(statePath(F), st);
   try {
     if (st.step === 'list') {
-      const r = need(R, 'src-list');
-      const list = checked(r, checkList);
-      if (!list.file || !Array.isArray(list.file.vars)) throw new FileProblem(`${r.file}: the screen list has no file block`);
+      const { v: list } = need(R, 'src-list', (x) => { const l = checkList(x); if (!l.file || !Array.isArray(l.file.vars)) throw new Error('the screen list has no file block'); return l; });
       const { picked, notFound } = pick(list, source);
       const send = plan(dir, old, picked, st.only);
       Object.assign(st, { step: 'read', page: list.page, picked, notFound, send, fileBlock: { file: list.file, notes: list.notes }, attempt: Object.fromEntries(send.map((k) => [k, 0])), failed: {} });
@@ -355,7 +355,7 @@ function courierIngest(o) {
       const cut = [];
       for (const k of todo) {
         try {
-          const r = checked(need(R, `src-read-${k}`), (x) => checkedRead(x, bySk(k)));
+          const { v: r } = need(R, `src-read-${k}`, (x) => checkedRead(x, bySk(k)));
           if (r.cut) cut.push(k);
         } catch (e) { if (e instanceof FileProblem) problems.push(e.message); else throw e; }
       }
@@ -390,18 +390,14 @@ function finishCourier(o, st, old) {
   for (const k of st.send) {
     if (st.failed[k]) { results[k] = { status: 'failed', error: st.failed[k] }; continue; }
     const s = st.picked.find((x) => x.k === k);
-    const r = need(resDir(F), `src-read-${k}`);
-    const obj = withFile(checked(r, (x) => checkedRead(x, s)), st.fileBlock);
+    const obj = withFile(need(resDir(F), `src-read-${k}`, (x) => checkedRead(x, s)).v, st.fileBlock);
     const hash = writeRead(dir, s, obj);
     writeFileSync(join(dir, `shot-${k}.png`), readFileSync(join(F, `shot-${k}.png`)));
     results[k] = { status: 'done', hash };
   }
   st.step = 'done';
   writeJson(statePath(F), st);
-  const done = finish(dir, o.source, st.page, st.picked, st.notFound, results, old);
-  // the clean line goes before the last line (read.json: ...)
-  done.lines.splice(done.lines.length - 1, 0, `send ${join(F, 'src-clean.js')} with use_figma (removes this read's result frames)`);
-  return done;
+  return finish(dir, o.source, st.page, st.picked, st.notFound, results, old, [], `send ${join(F, 'src-clean.js')} with use_figma (removes this read's result frames) (1 use_figma call)`);
 }
 
 // ---------------- main ----------------

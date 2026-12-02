@@ -5,7 +5,7 @@ description: Use when a UI spec (screens, states, components) must become one st
 
 # spec-to-html: spec -> one vd-html v1 file
 
-Input: the spec path, and optionally the project's `tokens.css`. Output: one HTML file that follows `PLUGIN/PROFILE.md`.
+Input: the spec path, optionally the project's `tokens.css`, and optionally UI samples (step 0). Output: one HTML file that follows `PLUGIN/PROFILE.md`.
 `PLUGIN=${CLAUDE_PLUGIN_ROOT}`. Pass paths between steps, never HTML bodies.
 
 ## Model
@@ -21,8 +21,30 @@ missing, the fix is `npx playwright install chromium`, once per machine; if that
 
 ## Steps
 
+0. UI samples. Ask the user whether there is a UI sample to follow and which one is the main one: a Figma link, an
+   HTML file, a text file with pasted HTML or CSS (a `.txt` is whatever was pasted; the script finds out which), a
+   code folder, a zip, a design-system document, an image. Say that `build/vd-sample` will hold the sample's
+   documents and screenshots and must not be committed. Called from a plan: use the sample the plan names; none named,
+   skip this step.
+   - `build/vd-sample/sample/sample.json` exists: run `node PLUGIN/core/sample.mjs --out build/vd-sample` (prints
+     unchanged / changed per source; a Figma source cannot be checked) and ask "use the old sample?".
+   - Read: `node PLUGIN/core/sample.mjs --out build/vd-sample --main <src> [--extra <src>]... [--figma-file <name>]`
+     (browser: run outside a sandbox). One Figma source per run. Exit 1: a read failed, the line names it; exit 2: usage.
+   - A Figma source needs Figma Desktop with the bridge plugin open in `--figma-file`. Without Figma Desktop use
+     `--route courier`: run the printed `then run again: ... --ingest` line after each round; the agent
+     `vd-figma-courier` sends the pairs listed in the `courier.txt` the output names, with the `fileKey` printed;
+     the images come from `get_screenshot` saved to the paths printed (PNG as is).
+   - Read only: stdout, `sample.json`, the sources' `stats.json`, their `doc-NN.md`, and the `shot-NN.png` of the main
+     source (the extra ones when needed). Never read the sample's HTML or code.
 1. Tokens. Read `PLUGIN/DESIGN.md` first (design direction; the project's own design system or brand wins over it).
    Write the direction sentence and the token table as a CSS comment above `:root`.
+   - With a UI sample (step 0): the sample is the project's design system and stands above `DESIGN.md` (except its
+     principles 3-6, which are about structure). A given `tokens.css` still wins. A design-system document of the
+     sample (YAML tokens) beats the measured numbers where they agree. Look at the main source's shots for the idea,
+     take values from `stats.json`. The token table gets a column "source" (main / extra / added for spec). Add
+     deviations from the sample as comment lines: a font not in Figma (the replacement from `core/font-map.mjs`), a style
+     PROFILE forbids and what replaces it, main vs extra conflicts (main wins). A dark palette is only noted (dark pages
+     are `themes` in `vd-project.json`).
    - `tokens.css` given: use it as is, in the `:root` block. Do not invent tokens.
    - None: decide the tokens first, as a short table (color roles, space scale 4/8/12/16/20/24/32, radii, font sizes with
      integer line-heights, shadows), then write them as `--color-*`, `--space-*`, `--radius-*`, `--font-*`, `--size-*`,
@@ -81,7 +103,7 @@ missing, the fix is `npx playwright install chromium`, once per machine; if that
 
 The file lints with 0 errors (warnings listed), the review of `DESIGN.md` item 7 is done (no screenshots; its lint
 re-run does not count toward the 3 rounds), layout ran, and the answer names the HTML path, the lint line, the layout
-line (plus diagnose lines for a failing screen) and the hand-over note. Nothing else is pasted into the conversation.
+line (plus diagnose lines for a failing screen) and the hand-over note (naming the UI sample used, if any). Nothing else is pasted into the conversation.
 
 Next: the design system and Figma are the `design-pipeline` skill (a `vd-project.json` whose `html` is this file, then
 `core/next.mjs`). Offer it; do not start it unasked.

@@ -497,6 +497,22 @@ test('export refuses when a node uses a variable tokens.json does not have', asy
   assert.ok(!existsSync(join(h.F, 'export', 'design-data.json')));
 });
 
+test('export names at most 6 missing variables, then ...', async () => {
+  const h = await readyBuilt();
+  const vars = await usedVars(h);
+  assert.equal(vars.length, 1);
+  // 8 variables on the nodes: the fixture IR gets 7 more `tok` entries on its text nodes
+  const ir = rj(h.ds, 'ir.json');
+  const walk2 = (n, f) => { f(n); for (const k of n.kids || []) walk2(k, f); };
+  walk2(ir.screens[0].tree, (n) => { if (n.kind === 'text') n.tok = { ...n.tok, color: '--c1', bg: '--c2', radius: '--c3', shadow: '--c4', gap: '--c5', paddingL: '--c6', borderB: '--c7' }; });
+  writeFileSync(join(h.ds, 'ir.json'), JSON.stringify(ir));
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify({ primitive: {} }));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 1, lines.join('\n'));
+  assert.match(lines[0], /^export: not ready: 8 CSS variables not in tokens\.json: .*, \.\.\.: run node core\/ds\.mjs/, lines[0]);
+  assert.equal((lines[0].match(/--[a-z0-9-]+ \(/g) || []).length, 6);
+});
+
 test('export copies tokens.json next to design-data.json and points ds.file at it', async () => {
   const h = await readyBuilt();
   const vars = await usedVars(h);

@@ -26,7 +26,7 @@
 // edits the ledger does not have yet (ids.mjs, then answer.mjs --ids); a screen is not built; an ids batch is planned
 // but not ingested, or official IDs are not written to Figma yet (figma.mjs plan, send the ids batch); a screen edited
 // by hand has no usable scan (figma.mjs scan); a node uses a CSS variable tokens.json cannot resolve (token-vars.mjs
-// varIndex / unresolvedVars; run ds.mjs). No tokens.json: no ds, no check.
+// varIndex / unresolvedVars, in blocker: kind 'vars', run ds.mjs). No tokens.json: no ds, no check.
 //
 // Data per screen (designData): source 'scan' when the screen was edited by hand (check / ingest reported it edited, its
 // ledger has nodes or list items added in Figma, its last scan found changes, or a node was moved in Figma), else
@@ -420,7 +420,7 @@ export function handWaiting({ ledger, hands, handOk }) {
 // user), 'hand' (the last scan found hand edits the ledger lacks), 'build' (a screen is not built), 'send' (an ids batch
 // planned, not ingested), 'plan' (official IDs not written to Figma yet), 'scan' (a screen edited by hand has no usable
 // scan). cmd(tool, extra) names a command of this package.
-export function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) {
+export function blocker({ ir, st, F, dir, dsDir, ledger, hands, handOk, edited, cmd }) {
   const codes = (ir.screens || []).map((s) => [String(s.id ?? s.name), screenCode(s.id ?? s.name)]);
   const noLedger = codes.filter(([, c]) => !ledger.screens[c]).map(([, c]) => c);
   if (noLedger.length) return { kind: 'ids', why: `${plural(noLedger.length, 'screen')} without IDs (${list(noLedger)}): run ${cmd('ids.mjs')}` };
@@ -445,6 +445,13 @@ export function blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd }) 
     return (edited.has(c) || handNodes(L)) && !(hands[c] && handOk(c));
   }).map(([, c]) => c);
   if (noScan.length) return { kind: 'scan', why: `${plural(noScan.length, 'screen')} edited by hand without a scan of the current build (${list(noScan)}): run figma.mjs scan --all and ingest-scan` };
+  // a node uses a CSS variable tokens.json cannot resolve (the node tokens come from ir.json and the official ledger
+  // nodes only: designData without a readback names the same variables as the export)
+  const tokFile = dsDir && join(dsDir, 'tokens.json');
+  if (tokFile && existsSync(tokFile)) {
+    const miss = unresolvedVars(designData({ ledger, ir, edited, project: 'check', generatedAt: '' }), varIndex(readJson(tokFile, 'tokens.json')));
+    if (miss.length) return { kind: 'vars', why: `${plural(miss.length, 'CSS variable')} not in tokens.json: ${miss.slice(0, 6).map((m) => `${m.name} (${plural(m.nodes, 'node')})`).join(', ')}${miss.length > 6 ? ', ...' : ''}: run ${cmd('ds.mjs')}` };
+  }
   return null;
 }
 
@@ -511,7 +518,7 @@ export async function main(argv, deps = {}) {
     const { F, st, dsDir, ir, dir, ledger, hands, rawOf, edited, handOk } = ctx;
     const cmd = (tool, extra = '') => (project ? `node core/${tool}${extra ? ` ${extra}` : ''} --project ${o.project}` : `node core/${tool}${extra ? ` ${extra}` : ''}${tool === 'ids.mjs' ? ` --out ${dsDir} --ids ${dir} --figma ${out}` : ` --out ${dsDir}${extra === '--ids' ? ` --ids-dir ${dir}` : ''}`}`);
     if (!ledger) { log(`export: not ready: no ID ledger at ${dir}: run ${cmd('ids.mjs')}`); return 1; }
-    const block = blocker({ ir, st, F, dir, ledger, hands, handOk, edited, cmd });
+    const block = blocker({ ir, st, F, dir, dsDir, ledger, hands, handOk, edited, cmd });
     if (block) { log(`export: not ready: ${block.why}`); return 1; }
 
     // the build readback of every built screen
@@ -541,10 +548,6 @@ export async function main(argv, deps = {}) {
     const base = { ledger, decoded, scans, ir, edited, project: name || 'project', generatedAt: deps.now ? deps.now() : new Date().toISOString(), cmpFigma, ds };
     let data = designData(base);
     const fallback = data.screens.reduce((n, s) => n + s.nodes.filter((x) => x.figma === null).length, 0);
-    if (tokBytes) {
-      const miss = unresolvedVars(data, varIndex(readJson(tokFile, 'tokens.json')));
-      if (miss.length) { log(`export: not ready: ${plural(miss.length, 'CSS variable')} not in tokens.json: ${miss.slice(0, 6).map((m) => `${m.name} (${plural(m.nodes, 'node')})`).join(', ')}${miss.length > 6 ? ', ...' : ''}: run ${cmd('ds.mjs')}`); return 1; }
-    }
     const bad = [...checkSchema(loadSchema('design-data'), data), ...checkRefs(data)];
     if (bad.length) { log(`export: design-data.json not written: ${bad.length} problem${bad.length === 1 ? '' : 's'}: ${bad.slice(0, 4).join('; ')}${bad.length > 4 ? '; ...' : ''}`); return 1; }
 

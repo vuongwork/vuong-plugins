@@ -664,6 +664,15 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(await exportMain(['--project', h.path], { log: () => {}, launchBrowser: noPw }), 0);
   assert.equal(nx().next, null);
   assert.match(nx().steps.find((x) => x.id === 'export').note, /design-data\.json/);
+  // a tokens.json without a variable a node uses: next.mjs shows what export would refuse, no export command
+  const tokText = readFileSync(join(h.ds, 'tokens.json'), 'utf8');
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify({ primitive: {} }));
+  n = nx().next;
+  assert.equal(n.id, 'export');
+  assert.equal(n.cmd, null);
+  assert.match(n.why, /export would refuse: 1 CSS variable not in tokens\.json: --size-body \(\d+ nodes\): run node .*ds\.mjs/, n.why);
+  writeFileSync(join(h.ds, 'tokens.json'), tokText);
+  assert.equal(nx().next, null);
   // ds runs again and the plan keeps every screen (no batch file written): the check is out of date all the same
   const now = Date.now() / 1000;
   age(join(h.F, 'shot-s3.png'), now - 300);

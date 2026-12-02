@@ -204,6 +204,8 @@ export async function screenView(browser, file, entry, g, summary, over = {}) {
     },
     mutations: entry.mutations || null,
     W: screen.W, widen: screen.widen, tol: report.tol || null,
+    // plan 10: a screen read from Figma (pipeline-figma.mjs): nothing was verified in a browser
+    ...(report.figmaSource ? { figmaSource: { absFrames: report.absFrames || [], notes: report.notes || [], shot: report.shot || null } } : {}),
   };
 }
 
@@ -477,6 +479,19 @@ function fontReason(f) {
   return r || '';
 }
 
+// plan 10: a screen read from Figma: one width, no browser verify, the frames whose kids Figma places by position
+function renderFigmaSource(v) {
+  const f = v.figmaSource, s = v.summary, sh = f.shot;
+  const out = [`<p class="muted">Source: Figma. Width: ${px(v.W[0])} (one width: there is no second width to test resizing). ${plural(s.total, 'node', 'nodes')}. ` +
+    `Figma spec size ${kb(s.specBytes)}${s.payloadOver50k ? ' (over the 50 KB limit)' : ''}. Verify in a browser: not applicable (Figma source).` +
+    `${sh ? ` Screen picture: ${esc(sh.file)}${sh.w ? `, ${sh.w} × ${sh.h} px` : ''}${sh.scale ? ` (scale ${sh.scale})` : ''}.` : ''}</p>`];
+  out.push(f.absFrames.length
+    ? `<h3>Frames without auto layout (${f.absFrames.length})</h3><p>Their children are placed by position, as in Figma: ${f.absFrames.map((id) => `<code>${esc(id)}</code>`).join(', ')}</p>`
+    : '<p class="muted">Every frame with children uses auto layout.</p>');
+  if (f.notes.length) out.push(`<h3>Notes from the Figma read</h3><ul>${f.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`);
+  return out.join('');
+}
+
 function renderScreen(v, g) {
   const s = v.summary;
   const kinds = [...new Set(v.items.map((i) => i.kind))].join(' ');
@@ -484,7 +499,8 @@ function renderScreen(v, g) {
   parts.push(`<p class="verdict ${s.pass ? 'pass' : 'fail'}">${esc(verdictLine(v))}</p></div>`);
   const bodyAt = parts.length;
   const stretch = v.W ? r2(v.W[1] - v.W[0]) : null;
-  parts.push(`<p class="muted">Widths: A = ${px(v.W[0])}, B = ${px(v.W[1])} (stretched by ${px(stretch)} to test resizing${v.widen && v.widen.unsafe ? '; the stretch crosses a breakpoint, so B may use different CSS' : ''}). ` +
+  if (v.figmaSource) parts.push(renderFigmaSource(v));
+  else parts.push(`<p class="muted">Widths: A = ${px(v.W[0])}, B = ${px(v.W[1])} (stretched by ${px(stretch)} to test resizing${v.widen && v.widen.unsafe ? '; the stretch crosses a breakpoint, so B may use different CSS' : ''}). ` +
     `Checked ${s.checked} of ${plural(s.total, 'node', 'nodes')}. Figma spec size ${kb(s.specBytes)}${s.payloadOver50k ? ' (over the 50 KB limit)' : ''}. ` +
     `Reference: pixel difference ${(s.pixel || []).map((p, i) => `${pct(p)} at ${i ? 'B' : 'A'}`).join(' / ')} (for reference only, not used for pass/fail).</p>`);
   if (v.unchecked.length) parts.push(`<h3>Unchecked</h3><ul>${v.unchecked.map((u) => `<li><code>${esc(u.id)}</code> ${esc(u.node)}: ${esc(u.reason)}</li>`).join('')}</ul>`);

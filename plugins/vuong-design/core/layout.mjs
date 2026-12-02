@@ -23,6 +23,11 @@
 // Exit codes: 0 every screen passes (after the allowlist: only `approved: true` entries count) and, with --mutate, every
 //   mutation that ran was caught (R53: one missed planted error fails the run), 1 otherwise, 2 usage
 //   or setup error (bad arguments, file or selector not found, no Playwright / Chromium).
+// --project with a Figma source (project "source", plan 10; no --html given): no browser, no lint, no capture: the screens
+//   come from <out>/source (source.mjs) through pipeline-figma.mjs runFigmaSource (one width, report skipped
+//   'verify: not applicable (Figma source)', which the gate lets pass). Failed screens of read.json are logged, not
+//   converted. ir.json is { file, source: 'figma', screens }; report.json args { source: 'figma', file }. --root /
+//   --widen / --name / --widen-by / --viewport / --mutate are usage errors there. A missing or stale <out>/source: exit 2.
 // --no-webfonts: no Google Fonts are fetched (R9 opt-out); families that do not render are then reported.
 // --mutate: also runs the mutation check (spec §14 layer 4, ≈30 s per screen); --mutate-sample n: n screens per file.
 import { parseArgs } from 'node:util';
@@ -31,7 +36,8 @@ import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lintFile, summarize as lintSummary, DEFAULT_ROOT, DEFAULT_WIDEN } from './lint.mjs';
 import { runFile, gate, summarize, loadCorpus, specJson, allowlistEntry } from './pipeline.mjs';
-import { readProject, projectDefaults } from './project-file.mjs';
+import { readProject, projectDefaults, sourceKind } from './project-file.mjs';
+import { runFigmaSource } from './pipeline-figma.mjs';
 
 export class UsageError extends Error {}
 
@@ -61,7 +67,7 @@ const number = (name, v, { positive = false, int = false } = {}) => {
 
 // extra = { options } (ds.mjs): more string options, returned under their own names
 export function parseCli(argv, env = process.env, extra = null) {
-  let values;
+  let values, figma = null;
   const options = { ...OPTIONS, ...((extra && extra.options) || {}) };
   try {
     ({ values } = parseArgs({ args: argv, options, strict: true, allowPositionals: false }));
@@ -72,10 +78,14 @@ export function parseCli(argv, env = process.env, extra = null) {
     let p;
     try { p = readProject(values.project); } catch (e) { throw new UsageError(e.message); }
     Object.assign(values, projectDefaults(p, values, Object.keys(options)));
+    // plan 10: a Figma source (project "source") is read from <out>/source (source.mjs), unless --html is given
+    if (sourceKind(p) === 'figma' && !values.html) figma = p.source;
   }
   if (!values.out) throw new UsageError('--out <dir> is required');
   if (values.html && values.corpus) throw new UsageError('use either --html or --corpus, not both');
-  if (!values.html && !values.corpus) throw new UsageError('--html <file> or --corpus <corpus.json> is required');
+  if (figma && (values.root || values.widen || values.name || values['widen-by'] || values.viewport)) throw new UsageError('--root / --widen / --name / --widen-by / --viewport do not apply to a Figma source');
+  if (figma && values.mutate) throw new UsageError('--mutate does not apply to a Figma source (nothing is verified in a browser)');
+  if (!values.html && !values.corpus && !figma) throw new UsageError('--html <file> or --corpus <corpus.json> is required');
   if (values.corpus && (values.root || values.widen || values.name)) throw new UsageError('--root / --widen / --name come from the corpus file in --corpus mode');
   if (values['mutate-sample'] != null && !values.mutate) throw new UsageError('--mutate-sample needs --mutate');
   const verify = {};
@@ -93,7 +103,7 @@ export function parseCli(argv, env = process.env, extra = null) {
     viewport: number('viewport', values.viewport, { positive: true }),
     verify, webFonts: !values['no-webfonts'], noLint: !!values['no-lint'], noCache: !!values['no-cache'], out: values.out, allowlist: values.allowlist,
     mutate: !!values.mutate, mutateSample: number('mutate-sample', values['mutate-sample'], { positive: true, int: true }),
-    corpus: values.corpus, corpusDir, ...(values.project ? { project: values.project } : {}),
+    corpus: values.corpus, corpusDir, ...(values.project ? { project: values.project } : {}), ...(figma ? { source: 'figma', sourceFile: figma.file } : {}),
     ...(extra ? Object.fromEntries(Object.keys(extra.options || {}).map((k) => [k, values[k]])) : {}),
   };
 }
@@ -136,12 +146,14 @@ export async function main(argv, deps = {}, ext = null) {
       const c = loadCorpus(resolve(o.corpus), o.corpusDir);
       jobs = c.files.map((f) => ({ path: f.path, file: f.file, root: f.root, widen: f.widen, nameOf: f.nameOf, viewport: f.viewport ?? o.viewport, dir: stem(f.file) }));
       allowlist = c.allowlist;
+    } else if (o.source === 'figma') {
+      jobs = [{ path: resolve(o.out, 'source'), file: o.sourceFile, source: 'figma', dir: '' }];
     } else {
       jobs = [{ path: resolve(o.html), file: basename(o.html), root: o.root, widen: o.widen, nameOf: o.nameOf, viewport: o.viewport, dir: '' }];
     }
     if (!jobs.length) throw new UsageError(`corpus ${o.corpus} has no files`);
     if (o.allowlist) allowlist = readAllowlist(o.allowlist);
-    for (const j of jobs) if (!existsSync(j.path)) throw new UsageError(`HTML file not found: ${j.path}`);
+    for (const j of jobs) if (j.source !== 'figma' && !existsSync(j.path)) throw new UsageError(`HTML file not found: ${j.path}`);
     if (ext) state = await ext.setup(o, deps, jobs);
   } catch (e) { log(`error: ${e.message}`); return 2; }
 
@@ -149,8 +161,9 @@ export async function main(argv, deps = {}, ext = null) {
   let browser = deps.browser, own = false;
   const results = [];
   try {
-    if (!browser) { const { launchBrowser } = await import('./browser.mjs'); browser = await launchBrowser(); own = true; }
-    if (!o.corpus && !o.noLint) {
+    // a Figma source renders nothing: no browser (screenView / changeCrops cut no picture for it)
+    if (!browser && o.source !== 'figma') { const { launchBrowser } = await import('./browser.mjs'); browser = await launchBrowser(); own = true; }
+    if (!o.corpus && !o.noLint && o.source !== 'figma') {
       // lint gate: one page load on the shared browser; errors stop the run before any output but lint.json
       const j = jobs[0];
       const lr = await lintFile(j.path, { root: j.root, widen: j.widen, browser, fontMap: deps.fontMap });
@@ -164,7 +177,7 @@ export async function main(argv, deps = {}, ext = null) {
         return 1;
       }
     }
-    if (!o.corpus) {
+    if (!o.corpus && o.source !== 'figma') {
       // profile defaults (PROFILE.md): screens [data-vd-screen], widened through [data-vd-widen] when the file has one
       const j = jobs[0];
       if (!j.root) {
@@ -173,6 +186,14 @@ export async function main(argv, deps = {}, ext = null) {
       }
     }
     for (const j of jobs) {
+      if (j.source === 'figma') {
+        log(`${j.file}: reading the Figma screens of ${j.path}`);
+        const res = await runFigmaSource(j.path, ext ? { normalize: (items) => ext.normalize(j, items, state) } : {});
+        for (const f of res.failed) log(`  ${f.name}: failed in source.mjs (${f.error}), not converted: read it again with source.mjs`);
+        for (const e of res.screens) log(`  ${e.report.id}: ${gate(e.report, allowlist, { file: j.file, screen: e.report.id, tree: e.screen.tree }).pass ? 'pass' : 'fail'} (Figma source, no browser verify)`);
+        results.push({ job: j, res });
+        continue;
+      }
       log(`${j.file}: capturing ${j.root}`);
       const res = await runFile(browser, j.path, {
         root: j.root, widen: j.widen, nameOf: j.nameOf, widenBy: o.widenBy, viewport: j.viewport, webFonts: o.webFonts,
@@ -199,7 +220,8 @@ export async function main(argv, deps = {}, ext = null) {
     for (const { job, res } of results) {
       const dir = join(o.out, job.dir);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, 'ir.json'), JSON.stringify({ file: job.file, root: job.root, widen: job.widen ?? null, screens: irOf(res.screens.map((e) => e.screen)) }, null, 1));
+      writeFileSync(join(dir, 'ir.json'), JSON.stringify(job.source === 'figma' ? { file: job.file, source: 'figma', screens: irOf(res.screens.map((e) => e.screen)) }
+        : { file: job.file, root: job.root, widen: job.widen ?? null, screens: irOf(res.screens.map((e) => e.screen)) }, null, 1));
       const fileViews = [];
       for (const e of res.screens) {
         writeFileSync(join(dir, `spec-${safe(e.report.id)}.json`), specJson(e.modelled.spec));
@@ -217,7 +239,7 @@ export async function main(argv, deps = {}, ext = null) {
     }
     const { pass, missed } = runVerdict(screensOut);
     const seconds = Math.round((Date.now() - t0) / 100) / 10;
-    const args = { ...(o.corpus ? { corpus: o.corpus } : { html: o.html, root: jobs[0].root }), ...(state && state.args ? state.args : {}), ...(!o.corpus && jobs[0].widen ? { widen: jobs[0].widen } : {}), webFonts: o.webFonts, tol: o.verify, mutate: o.mutate, allowlistApproved: allowlist.filter((e) => e && e.approved === true).length };
+    const args = { ...(o.corpus ? { corpus: o.corpus } : o.source === 'figma' ? { source: 'figma', file: o.sourceFile } : { html: o.html, root: jobs[0].root }), ...(state && state.args ? state.args : {}), ...(!o.corpus && jobs[0].widen ? { widen: jobs[0].widen } : {}), webFonts: o.webFonts, tol: o.verify, mutate: o.mutate, allowlistApproved: allowlist.filter((e) => e && e.approved === true).length };
     writeFileSync(join(o.out, 'report.json'), JSON.stringify({ generated: new Date().toISOString(), seconds, args, pass, ...(o.mutate ? { mutationsMissed: missed } : {}), screens: screensOut }, null, 1));
     writeFileSync(join(o.out, 'report.html'), renderReportHtml({ generated: `${new Date().toISOString()} · ${seconds} s`, args, screens: views }));
     const failed = screensOut.filter((s) => !s.summary.pass).length;

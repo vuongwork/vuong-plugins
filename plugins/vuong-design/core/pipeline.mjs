@@ -55,6 +55,7 @@ import { inferScreen } from './infer.mjs';
 import { applyFigmaModel } from './figma-model.mjs';
 import { buildProxyHtml, renderProxy } from './proxy.mjs';
 import { verifyScreenWithImages, figmaSkip } from './verify.mjs';
+import { FIGMA_SKIP } from './pipeline-figma.mjs';
 import { defaultFontMap } from './font-map.mjs';
 import { applyNorm } from './apply-norm.mjs';
 import { launchBrowser } from './browser.mjs';
@@ -347,7 +348,7 @@ export function gate(report, allowlist = [], where = {}) {
   const ed = report.edited ? ok.find((e) => e.kind === 'edited' && e.sig === report.edited.sig) : null;
   const edx = report.edited ? { id: report.edited.root, width: 'A', sig: report.edited.sig } : null;
   const edited = !edx ? { open: [], allowed: [] } : ed ? { open: [], allowed: [{ ...edx, allowedBy: (typeof ed.reason === 'string' && ed.reason.trim()) || 'approved' }] } : { open: [edx], allowed: [] };
-  const pass = ed ? true : edited.open.length === 0 && report.unchecked.length === 0 && report.skipped.every(figmaSkip) && report.data.length === 0 &&
+  const pass = ed ? true : edited.open.length === 0 && report.unchecked.length === 0 && report.skipped.every((k) => figmaSkip(k) || (report.figmaSource === true && k === FIGMA_SKIP)) && report.data.length === 0 &&
     roots.open.length === 0 && approvals.open.length === 0 && crops.open.length === 0 && linked.open.length === 0;
   return {
     pass,

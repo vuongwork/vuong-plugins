@@ -17,11 +17,15 @@
 //    expand notes and Figma time-budget notes all go to the source's notes and print as warning lines.
 //  - Figma, route bridge (default; needs --figma-file): one bridge run: pages job, a job per non-empty page, shots of the
 //    picked screens (scale 1). Every result passes checkResult; a failed job stops the run and is named.
-//  - Figma, route courier: round 1 writes figma/pages.js and status figma-pending; --ingest, round 2: pages.json -> page-NN.js;
-//    round 3: page-NN.json -> stats, prints the get_screenshot list; last --ingest sees all images -> done. A missing file or a
-//    hash that does not match is named. The courier pairs are listed in <id>/figma/courier.txt.
+//  - Figma, route courier (by carrier, figma-carrier.mjs: the agent retypes no script and no long result): round 1 writes in
+//    <id>/figma/ carrier.js, carriers-clean.js, pages.png + pages.run.js and status figma-pending; --ingest, round 2: the
+//    `pages` result (results/pages.json or the result PNG results/pages.png) -> page-NN.png + page-NN.run.js; round 3: page-NN results ->
+//    stats, prints the get_screenshot list; last --ingest sees all images -> done. A missing file, an unreadable PNG or a hash
+//    that does not match is named. Results go to R = <id>/figma/results (F holds <key>.png, the script,
+//    so a result PNG of the same key cannot share the folder); courier.txt holds F, R and the keys.
 //  - stdout: one line per source `<role> <kind> <id>: <nodes> nodes, <shots> shots, <docs> docs[, ...]`, other lines (courier
 //    instructions), warning lines (cut with `… N more`), last line `sample.json: <path>`; 15 lines at most.
+import { carriersCleanCode, carrierInstallCode, readResult, writeScript } from './figma-carrier.mjs';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,32 +202,48 @@ async function readFigmaBridge(src, role, ctx) {
 // ---------------- Figma, route courier ----------------
 const figmaDir = (ctx, id) => join(ctx.dir, id, 'figma');
 
+const keyName = (i) => `page-${pad(i + 1)}`;
+
+// results folder R = F/results: <key>.json, or <key>.png when the result came back long (F/<key>.png is the script)
+const resultsDir = (F) => join(F, 'results');
 function courierRound1(src, role, ctx) {
   const id = sourceId('figma', src);
   const F = figmaDir(ctx, id);
   rmSync(F, { recursive: true, force: true });
   cleanOld(join(ctx.dir, id));
-  mkdirSync(F, { recursive: true });
-  writeFileSync(join(F, 'pages.js'), wrapLong(pagesPayload()));
+  mkdirSync(resultsDir(F), { recursive: true });
+  writeFileSync(join(F, 'carrier.js'), carrierInstallCode());
+  writeFileSync(join(F, 'carriers-clean.js'), carriersCleanCode());
+  writeCarried(F, 'pages', wrapLong(pagesPayload()));
   const entry = entryOf(role, 'figma', id, src, { status: 'figma-pending' });
-  return { entry, lines: courierPairs(F, [['pages.js', 'pages.json']], parseFigmaLink(src).fileKey, resolve(ctx.dir, '..')) };
+  return { entry, lines: courierInstruction(F, ['pages'], parseFigmaLink(src).fileKey, resolve(ctx.dir, '..')) };
 }
 
-// the pairs for the vd-figma-courier agent, written to courier.txt; one line says where
-function courierPairs(F, pairs, fileKey, out) {
-  const body = pairs.map(([a, b]) => `${join(F, a)} -> ${join(F, b)}`);
-  writeFileSync(join(F, 'courier.txt'), `${body.join('\n')}\n`);
+// X.png + X.run.js through the carrier; X.js itself is not kept (nobody reads it)
+function writeCarried(F, key, code) {
+  writeScript(join(F, `${key}.js`), code);
+  rmSync(join(F, `${key}.js`), { force: true });
+}
+
+// the instruction for the vd-figma-courier agent (the same layout figma.mjs writes); the detail goes to courier.txt
+function courierInstruction(F, keys, fileKey, out) {
+  writeFileSync(join(F, 'courier.txt'), `fileKey ${fileKey}\nF (scripts) ${F}\nR (results) ${resultsDir(F)}\nkeys ${keys.join(' ')}\ninstall once per file: ${join(F, 'carrier.js')}\n`);
   return [
-    `courier: agent vd-figma-courier, fileKey ${fileKey}: send ${pairs.length} script(s) with use_figma, pairs (script -> result file) in ${join(F, 'courier.txt')}`,
+    `courier: agent vd-figma-courier, fileKey ${fileKey}, folder F ${F}, results folder R ${resultsDir(F)}, keys in order: ${keys.join(' ')} (all in one wave; carrier.js once per file first; detail in ${join(F, 'courier.txt')})`,
     `then run again: node ${SELF} --out ${out} --ingest`,
   ];
 }
 
-function readChecked(file) {
-  if (!existsSync(file)) throw new FileProblem(`missing file ${file}`);
-  let obj;
-  try { obj = JSON.parse(readFileSync(file, 'utf8')); } catch { throw new FileProblem(`${file}: not JSON (the result must be saved verbatim)`); }
-  try { return checkResult(obj); } catch (e) { throw new FileProblem(`${file}: ${e.message}`); }
+// a result saved as JSON or as the result PNG (readResult); a missing file, unreadable PNG or changed result is named
+function readChecked(F, key) {
+  F = resultsDir(F);
+  let res;
+  try { res = readResult(join(F, `${key}.json`), 'result file').res; } catch (e) {
+    if (!e.usage || !/not found/.test(e.message) || !existsSync(join(F, `${key}.png`))) throw e.usage ? new FileProblem(e.message) : e;
+    try { res = readResult(join(F, `${key}.png`), 'result file').res; } catch (e2) { throw e2.usage ? new FileProblem(e2.message) : e2; }
+  }
+  const file = join(F, existsSync(join(F, `${key}.json`)) ? `${key}.json` : `${key}.png`);
+  try { return checkResult(res); } catch (e) { throw new FileProblem(`${file}: ${e.message}`); }
 }
 
 // One --ingest step of one pending courier source; mutates the sample.json entry. Returns { lines, code }.
@@ -241,23 +261,22 @@ function ingestStep(s, ctx) {
     return { lines: [...missing.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), 'save each image there, then run again with --ingest'], code: 0 };
   }
   let pagesRes;
-  try { pagesRes = readChecked(join(F, 'pages.json')); } catch (e) { if (e instanceof FileProblem) return { lines: [e.message], code: 1 }; throw e; }
+  try { pagesRes = readChecked(F, 'pages'); } catch (e) { if (e instanceof FileProblem) return { lines: [e.message], code: 1 }; throw e; }
   const pages = pagesRes.pages.filter((p) => p.frames.length);
   if (!pages.length) {
     s.notes = [...pageNotes([pagesRes]), 'nothing readable in this Figma file (no page with frames)'];
     return done();
   }
-  const name = (i, ext) => join(F, `page-${pad(i + 1)}.${ext}`);
-  if (!existsSync(name(0, 'js'))) { // round 2: one script per page
-    pages.forEach((p, i) => writeFileSync(name(i, 'js'), wrapLong(pageStatsPayload(p.id))));
-    return { lines: courierPairs(F, pages.map((_, i) => [`page-${pad(i + 1)}.js`, `page-${pad(i + 1)}.json`]), parseFigmaLink(s.src).fileKey, resolve(ctx.dir, '..')), code: 0 };
+  if (!existsSync(join(F, 'page-01.run.js'))) { // round 2: one carried script per page
+    pages.forEach((p, i) => writeCarried(F, keyName(i), wrapLong(pageStatsPayload(p.id))));
+    return { lines: courierInstruction(F, pages.map((_, i) => keyName(i)), parseFigmaLink(s.src).fileKey, resolve(ctx.dir, '..')), code: 0 };
   }
   const results = [];
   const problems = [];
   pages.forEach((p, i) => {
     try {
-      const r = readChecked(name(i, 'json'));
-      if (r.k !== 'page') throw new FileProblem(`${name(i, 'json')}: not a page result`);
+      const r = readChecked(F, keyName(i));
+      if (r.k !== 'page') throw new FileProblem(`${join(F, keyName(i))}: not a page result`);
       results.push(r);
     } catch (e) { if (e instanceof FileProblem) problems.push(e.message); else throw e; }
   });
@@ -271,7 +290,7 @@ function ingestStep(s, ctx) {
   const pick = pickScreens(pagesRes.pages, limit).map((p, i) => ({ id: p.id, name: p.name, file: `shot-${pad(i + 1)}.png` }));
   if (!pick.length) return done();
   s.pick = pick;
-  return { lines: [...pick.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), 'save each image there, then run again with --ingest'], code: 0 };
+  return { lines: [`send ${join(F, 'carriers-clean.js')} with use_figma (removes the result carriers, page _vd-carriers)`, ...pick.map((p) => `get_screenshot nodeId ${p.id} -> ${join(dir, p.file)}`), 'save each image there, then run again with --ingest'], code: 0 };
 }
 
 // ---------------- output ----------------

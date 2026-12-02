@@ -3,12 +3,11 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { runSample } from '../core/sample.mjs';
 import { fnv } from '../core/figma-encode.mjs';
 import { makeZip } from './zip-helper.mjs';
-import { carryPng } from '../core/figma-carrier.mjs';
 
 const skip = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
 const KEY = 'AbCdEf0123456789xyZ';
@@ -199,12 +198,7 @@ test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + scree
   const s = j1.sources[0];
   assert.equal(s.status, 'figma-pending');
   const F = join(out, 'sample', s.id, 'figma');
-  const R = join(F, 'results');
-  for (const f of ['carrier.js', 'carriers-clean.js', 'pages.png', 'pages.run.js']) assert.ok(existsSync(join(F, f)), f);
-  assert.ok(!existsSync(join(F, 'pages.js')));
-  assert.ok(readFileSync(join(F, 'pages.run.js')).length <= 500);
-  assert.ok(r1.lines.some((l) => l.includes(`folder F ${F}`) && l.includes(`results folder R ${R}`) && /keys in order: pages\b/.test(l)), r1.lines.join('\n'));
-  assert.ok(r1.lines.length <= 15);
+  assert.ok(existsSync(join(F, 'pages.js')));
   const instr = r1.lines.find((l) => /^then run again: /.test(l));
   const script = fileURLToPath(new URL('../core/sample.mjs', import.meta.url));
   assert.equal(instr, `then run again: node ${script} --out ${out} --ingest`);
@@ -212,36 +206,24 @@ test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + scree
 
   const miss = await run(['--out', out, '--ingest']);
   assert.notEqual(miss.code, 0);
-  assert.ok(miss.lines.some((l) => l.includes(join(R, 'pages.json'))));
+  assert.ok(miss.lines.some((l) => l.includes(join(F, 'pages.json'))));
 
-  writeFileSync(join(R, 'pages.json'), JSON.stringify(PAGES));
+  writeFileSync(join(F, 'pages.json'), JSON.stringify(PAGES));
   const r2 = await run(['--out', out, '--ingest']);
   assert.equal(r2.code, 0, r2.lines.join('\n'));
-  for (const k of ['page-01', 'page-02']) assert.ok(existsSync(join(F, `${k}.png`)) && existsSync(join(F, `${k}.run.js`)) && !existsSync(join(F, `${k}.js`)), k);
-  assert.ok(!existsSync(join(F, 'page-03.run.js')));
-  assert.ok(!r2.lines.some((l) => /page-03/.test(l)));
-  assert.ok(r2.lines.some((l) => /keys in order: page-01 page-02\b/.test(l)), r2.lines.join('\n'));
+  assert.ok(existsSync(join(F, 'page-01.js')) && existsSync(join(F, 'page-02.js')) && !existsSync(join(F, 'page-03.js')));
 
   const r3a = await run(['--out', out, '--ingest']);
   assert.notEqual(r3a.code, 0);
-  assert.ok(r3a.lines.some((l) => l.includes(join(R, 'page-01.json'))));
+  assert.ok(r3a.lines.some((l) => l.includes(join(F, 'page-01.json'))));
 
-  writeFileSync(join(R, 'page-01.json'), JSON.stringify({ ...pageResult('1:1'), nodes: 9 })); // changed after hashing
-  writeFileSync(join(R, 'page-02.json'), JSON.stringify(pageResult('1:2')));
+  writeFileSync(join(F, 'page-01.json'), JSON.stringify({ ...pageResult('1:1'), nodes: 9 })); // changed after hashing
+  writeFileSync(join(F, 'page-02.json'), JSON.stringify(pageResult('1:2')));
   const bad = await run(['--out', out, '--ingest']);
   assert.notEqual(bad.code, 0);
-  assert.ok(bad.lines.some((l) => l.includes(join(R, 'page-01.json')) && /hash mismatch/.test(l)));
+  assert.ok(bad.lines.some((l) => l.includes(join(F, 'page-01.json')) && /hash mismatch/.test(l)));
 
-  rmSync(join(R, 'page-01.json'));
-  writeFileSync(join(R, 'page-01.png'), carryPng(JSON.stringify({ ...pageResult('1:1'), nodes: 9 }), 'vdRe')); // PNG, tampered
-  const badPngRes = await run(['--out', out, '--ingest']);
-  assert.notEqual(badPngRes.code, 0);
-  assert.ok(badPngRes.lines.some((l) => l.includes(join(R, 'page-01.png')) && /hash mismatch/.test(l)), badPngRes.lines.join('\n'));
-  writeFileSync(join(R, 'page-01.png'), Buffer.from('not a png at all'));
-  const junk = await run(['--out', out, '--ingest']);
-  assert.notEqual(junk.code, 0);
-  assert.ok(junk.lines.some((l) => l.includes(join(R, 'page-01.png'))), junk.lines.join('\n'));
-  writeFileSync(join(R, 'page-01.png'), carryPng(JSON.stringify(pageResult('1:1')), 'vdRe')); // long result, as a PNG
+  writeFileSync(join(F, 'page-01.json'), JSON.stringify(pageResult('1:1')));
   const r3 = await run(['--out', out, '--ingest']);
   assert.equal(r3.code, 0, r3.lines.join('\n'));
   const shotLine = r3.lines.find((l) => /get_screenshot nodeId 2:1 -> /.test(l));
@@ -276,10 +258,10 @@ test('warning lines are cut with "… N more"', async () => {
   assert.ok(r.lines.at(-1).startsWith('sample.json:'));
 });
 
-test('courier agent names sample.mjs and its keys (pages, page-NN)', () => {
+test('courier agent names the sample.mjs files (pages.js, page-NN.js)', () => {
   const t = readFileSync(new URL('../agents/vd-figma-courier.md', import.meta.url), 'utf8');
-  assert.match(t, /sample\.mjs/);
-  assert.match(t, /page-NN/);
+  assert.match(t, /pages\.js/);
+  assert.match(t, /page-NN\.js/);
 });
 
 test('Figma courier: a page with children but no frames still gets a stats script; an empty page does not', async () => {
@@ -287,9 +269,9 @@ test('Figma courier: a page with children but no frames still gets a stats scrip
   await run(['--out', out, '--main', LINK, '--route', 'courier']);
   const s = json(sampleFile(out)).sources[0];
   const F = join(out, 'sample', s.id, 'figma');
-  writeFileSync(join(F, 'results', 'pages.json'), JSON.stringify(done({ k: 'pages', cut: false, pages: [
+  writeFileSync(join(F, 'pages.json'), JSON.stringify(done({ k: 'pages', cut: false, pages: [
     { id: '1:3', name: 'Loose', n: 3, frames: [] }, { id: '1:4', name: 'Empty', n: 0, frames: [] }] })));
   const r = await run(['--out', out, '--ingest']);
   assert.equal(r.code, 0, r.lines.join('\n'));
-  assert.ok(existsSync(join(F, 'page-01.run.js')) && !existsSync(join(F, 'page-02.run.js')));
+  assert.ok(existsSync(join(F, 'page-01.js')) && !existsSync(join(F, 'page-02.js')));
 });

@@ -32,8 +32,7 @@ missing, the fix is `npx playwright install chromium`, once per machine; if that
      (browser: run outside a sandbox). One Figma source per run. Exit 1: a read failed, the line names it; exit 2: usage.
    - A Figma source needs Figma Desktop with the bridge plugin open in `--figma-file`. Without Figma Desktop use
      `--route courier`: run the printed `then run again: ... --ingest` line after each round; the agent
-     `vd-figma-courier` sends the keys the printed line names (by carrier: it retypes no script and no long result),
-     given the `fileKey`, folder F and results folder R printed; after the last round it also sends `carriers-clean.js`;
+     `vd-figma-courier` sends the pairs listed in the `courier.txt` the output names, with the `fileKey` printed;
      the images come from `get_screenshot` saved to the paths printed (PNG as is).
    - Read only: stdout, `sample.json`, the sources' `stats.json`, their `doc-NN.md`, and the `shot-NN.png` of the main
      source (the extra ones when needed). Never read the sample's HTML or code.

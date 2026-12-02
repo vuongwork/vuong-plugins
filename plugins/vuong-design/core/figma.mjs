@@ -91,11 +91,13 @@
 // Exit codes: 0 every screen passes the gate (and no mutation missed), 1 otherwise, 2 usage / setup / malformed input.
 import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, copyFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, readAllowlist, runVerdict } from './layout.mjs';
 import { wrapLong } from './pipeline.mjs';
+import { writeScript, readResult, carrierInstallCode, carriersCleanCode } from './figma-carrier.mjs';
+import { waves } from './figma-waves.mjs';
 import { encodeScreen, planBatches, newTables, OversizeError, batchData, compactIds, jsLiteral, fnv } from './figma-encode.mjs';
 import { varsPayload, varNames, varsPlan, themeColors } from './figma-vars.mjs';
 import { ordOf, decode, expandNodes, figmaProxy, shotAtDsf, proxyVsFigma, effectNodes, pngSize } from './figma-check.mjs';
@@ -187,6 +189,8 @@ const readJson = (p, what) => {
   if (!existsSync(p)) throw new UsageError(`${what || 'file'} not found: ${p}`);
   try { return JSON.parse(readFileSync(p, 'utf8')); } catch (e) { throw new UsageError(`${p}: not valid JSON (${e.message})`); }
 };
+// a result saved as JSON or as the result PNG a carrier run left (figma-carrier.mjs readResult)
+const readRes = (p, what) => { try { return readResult(p, what); } catch (e) { throw e.usage ? new UsageError(e.message) : e; } };
 const figDir = (out) => join(out, 'figma');
 const statePath = (out) => join(figDir(out), 'state.json');
 const loadState = (out) => readJson(statePath(out), 'state.json (run figma.mjs plan first)');
@@ -486,7 +490,7 @@ async function plan(argv, log) {
     if (kept) st.batches[b.key] = p;
     else {
       const lastFailed = !p ? null : p.status === 'failed' ? (p.errors || []) : (p.lastFailed || null); // kept across plans until a good ingest
-      writeFileSync(join(F, files.file), b.code);
+      writeScript(join(F, files.file), b.code);
       if (b.data) writeFileSync(join(F, files.data), JSON.stringify(b.data));
       if (b.kind !== 'screens' && p && p.status === 'done' && p.hash !== b.hash) changed.push(b.key);
       st.batches[b.key] = { kind: b.kind, ...(b.n ? { n: b.n } : {}), ...files, screens: b.screens, bytes: b.bytes, hash: b.hash, status: 'pending', ...(lastFailed && p.hash === b.hash ? { lastFailed } : {}) };
@@ -502,7 +506,7 @@ async function plan(argv, log) {
     const screensLeft = st.order.some((k) => st.batches[k].kind === 'screens' && st.batches[k].status !== 'done');
     if (p && p.status === 'done' && p.hash === hash && !screensLeft && !o.redo && has('layout', 'layout')) st.batches.layout = p;
     else {
-      writeFileSync(join(F, 'layout.js'), code);
+      writeScript(join(F, 'layout.js'), code);
       st.batches.layout = { kind: 'layout', file: 'layout.js', screens: [], bytes: Buffer.byteLength(code, 'utf8'), hash, status: 'pending' };
     }
     st.order.push('layout');
@@ -542,7 +546,7 @@ async function plan(argv, log) {
   try { idsPlan = planIds(st, F, idsDir); } catch (e) { idsPlan.warnings.push(`ids: no ids batches: ${e.ledgerFile ? e.message : `cannot plan them (${e.message})`}; fix the ledger (ids.mjs) and plan again`); }
   for (const b of idsPlan.batches) {
     const p = pb[b.key], files = filesOf(b.key, 'ids'), hash = sha(b.code);
-    writeFileSync(join(F, files.file), b.code);
+    writeScript(join(F, files.file), b.code);
     writeFileSync(join(F, files.data), JSON.stringify({ ...b.data, dir: relative(F, idsDir).replace(/\\/g, '/') || '.' }));
     const lastFailed = !p ? null : p.status === 'failed' ? (p.errors || []) : (p.lastFailed || null);
     st.batches[b.key] = { kind: 'ids', n: b.n, ...files, screens: b.screens, bytes: b.bytes, hash, status: 'pending', ...(lastFailed && p.hash === hash ? { lastFailed } : {}) };
@@ -551,7 +555,7 @@ async function plan(argv, log) {
   // batches of an earlier plan that no longer exist
   for (const k of Object.keys(pb)) {
     if (st.batches[k]) continue;
-    for (const f of [`${k}.js`, `${k}.data.json`]) if (existsSync(join(F, f))) rmSync(join(F, f));
+    for (const f of [`${k}.js`, `${k}.png`, `${k}.run.js`, `${k}.data.json`]) if (existsSync(join(F, f))) rmSync(join(F, f));
   }
   // estimate and this run's budget
   const todo = st.order.filter((k) => st.batches[k].status !== 'done' && !keptBatches.includes(k));
@@ -570,7 +574,9 @@ async function plan(argv, log) {
   const warnings = varsFailed.length && todo.some((k) => st.batches[k].kind === 'screens')
     ? [`${varsFailed.join(', ')} failed when last sent (${varsFailed.map((k) => `${st.batches[k].lastFailed.length} errors`).join(', ')}); screen batches are still scheduled and would bind to missing variables / styles: fix the cause and send ${varsFailed.join(', ')} again first`]
     : [];
-  st.run = { maxCalls, ...(warnings.length ? { warnings } : {}), calls: { useFigma: tot.useFigma, screenshot: tot.screenshot, total: tot.useFigma + tot.screenshot }, kb: Math.round(tot.bytes / 100) / 10, send, sendCalls: used, stopBefore };
+  // waves (figma-waves.mjs): the batches of this run that can go at the same time, for several couriers
+  const runWaves = waves(send, st.batches, (k) => (st.batches[k].data && existsSync(join(F, st.batches[k].data)) ? readJson(join(F, st.batches[k].data)) : null));
+  st.run = { maxCalls, ...(warnings.length ? { warnings } : {}), calls: { useFigma: tot.useFigma, screenshot: tot.screenshot, total: tot.useFigma + tot.screenshot }, kb: Math.round(tot.bytes / 100) / 10, send, sendCalls: used, stopBefore, waves: runWaves };
   writeFileSync(statePath(o.out), json(st));
   const skippedDone = st.order.length - todo.length;
   const nc = st.order.filter((k) => st.batches[k].kind === 'cmp').length;
@@ -601,7 +607,11 @@ async function plan(argv, log) {
   if (lost.lines.length) log(`  the full list: ${join(F, 'force-lost.json')}`);
   const ks = ids.filter((s) => keep.has(s));
   if (ks.length) log(`screens unchanged since they were built (not sent again): ${ks.join(', ')}`);
+  // the courier route without retyping (figma-carrier.mjs): carrier.js once per file, then per batch X.png + X.run.js
+  writeFileSync(join(F, 'carrier.js'), carrierInstallCode());
+  writeFileSync(join(F, 'carriers-clean.js'), carriersCleanCode());
   log(`this run (--max-calls ${maxCalls}): send ${send.length ? send.join(', ') : 'nothing'} (${used} calls)${stopBefore ? `; stops before ${stopBefore}` : ''}`);
+  if (runWaves.length) log(`waves (courier route: the batches of one wave can go at the same time, one courier each; a wave starts when the one before is ingested): ${runWaves.map((w, i) => `${i + 1}) ${w.join(' ')}`).join(' | ')}`);
   if (tot.screenshot) log('screenshots: after the screen batches run figma.mjs shots --out <dir> (2x clones on page _vd-shots, then ingest-shots and shots-clean: 2 more use_figma calls; README "Figma CLI" step 3)');
   for (const w of [...pre, ...warnings]) log(`warning: ${w}`);
   if (tot.useFigma + tot.screenshot > maxCalls) log(`warning: the plan needs ${tot.useFigma + tot.screenshot} calls, over --max-calls ${maxCalls}: after this run, ingest the results and run plan again to continue`);
@@ -688,7 +698,7 @@ async function ingest(argv, log) {
   if (!o.out) throw new UsageError('--out <dir> is required');
   if (!o.result) throw new UsageError('--result <file> is required');
   const st = loadState(o.out), F = figDir(o.out);
-  const res = readJson(resolve(o.result), 'result file');
+  const { res, text: resText } = readRes(resolve(o.result), 'result file');
   // the loader refused to build: nothing changed in Figma
   if (isObj(res) && typeof res.stale === 'string') throw new UsageError(`batch ${res.batch}: the file has runtime ${res.have || '(none)'}, the batch needs ${res.stale}: send ${res.rtc ? 'runtime-cmp' : 'runtime'}.js, ingest its result, then send the batch again`);
   if (isObj(res) && res.damaged) throw new UsageError(`batch ${res.batch}: its data arrived changed (hash mismatch); nothing was built: send the file content verbatim`);
@@ -708,7 +718,7 @@ async function ingest(argv, log) {
   const file = `result-${key}.json`;
   // a compact screen result (z: 1) is kept expanded, so later steps read plain nodes
   if (built && res.z === 1) writeFileSync(join(F, file), JSON.stringify(expandNodes(res, D)));
-  else copyFileSync(resolve(o.result), join(F, file));
+  else writeFileSync(join(F, file), resText);
   if (b.kind === 'layout') {
     // a screen not built yet is not an error: it is placed by the layout job of a later plan
     b.status = res.error ? 'failed' : 'done'; b.result = file;
@@ -862,7 +872,7 @@ async function shots(argv, log) {
     chunks = planScan(tg.screens, { base, all: !!o.all, k: scanKey() });
     if (chunks[0].screens.length) code = shotsPayload(list, { scan: scanData(chunks[0].screens, { n: 1, all: !!o.all, max: chunks[0].max, full: chunks[0].full, k: chunks[0].k }) });
   }
-  writeFileSync(join(F, 'shots.js'), code);
+  writeScript(join(F, 'shots.js'), code);
   log(`shots: ${join(F, 'shots.js')} clones ${list.length} screen frames (${list.map((s) => s.screen).join(', ')}) at 2x onto page ${SHOTS_PAGE}${chunks.length && chunks[0].screens.length ? ` and scans ${chunks[0].screens.length} for nodes edited by hand (${Buffer.byteLength(code, 'utf8')} B)` : ''}`);
   if (tg.screens.length || st.scanJobs) writeScanJobs(st, F, chunks, 'shots.js', log);
   for (const w of tg.skipped) log(`scan: ${w}`);
@@ -929,10 +939,10 @@ function writeScanJobs(st, F, chunks, firstFile, log, bridge = false) {
     if (!c.screens.length) continue;
     const key = `scan-${pad(c.n)}`;
     const file = c.n === 1 && firstFile ? firstFile : `${key}.js`;
-    if (file === `${key}.js`) writeFileSync(join(F, file), c.code);
+    if (file === `${key}.js`) writeScript(join(F, file), c.code);
     jobs[key] = { n: c.n, ...(c.k ? { k: c.k } : {}), file, screens: c.screens.map((x) => x.screen), status: 'pending', ...(c.all ? { all: true } : {}) };
   }
-  for (const k of Object.keys(st.scanJobs || {})) { const f = join(F, `${k}.js`); if (existsSync(f) && !(jobs[k] && jobs[k].file === `${k}.js`)) rmSync(f); }
+  for (const k of Object.keys(st.scanJobs || {})) if (!(jobs[k] && jobs[k].file === `${k}.js`)) for (const x of ['.js', '.png', '.run.js']) { const f = join(F, k + x); if (existsSync(f)) rmSync(f); }
   if (Object.keys(jobs).length) st.scanJobs = jobs; else delete st.scanJobs;
   writeFileSync(join(F, 'state.json'), json(st));
   const more = Object.entries(jobs).filter(([, j]) => j.file !== firstFile);
@@ -958,7 +968,7 @@ function planFollowUp(st, F, idsOpt, job, later) {
   for (const c of planScan(xs, { first: n, all: !!job.all, k: scanKey() })) {
     if (!c.screens.length) continue;
     const key = `scan-${pad(c.n)}`;
-    writeFileSync(join(F, `${key}.js`), c.code);
+    writeScript(join(F, `${key}.js`), c.code);
     st.scanJobs[key] = { n: c.n, k: c.k, file: `${key}.js`, screens: c.screens.map((x) => x.screen), status: 'pending', ...(c.all ? { all: true } : {}) };
     keys.push(key);
   }
@@ -1025,7 +1035,7 @@ async function ingestScan(argv, log) {
   if (!o.out) throw new UsageError('--out <dir> is required');
   if (!o.result) throw new UsageError('--result <file> is required');
   const st = loadState(o.out), F = figDir(o.out);
-  const res = readJson(resolve(o.result), 'scan result');
+  const { res } = readRes(resolve(o.result), 'scan result');
   if (!isObj(res) || !Number.isInteger(res.scan)) throw new UsageError(`${o.result}: not a scan result (no scan number)`);
   ingestScanPart(st, F, res, `scan-${pad(res.scan)}`, o.ids, log);
   writeFileSync(statePath(o.out), json(st));
@@ -1037,7 +1047,7 @@ async function ingestShots(argv, log) {
   if (!o.out) throw new UsageError('--out <dir> is required');
   if (!o.result) throw new UsageError('--result <file> is required');
   const st = loadState(o.out), F = figDir(o.out);
-  const res = readJson(resolve(o.result), 'shots result');
+  const { res, text: resText } = readRes(resolve(o.result), 'shots result');
   const bad = [];
   if (!isObj(res)) bad.push('not an object');
   else {
@@ -1056,7 +1066,7 @@ async function ingestShots(argv, log) {
     if (!sj) throw new UsageError(`${o.result}: it has a scan part but shots.js of this plan has none (a result of an older shots.js?): run figma.mjs shots again`);
     ingestScanPart(st, F, res.scan, sj, o.ids, log);
   } else if (sj) log('warning: the shots result has no scan part although shots.js has one (a result of an older shots.js?): run figma.mjs scan --out <dir> --all to scan again');
-  copyFileSync(resolve(o.result), join(F, 'result-shots.json'));
+  writeFileSync(join(F, 'result-shots.json'), resText);
   // roots: the frame each shot is of (check ignores a shot whose screen was built again since)
   const roots = Object.fromEntries(Object.keys(res.clones).filter((x) => st.screens[x].root).map((x) => [x, st.screens[x].root]));
   st.shots = { page: res.page, clones: res.clones, ...(res.sizes ? { sizes: res.sizes } : {}), ...(res.missing && res.missing.length ? { missing: res.missing } : {}), roots };
@@ -1075,7 +1085,7 @@ async function shotsClean(argv, log) {
   if (!o.out) throw new UsageError('--out <dir> is required');
   loadState(o.out);
   const p = join(figDir(o.out), 'shots-clean.js');
-  writeFileSync(p, shotsCleanPayload());
+  writeScript(p, shotsCleanPayload());
   log(`shots-clean: ${p} removes the clones on page ${SHOTS_PAGE} (and the page)`);
   return 0;
 }

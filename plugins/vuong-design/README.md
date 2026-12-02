@@ -212,7 +212,6 @@ node plugins/vuong-design/core/ds.mjs --corpus plugins/vuong-design/test/corpus.
 ```
 
 Runs the layout pipeline, then per HTML file (all its screens together, since roles and scales are file-wide): inventory -> normalize (with the rules file) -> apply-norm per screen -> verification of the target spec (a third render, the norm proxy, R66) -> tokens -> coverage -> `design-system.html`.
-- Typography role tokens in `tokens.json` carry `vars` (every CSS variable of the role) and `aliases`; inventory also records a `color` use for an svg icon whose shapes paint with `currentColor` (primitive colour numbering can shift; Figma reports an svg-icon `color` as unbound, no target, informational).
 
 - Rules file: `--rules`, else `vd-rules.json` in the current directory when it exists, else none (every question stays `ask`, nothing but `auto` entries is applied). Names file: `--names`, else `vd-names.json` in the current directory when it exists. Both are only read; open answers are drafted into `<out>/vd-rules.draft.json`.
 - Corpus mode writes one design system per HTML file, in `<out>/<file name without .html>/`; `report.json` and `report.html` cover all files.
@@ -222,12 +221,13 @@ Runs the layout pipeline, then per HTML file (all its screens together, since ro
 - A crop failure is explained by the norm only when the records caused it (R77): the same crop against the plain layout proxy passes, and the node's own paint / type / icon record changes something (not in `norm.unused`) and its change shows in the norm layout proxy against the layout proxy. For an icon's own ICON_FRAME / SRC_SQUASH record, the plain layout proxy cannot pass (that is why the record exists): the norm layout proxy must draw the icon at the record's size instead.
 - Every applied record must name an `auto` / `answered` entry with the same prop, from and to (m8); otherwise it explains nothing and is a `norm-spec` data finding.
 - A colour behind a scoped CSS variable (it resolves to the use's colour lower down, not at `:root`) counts as named and is never merged without an answer (R79); `coverage.json` (`vars`) and the Coverage section give the number of CSS variable uses capture could not attribute. A width or height that stretches with its parent (absolute left + right, top + bottom or scale constraint) is not a size token candidate (R80).
+- Typography role tokens in `tokens.json` carry `vars` (every CSS variable of the role) and `aliases`; inventory also records a `color` use for an svg icon whose shapes paint with `currentColor` (primitive colour numbering can shift; Figma reports an svg-icon `color` as unbound, no target, informational).
 
 Outputs in `<out>` (or `<out>/<file stem>/`), in addition to everything `layout.mjs` writes:
 
 | File | Content |
 |---|---|
-| `tokens.json` | W3C DTCG tokens, three tiers (primitive, role, component: empty until plan 3), values after normalisation |
+| `tokens.json` | W3C DTCG tokens, three tiers (primitive, role, component: empty until plan 3), values after normalisation; the root `$extensions['vuong-design'].untokenised` = `{ "--var": { value, reason } }` lists every CSS variable seen on a use that got no token (reason `zero`, `zero-width-border`, `space-between`, `noise`, `unparsed`, `mismatch`, `no-use`, `no-token`; value as at `:root`), so export resolves it and vuong-test can compare the app's CSS with it; omitted when empty |
 | `token-map.json` | per screen and node, the token path each property uses (`{ screen: { node: { prop: 'role.text-muted' } } }`): the role token when the use has one, else the primitive; uses an unanswered question leaves at the source value are left out; for binding Figma variables |
 | `tokens.css` | `:root` custom properties: primitives, then `--role-*` aliases |
 | `normalisation.json` | `entries` (node, prop, from, to, reason code, status auto / answered / ask, proposal, question), `counts` of kept decisions per code, `unparsed`, `stale` answers |

@@ -1,7 +1,7 @@
 // R91: the project file and next.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readProject, projectDefaults, ProjectError, sourceKind } from '../core/project-file.mjs';
@@ -672,7 +672,22 @@ test('next (ids): a new Figma file: plan, send, plan again for the ids batch, se
   assert.equal(n.cmd, null);
   assert.match(n.why, /export would refuse: 1 CSS variable not in tokens\.json: --size-body \(\d+ nodes\): run node .*ds\.mjs/, n.why);
   writeFileSync(join(h.ds, 'tokens.json'), tokText);
+  // plan 11 fix: export reads tokens.json and the allowlist: either newer than design-data.json -> export again
+  const ddPath = join(h.F, 'export', 'design-data.json'), ddTime = statSync(ddPath).mtimeMs / 1000;
+  age(join(h.ds, 'tokens.json'), ddTime + 5);
+  assert.equal(nx().next.id, 'export', 'tokens.json changed after the export');
+  assert.match(nx().steps.find((x) => x.id === 'export').note, /out of date/);
+  age(join(h.ds, 'tokens.json'), ddTime - 5);
   assert.equal(nx().next, null);
+  const repTime = statSync(join(h.F, 'report.json')).mtimeMs / 1000;
+  const alPath = put(h.d, 'vd-allowlist.json', []);
+  age(alPath, ddTime + 5);
+  age(join(h.F, 'report.json'), ddTime + 10); // checked again after the approval
+  assert.equal(nx().next.id, 'export', 'the allowlist changed after the export');
+  age(alPath, ddTime - 5);
+  age(join(h.F, 'report.json'), repTime);
+  assert.equal(nx().next, null);
+  rmSync(alPath);
   // ds runs again and the plan keeps every screen (no batch file written): the check is out of date all the same
   const now = Date.now() / 1000;
   age(join(h.F, 'shot-s3.png'), now - 300);

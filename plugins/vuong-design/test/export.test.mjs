@@ -12,6 +12,8 @@ import { approve, approveComponents, readLedger, writeLedger } from '../core/ids
 import { main as figma } from '../core/figma.mjs';
 import { launchBrowser, SetupError } from '../core/browser.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
+import { inventory } from '../core/inventory.mjs';
+import { buildTokens } from '../core/tokens.mjs';
 
 const SCHEMA = loadSchema('design-data');
 const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
@@ -572,4 +574,60 @@ test('export writes node.tol from approved figma-stage allowlist entries (--allo
   assert.equal(nodes.filter((n) => n.tol).length, 1);
   assert.equal(await exportMain(['--out', h.out, '--ids', h.ids], { log: () => {}, now: () => NOW, launchBrowser: noPw }), 0);
   assert.ok(rj(h.F, 'export', 'design-data.json').screens[0].nodes.every((n) => n.tol === undefined));
+});
+
+// ---- plan 11 final fix wave ----
+test('variables the ds saw on dropped uses (padding 0, radius 50%, a 0-width border colour) are untokenised: export does not refuse; a variable seen nowhere still refuses', async () => {
+  const h = await readyBuilt();
+  const TOK = { paddingT: '--space-0', radius: '--round', borderB: '--line-c' };
+  const ir = rj(h.ds, 'ir.json');
+  const head = ir.screens[0].tree.kids[0];
+  head.tok = { ...head.tok, ...TOK };
+  writeFileSync(join(h.ds, 'ir.json'), JSON.stringify(ir));
+  const used = await usedVars(h);
+  for (const v of Object.values(TOK)) assert.ok(used.includes(v), `${v} on an exported node (${used})`);
+  // the ds inputs: the same screen, its modelled spec with those dropped uses
+  const src = clone(h.src);
+  const sc = src[0];
+  sc.screen.vars = { '--space-0': { value: '0px', uses: 1 }, '--round': { value: '50%', uses: 1 }, '--line-c': { value: 'rgb(1, 2, 3)', uses: 1 }, '--size-body': { value: '14px', uses: 1 } };
+  sc.screen.tree.kids[0].tok = { ...sc.screen.tree.kids[0].tok, ...TOK };
+  const hs = sc.spec.kids[0];
+  hs.lay = { ...hs.lay, p: [0, 8, 4, 8] };
+  hs.paint = { ...hs.paint, radius: ['50%', '50%', '50%', '50%'], border: [null, null, { w: 0, style: 'none', color: 'rgb(1, 2, 3)' }, null] };
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify(buildTokens(inventory([sc])).tokens));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 0, lines.join('\n'));
+  const un = rj(h.F, 'export', 'tokens.json').$extensions['vuong-design'].untokenised;
+  assert.deepEqual(un, { '--line-c': { value: 'rgb(1, 2, 3)', reason: 'zero-width-border' }, '--round': { value: '50%', reason: 'unparsed' }, '--space-0': { value: '0px', reason: 'zero' } });
+  // a variable the inventory never saw (ir.json changed after ds): refused as before
+  head.tok.bg = '--nowhere';
+  writeFileSync(join(h.ds, 'ir.json'), JSON.stringify(ir));
+  const r = await exportRun(h);
+  assert.equal(r.code, 1, r.lines.join('\n'));
+  assert.match(r.lines[0], /^export: not ready: 1 CSS variable not in tokens\.json: --nowhere \(1 node\): run node core\/ds\.mjs/, r.lines[0]);
+});
+
+test('--allowlist that does not exist or is not valid JSON: one usage line, exit 2, no stack trace', async () => {
+  const h = await readyBuilt();
+  const bad = join(h.d, 'broken-allow.json');
+  writeFileSync(bad, '{ not json');
+  for (const [p, re] of [[join(h.d, 'missing-allow.json'), /missing-allow\.json: .*ENOENT/], [bad, /broken-allow\.json: .*JSON/]]) {
+    const lines = [];
+    let code;
+    try { code = await exportMain(['--out', h.out, '--ids', h.ids, '--allowlist', p], { log: (m) => lines.push(m), now: () => NOW, launchBrowser: noPw }); } catch (e) { assert.fail(`threw: ${e.stack}`); }
+    assert.equal(code, 2, lines.join('\n'));
+    assert.match(lines.join('\n'), re);
+    assert.ok(!/\n\s+at /.test(lines.join('\n')), lines.join('\n'));
+  }
+});
+
+test('export without tokens.json removes the export/tokens.json of an earlier export', async () => {
+  const h = await readyBuilt();
+  assert.equal((await exportRun(h)).code, 0);
+  assert.ok(existsSync(join(h.F, 'export', 'tokens.json')));
+  rmSync(join(h.ds, 'tokens.json'));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(!('ds' in rj(h.F, 'export', 'design-data.json')));
+  assert.ok(!existsSync(join(h.F, 'export', 'tokens.json')), 'the old tokens.json is gone');
 });

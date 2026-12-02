@@ -2,11 +2,16 @@
 // taking `figma`: the local bridge or the official MCP use_figma). They only read: no create*, no set*, no plugin data.
 // documentAccess is dynamic-page: instances use getMainComponentAsync, variables and nodes use the async getters.
 //
-//  - listScreensPayload(pageName | null) -> string: returns { v: 1, page, screens: [{ id, name, w, h }] }. screens = top-level
+//  - listScreensPayload(pageName | null, { file = false }) -> string: returns { v: 1, page, screens: [{ id, name, w, h }] }
+//    (+ file, notes: the file block and its notes when file is true: the bridge sends the file block once per run, it is
+//    about 95 KB of the 113 KB of a screen read on the measured test file). screens = top-level
 //    FRAME / COMPONENT / COMPONENT_SET of the page (null = current page; frames inside SECTIONs at any depth too, a SECTION is
 //    never a screen), visible, >= 320 wide (the screen filter of sample-figma.mjs pickScreens). Unknown page name: throws.
-//  - readScreenPayload(nodeId, { budgetMs = 8000 }) -> string: returns FRead, or { v: 1, id, cut: true } when the budget ran out.
-//  - checkRead(obj) -> obj: throws an Error naming the wrong field (FRead.root.kids[0].w ...), or when `sum` (a hash of the rest,
+//  - readScreenPayload(nodeId, { budgetMs = 8000, file = true }) -> string: returns FRead, or { v: 1, id, cut: true } when the
+//    budget ran out. file false: no `file` block and no not-local note, but `used` (the bound variable ids); withFile adds them.
+//  - withFile(read, list) -> FRead: a { file: false } read completed with the { file: true } list result (equal to the
+//    default read without its sum).
+//  - checkRead(obj) -> obj (a { file: false } read needs `used` instead of `file`): throws an Error naming the wrong field (FRead.root.kids[0].w ...), or when `sum` (a hash of the rest,
 //    fnv of figma-encode.mjs) does not match: the result changed on the way.
 //
 //  FRead = { v: 1, id, name, w, h, file, root: RNode, svgs: { [hash]: svg string }, images: { [hash]: base64 }, notes: [string], sum }
@@ -50,8 +55,29 @@ import { fnv } from './figma-encode.mjs';
 const HEAD = `figma.skipInvisibleInstanceChildren = true;
 const H = ${fnv.toString()};
 `;
+// the note for bound variables that are not local (library ones); runs in the payload (toString) and in withFile
+const notLocal = (ids) => ids.length + ' bound variable(s) are not local (library): ' + ids.slice(0, 5).join(', ');
+// the file block: defines file, known (local variable ids), fileNotes; one copy for the read and the list payloads
+const FILE_CODE = `const F4 = (x) => Math.round(x * 10000) / 10000;
+const file = { vars: [], textStyles: [], effectStyles: [], collections: [] };
+const known = new Set(), fileNotes = [];
+try {
+  const colls = {};
+  for (const c of await figma.variables.getLocalVariableCollectionsAsync()) { colls[c.id] = c; file.collections.push({ name: c.name, modes: c.modes.map((m) => m.name) }); }
+  for (const v of await figma.variables.getLocalVariablesAsync()) {
+    known.add(v.id);
+    const c = colls[v.variableCollectionId];
+    const mode = c && c.modes.find((m) => m.modeId === c.defaultModeId);
+    let val = v.valuesByMode && c ? v.valuesByMode[c.defaultModeId] : undefined;
+    if (val && typeof val === 'object') val = val.type === 'VARIABLE_ALIAS' ? { alias: val.id } : { r: F4(val.r), g: F4(val.g), b: F4(val.b), a: F4(val.a == null ? 1 : val.a) };
+    file.vars.push({ id: v.id, name: v.name, collection: c ? c.name : '', mode: mode ? mode.name : '', type: v.resolvedType, value: val === undefined ? null : val });
+  }
+} catch (e) { fileNotes.push('variables: ' + String(e && e.message || e).slice(0, 80)); }
+try { file.textStyles = (await figma.getLocalTextStylesAsync()).map((s) => ({ id: s.id, name: s.name })); } catch (e) { fileNotes.push('text styles: not readable'); }
+try { file.effectStyles = (await figma.getLocalEffectStylesAsync()).map((s) => ({ id: s.id, name: s.name })); } catch (e) { fileNotes.push('effect styles: not readable'); }
+`;
 
-export function listScreensPayload(pageName) {
+export function listScreensPayload(pageName, { file: WITH_FILE = false } = {}) {
   return `${HEAD}const name = ${JSON.stringify(pageName === null || pageName === undefined ? null : String(pageName))};
 let pg = figma.currentPage;
 if (name !== null) {
@@ -69,12 +95,13 @@ const scan = (list) => {
   }
 };
 scan(pg.children);
-return { v: 1, page: pg.name, screens };
+${WITH_FILE ? `${FILE_CODE}return { v: 1, page: pg.name, screens, file, notes: fileNotes };` : 'return { v: 1, page: pg.name, screens };'}
 `;
 }
 
-export function readScreenPayload(nodeId, { budgetMs = 8000 } = {}) {
-  return `${HEAD}const t0 = Date.now();
+export function readScreenPayload(nodeId, { budgetMs = 8000, file: WITH_FILE = true } = {}) {
+  return `${HEAD}const NL = ${notLocal.toString()};
+const t0 = Date.now();
 const BUDGET = ${Number(budgetMs)};
 const ID = ${JSON.stringify(String(nodeId))};
 const root = await figma.getNodeByIdAsync(ID);
@@ -275,26 +302,10 @@ const tree = await walk(root, null, false);
 const done = (o) => { const s = JSON.stringify(o); const r = JSON.parse(s); r.sum = H(s); return r; };
 if (cut || !tree) return done({ v: 1, id: ID, cut: true });
 
-const file = { vars: [], textStyles: [], effectStyles: [], collections: [] };
-const known = new Set();
-try {
-  const colls = {};
-  for (const c of await figma.variables.getLocalVariableCollectionsAsync()) { colls[c.id] = c; file.collections.push({ name: c.name, modes: c.modes.map((m) => m.name) }); }
-  for (const v of await figma.variables.getLocalVariablesAsync()) {
-    known.add(v.id);
-    const c = colls[v.variableCollectionId];
-    const mode = c && c.modes.find((m) => m.modeId === c.defaultModeId);
-    let val = v.valuesByMode && c ? v.valuesByMode[c.defaultModeId] : undefined;
-    if (val && typeof val === 'object') val = val.type === 'VARIABLE_ALIAS' ? { alias: val.id } : { r: r4(val.r), g: r4(val.g), b: r4(val.b), a: r4(val.a == null ? 1 : val.a) };
-    file.vars.push({ id: v.id, name: v.name, collection: c ? c.name : '', mode: mode ? mode.name : '', type: v.resolvedType, value: val === undefined ? null : val });
-  }
-} catch (e) { notes.push('variables: ' + String(e && e.message || e).slice(0, 80)); }
-try { file.textStyles = (await figma.getLocalTextStylesAsync()).map((s) => ({ id: s.id, name: s.name })); } catch (e) { notes.push('text styles: not readable'); }
-try { file.effectStyles = (await figma.getLocalEffectStylesAsync()).map((s) => ({ id: s.id, name: s.name })); } catch (e) { notes.push('effect styles: not readable'); }
+${WITH_FILE ? `${FILE_CODE}notes.push(...fileNotes);
 const outside = [...used].filter((id) => !known.has(id));
-if (outside.length) notes.push(outside.length + ' bound variable(s) are not local (library): ' + outside.slice(0, 5).join(', '));
-
-return done({ v: 1, id: ID, name: root.name, w: r2(root.width), h: r2(root.height), file, root: tree, svgs, images, notes });
+if (outside.length) notes.push(NL(outside));
+return done({ v: 1, id: ID, name: root.name, w: r2(root.width), h: r2(root.height), file, root: tree, svgs, images, notes });` : 'return done({ v: 1, id: ID, name: root.name, w: r2(root.width), h: r2(root.height), root: tree, svgs, images, notes, used: [...used] });'}
 `;
 }
 
@@ -328,11 +339,26 @@ export function checkRead(obj) {
   if (obj.cut === true) return obj;
   for (const k of ['name']) str(obj, k, '');
   for (const k of ['w', 'h']) num(obj, k, '');
-  if (!isObj(obj.file)) throw bad('.file', 'must be an object');
-  for (const k of ['vars', 'textStyles', 'effectStyles']) arr(obj.file, k, '.file');
+  if (obj.file === undefined && Array.isArray(obj.used)) { /* a read sent without the file block ({ file: false }) */ }
+  else {
+    if (!isObj(obj.file)) throw bad('.file', 'must be an object');
+    for (const k of ['vars', 'textStyles', 'effectStyles']) arr(obj.file, k, '.file');
+  }
   if (!isObj(obj.svgs)) throw bad('.svgs', 'must be an object');
   if (!isObj(obj.images)) throw bad('.images', 'must be an object');
   arr(obj, 'notes', '');
   checkNode(obj.root, '.root', obj);
   return obj;
+}
+
+// a read sent with { file: false } + the list result sent with { file: true } -> the read the default payload gives
+// (file block, the list's file notes, the not-local note; no used, no sum). A read with a file block, or cut, is returned as is.
+export function withFile(read, list) {
+  if (read.cut === true || read.file !== undefined) return read;
+  const { sum, used = [], ...rest } = read;
+  const known = new Set(list.file.vars.map((v) => v.id));
+  const outside = used.filter((id) => !known.has(id));
+  const out = { ...rest, file: list.file, notes: [...rest.notes, ...(list.notes || [])] };
+  if (outside.length) out.notes.push(notLocal(outside));
+  return out;
 }

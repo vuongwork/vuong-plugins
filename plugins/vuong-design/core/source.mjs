@@ -12,8 +12,9 @@
 //  - Which screens are sent: --only <names> (comma separated, names of the picked screens; an unknown name is a usage
 //    error); else, when the last read.json has failed screens, only those; else all. A screen is sent anyway when its
 //    old files cannot be kept (no done entry with the same node id and k, or read-<k>.json missing / not that hash).
-//  - Route bridge (default): one bridge run (file = source.file): a list job, then per screen a read job (budget 8 s)
-//    and a shot job (PNG, scale 2). A read that comes back cut ({ cut: true }) is sent again at once with a larger
+//  - Route bridge (default): one bridge run (file = source.file): a list job (with the file block: variables, styles,
+//    sent once per run), then per screen a read job without it (budget 8 s; figma-read withFile puts it back before
+//    the read is written) and a shot job (PNG, scale 2). A read that comes back cut ({ cut: true }) is sent again at once with a larger
 //    budget (8 s, 30 s, 120 s); cut at 120 s -> the screen fails ("ran out of its time budget"). A failed read / shot
 //    fails its screen only: the other screens go on and are written.
 //  - Route courier: refused on the CLI (`--route courier` or `--ingest`: exit 2, COURIER_REFUSED; final review I2: a
@@ -38,7 +39,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkRead, listScreensPayload, readScreenPayload } from './figma-read.mjs';
+import { checkRead, listScreensPayload, readScreenPayload, withFile } from './figma-read.mjs';
 import { figmaDecl, screenIdOf, toScreen } from './figma-source.mjs';
 import { sha1 } from './figma-carrier.mjs';
 import { readProject, ProjectError } from './project-file.mjs';
@@ -211,12 +212,14 @@ async function runBridge(o, deps, log) {
   const { dir, source } = o;
   mkdirSync(dir, { recursive: true });
   const old = loadOld(dir);
-  const queue = [{ key: 'list', kind: 'code', code: listScreensPayload(source.page ?? null) }];
+  // the file block (variables, styles) comes once with the list; the reads go without it (withFile puts it back)
+  const queue = [{ key: 'list', kind: 'code', code: listScreensPayload(source.page ?? null, { file: true }) }];
   let listed = null; // { page, picked, notFound, send }
   let listError = null;
   const results = {};
   const pending = new Map(); // k -> checked read waiting for its shot
-  const readJob = (s, attempt) => ({ key: `read-${s.k}`, kind: 'code', code: readScreenPayload(s.node, { budgetMs: BUDGETS[attempt] }), s, attempt });
+  let fileBlock = null;
+  const readJob = (s, attempt) => ({ key: `read-${s.k}`, kind: 'code', code: readScreenPayload(s.node, { budgetMs: BUDGETS[attempt], file: false }), s, attempt });
   const failS = (s, error) => { results[s.k] = { status: 'failed', error }; pending.delete(s.k); };
 
   const next = () => queue.shift() || null;
@@ -225,6 +228,8 @@ async function runBridge(o, deps, log) {
       try {
         if (!p || !p.ok) throw new Error(`Figma error: ${(p && p.error) || 'no result'}`);
         const list = checkList(JSON.parse(p.text));
+        if (!list.file || !Array.isArray(list.file.vars)) throw new Error('the screen list has no file block');
+        fileBlock = { file: list.file, notes: list.notes };
         const { picked, notFound } = pick(list, source);
         const send = plan(dir, old, picked, o.only);
         listed = { page: list.page, picked, notFound, send };
@@ -253,7 +258,7 @@ async function runBridge(o, deps, log) {
       else failS(s, cutMsg());
       return { ok: true, msg: 'cut' };
     }
-    pending.set(s.k, obj);
+    pending.set(s.k, withFile(obj, fileBlock));
     queue.unshift({ key: `shot-${s.k}`, kind: 'shot', root: s.node, scale: 2, s });
     return { ok: true, msg: 'ok' };
   };

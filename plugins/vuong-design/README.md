@@ -79,7 +79,7 @@ Figma screens as the input instead of an HTML page (part 1 of plan 10). Same flo
 node core/source.mjs --project <vd-project.json> [--out <ds out>] [--only <name,...>]
 ```
 
-- **bridge** (default): one bridge run on `source.file` (plugin "vuong-design bridge" open in Figma Desktop): a list job, then per screen a read job and a PNG shot (scale 2). A read cut by its time budget is sent again with 8 s, 30 s, 120 s.
+- **bridge** (default): one bridge run on `source.file` (plugin "vuong-design bridge" open in Figma Desktop): a list job, then per screen a read job and a PNG shot (scale 2). A read cut by its time budget is sent again with 8 s, 30 s, 120 s. The file's variables and styles come once, with the list job, not with every read (on the measured test file they were 94.8 KB of each ~113 KB read: the 6 reads below go from 678 KB to about 204 KB); each `read-NN.json` still holds them.
 - **courier: not available yet.** `--route courier` (and `--ingest`) exits 2: "Figma source by courier needs the carrier read (not built yet); use the bridge (Figma Desktop)". A read result is about 113 KB per screen (676 KB / 6 screens above), more than a model can save verbatim; a carrier-based read would write a temporary page into the user's file, which waits for the user's decision. Until then a Figma source needs Figma Desktop.
 - **Read-only**: the jobs only read (no `create*`, no `set*`, no plugin data). Nothing is written to the Figma file.
 - Output `<out>/source/`: `read-NN.json` (never read by the model), `shot-NN.png`, `images/`, `decl.json`, `read.json`. stdout is at most 15 lines.

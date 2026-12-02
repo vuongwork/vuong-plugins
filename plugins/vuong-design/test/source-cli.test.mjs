@@ -43,7 +43,7 @@ function fakeBridge({ seen = [], fail = {}, cut = {}, reads = READS(), list = LI
       seen.push(j);
       let p;
       if (j.kind === 'shot') p = shotFail[j.root] ? { ok: false, error: shotFail[j.root] } : { ok: true, png: PNG };
-      else if (j.key === 'list') p = { ok: true, text: JSON.stringify({ v: 1, page: 'Screens', screens: list }) };
+      else if (j.key === 'list') p = { ok: true, text: JSON.stringify({ v: 1, page: 'Screens', screens: list, file: FIX[0].file, notes: [] }) };
       else {
         const id = j.code.match(/const ID = "([^"]+)"/)[1];
         if (fail[id]) p = { ok: false, error: fail[id] };
@@ -99,6 +99,24 @@ test('bridge: two screens -> read.json done, files, hashes, decl.json, read-only
   const decl = json(join(src, 'decl.json'));
   assert.equal(decl.origin, 'figma');
   assert.ok(decl.classes && typeof decl.classes === 'object');
+});
+
+test('M6: the list job carries the file block once; read jobs go without it and the written read has it back', async () => {
+  const { p, src } = project();
+  const seen = [];
+  const lean = Object.fromEntries(FIX.map((r) => { const { file, sum, ...rest } = clone(r); return [r.id, withSum({ ...rest, used: ['VariableID:lib/9'] })]; }));
+  const r = await run(['--project', p], { startBridge: fakeBridge({ seen, reads: lean }) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(seen[0].code.includes('getLocalVariablesAsync'));
+  for (const j of seen.filter((x) => x.kind === 'code' && x.key !== 'list')) assert.ok(!j.code.includes('getLocalVariablesAsync'), j.key);
+  const r1 = json(join(src, 'read-01.json'));
+  assert.deepEqual(r1.file, FIX[0].file);
+  assert.equal(r1.used, undefined);
+  assert.ok(r1.notes.some((x) => x.includes('VariableID:lib/9')));
+  // bytes on the fixture (2 screens): every read with its file block vs the file block once in the list
+  const full = FIX.reduce((a, x) => a + JSON.stringify(withSum(x)).length, 0);
+  const once = Object.values(lean).reduce((a, x) => a + JSON.stringify(x).length, 0) + JSON.stringify(FIX[0].file).length;
+  assert.ok(once < full, `${once} < ${full}`);
 });
 
 test('bridge: two frames with the same name get distinct screen ids (R3, taken in screen order)', async () => {

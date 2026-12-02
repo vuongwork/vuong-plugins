@@ -36,7 +36,7 @@ function fakeBridge({ reads, list, fail = {}, shot = (id, w, h) => fakePng(w * 2
     for (let j; (j = o.next());) {
       let p;
       if (j.kind === 'shot') p = { ok: true, png: shot(j.root, size[j.root].w, size[j.root].h) };
-      else if (j.key === 'list') p = { ok: true, text: JSON.stringify({ v: 1, page: 'Screens', screens: list }) };
+      else if (j.key === 'list') p = { ok: true, text: JSON.stringify({ v: 1, page: 'Screens', screens: list, file: Object.values(reads)[0].file, notes: [] }) };
       else {
         const id = j.code.match(/const ID = "([^"]+)"/)[1];
         p = fail[id] ? { ok: false, error: fail[id] } : { ok: true, text: JSON.stringify(reads[id]) };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listScreensPayload, readScreenPayload, checkRead } from '../core/figma-read.mjs';
+import { listScreensPayload, readScreenPayload, checkRead, withFile } from '../core/figma-read.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
 
 const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
@@ -417,4 +417,26 @@ test('M3: paintless frame > [ellipse (stroke), vector] is one svg; a paintless f
   assert.equal(nc.kids, undefined);
   assert.equal(nb.svg, undefined);
   assert.equal(nb.kids[0].type, 'RECTANGLE');
+});
+
+// ---- final review M6: the file block once per run (list job), not once per screen ----
+test('M6: read { file: false } has no file block but the bound ids; withFile(read, list { file: true }) equals the full read', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true, textStyles: ['type/body'] });
+  const coll = fig.variables.createVariableCollection('Colors');
+  const v = fig.variables.createVariable('color/brand', coll, 'COLOR');
+  v.setValueForMode(coll.defaultModeId, { r: 1, g: 0, b: 0, a: 1 });
+  const s = screen(fig);
+  const a = kid(s, fig.createFrame()); a.fills = [{ ...solid(1, 0, 0), boundVariables: { color: { type: 'VARIABLE_ALIAS', id: v.id } } }];
+  const b = kid(s, fig.createFrame()); b.fills = [{ ...solid(1, 0, 0), boundVariables: { color: { type: 'VARIABLE_ALIAS', id: 'VariableID:lib/9' } } }];
+  const full = await run(readScreenPayload(s.id), fig);
+  const lean = await run(readScreenPayload(s.id, { file: false }), fig);
+  const list = await run(listScreensPayload(null, { file: true }), fig);
+  assert.equal(checkRead(lean).file, undefined);
+  assert.deepEqual(lean.used.sort(), [v.id, 'VariableID:lib/9'].sort());
+  assert.ok(!readScreenPayload(s.id, { file: false }).includes('getLocalVariablesAsync'));
+  assert.deepEqual(list.file, full.file);
+  assert.equal((await run(listScreensPayload(null), fig)).file, undefined);
+  const { sum, ...want } = full;
+  assert.deepEqual(withFile(lean, list), want);
+  assert.ok(JSON.stringify(lean).length < JSON.stringify(full).length);
 });

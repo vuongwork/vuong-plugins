@@ -70,14 +70,14 @@ function parse(argv) {
     }).values;
   } catch (e) { throw new UsageError(e.message); }
   if (!v.project) throw new UsageError('--project <vd-project.json> is required');
-  const route = v.route || 'bridge';
-  if (route !== 'bridge' && route !== 'courier') throw new UsageError(`--route is bridge or courier (got "${route}")`);
+  if (v.route !== undefined && v.route !== 'bridge' && v.route !== 'courier') throw new UsageError(`--route is bridge or courier (got "${v.route}")`);
   const only = v.only === undefined ? null : v.only.split(',').map((s) => s.trim()).filter(Boolean);
   if (only && !only.length) throw new UsageError('--only needs screen names');
   if (v.ingest && only) throw new UsageError('--only goes with the first courier round, not --ingest');
   let project;
   try { project = readProject(v.project); } catch (e) { if (e instanceof ProjectError) throw new UsageError(e.message); throw e; }
   if (!project.source || project.source.kind !== 'figma') throw new UsageError(`${project.path}: source.mjs reads a Figma source ("source": { "kind": "figma", ... }); this project has "html" (run ds.mjs)`);
+  const route = v.route || project.source.route || 'bridge'; // the command line wins over the project file
   const out = v.out ? resolve(v.out) : project.out;
   if (!out) throw new UsageError(`"out" is missing in ${project.path} (or pass --out <dir>)`);
   return { project, source: project.source, dir: join(out, 'source'), route, ingest: !!v.ingest, only };

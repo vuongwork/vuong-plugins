@@ -30,7 +30,8 @@
 // an error (a typo would otherwise be ignored silently).
 //
 // readProject(path) -> { path, dir, html | source, root?, ..., figma? } with absolute paths; throws ProjectError.
-//   source is { kind: 'figma', file, link, page?, screens? } (no path in it, nothing resolved).
+//   source is { kind: 'figma', file, link, page?, screens?, route? } (no path in it, nothing resolved). source.route
+//   ('bridge' | 'courier') is how source.mjs reads the file; it is not figma.route (how the build is sent).
 // sourceKind(project) -> 'html' | 'figma'.
 // FIGMA_PART2: the sentence next.mjs and figma.mjs print for a Figma source (the Figma build comes with part 2).
 // projectDefaults(project, have, wanted) -> { [option]: value } for the options in `wanted` the command line left out
@@ -42,7 +43,7 @@ import { dirname, join, resolve } from 'node:path';
 export class ProjectError extends Error {}
 
 export const PROJECT_VERSION = 1;
-const SOURCE_KEYS = ['kind', 'file', 'link', 'page', 'screens'];
+const SOURCE_KEYS = ['kind', 'file', 'link', 'page', 'screens', 'route'];
 const FIGMA_LINK = /^https:\/\/(www\.)?figma\.com\/(design|file)\/[^/?#\s]+/;
 const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'allowlist', 'components'];
 const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components']);
@@ -62,7 +63,9 @@ function readSource(abs, v) {
   if (!FIGMA_LINK.test(v.link)) throw new ProjectError(`${abs}: "source.link" must be a figma.com design URL (https://www.figma.com/design/<key>/...)`);
   if (v.page !== undefined && (typeof v.page !== 'string' || !v.page.trim())) throw new ProjectError(`${abs}: "source.page" must be a non-empty string`);
   if (v.screens !== undefined && (!Array.isArray(v.screens) || v.screens.some((x) => typeof x !== 'string' || !x.trim()))) throw new ProjectError(`${abs}: "source.screens" must be an array of non-empty strings (frame names)`);
+  if (v.route !== undefined && v.route !== 'bridge' && v.route !== 'courier') throw new ProjectError(`${abs}: "source.route" must be "bridge" or "courier"`);
   const o = { kind: 'figma', file: v.file, link: v.link };
+  if (v.route !== undefined) o.route = v.route;
   if (v.page !== undefined) o.page = v.page;
   if (v.screens !== undefined) o.screens = [...v.screens];
   return o;

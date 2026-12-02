@@ -433,3 +433,14 @@ test('courier: a bad .json beside a good .png: the good one is used; both bad: b
   const ok = await run(['--project', p, '--ingest']);
   assert.equal(ok.code, 0, ok.lines.join('\n'));
 });
+
+test('courier: source.route courier in the project starts the courier round without --route; --route bridge overrides it', async () => {
+  const { p, src } = project({ route: 'courier' });
+  const r = await run(['--project', p]);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(existsSync(join(src, 'figma', 'carrier.js')));
+  const b = project({ route: 'courier' });
+  const seen = [];
+  await run(['--project', b.p, '--route', 'bridge'], { startBridge: fakeBridge({ seen }) });
+  assert.ok(!existsSync(join(b.src, 'figma', 'carrier.js')));
+});

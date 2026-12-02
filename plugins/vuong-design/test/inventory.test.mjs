@@ -225,6 +225,20 @@ test('icon and image size uses carry the sizes at A and B; icons say whether the
   assert.ok(of(inv, '0.1.0', 'size').every((u) => u.sizes === undefined && u.img === undefined));
 });
 
+test('plan 10: a one-width screen (Figma source) writes no sizes; its icon and image size uses say oneWidth', () => {
+  const fx = fixture();
+  const row = fx.screen.tree.kids[1];
+  row.kids[2].rA = [0, 0, 18, 18]; row.kids[2].rB = [0, 0, 18, 18];
+  row.kids.push({ id: '0.1.3', kind: 'image', tag: 'img', cls: 'av', paint: {}, rA: [0, 0, 32, 32], rB: [0, 0, 40, 40] });
+  fx.spec.kids[1].kids.push({ id: '0.1.3', t: 'I', w: 32, h: 32, sz: ['FIXED', 'FIXED'], src: 'a.png' });
+  fx.screen.oneWidth = true;
+  const inv = inventory([fx]);
+  const sized = [...of(inv, '0.1.2', 'icon'), ...of(inv, '0.1.3', 'size')];
+  assert.equal(sized.length, 4);
+  assert.ok(sized.every((u) => u.sizes === undefined && u.oneWidth === true));
+  assert.ok(inv.uses.filter((u) => u.node === '0.1.0').every((u) => u.oneWidth === undefined));
+});
+
 test('R67: space, size and radius under 0.5 px are geometry noise: marked, value kept for tracing; 0.5 px is not noise', () => {
   const fx = fixture();
   fx.spec.kids[0].lay.p = [12, 0.02, 0.5, 0.01];

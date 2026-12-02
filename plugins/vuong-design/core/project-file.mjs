@@ -32,6 +32,7 @@
 // readProject(path) -> { path, dir, html | source, root?, ..., figma? } with absolute paths; throws ProjectError.
 //   source is { kind: 'figma', file, link, page?, screens? } (no path in it, nothing resolved).
 // sourceKind(project) -> 'html' | 'figma'.
+// FIGMA_PART2: the sentence next.mjs and figma.mjs print for a Figma source (the Figma build comes with part 2).
 // projectDefaults(project, have, wanted) -> { [option]: value } for the options in `wanted` the command line left out
 //   (`have`: option name -> value given). A rules / names / allowlist / components file that does not exist yet is
 //   left out (a new project has none), except for the commands that create it (answer: rules, approve: allowlist).
@@ -49,6 +50,8 @@ const NUM = ['viewport', 'widenBy'];
 const DEFAULT_FILES = { rules: 'vd-rules.json', allowlist: 'vd-allowlist.json' };
 const FIGMA = { out: 'path', file: 'string', page: 'string', route: ['bridge', 'courier'] };
 
+// one sentence, two users: next.mjs (the last step of part 1) and figma.mjs plan|serve|check (refused with exit 2)
+export const FIGMA_PART2 = "figma: building and editing in Figma comes with part 2; this project's screens are already in Figma";
 export function sourceKind(project) { return project && project.source ? project.source.kind : 'html'; }
 
 function readSource(abs, v) {

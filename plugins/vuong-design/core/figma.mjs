@@ -2,6 +2,8 @@
 // Figma CLI (plan 3 Task 7). The script never calls Figma: it prepares `use_figma` calls, takes their results back, and
 // verifies the real Figma screens with the plan 1-2 verifier (README "Figma CLI").
 //
+//   plan|serve|check with --project <vd-project.json> whose "source" is Figma: exit 2 and the FIGMA_PART2 sentence (project-file.mjs);
+//   building and editing in Figma for such a project comes with part 2.
 //   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--no-arrange] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
 //   --theme Dark=dark.html: the colour custom properties of that page's :root become the mode "Dark" of the Role
 //   collection (figma-vars.mjs themeColors); the default mode is then named Light
@@ -107,6 +109,7 @@ import { installPlugin, installLines } from './figma-plugin-install.mjs';
 import { cmpEncode } from './figma-cmp.mjs';
 import { stateTokens } from './states.mjs';
 import { timed } from './runs.mjs';
+import { readProject, sourceKind, FIGMA_PART2 } from './project-file.mjs';
 import { cmpState, openQuestions, failingScreens, readRebuild } from './gates.mjs';
 import { SHOW_HIDDEN, idsEntries, componentEntries, jobHash, planIdsBatches, validateIdsResult, ledgerFigma, planScan, scanData, scanSnippet, decodeScan, classifyScan, validateScanResult, handText, handCounts } from './figma-ids.mjs';
 import { readLedger, writeLedger, releaseBuilt } from './ids-ledger.mjs';
@@ -1507,6 +1510,13 @@ export async function main(argv, deps = {}) {
   const log = deps.log || ((m) => process.stderr.write(`${m}\n`));
   const [cmd, ...rest] = argv;
   try {
+    // a Figma source project: plan / serve / check wait for part 2 (the screens are already in Figma)
+    if (['plan', 'serve', 'check'].includes(cmd) && rest.includes('--project')) {
+      const pf = rest[rest.indexOf('--project') + 1];
+      let proj = null;
+      try { proj = pf ? readProject(resolve(pf)) : null; } catch { /* the command reports its own usage error */ }
+      if (proj && sourceKind(proj) === 'figma') { log(FIGMA_PART2); return 2; }
+    }
     if (cmd === 'plan') return await plan(rest, log);
     if (cmd === 'ingest') return await ingest(rest, log);
     if (cmd === 'left') return await left(rest, log);

@@ -861,3 +861,72 @@ test('readProject: "source" (Figma) replaces "html"; exactly one of them; shape 
   for (const s of bad) assert.throws(() => readProject(put(d, 'bad.json', { version: 1, source: s })), ProjectError, JSON.stringify(s));
   assert.throws(() => readProject(put(d, 'bad.json', { version: 1, rools: 1, html: 'a' })), /source/, 'unknown-key message lists "source"');
 });
+
+// ---------------- a Figma source project (plan 10 part 1) ----------------
+const FIGMA_SENTENCE = "figma: building and editing in Figma comes with part 2; this project's screens are already in Figma";
+function figmaStage({ screens = [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'done' }] } = {}) {
+  const d = tmp();
+  const path = put(d, 'p.json', { version: 1, source: { kind: 'figma', file: 'Fake file', link: 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake' }, out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', figma: { out: 'fig' } });
+  const out = join(d, 'ds');
+  return { d, out, path, project: () => readProject(path), read: (t, scr = screens) => { mkdirSync(join(out, 'source'), { recursive: true }); const f = put(join(out, 'source'), 'read.json', { v: 1, screens: scr }); age(f, t); return f; } };
+}
+const RE_AGAIN = /if you changed the Figma screens, read them again: node .*source\.mjs" --project|if you changed the Figma screens, read them again: node \S*source\.mjs \S*--project/;
+
+test('next (Figma source): a source step replaces html: no read.json, or a failed screen, runs source.mjs --project', () => {
+  const s = figmaStage();
+  let n = nextSteps(s.project());
+  assert.equal(n.next.id, 'source');
+  assert.match(n.next.cmd, /source\.mjs.* --project /);
+  assert.ok(!n.steps.some((x) => x.id === 'html'));
+  s.read(1000, [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'failed', error: 'x' }]);
+  n = nextSteps(s.project());
+  assert.equal(n.next.id, 'source');
+  assert.match(n.steps[0].note, /1 screen failed to read/);
+  s.read(1000);
+  assert.equal(nextSteps(s.project()).next.id, 'ds');
+  assert.match(nextSteps(s.project()).steps.find((x) => x.id === 'ds').note, RE_AGAIN, 'the ds note carries the reminder before ds ran');
+});
+
+test('next (Figma source): ds is out of date when read.json is newer than report.json; the reminder stays on a done ds', () => {
+  const s = figmaStage();
+  s.read(3000);
+  ds(s.out, [screen(true)], [], 2000);
+  let n = nextSteps(s.project());
+  assert.equal(n.next.id, 'ds');
+  assert.match(n.next.why, /the Figma read changed since the last run/);
+  assert.match(n.steps.find((x) => x.id === 'ds').note, RE_AGAIN);
+  s.read(1000);
+  n = nextSteps(s.project());
+  assert.notEqual(n.next.id, 'ds');
+  const d = n.steps.find((x) => x.id === 'ds');
+  assert.equal(d.done, true);
+  assert.match(d.note, RE_AGAIN);
+});
+
+test('next (Figma source): after ids the part-2 sentence, no figma.mjs command; HTML projects are unchanged', () => {
+  const s = figmaStage();
+  s.read(1000);
+  ds(s.out, [screen(true)], [], 2000);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const n = nextSteps(s.project());
+  assert.equal(n.next.id, 'figma');
+  assert.equal(n.next.why, FIGMA_SENTENCE);
+  assert.equal(n.next.cmd, null);
+  const logs = [];
+  assert.equal(nextMain(['--project', s.path], { log: (m) => logs.push(m) }), 0);
+  assert.ok(logs.join('\n').includes(FIGMA_SENTENCE));
+  assert.ok(!/figma\.mjs/.test(logs.join('\n')));
+  const h = stage();
+  ds(h.out, [screen(true)]);
+  age(put(h.out, 'components.json', { components: [] }), 2500);
+  assert.equal(nextSteps(h.project()).next.id, 'figma-plan');
+});
+
+test('figma.mjs plan | serve | check --project with a Figma source: exit 2 and the part-2 sentence', async () => {
+  const s = figmaStage();
+  for (const cmd of ['plan', 'serve', 'check']) {
+    const lines = [];
+    assert.equal(await figma([cmd, '--project', s.path], { log: (m) => lines.push(m) }), 2, cmd);
+    assert.equal(lines.join('\n'), FIGMA_SENTENCE);
+  }
+});

@@ -6,6 +6,7 @@
 //   --theme Dark=dark.html: the colour custom properties of that page's :root become the mode "Dark" of the Role
 //   collection (figma-vars.mjs themeColors); the default mode is then named Light
 //   node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN | batch-NN | N]
+//   node core/figma.mjs left --out <dir>   exit 1 while a closing job (layout, ids) is still to send (closingLeft)
 //   node core/figma.mjs shots --out <dir> [--ids <dir>] [--all]; ingest-shots --out <dir> --result <file> [--ids <dir>]; shots-clean --out <dir>
 //   node core/figma.mjs scan --out <dir> [--ids <dir>] [--all]; ingest-scan --out <dir> --result <file> [--ids <dir>]
 //   node core/figma.mjs serve  --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--scan] [--port 8787] [--wait <s>]
@@ -95,7 +96,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, appendFileS
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, readAllowlist, runVerdict } from './layout.mjs';
-import { wrapLong } from './pipeline.mjs';
+import { wrapLong, PAYLOAD_LIMIT } from './pipeline.mjs';
 import { writeScript, readResult, carrierInstallCode, carriersCleanCode } from './figma-carrier.mjs';
 import { waves } from './figma-waves.mjs';
 import { encodeScreen, planBatches, newTables, OversizeError, batchData, compactIds, jsLiteral, fnv } from './figma-encode.mjs';
@@ -174,7 +175,7 @@ out.h=h(JSON.stringify(out));return out;
 // the hash the loader adds to a screen batch result (over the result without h, in its key order)
 export const resultHash = (res) => { const { h, ...r } = res; return fnv(JSON.stringify(r)); };
 export const USAGE = `usage: node core/figma.mjs plan --ds <ds output dir> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--no-arrange] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
-       node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN|batch-NN|N]
+       node core/figma.mjs ingest --out <dir> --result <file> [--batch vars-NN|batch-NN|N] | left --out <dir>
        node core/figma.mjs shots --out <dir> [--ids <dir>] [--all] | ingest-shots --out <dir> --result <file> | shots-clean --out <dir>
        node core/figma.mjs scan --out <dir> [--ids <dir>] [--all] | ingest-scan --out <dir> --result <file>
        node core/figma.mjs serve --out <dir> [--file <Figma file name> [--renamed]] [--send <keys>|run|pending]... [--shots] [--scan] [--port 8787] [--wait <s>]
@@ -263,11 +264,11 @@ export function encodeAll(dsData, { page = 'Screens', force = [], cmpPage = 'Com
 // component batches cmp-NN, atoms first), screen batches of the screens not in `keep` (numbered from `first`)
 // force: screen ids and 'cmp:<component name>' (Task 7: a component edited by hand is rebuilt): the screen batches get
 // the screen ids, the component batches the cmp: ones (a batch without any: no force, byte for byte as before)
-export function planAll(dsData, { page = 'Screens', force = [], keep = new Set(), first = 1, encoded, prof = false, cmpPage = 'Components', modes = [] } = {}) {
+export function planAll(dsData, { page = 'Screens', force = [], keep = new Set(), first = 1, encoded, prof = false, cmpPage = 'Components', modes = [], limit = PAYLOAD_LIMIT } = {}) {
   const sf = force.filter((f) => !f.startsWith('cmp:')), cf = force.filter((f) => f.startsWith('cmp:'));
   const { encs, cmp } = encoded || encodeAll(dsData, { page, force: sf, cmpPage });
-  const batches = planBatches(encs.filter((e) => !keep.has(e.screen)), { wrap: loaderCode, page, force: sf, first, prof, ...(cmp ? { extra: { cp: cmpPage } } : {}) });
-  const cmpBatches = cmp ? planBatches(cmp.items, { wrap: loaderCode, page: cmpPage, prof, extra: { cm: 1 }, unit: (x) => x.cm.n, split: true, ...(cf.length ? { force: cf } : {}) }) : [];
+  const batches = planBatches(encs.filter((e) => !keep.has(e.screen)), { wrap: loaderCode, page, force: sf, first, prof, limit, ...(cmp ? { extra: { cp: cmpPage } } : {}) });
+  const cmpBatches = cmp ? planBatches(cmp.items, { wrap: loaderCode, page: cmpPage, prof, limit, extra: { cm: 1 }, unit: (x) => x.cm.n, split: true, ...(cf.length ? { force: cf } : {}) }) : [];
   const rtc = cmp ? runtimeCmpInstallCode() : null;
   // the text style variants of every screen (kept ones too: the vars batches are sent whole)
   const vars = varsPayload(dsData.tokens, { variants: [...new Map(encs.flatMap((e) => e.variants || []).map((v) => [v[0], v])).values()], pages: [page, ...(cmp ? [cmpPage] : [])], modes });
@@ -383,10 +384,16 @@ const callsOf = (b) => ({ useFigma: 1, screenshot: b.kind === 'screens' ? b.scre
 
 async function plan(argv, log) {
   const o = args(argv, { ds: { type: 'string' }, out: { type: 'string' }, page: { type: 'string' }, 'max-calls': { type: 'string' }, force: { type: 'string', multiple: true }, redo: { type: 'boolean' }, prof: { type: 'boolean' },
-    'no-components': { type: 'boolean' }, 'no-arrange': { type: 'boolean' }, 'cmp-page': { type: 'string' }, ids: { type: 'string' }, theme: { type: 'string', multiple: true } });
+    'no-components': { type: 'boolean' }, 'no-arrange': { type: 'boolean' }, 'cmp-page': { type: 'string' }, ids: { type: 'string' }, theme: { type: 'string', multiple: true }, 'batch-kb': { type: 'string' } });
   if (!o.ds) throw new UsageError('--ds <ds.mjs output folder> is required');
   if (!o.out) throw new UsageError('--out <dir> is required');
   const maxCalls = num('max-calls', o['max-calls'], 40);
+  // --batch-kb: the size of a screen / component batch. 50 (the 50 000 B of one use_figma code) unless the batches go
+  // by carrier (courier route), where the code rides in a PNG: there fewer, bigger calls save the ~8 s each call costs
+  // besides Figma's build (measured 2026-12-02: Figma builds ~110 ms per KB; 400 KB ~ 45 s, under the 120 s a call may take)
+  const batchKb = num('batch-kb', o['batch-kb'], PAYLOAD_LIMIT / 1000);
+  if (batchKb < 10 || batchKb > 600) throw new UsageError(`--batch-kb ${batchKb}: from 10 to 600`);
+  const limit = Math.round(batchKb * 1000);
   const dsData = readDs(o.ds);
   // themes (--theme Dark=dark.html): the colour custom properties of each page become a mode of the Role collection
   const modes = (o.theme || []).map((x) => {
@@ -444,7 +451,7 @@ async function plan(argv, log) {
       return same && (p.status === 'done' || p.status === 'skippedEdited') && pb[p.batch] && has(p.batch, 'screens');
     }));
     const first = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;
-    all = planAll(dsData, { page, force, keep, first, encoded, prof: !!o.prof, cmpPage, modes });
+    all = planAll(dsData, { page, force, keep, first, encoded, prof: !!o.prof, cmpPage, modes, limit });
     // R111: a component batch to send again (its data, the component runtime or a force changed): every component batch
     // goes again and so does every screen with instances. Real Figma (2026-11-29) lost the overrides of instances moved
     // to a second rebuild; a screen built from its encoding has them (a screen edited by hand is still kept by the runtime)
@@ -456,7 +463,7 @@ async function plan(argv, log) {
       if (cmpScreens.length) {
         for (const s of cmpScreens) keep.delete(s);
         const f2 = Math.max(0, ...[...keep].map((s) => pb[ps[s].batch].n)) + 1;
-        all = planAll(dsData, { page, force, keep, first: f2, encoded, prof: !!o.prof, cmpPage, modes });
+        all = planAll(dsData, { page, force, keep, first: f2, encoded, prof: !!o.prof, cmpPage, modes, limit });
       }
     }
   } catch (e) {
@@ -467,6 +474,8 @@ async function plan(argv, log) {
     version: 2, ds: dsData.ds, file: dsData.ir.file, page, source: dsData.source, force, runtime: RUNTIME_VERSION,
     ...(encoded.cmp ? { cmpPage, runtimeCmp: RUNTIME_CMP_VERSION, components: (prev && prev.components) || {} } : {}),
     order: [], batches: {}, screens: {}, run: null,
+    // the batch size planned (--batch-kb; next.mjs plans again when the project's route asks for another)
+    ...(batchKb !== PAYLOAD_LIMIT / 1000 ? { batchKb } : {}),
     // the theme modes planned (next.mjs plans again when the project's themes differ)
     ...(modes.length ? { themes: Object.fromEntries(modes.map((m) => [m.name, m.file])) } : {}),
     // the shots on disk stay recorded (with the frame each is of), so check can tell a shot of an earlier build
@@ -693,6 +702,27 @@ const keyOf = (st, res, given) => {
   throw new UsageError('cannot tell which batch this result belongs to (no batch number); pass --batch');
 };
 
+// the closing jobs still to send (courier route: the keys are picked by hand, so a run can stop before them): the
+// layout job once a screen batch is built (it places the built frames, a screen not built yet is not an error), and
+// every ids batch planned. figma.mjs left exits 1 while one is pending; ingest prints the same line.
+export function closingLeft(st) {
+  const ks = (st.order || []).filter((k) => st.batches[k] && st.batches[k].status !== 'done');
+  const built = (st.order || []).some((k) => st.batches[k] && st.batches[k].kind === 'screens' && st.batches[k].status === 'done');
+  return ks.filter((k) => (st.batches[k].kind === 'layout' && built) || st.batches[k].kind === 'ids');
+}
+const closingLine = (ks) => `still to send: ${ks.join(' ')} (${ks.includes('layout') ? 'layout places the built screen frames in their sections' : ''}${ks.includes('layout') && ks.length > 1 ? '; ' : ''}${ks.some((k) => k !== 'layout') ? 'ids batches put the official IDs on the layers' : ''}); figma.mjs left exits 1 until they are ingested`;
+
+async function left(argv, log) {
+  const o = args(argv, { out: { type: 'string' } });
+  if (!o.out) throw new UsageError('--out <dir> is required');
+  const st = loadState(o.out), ks = closingLeft(st);
+  const pend = (st.order || []).filter((k) => st.batches[k].status !== 'done' && !ks.includes(k));
+  if (pend.length) log(`not sent (not required to close this run): ${pend.join(' ')}`);
+  if (ks.length) { log(closingLine(ks)); return 1; }
+  log('left: nothing to close (layout and ids done or not needed)');
+  return 0;
+}
+
 async function ingest(argv, log) {
   const o = args(argv, { out: { type: 'string' }, result: { type: 'string' }, batch: { type: 'string' } });
   if (!o.out) throw new UsageError('--out <dir> is required');
@@ -807,9 +837,13 @@ async function ingest(argv, log) {
     }
     const by = (k) => res.screens.filter((s) => st.screens[s.screen].status === k).map((s) => s.screen);
     if (b.prof) log(`${key} prof (ms): ${Object.entries(b.prof).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    // a frame built after the layout job ran sits outside the sections: the layout job goes again
+    if (by('done').length && st.batches.layout && st.batches.layout.status === 'done') { st.batches.layout.status = 'pending'; log(`${key}: layout pending again (frames built after it ran)`); }
     log(`${key}: ${b.status}; built ${by('done').join(', ') || 'none'}${by('skippedEdited').length ? `; edited by hand, kept (skippedEdited): ${by('skippedEdited').join(', ')}` : ''}${failed ? `; failed: ${by('failed').join(', ')}` : ''}`);
   }
   writeFileSync(statePath(o.out), json(st));
+  const cl = closingLeft(st);
+  if (cl.length) log(closingLine(cl));
   return 0;
 }
 
@@ -1475,6 +1509,7 @@ export async function main(argv, deps = {}) {
   try {
     if (cmd === 'plan') return await plan(rest, log);
     if (cmd === 'ingest') return await ingest(rest, log);
+    if (cmd === 'left') return await left(rest, log);
     if (cmd === 'check') return await check(rest, log, deps);
     if (cmd === 'shots') return await shots(rest, log);
     if (cmd === 'ingest-shots') return await ingestShots(rest, log);
@@ -1483,7 +1518,7 @@ export async function main(argv, deps = {}) {
     if (cmd === 'ingest-scan') return await ingestScan(rest, log);
     if (cmd === 'serve') return await serve(rest, log, deps);
     if (cmd === '--help' || cmd === '-h' || cmd === 'help') { log(USAGE); return 0; }
-    throw new UsageError(cmd ? `unknown command ${cmd}` : 'a command is required (plan, ingest, serve, shots, ingest-shots, shots-clean, scan, ingest-scan, check)');
+    throw new UsageError(cmd ? `unknown command ${cmd}` : 'a command is required (plan, ingest, left, serve, shots, ingest-shots, shots-clean, scan, ingest-scan, check)');
   } catch (e) {
     if (e instanceof UsageError) { log(`error: ${e.message}\n${USAGE}`); return 2; }
     throw e;

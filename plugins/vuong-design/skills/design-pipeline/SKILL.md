@@ -86,10 +86,13 @@ What each step needs from you:
       user which Figma app they have before choosing the courier; never assume the bridge cannot run.
     - Then open the file and run "vuong-design bridge", leaving it open.
     - Then run the `serve` command next.mjs prints.
-  - Without Desktop, use the `vd-figma-courier` agent: give it the fileKey, sessionId, the figma folder, a results
+  - Without Desktop, use the `vd-figma-courier` agent (set `"route": "courier"` under `figma` in vd-project.json
+    first, so next.mjs plans bigger batches; plan again if it was planned for the bridge): give it the fileKey, sessionId, the figma folder, a results
     folder and the keys in order; it uploads each `<key>.png` and sends only `<key>.run.js` (carrier, no retyping),
-    then run `figma.mjs ingest` on each result (`.json` or `.png`). It costs a few model tokens per batch, so say so
-    first. See "Figma bridge" and "Figma CLI" in the README.
+    then run `figma.mjs ingest` on each result (`.json` or `.png`). Give it every wave plan printed, up to the last
+    (`layout`), also when the user picked only some screen batches. After the last ingest run `figma.mjs left --out <dir>`:
+    exit 1 names the jobs still to send (layout, ids); send them before saying the run is done. It costs a few model
+    tokens per batch, so say so first. See "Figma bridge" and "Figma CLI" in the README.
 - **figma-ids**: the official IDs go to Figma in an ids batch (layer names get the ID in front, plugin data `vid`; no
   screen is rebuilt). A new file needs plan → send → plan again: the batch needs the Figma node ids of the built
   screens. next.mjs prints the second plan, then `serve --send pending --scan`. It writes to the user's file: same

@@ -26,7 +26,8 @@ You are given: a fileKey, a sessionId, the folder F of the scripts (figma.mjs `-
       `&&`, each URL written out in full. Write every other returned text unchanged to `R/<key>.json` (all in one message).
    c. If one returned `install` (runner missing), do step 1 once and send that key again. If one returned `missing`
       (the upload did not land), upload that PNG again (upload_assets count 1 + one curl) and send it again.
-4. Reply with one line per key: key, result file, and `error`/`missing` text if any.
+4. Never drop a key you were given: `layout` (the screen frames into their sections) and `ids-NN` close the run.
+5. Reply with one line per key: key, result file, and `error`/`missing` text if any.
 
 Network: the upload curls go to `mcp.figma.com`, the downloads to `www.figma.com`: when your Bash tool takes an
 `allowed_domains` list, pass that host on the first try. Parallel use_figma calls on one file run one after another

@@ -2,7 +2,7 @@
 // export step (plan 6 Task 9, spec 11): design-data.json and the numbered screen images, after figma check.
 //
 //   node core/export.mjs --project vd-project.json
-//   node core/export.mjs --out <figma.mjs --out folder> [--ids <ID ledger folder>] [--no-images]
+//   node core/export.mjs --out <figma.mjs --out folder> [--ids <ID ledger folder>] [--allowlist <json>] [--no-images]
 //
 // Writes <figma out>/figma/export/design-data.json (schemas/design-data.v1, checked before writing), tokens.json (a byte
 // copy of the ds folder's; ds.file = 'tokens.json', so the export folder is self-contained) and, per screen with
@@ -38,7 +38,11 @@
 // node ID once across all components and never a screen node's ID, and that every parent, loop,
 // loop template / parent loop, section root, component and component node named resolves.
 //
-// designData({ ledger, decoded, scans, components, ir, edited, project, generatedAt, cmpFigma, ds }) -> design data
+// Per node `tol` [dx, dy, dw, dh] (export-tol.mjs tolOf): the Figma rounding the user approved in the allowlist
+// (--allowlist <json>; with --project the project's allowlist, a file that does not exist gives no tol).
+//
+// designData({ ledger, decoded, scans, components, ir, edited, project, generatedAt, cmpFigma, ds, tol }) -> design data
+//   tol = { [screen code]: { [ID]: [dx, dy, dw, dh] } } (tolOf per screen)
 //   ledger = readLedger(); decoded = { [screen code]: N } (N[IR path] = { fid, A, B }); scans = { [screen code]: hand
 //   file }; edited = Set of screen codes; cmpFigma = { [component key]: Figma id }; components (components.json) unused
 //   (the ledger has the component keys).
@@ -61,6 +65,8 @@ import { basename, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { readProject, projectDefaults } from './project-file.mjs';
+import { readAllowlist } from './layout.mjs';
+import { tolOf } from './export-tol.mjs';
 import { readLedger } from './ids-ledger.mjs';
 import { screenCode } from './ids-format.mjs';
 import { handNodes } from './ids-hand.mjs';
@@ -136,7 +142,7 @@ function scanIndex(hand) {
   return { byKey, byFid };
 }
 
-export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new Set(), project, generatedAt, cmpFigma = {}, ds = null, images = {} }) {
+export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new Set(), project, generatedAt, cmpFigma = {}, ds = null, images = {}, tol = {} }) {
   const screens = [];
   for (const s of ir.screens || []) {
     const raw = String(s.id ?? s.name), code = screenCode(raw);
@@ -172,6 +178,7 @@ export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new 
         x.tokens = tokensOf(e.node != null && irN.get(e.node) ? irN.get(e.node).tok : null);
       } else if (source === 'build') { x.cmp = null; x.tokens = {}; }
       if (e.optional === true) x.optional = true;
+      if (tol[code] && tol[code][e.id]) x.tol = tol[code][e.id];
       x.origin = e.origin === 'figma' ? 'figma' : 'html';
       if (e.loop) x.loop = e.loop;
       if (e.inCopy) x.inCopy = String(e.inCopy);
@@ -506,11 +513,11 @@ export async function main(argv, deps = {}) {
   const launch = deps.launchBrowser || defaultLaunch;
   try {
     let o, project = null;
-    try { o = parseArgs({ args: argv, options: { project: { type: 'string' }, out: { type: 'string' }, ids: { type: 'string' }, 'no-images': { type: 'boolean' } }, strict: true, allowPositionals: false }).values; } catch (e) { throw new UsageError(e.message); }
+    try { o = parseArgs({ args: argv, options: { project: { type: 'string' }, out: { type: 'string' }, ids: { type: 'string' }, allowlist: { type: 'string' }, 'no-images': { type: 'boolean' } }, strict: true, allowPositionals: false }).values; } catch (e) { throw new UsageError(e.message); }
     if (o.project) {
       try { project = readProject(resolve(cwd, o.project)); } catch (e) { throw new UsageError(e.message); }
       if (!o.out && project.figma && project.figma.out) o.out = project.figma.out;
-      if (!o.ids) Object.assign(o, projectDefaults(project, o, ['ids']));
+      Object.assign(o, projectDefaults(project, o, ['ids', 'allowlist']));
     }
     if (!o.out) throw new UsageError('--out <figma.mjs out folder> is required (or --project with "figma": { "out" })');
     const out = resolve(cwd, o.out);
@@ -545,7 +552,14 @@ export async function main(argv, deps = {}) {
     const tokBytes = existsSync(tokFile) ? readFileSync(tokFile) : null;
     const ds = tokBytes ? { file: 'tokens.json', hash: createHash('sha1').update(tokBytes).digest('hex').slice(0, 16) } : null;
     const name = project ? basename(project.dir) : basename(String(ir.file || 'project'), extname(String(ir.file || '')));
-    const base = { ledger, decoded, scans, ir, edited, project: name || 'project', generatedAt: deps.now ? deps.now() : new Date().toISOString(), cmpFigma, ds };
+    const allowlist = o.allowlist ? readAllowlist(resolve(cwd, o.allowlist)) : [];
+    const tol = {};
+    for (const [code, raw] of rawOf) {
+      const s = (ir.screens || []).find((x) => String(x.id ?? x.name) === raw);
+      const t = s && ledger.screens[code] ? tolOf({ allowlist, file: ir.file, screenRaw: raw, tree: s.tree, ledgerScreen: ledger.screens[code] }) : {};
+      if (Object.keys(t).length) tol[code] = t;
+    }
+    const base = { ledger, decoded, scans, ir, edited, project: name || 'project', generatedAt: deps.now ? deps.now() : new Date().toISOString(), cmpFigma, ds, tol };
     let data = designData(base);
     const fallback = data.screens.reduce((n, s) => n + s.nodes.filter((x) => x.figma === null).length, 0);
     const bad = [...checkSchema(loadSchema('design-data'), data), ...checkRefs(data)];

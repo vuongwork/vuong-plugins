@@ -259,6 +259,14 @@
         "optional": {
           "type": "boolean"
         },
+        "tol": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
         "origin": {
           "enum": [
             "html",

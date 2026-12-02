@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fingerprint } from '../core/pipeline.mjs';
 import { designData, checkRefs, labelsFor, placeLabels, numberedShot, screenSource, tokensOf, main as exportMain } from '../core/export.mjs';
 import { checkSchema, loadSchema } from '../core/schema-check.mjs';
 import { runIds, readHandFiles } from '../core/ids.mjs';
@@ -532,4 +533,23 @@ test('no tokens.json: export writes design-data without ds and does not refuse',
   assert.equal(code, 0, lines.join('\n'));
   assert.ok(!('ds' in rj(h.F, 'export', 'design-data.json')));
   assert.ok(!existsSync(join(h.F, 'export', 'tokens.json')));
+});
+
+test('export writes node.tol from approved figma-stage allowlist entries (--allowlist) and the schema accepts it', async () => {
+  const h = await readyBuilt();
+  const ir = rj(h.ds, 'ir.json'), tree = ir.screens[0].tree;
+  const led = readLedger(h.ids), L = led.screens[Object.keys(led.screens)[0]];
+  const pick = L.nodes.find((n) => n.status === 'official' && n.node && n.node !== tree.id);
+  const al = join(h.d, 'allow.json');
+  const entry = (o) => ({ file: ir.file, screen: String(ir.screens[0].id), node: pick.node, width: 'A', kind: 'approval', stage: 'figma', approved: true, why: ['w'], delta: [-3.13, 0, 1.94, 0], fingerprint: fingerprint(tree, pick.node), reason: 'r', ...o });
+  writeFileSync(al, JSON.stringify([entry(), entry({ stage: 'ds', delta: [9, 9, 9, 9] })]));
+  const lines = [];
+  assert.equal(await exportMain(['--out', h.out, '--ids', h.ids, '--allowlist', al], { log: (m) => lines.push(m), now: () => NOW, launchBrowser: noPw }), 0, lines.join('\n'));
+  const data = rj(h.F, 'export', 'design-data.json');
+  assert.deepEqual(checkSchema(SCHEMA, data), []);
+  const nodes = data.screens[0].nodes;
+  assert.deepEqual(nodes.find((n) => n.id === pick.id).tol, [3.13, 0, 1.94, 0]);
+  assert.equal(nodes.filter((n) => n.tol).length, 1);
+  assert.equal(await exportMain(['--out', h.out, '--ids', h.ids], { log: () => {}, now: () => NOW, launchBrowser: noPw }), 0);
+  assert.ok(rj(h.F, 'export', 'design-data.json').screens[0].nodes.every((n) => n.tol === undefined));
 });

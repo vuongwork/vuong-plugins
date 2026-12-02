@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pagesPayload, pageStatsPayload, checkResult, pickScreens, statsFromPages, pageNotes } from '../core/sample-figma.mjs';
+import { pagesPayload, pageStatsPayload, sampleStatsPayload, screensAsPages, checkResult, pickScreens, statsFromPages, pageNotes } from '../core/sample-figma.mjs';
 
 const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
 const run = (code, figma) => new AsyncFn('figma', code)(figma);
@@ -173,4 +173,88 @@ test('nested SECTIONs (SECTION > SECTION > FRAME) are walked at any depth; n cou
   const grp = await run(pagesPayload(), fakeFigma([{ type: 'GROUP', id: '4:1', name: 'g', visible: true, children: [] }]));
   assert.deepEqual([grp.pages[0].frames.length, grp.pages[0].n], [0, 1]);
   assert.equal((await run(pagesPayload(), fakeFigma([]))).pages[0].n, 0);
+});
+
+// ---- sampleStatsPayload: ONE job over all pages ----
+const fakePages = (pages) => {
+  const list = pages.map((p, i) => ({ id: `1:${i + 1}`, name: p.name, children: p.kids, loadAsync: p.loadAsync || (async () => {}) }));
+  return {
+    mixed: Symbol('mixed'), skipInvisibleInstanceChildren: false,
+    root: { children: list },
+    variables: { getLocalVariablesAsync: async () => [] },
+    getNodeByIdAsync: async (id) => list.find((l) => l.id === id) || null,
+  };
+};
+const mkf = (id, w, h, over = {}) => frame([], { id, name: 'F' + id, width: w, height: h, ...over });
+const nested = () => {
+  const inner = { type: 'SECTION', id: '9:1', name: 'AUTH', visible: true, children: [frame([text('Sign in now')], { id: '2:1', width: 390, height: 844 })] };
+  return [{ type: 'SECTION', id: '9:2', name: 'Mobile', visible: true, children: [inner] }];
+};
+const flat = () => [frame([text('Hello there!!')], { id: '3:1', width: 1280, height: 900, cornerRadius: 4, itemSpacing: 12 })];
+
+test('sample job: one job over two pages (one with nested SECTIONs) = the merge of two page jobs', async () => {
+  const one = await run(sampleStatsPayload(), fakePages([{ name: 'Mobile', kids: nested() }, { name: 'Desktop', kids: flat() }]));
+  assert.doesNotThrow(() => checkResult(JSON.parse(JSON.stringify(one))));
+  assert.equal(one.k, 'sample');
+  assert.deepEqual([one.done, one.left, one.cut], [['1:1', '1:2'], [], false]);
+  const a = await run(pageStatsPayload('1:1'), fakePages([{ name: 'Mobile', kids: nested() }, { name: 'Desktop', kids: flat() }]));
+  const b = await run(pageStatsPayload('1:2'), fakePages([{ name: 'Mobile', kids: nested() }, { name: 'Desktop', kids: flat() }]));
+  assert.deepEqual(statsFromPages([one]), statsFromPages([a, b]));
+  assert.equal(one.nodes, a.nodes + b.nodes);
+  assert.equal(one.chars, a.chars + b.chars);
+  assert.deepEqual(one.screens.map((s) => s.id).sort(), ['2:1', '3:1']);
+});
+
+test('sample job: pages without children are skipped; screens are capped at 12, no names, Components page kept out', async () => {
+  const many = [];
+  for (let i = 0; i < 15; i++) many.push(mkf(`4:${i}`, 400 + i, 800));
+  const comps = [mkf('5:1', 2000, 3000, { name: 'Huge' })];
+  const fig = fakePages([{ name: 'Components', kids: comps }, { name: 'Empty', kids: [] }, { name: 'Screens', kids: many }]);
+  const out = await run(sampleStatsPayload(), fig);
+  assert.equal(out.screens.length, 12);
+  for (const s of out.screens) { assert.deepEqual(Object.keys(s).sort(), ['h', 'id', 'page', 'w']); assert.equal(s.page, 'Screens'); }
+  assert.equal(out.screens[0].w, 414);
+  assert.deepEqual(out.done, ['1:1', '1:3']);
+  // only a Components page has screens: they are kept
+  const only = await run(sampleStatsPayload(), fakePages([{ name: 'Components', kids: comps }]));
+  assert.deepEqual(only.screens.map((s) => s.id), ['5:1']);
+  const pages = screensAsPages(out);
+  assert.deepEqual(pickScreens(pages, 2).map((s) => s.id), ['4:14', '4:13']);
+});
+
+test('sample job: budget hit after page 1 -> left holds page 2 (not cut, page 1 complete)', async () => {
+  const real = Date.now;
+  let clock = 0;
+  Date.now = () => clock;
+  const slow = text('x', {});
+  const seg = slow.getStyledTextSegments;
+  slow.getStyledTextSegments = () => { clock += 9000; return seg(); };
+  let out;
+  try { out = await run(sampleStatsPayload(), fakePages([{ name: 'A', kids: [frame([slow], { id: '2:1' })] }, { name: 'B', kids: flat() }])); } finally { Date.now = real; }
+  assert.deepEqual([out.done, out.left, out.cut], [['1:1'], ['1:2'], false]);
+  assert.equal(out.nodes, 2);
+  assert.doesNotThrow(() => checkResult(out));
+});
+
+test('sample job: a result well under 9,000 chars on a big fake file (counts cut to 16 rows per key)', async () => {
+  const kids = [];
+  for (let i = 0; i < 60; i++) {
+    kids.push(frame([text('Label ' + i, { getStyledTextSegments: () => [{ characters: 'Label ' + i, fontName: { family: 'Font' + (i % 30), style: 'Style' + (i % 7) }, fontSize: 10 + i, lineHeight: { unit: 'PIXELS', value: 12 + i }, letterSpacing: { unit: 'PIXELS', value: i / 10 }, fills: [{ type: 'SOLID', color: { r: i / 100, g: 0.2, b: 0.3 } }] }] })], {
+      id: `6:${i}`, name: 'Frame ' + i, width: 320 + i * 10, height: 700 + i, cornerRadius: i + 1, itemSpacing: i + 1,
+      paddingTop: i, paddingRight: i + 1, paddingBottom: i, paddingLeft: i + 1,
+      fills: [{ type: 'SOLID', color: { r: i / 100, g: 0.5, b: 0.5 } }], strokes: [{ type: 'SOLID', color: { r: 0.1, g: i / 100, b: 0.5 } }],
+      effects: [{ type: 'DROP_SHADOW', visible: true, offset: { x: 0, y: i }, radius: i + 2, spread: 0, color: { r: 0, g: 0, b: 0, a: 0.1 } }],
+    }));
+  }
+  const out = await run(sampleStatsPayload(), fakePages([{ name: 'Screens', kids }]));
+  for (const rows of Object.values(out.counts)) assert.ok(rows.length <= 16);
+  const size = JSON.stringify(out).length;
+  console.log(`# measured: single job result of a 60-frame fake file = ${size} chars`);
+  assert.ok(size < 9000, `${size}`);
+});
+
+test('read-only: no payload creates, appends or uploads', () => {
+  for (const code of [pagesPayload(), pageStatsPayload('1:1'), sampleStatsPayload()]) {
+    for (const w of ['create', 'appendChild', 'upload', 'insertChild', 'setPluginData', 'remove()', 'figma.ui']) assert.ok(!code.includes(w), w);
+  }
 });

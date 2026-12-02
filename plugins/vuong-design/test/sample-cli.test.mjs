@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, writeFileSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { runSample } from '../core/sample.mjs';
 import { fnv } from '../core/figma-encode.mjs';
@@ -36,13 +36,11 @@ function zipFixture(dir, name = 'a.zip', color) {
 // ---- Figma fake bridge: answers each job with a built result ----
 const done = (o) => ({ ...o, h: fnv(JSON.stringify(o)) });
 const PNG = (() => { const b = Buffer.alloc(33); b.writeUInt32BE(0x89504e47, 0); b.writeUInt32BE(0x0d0a1a0a, 4); return b; })();
-const PAGES = done({ k: 'pages', cut: false, pages: [
-  { id: '1:1', name: 'Home', n: 1, frames: [{ id: '2:1', name: 'Login', w: 390, h: 800 }] },
-  { id: '1:2', name: 'Components', n: 1, frames: [{ id: '2:2', name: 'Btn', w: 600, h: 900 }] },
-  { id: '1:3', name: 'Empty', n: 0, frames: [] },
-] });
-const pageResult = (page, nodes = 5) => done({ k: 'page', page, counts: { font: [['Comic Neue X', 20]], fill: [['255,255,255,1', 3]] }, nodes, chars: 20, cut: false, ms: 5 });
-function fakeBridge(seen, tamper = false, pages = PAGES) {
+const COUNTS = { font: [['Comic Neue X', 20]], fill: [['255,255,255,1', 3]] };
+const SCREENS = [{ id: '2:1', page: 'Home', w: 390, h: 800 }, { id: '2:2', page: 'Components', w: 600, h: 900 }];
+const sampleResult = (over = {}) => done({ k: 'sample', counts: COUNTS, nodes: 5, chars: 20, screens: SCREENS, done: ['1:1'], left: [], cut: false, ms: 5, ...over });
+const pageResult = (page, nodes = 5) => done({ k: 'page', page, counts: COUNTS, nodes, chars: 20, cut: false, ms: 5 });
+function fakeBridge(seen, tamper = false, sample = sampleResult()) {
   return async ({ next, onResult }) => {
     const jobs = [];
     let ok = true, reason;
@@ -50,11 +48,8 @@ function fakeBridge(seen, tamper = false, pages = PAGES) {
       seen.push(j);
       let p;
       if (j.kind === 'shot') p = { ok: true, png: PNG };
-      else if (j.key === 'pages') p = { ok: true, text: JSON.stringify(pages) };
-      else {
-        const o = pageResult(j.code.includes('"1:1"') ? '1:1' : '1:2');
-        p = { ok: true, text: JSON.stringify(tamper ? { ...o, nodes: 6 } : o) };
-      }
+      else if (j.key === 'sample') p = { ok: true, text: JSON.stringify(tamper ? { ...sample, nodes: 6 } : sample) };
+      else p = { ok: true, text: JSON.stringify(pageResult(j.code.match(/"(\d+:\d+)"/)[1])) };
       const r = await onResult(j, p);
       jobs.push({ key: j.key, ok: r.ok });
       if (!r.ok) { ok = false; reason = r.msg; break; }
@@ -152,7 +147,7 @@ test('blocked hosts become a warning line', { skip }, async () => {
   assert.ok(r.lines.some((l) => /styles may be missing: blocked https:\/\/evil\.example\.com/.test(l)), r.lines.join('\n'));
 });
 
-test('Figma bridge: shot from a page that is not Components, source done, stats merged', async () => {
+test('Figma bridge: one job reads the file, shot from a page that is not Components, source done', async () => {
   const out = join(tmp(), 'out');
   const seen = [];
   const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen) });
@@ -161,44 +156,52 @@ test('Figma bridge: shot from a page that is not Components, source done, stats 
   assert.equal(s.kind, 'figma');
   assert.equal(s.status, 'done');
   assert.equal(s.shots.length, 1);
-  assert.equal(seen.filter((j) => j.kind === 'shot')[0].root, '2:1');
-  assert.equal(seen.filter((j) => j.key.startsWith('page-')).length, 2); // the empty page is skipped
-  assert.equal(json(join(out, 'sample', s.stats)).nodes, 10);
+  assert.deepEqual(seen.map((j) => j.key), ['sample', 'shot-01']);
+  assert.equal(seen[1].root, '2:1');
+  assert.equal(json(join(out, 'sample', s.stats)).nodes, 5);
   assert.ok(r.lines.includes('font not in Figma: Comic Neue X'));
   assert.ok(r.lines.at(-1).startsWith('sample.json:'));
+  for (const j of seen.filter((x) => x.kind === 'code')) for (const w of ['create', 'appendChild', 'upload']) assert.ok(!j.code.includes(w), w);
 });
 
-test('Figma bridge: pages with children but no frames are measured, empty pages are not; nested-section frames give the shots', async () => {
-  const pages = done({ k: 'pages', cut: false, pages: [
-    { id: '1:1', name: 'Screens', n: 2, frames: [{ id: '3:1', name: 'AUTH-01-M', w: 390, h: 844 }, { id: '3:2', name: 'D-01', w: 1352, h: 900 }] },
-    { id: '1:3', name: 'Loose', n: 4, frames: [] },
-    { id: '1:4', name: 'Empty', n: 0, frames: [] },
-  ] });
+test('Figma bridge: pages left by the budget get one page job each, merged, with a note', async () => {
   const out = join(tmp(), 'out');
   const seen = [];
-  const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen, false, pages) });
+  const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen, false, sampleResult({ left: ['1:2', '1:3'] })) });
   assert.equal(r.code, 0, r.lines.join('\n'));
-  assert.deepEqual(seen.filter((j) => j.key.startsWith('page-')).map((j) => j.key), ['page-01', 'page-02']);
-  assert.ok(seen[1].code.includes('"1:1"') && seen[2].code.includes('"1:3"'));
-  assert.equal(seen.filter((j) => j.kind === 'shot')[0].root, '3:2');
+  assert.deepEqual(seen.map((j) => j.key), ['sample', 'page-01', 'page-02', 'shot-01']);
+  assert.ok(seen[1].code.includes('"1:2"') && seen[2].code.includes('"1:3"'));
+  const s = json(sampleFile(out)).sources[0];
+  assert.equal(json(join(out, 'sample', s.stats)).nodes, 15);
+  assert.ok(s.notes.some((n) => /2 pages? went to a second round/.test(n)), s.notes.join('|'));
 });
 
 test('Figma bridge: a changed result stops the run and names the job', async () => {
   const out = join(tmp(), 'out');
   const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge([], true) });
   assert.notEqual(r.code, 0);
-  assert.ok(r.lines.some((l) => /hash mismatch/.test(l) && /page-01/.test(l)), r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => /hash mismatch/.test(l) && /sample/.test(l)), r.lines.join('\n'));
 });
 
-test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + screenshots, then done', async () => {
+test('Figma bridge: a file with nothing readable gets a note and no shots', async () => {
+  const out = join(tmp(), 'out');
+  const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge([], false, sampleResult({ nodes: 0, chars: 0, counts: {}, screens: [], done: [] })) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  const s = json(sampleFile(out)).sources[0];
+  assert.equal(s.stats, null);
+  assert.ok(s.notes.some((n) => /nothing readable/.test(n)));
+});
+
+test('Figma courier: round 1 writes sample.js only (retype pair), stats + screenshots, then done', async () => {
   const out = join(tmp(), 'out');
   const r1 = await run(['--out', out, '--main', LINK, '--route', 'courier']);
   assert.equal(r1.code, 0, r1.lines.join('\n'));
-  const j1 = json(sampleFile(out));
-  const s = j1.sources[0];
+  const s = json(sampleFile(out)).sources[0];
   assert.equal(s.status, 'figma-pending');
   const F = join(out, 'sample', s.id, 'figma');
-  assert.ok(existsSync(join(F, 'pages.js')));
+  assert.deepEqual(readdirSync(F).sort(), ['courier.txt', 'sample.js'], 'no PNG, no carrier.js, no pages.js');
+  assert.equal(readFileSync(join(F, 'courier.txt'), 'utf8'), `${join(F, 'sample.js')} -> ${join(F, 'sample.json')}\n`);
+  for (const w of ['create', 'appendChild', 'upload']) assert.ok(!readFileSync(join(F, 'sample.js'), 'utf8').includes(w), w);
   const instr = r1.lines.find((l) => /^then run again: /.test(l));
   const script = fileURLToPath(new URL('../core/sample.mjs', import.meta.url));
   assert.equal(instr, `then run again: node ${script} --out ${out} --ingest`);
@@ -206,26 +209,17 @@ test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + scree
 
   const miss = await run(['--out', out, '--ingest']);
   assert.notEqual(miss.code, 0);
-  assert.ok(miss.lines.some((l) => l.includes(join(F, 'pages.json'))));
+  assert.ok(miss.lines.some((l) => l.includes(join(F, 'sample.json'))));
 
-  writeFileSync(join(F, 'pages.json'), JSON.stringify(PAGES));
-  const r2 = await run(['--out', out, '--ingest']);
-  assert.equal(r2.code, 0, r2.lines.join('\n'));
-  assert.ok(existsSync(join(F, 'page-01.js')) && existsSync(join(F, 'page-02.js')) && !existsSync(join(F, 'page-03.js')));
-
-  const r3a = await run(['--out', out, '--ingest']);
-  assert.notEqual(r3a.code, 0);
-  assert.ok(r3a.lines.some((l) => l.includes(join(F, 'page-01.json'))));
-
-  writeFileSync(join(F, 'page-01.json'), JSON.stringify({ ...pageResult('1:1'), nodes: 9 })); // changed after hashing
-  writeFileSync(join(F, 'page-02.json'), JSON.stringify(pageResult('1:2')));
+  writeFileSync(join(F, 'sample.json'), JSON.stringify({ ...sampleResult(), nodes: 6 })); // changed after hashing
   const bad = await run(['--out', out, '--ingest']);
   assert.notEqual(bad.code, 0);
-  assert.ok(bad.lines.some((l) => l.includes(join(F, 'page-01.json')) && /hash mismatch/.test(l)));
+  assert.ok(bad.lines.some((l) => l.includes(join(F, 'sample.json')) && /hash mismatch/.test(l)));
 
-  writeFileSync(join(F, 'page-01.json'), JSON.stringify(pageResult('1:1')));
-  const r3 = await run(['--out', out, '--ingest']);
+  writeFileSync(join(F, 'sample.json'), JSON.stringify(sampleResult()));
+  const r3 = await run(['--out', out, '--ingest']); // nothing left: straight to the screenshots
   assert.equal(r3.code, 0, r3.lines.join('\n'));
+  assert.ok(!existsSync(join(F, 'page-01.js')));
   const shotLine = r3.lines.find((l) => /get_screenshot nodeId 2:1 -> /.test(l));
   assert.ok(shotLine, r3.lines.join('\n'));
   assert.equal(json(sampleFile(out)).sources[0].status, 'figma-pending');
@@ -235,15 +229,44 @@ test('Figma courier: round 1 script, round 2 page scripts, round 3 stats + scree
   const badPng = await run(['--out', out, '--ingest']);
   assert.notEqual(badPng.code, 0);
   assert.ok(badPng.lines.some((l) => l.includes(png) && /not a PNG/.test(l)), badPng.lines.join('\n'));
-  assert.equal(json(sampleFile(out)).sources[0].status, 'figma-pending');
   writeFileSync(png, PNG);
   const r4 = await run(['--out', out, '--ingest']);
   assert.equal(r4.code, 0, r4.lines.join('\n'));
   const fin = json(sampleFile(out)).sources[0];
   assert.equal(fin.status, 'done');
   assert.equal(fin.shots.length, 1);
-  assert.equal(json(join(out, 'sample', fin.stats)).nodes, 10);
+  assert.equal(json(join(out, 'sample', fin.stats)).nodes, 5);
   assert.ok(r4.lines.length <= 15);
+});
+
+test('Figma courier: pages left by the budget get page-NN.js, their results are merged', async () => {
+  const out = join(tmp(), 'out');
+  await run(['--out', out, '--main', LINK, '--route', 'courier']);
+  const s = json(sampleFile(out)).sources[0];
+  const F = join(out, 'sample', s.id, 'figma');
+  writeFileSync(join(F, 'sample.json'), JSON.stringify(sampleResult({ left: ['1:2', '1:3'] })));
+  const r2 = await run(['--out', out, '--ingest']);
+  assert.equal(r2.code, 0, r2.lines.join('\n'));
+  assert.ok(existsSync(join(F, 'page-01.js')) && existsSync(join(F, 'page-02.js')) && !existsSync(join(F, 'page-03.js')));
+  assert.ok(readFileSync(join(F, 'page-01.js'), 'utf8').includes('"1:2"') && readFileSync(join(F, 'page-02.js'), 'utf8').includes('"1:3"'));
+  assert.equal(readFileSync(join(F, 'courier.txt'), 'utf8').trim().split('\n').length, 2);
+  const miss = await run(['--out', out, '--ingest']);
+  assert.ok(miss.lines.some((l) => l.includes(join(F, 'page-01.json'))));
+  writeFileSync(join(F, 'page-01.json'), JSON.stringify(pageResult('1:2')));
+  writeFileSync(join(F, 'page-02.json'), JSON.stringify({ ...pageResult('1:3'), nodes: 9 })); // changed
+  const bad = await run(['--out', out, '--ingest']);
+  assert.equal(bad.code, 1);
+  assert.ok(bad.lines.some((l) => l.includes(join(F, 'page-02.json')) && /hash mismatch/.test(l)));
+  writeFileSync(join(F, 'page-02.json'), JSON.stringify(pageResult('1:3')));
+  const r3 = await run(['--out', out, '--ingest']);
+  assert.equal(r3.code, 0, r3.lines.join('\n'));
+  assert.ok(r3.lines.some((l) => /get_screenshot nodeId 2:1/.test(l)));
+  const png = r3.lines.find((l) => /get_screenshot/.test(l)).split(' -> ')[1];
+  writeFileSync(png, PNG);
+  await run(['--out', out, '--ingest']);
+  const fin = json(sampleFile(out)).sources[0];
+  assert.equal(json(join(out, 'sample', fin.stats)).nodes, 15);
+  assert.ok(fin.notes.some((n) => /2 pages? went to a second round/.test(n)), fin.notes.join('|'));
 });
 
 test('warning lines are cut with "… N more"', async () => {
@@ -258,20 +281,10 @@ test('warning lines are cut with "… N more"', async () => {
   assert.ok(r.lines.at(-1).startsWith('sample.json:'));
 });
 
-test('courier agent names the sample.mjs files (pages.js, page-NN.js)', () => {
+test('courier agent names the sample.mjs files (sample.js, page-NN.js) and forbids the carrier', () => {
   const t = readFileSync(new URL('../agents/vd-figma-courier.md', import.meta.url), 'utf8');
-  assert.match(t, /pages\.js/);
+  assert.match(t, /sample\.js/);
   assert.match(t, /page-NN\.js/);
+  assert.match(t, /No upload_assets/);
 });
 
-test('Figma courier: a page with children but no frames still gets a stats script; an empty page does not', async () => {
-  const out = join(tmp(), 'out');
-  await run(['--out', out, '--main', LINK, '--route', 'courier']);
-  const s = json(sampleFile(out)).sources[0];
-  const F = join(out, 'sample', s.id, 'figma');
-  writeFileSync(join(F, 'pages.json'), JSON.stringify(done({ k: 'pages', cut: false, pages: [
-    { id: '1:3', name: 'Loose', n: 3, frames: [] }, { id: '1:4', name: 'Empty', n: 0, frames: [] }] })));
-  const r = await run(['--out', out, '--ingest']);
-  assert.equal(r.code, 0, r.lines.join('\n'));
-  assert.ok(existsSync(join(F, 'page-01.js')) && !existsSync(join(F, 'page-02.js')));
-});

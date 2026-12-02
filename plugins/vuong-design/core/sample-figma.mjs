@@ -1,4 +1,4 @@
-// Reads a Figma file as a UI sample (plan 9). Two payloads run inside Figma (the body of an async function taking `figma`: the
+// Reads a Figma file as a UI sample (plan 9). Three payloads run inside Figma (the body of an async function taking `figma`: the
 // local bridge or the official MCP use_figma); Node checks and merges what they return into the shared stats (sample-stats.mjs).
 //
 //  - pagesPayload() -> string: returns { k: 'pages', pages: [{ id, name, n, frames: [{ id, name, w, h }] }], cut, h }. frames = top-level
@@ -11,14 +11,20 @@
 //    family. Hidden nodes (and their subtrees) are not counted, icon-font text segments are dropped in Figma, `mixed` radius
 //    counts each distinct non-zero corner, gap counts itemSpacing once per auto-layout frame (+ counterAxisSpacing of a wrap
 //    frame when it differs). screenW = width of screens (top-level frames, or frames in SECTIONs at any depth; a SECTION is not counted itself) >= 320 wide. The walk stops after 8 s: cut: true (statsFromPages -> pageNotes). Normalisation happens only in Node (statsFromPages), with padKey / shadowKey shared with the HTML reader.
-//  - Both payloads set figma.skipInvisibleInstanceChildren = true and end with `return {...o, h: H(JSON.stringify(o))}`, H = fnv of
+//  - sampleStatsPayload() -> string: ONE job over every page with children (the walk of pageStatsPayload, one copy) on one shared 8 s
+//    budget: returns { k: 'sample', counts (cut to TOP_N rows per key), nodes, chars, screens: [{ id, page (name), w, h }] (at most 12, no
+//    names, pages named like components kept out when others have screens), done: [pageId], left: [pageId] (not reached when the budget
+//    ran out; read them with pageStatsPayload), cut, ms, h }. screensAsPages(res) turns screens into pickScreens input. Payloads only read.
+//  - All payloads set figma.skipInvisibleInstanceChildren = true and end with `return {...o, h: H(JSON.stringify(o))}`, H = fnv of
 //    figma-encode.mjs (its source is embedded, one copy); checkResult(obj) -> obj throws when h does not match.
 //  - pickScreens(pages, n) -> [{ id, name, w, h, page }]: skips pages named like component / cover / archive / playground / _x / -x
 //    and frames named _x; frames w >= 320; biggest w*h first; n of them; no frame left -> the page filter is dropped.
 //  - statsFromPages(results) -> Stats { source: 'measured' } merged from the page results.
 import { fnv } from './figma-encode.mjs';
 import { ICON_FONT_SOURCE } from './font-map.mjs';
-import { newCounts, bump, normColor, typeKey, padKey, shadowKey, toStats } from './sample-stats.mjs';
+import { newCounts, bump, normColor, typeKey, padKey, shadowKey, toStats, TOP_N } from './sample-stats.mjs';
+
+const MAX_CAND = 12;
 
 const HEAD = `figma.skipInvisibleInstanceChildren = true;
 const H = ${fnv.toString()};
@@ -43,18 +49,17 @@ return done({ k: 'pages', pages, cut });
 `;
 }
 
-export function pageStatsPayload(pageId) {
-  return `${HEAD}const t0 = Date.now();
-const ICON = new RegExp(${JSON.stringify(ICON_FONT_SOURCE)}, 'i');
-const page = await figma.getNodeByIdAsync(${JSON.stringify(String(pageId))});
-await page.loadAsync();
+// the walk both payloads share (one copy): counters C, walk(), screen(); a payload sets `page` (a loaded page) and calls read()
+const STATS_CORE = `const ICON = new RegExp(${JSON.stringify(ICON_FONT_SOURCE)}, 'i');
 const C = {};
 const bump = (k, v, w = 1) => { if (v == null || v === '') return; const m = C[k] || (C[k] = new Map()); m.set(v, (m.get(v) || 0) + w); };
 const r2 = (x) => Math.round(x * 100) / 100;
 const col = (c, o) => Math.round(c.r * 255) + ',' + Math.round(c.g * 255) + ',' + Math.round(c.b * 255) + ',' + r2((c.a == null ? 1 : c.a) * (o == null ? 1 : o));
 const vname = {};
 try { for (const v of await figma.variables.getLocalVariablesAsync()) vname[v.id] = v.name; } catch (e) {}
+let page = null;
 let nodes = 0, chars = 0, cut = false;
+const cand = [];
 const paint = (key, ps) => {
   if (!Array.isArray(ps)) return;
   for (const p of ps) {
@@ -109,12 +114,41 @@ const walk = (n) => {
 };
 const screen = (f) => {
   if (f.type === 'SECTION') { if (f.visible !== false) for (const g of f.children) screen(g); }
-  else if (['FRAME', 'COMPONENT', 'COMPONENT_SET'].includes(f.type) && f.visible !== false && f.width >= 320) bump('screenW', px(f.width));
+  else if (['FRAME', 'COMPONENT', 'COMPONENT_SET'].includes(f.type) && f.visible !== false && f.width >= 320) { bump('screenW', px(f.width)); if (!f.name.startsWith('_')) cand.push({ id: f.id, page: page.name, w: Math.round(f.width), h: Math.round(f.height) }); }
 };
-for (const f of page.children) { screen(f); walk(f); }
+const read = () => { for (const f of page.children) { screen(f); walk(f); } };
+`;
+
+export function pageStatsPayload(pageId) {
+  return `${HEAD}const t0 = Date.now();
+${STATS_CORE}page = await figma.getNodeByIdAsync(${JSON.stringify(String(pageId))});
+await page.loadAsync();
+read();
 const counts = {};
 for (const k of Object.keys(C)) counts[k] = [...C[k]];
 return done({ k: 'page', page: ${JSON.stringify(String(pageId))}, counts, nodes, chars, cut, ms: Date.now() - t0 });
+`;
+}
+
+// ONE job over every page that has children, one shared 8 s budget; counts cut to TOP_N rows per key, screens to 12 candidates
+export function sampleStatsPayload() {
+  return `${HEAD}const t0 = Date.now();
+${STATS_CORE}const SKIP = new RegExp(${JSON.stringify(SKIP_PAGE.source)}, 'i');
+const doneIds = [], left = [];
+for (const pg of figma.root.children) {
+  if (cut || Date.now() - t0 > 8000) { left.push(pg.id); continue; }
+  await pg.loadAsync();
+  if (!pg.children.length) continue;
+  page = pg;
+  read();
+  doneIds.push(pg.id);
+}
+const counts = {};
+for (const k of Object.keys(C)) counts[k] = [...C[k]].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, ${TOP_N});
+let pool = cand.filter((c) => !SKIP.test(c.page));
+if (!pool.length) pool = cand;
+const screens = pool.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, ${MAX_CAND});
+return done({ k: 'sample', counts, nodes, chars, screens, done: doneIds, left, cut, ms: Date.now() - t0 });
 `;
 }
 
@@ -147,7 +181,17 @@ const rawColor = (s) => {
 
 // one line per page job that stopped at its time budget (the numbers are of the part read)
 export function pageNotes(results) {
-  return results.filter((r) => r && r.cut).map((r) => (r.k === 'pages' ? 'page list: stopped after 8 s, some pages are missing' : `page ${r.page}: stopped after 8 s, the numbers cover only the part read (${r.nodes} nodes)`));
+  return results.filter((r) => r && r.cut).map((r) => (r.k === 'pages' ? 'page list: stopped after 8 s, some pages are missing' : `${r.k === 'sample' ? 'pages read in one job' : `page ${r.page}`}: stopped after 8 s, the numbers cover only the part read (${r.nodes} nodes)`));
+}
+
+// the screens of a 'sample' result ([{ id, page: page name, w, h }]) as pages for pickScreens (no frame names are kept)
+export function screensAsPages(res) {
+  const by = new Map();
+  for (const s of (res && res.screens) || []) {
+    if (!by.has(s.page)) by.set(s.page, { id: s.page, name: s.page, frames: [] });
+    by.get(s.page).frames.push({ id: s.id, name: '', w: s.w, h: s.h });
+  }
+  return [...by.values()];
 }
 
 export function statsFromPages(results) {

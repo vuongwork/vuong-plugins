@@ -535,6 +535,26 @@ test('no tokens.json: export writes design-data without ds and does not refuse',
   assert.ok(!existsSync(join(h.F, 'export', 'tokens.json')));
 });
 
+test('export writes copies[k].tol for an entry on a list copy, nothing on the template, and the schema accepts it', async () => {
+  const h = await readyBuilt();
+  const ir = rj(h.ds, 'ir.json'), tree = ir.screens[0].tree;
+  const led = readLedger(h.ids), L = led.screens[Object.keys(led.screens)[0]];
+  const tpl = L.nodes.find((n) => n.status === 'official' && (n.copies || []).some((c) => c.node));
+  assert.ok(tpl, 'fixture has a list template with copies');
+  const cp = tpl.copies.find((c) => c.node);
+  const al = join(h.d, 'allow-copy.json');
+  writeFileSync(al, JSON.stringify([{ file: ir.file, screen: String(ir.screens[0].id), node: cp.node, width: 'A', kind: 'approval', stage: 'figma', approved: true, why: ['w'], delta: [0, 1.5, -2, 0], fingerprint: fingerprint(tree, cp.node), reason: 'r' }]));
+  const lines = [];
+  assert.equal(await exportMain(['--out', h.out, '--ids', h.ids, '--allowlist', al], { log: (m) => lines.push(m), now: () => NOW, launchBrowser: noPw }), 0, lines.join('\n'));
+  const data = rj(h.F, 'export', 'design-data.json');
+  assert.deepEqual(checkSchema(SCHEMA, data), []);
+  const x = data.screens[0].nodes.find((n) => n.id === tpl.id);
+  assert.deepEqual(x.copies.find((c) => c.i === String(cp.i)).tol, [0, 1.5, 2, 0]);
+  assert.equal(x.copies.filter((c) => c.tol).length, 1);
+  assert.equal(x.tol, undefined);
+  assert.ok(data.screens[0].loops.every((l) => l.copies.every((c) => c.tol === undefined)));
+});
+
 test('export writes node.tol from approved figma-stage allowlist entries (--allowlist) and the schema accepts it', async () => {
   const h = await readyBuilt();
   const ir = rj(h.ds, 'ir.json'), tree = ir.screens[0].tree;

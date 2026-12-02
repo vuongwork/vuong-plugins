@@ -29,6 +29,11 @@ test('tol: a ledger node that is not official is ignored', () => {
   const l = { nodes: [{ id: 'S1-AU-01', node: 'n.1', status: 'proposed' }] };
   assert.deepEqual(tolOf({ allowlist: [e()], file: 'app.html', screenRaw: 'S1', tree, ledgerScreen: l }), {});
 });
+test('tol: an entry on a list copy gives the key "<ID>|<i>" and nothing on the template', () => {
+  const l = { nodes: [{ id: 'S1-LI-01', node: 'n.0', status: 'official', copies: [{ i: '2', node: 'n.1' }, { i: '3', node: 'n.2' }] }] };
+  const t = { id: 'n', tag: 'div', kids: [{ id: 'n.0', tag: 'li', cls: 'r' }, { id: 'n.1', tag: 'span', cls: 'x', runs: [{ t: 'Hello' }] }] };
+  assert.deepEqual(tolOf({ allowlist: [e()], file: 'app.html', screenRaw: 'S1', tree: t, ledgerScreen: l }), { 'S1-LI-01|2': [0, 0, 2.4, 0] });
+});
 test('tol: an all-zero delta gives no tol', () => {
   assert.deepEqual(run([e({ delta: [0, 0, 0, 0] })]), {});
 });

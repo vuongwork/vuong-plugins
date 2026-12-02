@@ -42,7 +42,7 @@
 // (--allowlist <json>; with --project the project's allowlist, a file that does not exist gives no tol).
 //
 // designData({ ledger, decoded, scans, components, ir, edited, project, generatedAt, cmpFigma, ds, tol }) -> design data
-//   tol = { [screen code]: { [ID]: [dx, dy, dw, dh] } } (tolOf per screen)
+//   tol = { [screen code]: { [ID or '<ID>|<i>' of a list copy]: [dx, dy, dw, dh] } } (tolOf per screen); copies[k].tol
 //   ledger = readLedger(); decoded = { [screen code]: N } (N[IR path] = { fid, A, B }); scans = { [screen code]: hand
 //   file }; edited = Set of screen codes; cmpFigma = { [component key]: Figma id }; components (components.json) unused
 //   (the ledger has the component keys).
@@ -184,13 +184,15 @@ export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new 
       if (e.inCopy) x.inCopy = String(e.inCopy);
       const t = e.node != null ? textOf(irN.get(e.node)) : undefined;
       if (t !== undefined && e.origin !== 'figma') x.text = t;
-      const cs = [];
+      const cs = [], ctol = new Map();
       for (const c of e.copies || []) {
         if (c.origin === 'figma' && c.status !== 'official') continue;
         const q = place(e.id, String(c.i), c.node, c.figma);
         cs.push({ i: String(c.i), figma: q.figma, box: q.box });
+        const ct = tol[code] && tol[code][`${e.id}|${c.i}`];
+        if (ct) ctol.set(String(c.i), ct);
       }
-      if (cs.length) x.copies = cs.map(({ i, figma }) => ({ i, figma }));
+      if (cs.length) x.copies = cs.map(({ i, figma }) => ({ i, figma, ...(ctol.has(i) ? { tol: ctol.get(i) } : {}) }));
       copiesOf.set(e.id, cs);
       nodes.push(x);
     }

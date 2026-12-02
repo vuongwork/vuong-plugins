@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 
 const skip = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
 
@@ -143,4 +144,67 @@ test('newContext blocks service workers', async () => {
 test('sample Chromium args turn off non-proxied WebRTC UDP', async () => {
   const { SAMPLE_CHROMIUM_ARGS } = await import('../core/sample-html.mjs');
   assert.ok(SAMPLE_CHROMIUM_ARGS.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
+});
+
+// ---- DNS: the sample browser resolves nothing but ALLOW_HOSTS (a DNS name can carry data; preconnect / dns-prefetch are not routed) ----
+test('sample Chromium args: host resolver maps everything to NOTFOUND except ALLOW_HOSTS', async () => {
+  const { SAMPLE_CHROMIUM_ARGS, ALLOW_HOSTS } = await import('../core/sample-html.mjs');
+  const rules = SAMPLE_CHROMIUM_ARGS.find((a) => a.startsWith('--host-resolver-rules='));
+  assert.equal(rules, `--host-resolver-rules=MAP * ~NOTFOUND, ${ALLOW_HOSTS.map((h) => `EXCLUDE ${h}`).join(', ')}`);
+});
+
+async function sampleBrowser() {
+  const { SAMPLE_CHROMIUM_ARGS } = await import('../core/sample-html.mjs');
+  const { launchBrowser } = await import('../core/browser.mjs');
+  return launchBrowser({ args: SAMPLE_CHROMIUM_ARGS });
+}
+
+test('sample browser: a host name or IP outside ALLOW_HOSTS is never resolved (nothing reaches the listener, even unrouted)', { skip }, async () => {
+  const http = await import('node:http');
+  const hits = [];
+  const srv = http.createServer((req, res) => { hits.push(req.url); res.end('x'); });
+  srv.on('connection', () => hits.push('conn'));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const b = await sampleBrowser();
+  try {
+    const p = await (await b.newContext()).newPage(); // no route(): only the resolver rules stand between the page and the listener
+    const errs = [];
+    p.on('requestfailed', (q) => errs.push(q.failure().errorText));
+    await p.goto(pathToFileURL(page('dns.html', `<!doctype html><link rel="preconnect" href="http://localhost:${port}"><link rel="dns-prefetch" href="//localhost:${port}"><p>x</p>
+      <img src="http://localhost:${port}/img"><img src="http://127.0.0.1:${port}/ip">`)).href);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.deepEqual(hits, [], JSON.stringify(hits));
+    assert.ok(errs.length >= 2 && errs.every((e) => /ERR_NAME_NOT_RESOLVED/.test(e)), JSON.stringify(errs));
+  } finally { await b.close(); srv.close(); }
+});
+
+test('sample browser + measureHtml: dns-prefetch / preconnect / img to a blocked host: nothing reaches the listener', { skip }, async () => {
+  const http = await import('node:http');
+  const hits = [];
+  const srv = http.createServer((req, res) => { hits.push(req.url); res.end('x'); });
+  srv.on('connection', () => hits.push('conn'));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const b = await sampleBrowser();
+  try {
+    const f = page('dns2.html', `<!doctype html><p>x</p><img src="http://localhost:${port}/img"><script>
+      for (const [rel, h] of [['dns-prefetch', '//secret.localhost:${port}'], ['preconnect', 'http://localhost:${port}']]) { const l = document.createElement('link'); l.rel = rel; l.href = h; document.head.appendChild(l); }
+    </script>`);
+    const r = await measureHtml(b, f, { widths: [390], idleMs: 1500 });
+    await new Promise((res) => setTimeout(res, 500));
+    assert.deepEqual(hits, [], JSON.stringify(hits));
+    assert.ok(r.blocked.includes(`http://localhost:${port}`), JSON.stringify(r.blocked));
+  } finally { await b.close(); srv.close(); }
+});
+
+test('sample browser: the allowed hosts still load (skipped offline)', { skip }, async (t) => {
+  const dns = await import('node:dns/promises');
+  try { await dns.lookup('fonts.googleapis.com'); } catch { t.skip('offline: fonts.googleapis.com does not resolve'); return; }
+  const b = await sampleBrowser();
+  try {
+    const f = page('ok.html', `<!doctype html><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><p style="font-family:Inter">x</p>`);
+    const r = await measureHtml(b, f, { widths: [390] });
+    assert.deepEqual([r.blocked, r.failed], [[], []], JSON.stringify(r));
+  } finally { await b.close(); }
 });

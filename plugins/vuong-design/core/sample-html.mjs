@@ -6,7 +6,8 @@
 //    answered inside Playwright (routeWebSocket, closed; never connected to its server) and its origin listed in `blocked`; a
 //    Playwright without routeWebSocket (< 1.48) refuses to render. Service workers are blocked; RTCPeerConnection /
 //    RTCDataChannel / WebTransport are removed before any page script runs (STUN / TURN never leave), and SAMPLE_CHROMIUM_ARGS
-//    (for launchBrowser) also turns off non-proxied WebRTC UDP.
+//    (for launchBrowser) resolves no host but ALLOW_HOSTS (no DNS lookup, preconnect or dns-prefetch elsewhere, IP literals too)
+//    and turns off non-proxied WebRTC UDP.
 //  - SAMPLE_WIDTHS = [390, 1280]: one browser context per width; SHOT_MAX_H = 4000: screenshots are cut at this height.
 //  - measureHtml(browser, file, { widths, shotDir, shotName }) -> { stats, shots, blocked, failed, notes }
 //      stats   Stats (source 'measured'), widths merged with mergeStats. Counted per visible element (size > 0, not
@@ -26,7 +27,13 @@ import { ICON_FONT_SOURCE, firstFamily, isIconFont } from './font-map.mjs';
 export const ALLOW_HOSTS = ['cdn.tailwindcss.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 export const SAMPLE_WIDTHS = [390, 1280];
 export const SHOT_MAX_H = 4000;
-export const SAMPLE_CHROMIUM_ARGS = ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp'];
+// switches for the browser that renders samples (launchBrowser({ args })): the host resolver answers NOTFOUND for every name and
+// IP but ALLOW_HOSTS (a DNS name can carry data, and preconnect / dns-prefetch never pass route()); no DNS prefetch; no non-proxied WebRTC UDP
+export const SAMPLE_CHROMIUM_ARGS = [
+  `--host-resolver-rules=MAP * ~NOTFOUND, ${ALLOW_HOSTS.map((h) => `EXCLUDE ${h}`).join(', ')}`,
+  '--dns-prefetch-disable',
+  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+];
 
 // runs in every frame before the page's scripts: no WebRTC and no WebTransport (Playwright cannot route either)
 const NO_RTC = `for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate', 'RTCSessionDescription', 'WebTransport']) {

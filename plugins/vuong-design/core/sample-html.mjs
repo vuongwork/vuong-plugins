@@ -1,0 +1,131 @@
+// Measures a UI sample page (plan 9): renders it in local Chromium with JS on and counts its computed styles into the
+// shared stats schema (core/sample-stats.mjs).
+//
+//  - ALLOW_HOSTS: the only https hosts a sample may load from (Tailwind CDN, Google Fonts); file: and data: pass too.
+//    Every other request is aborted and its origin listed in `blocked`.
+//  - SAMPLE_WIDTHS = [390, 1280]: one browser context per width; SHOT_MAX_H = 4000: screenshots are cut at this height.
+//  - measureHtml(browser, file, { widths, shotDir, shotName }) -> { stats, shots, blocked, failed }
+//      stats   Stats (source 'measured'), widths merged with mergeStats. Counted per visible element (size > 0, not
+//              visibility:hidden): fill, stroke (top border colour), radius (border-top-left-radius, e.g. '9999px'),
+//              gap / pad of flex / grid boxes (px numbers, no unit), shadow, and text (direct text nodes only, weight =
+//              characters: textColor, font = first family minus icon fonts, type), screenW.
+//      shots   <shotDir>/<shotName>-<w>.png per width (only when shotDir is given).
+//      blocked origins that were aborted (no duplicates); failed origins whose request failed for another reason.
+//  The page function returns raw computed values only; colours, type keys and counting happen here in Node.
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { newCounts, bump, normColor, typeKey, toStats, mergeStats } from './sample-stats.mjs';
+import { ICON_FONT_SOURCE, firstFamily, isIconFont } from './font-map.mjs';
+
+export const ALLOW_HOSTS = ['cdn.tailwindcss.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+export const SAMPLE_WIDTHS = [390, 1280];
+export const SHOT_MAX_H = 4000;
+
+const originOf = (url) => { try { return new URL(url).origin; } catch { return url; } };
+
+function allowed(url) {
+  if (url.startsWith('file:') || url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('about:')) return true;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && ALLOW_HOSTS.includes(u.hostname);
+  } catch { return false; }
+}
+
+// Runs inside the page (no imports): raw computed values only.
+function collect({ iconFont }) {
+  const iconRe = new RegExp(iconFont, 'i');
+  const out = { els: [], texts: [] };
+  const cleanFam = (f) => f.trim().replace(/^["']|["']$/g, '').trim();
+  for (const el of document.querySelectorAll('body, body *')) {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    const flex = /flex|grid/.test(cs.display);
+    out.els.push({
+      bg: cs.backgroundColor,
+      bc: cs.borderTopColor, bw: cs.borderTopWidth, bs: cs.borderTopStyle,
+      rad: cs.borderTopLeftRadius,
+      rg: flex ? cs.rowGap : '', cg: flex ? cs.columnGap : '', pad: flex ? cs.padding : '',
+      sh: cs.boxShadow,
+    });
+    let chars = 0;
+    for (const n of el.childNodes) if (n.nodeType === 3) chars += n.textContent.replace(/\s+/g, ' ').trim().length;
+    if (chars) {
+      const fams = cs.fontFamily.split(',').map(cleanFam);
+      out.texts.push({
+        chars, color: cs.color, family: fams[0], icon: fams.some((f) => iconRe.test(f)),
+        size: cs.fontSize, lh: cs.lineHeight, weight: cs.fontWeight, italic: cs.fontStyle === 'italic',
+      });
+    }
+  }
+  out.height = Math.ceil(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+  return out;
+}
+
+const px = (v) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : '';
+};
+const pxList = (v) => String(v).split(/\s+/).map(px).join(' ');
+
+function count(raw, width) {
+  const c = newCounts();
+  c.nodes = raw.els.length;
+  for (const e of raw.els) {
+    bump(c, 'fill', normColor(e.bg));
+    if (e.bs !== 'none' && parseFloat(e.bw) > 0) bump(c, 'stroke', normColor(e.bc));
+    if (parseFloat(e.rad) > 0) bump(c, 'radius', e.rad);
+    for (const g of [e.rg, e.cg]) if (g && g !== 'normal' && parseFloat(g) > 0) bump(c, 'gap', px(g));
+    if (/[1-9]/.test(e.pad || '')) bump(c, 'pad', pxList(e.pad));
+    if (e.sh && e.sh !== 'none') bump(c, 'shadow', e.sh);
+  }
+  for (const t of raw.texts) {
+    c.chars += t.chars;
+    bump(c, 'textColor', normColor(t.color), t.chars);
+    const fam = firstFamily(t.family);
+    if (!t.icon && !isIconFont(fam)) bump(c, 'font', fam, t.chars);
+    bump(c, 'type', typeKey({ size: t.size, lineHeight: t.lh, weight: t.weight }) + (t.italic ? ' italic' : ''), t.chars);
+  }
+  bump(c, 'screenW', String(width));
+  return c;
+}
+
+export async function measureHtml(browser, file, { widths = SAMPLE_WIDTHS, shotDir = null, shotName = 'page' } = {}) {
+  const url = pathToFileURL(resolve(file)).href;
+  const blocked = new Set();
+  const failed = new Set();
+  const shots = [];
+  const parts = [];
+  if (shotDir) mkdirSync(shotDir, { recursive: true });
+  for (const w of widths) {
+    const ctx = await browser.newContext({ javaScriptEnabled: true, viewport: { width: w, height: 900 } });
+    try {
+      await ctx.route('**/*', (route) => {
+        const u = route.request().url();
+        if (allowed(u)) return route.continue();
+        blocked.add(originOf(u));
+        return route.abort();
+      });
+      const page = await ctx.newPage();
+      page.on('requestfailed', (req) => {
+        const o = originOf(req.url());
+        if (!blocked.has(o) && /^https?:/.test(req.url())) failed.add(o);
+      });
+      await page.goto(url, { waitUntil: 'load' });
+      await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => document.fonts.ready).catch(() => {});
+      const raw = await page.evaluate(collect, { iconFont: ICON_FONT_SOURCE });
+      parts.push(toStats(count(raw, w), { source: 'measured' }));
+      if (shotDir) {
+        const p = join(shotDir, `${shotName}-${w}.png`);
+        await page.screenshot({ path: p, fullPage: true, clip: { x: 0, y: 0, width: w, height: Math.min(Math.max(raw.height, 1), SHOT_MAX_H) } });
+        shots.push(p);
+      }
+    } finally { await ctx.close(); }
+  }
+  // a host that was blocked in one context is not "failed" in another
+  for (const o of blocked) failed.delete(o);
+  return { stats: mergeStats(parts), shots, blocked: [...blocked], failed: [...failed] };
+}

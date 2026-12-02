@@ -1,0 +1,61 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+const skip = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
+
+let browser, measureHtml;
+before(async () => {
+  if (skip) return;
+  ({ measureHtml } = await import('../core/sample-html.mjs'));
+  const { launchBrowser } = await import('../core/browser.mjs');
+  browser = await launchBrowser();
+});
+after(async () => { if (browser) await browser.close(); });
+
+const dir = mkdtempSync(join(tmpdir(), 'vd-sample-html-'));
+const page = (name, html) => { const f = join(dir, name); writeFileSync(f, html); return f; };
+const has = (rows, key) => (rows || []).find(([k]) => k === key);
+
+test('fonts without icon fonts, fills and radius from computed styles', { skip }, async () => {
+  const f = page('a.html', `<!doctype html><style>
+    body{margin:0;font-family:"Be Vietnam Pro",sans-serif}
+    .btn{display:flex;gap:8px;padding:8px 16px;background:#00288e;color:#fff;border-radius:9999px;border:1px solid #112233;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+    .ic{font-family:"Material Symbols Outlined"}
+  </style><div class="btn"><span class="ic">home</span><span>Save changes</span></div>`);
+  const { stats } = await measureHtml(browser, f);
+  assert.ok(has(stats.font, 'Be Vietnam Pro'), JSON.stringify(stats.font));
+  assert.equal(stats.font.some(([k]) => /Material Symbols/i.test(k)), false);
+  assert.ok(has(stats.fill, '#00288e'));
+  assert.ok(has(stats.stroke, '#112233'));
+  const r = has(stats.radius, '9999px');
+  assert.ok(r && r[1] > 0);
+  assert.ok(has(stats.gap, '8'));
+  assert.ok(has(stats.pad, '8 16'));
+  assert.ok(stats.shadow.length);
+  assert.deepEqual(stats.screenW.map(([k]) => k).sort(), ['1280', '390']);
+  assert.equal(stats.source, 'measured');
+});
+
+test('page JavaScript runs', { skip }, async () => {
+  const f = page('b.html', `<!doctype html><body><p>x</p><script>document.body.style.background='rgb(1,2,3)'</script>`);
+  const { stats } = await measureHtml(browser, f);
+  assert.ok(has(stats.fill, '#010203'), JSON.stringify(stats.fill));
+});
+
+test('hosts outside the allowlist are aborted and reported', { skip }, async () => {
+  const f = page('c.html', `<!doctype html><link rel="stylesheet" href="https://evil.example/x.css"><p>hi</p>`);
+  const { blocked } = await measureHtml(browser, f, { widths: [390] });
+  assert.deepEqual(blocked, ['https://evil.example']);
+});
+
+test('screenshots per width', { skip }, async () => {
+  const f = page('d.html', `<!doctype html><p>hi</p>`);
+  const shotDir = join(dir, 'shots');
+  const { shots } = await measureHtml(browser, f, { shotDir });
+  assert.equal(shots.length, 2);
+  assert.ok(existsSync(join(shotDir, 'page-390.png')));
+  assert.ok(existsSync(join(shotDir, 'page-1280.png')));
+});

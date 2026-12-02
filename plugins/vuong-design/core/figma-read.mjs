@@ -25,10 +25,16 @@
 //      effects = [{ type, x, y, blur, spread, color: { r, g, b, a }, var? } | { type, radius }] (visible only)
 //      bound   = { [property]: variable id } (single bindings; paint bindings are `var` of the paint)
 //      segs    = [{ chars, font: { family, style }, size, weight, lh, ls ({ unit, value } | { unit: 'AUTO' }), deco, case,
-//                  fill (first visible paint), style (text style id or '') }]; txt = { ah, av, auto }
+//                  fill (first visible paint), style (text style id or '') }]; txt = { ah, av, auto, autoName?
+//                (TextNode.autoRename: the layer name follows the characters, a default name) }
 //      inst    = { main (component name), set (component set name, when in one), props: { [name]: value }, remote? (true) }
-//      svg     = key in svgs: VECTOR, BOOLEAN_OPERATION, STAR, POLYGON, a partial-arc ELLIPSE, an instance <= 64 px without text
-//                (its children are then not walked); BOOLEAN_OPERATION children are never walked
+//      svg     = key in svgs: VECTOR, BOOLEAN_OPERATION, STAR, POLYGON, a partial-arc ELLIPSE, and an icon container: a FRAME /
+//                GROUP / COMPONENT / INSTANCE (never the screen) with no visible fill, stroke or effect of its own whose
+//                visible subtree is only vector leaves (those types and LINE) under such containers; an auto-layout one with
+//                >= 2 children is not one (its layout is kept, each child is read). No size cap: a vector-only subtree of
+//                any size is one picture (the HTML path makes any inline <svg> one node). A node with paint of its own
+//                (a button, a switch track) is never collapsed: its vector-only child is the icon. Children of an svg node
+//                are not walked; BOOLEAN_OPERATION children are never walked
 //      img     = { hash (key in images), scale (scaleMode) } for the first IMAGE fill
 //      raster  = key in images (PNG, scale 2) for what a browser cannot paint alone: isMask, BOOLEAN_OPERATION, a blend mode
 //                other than NORMAL / PASS_THROUGH, >= 2 visible SOLID fills (controller ruling R1)
@@ -123,8 +129,20 @@ const exportPng = async (n) => {
   catch (e) { notes.push('png of ' + n.id + ': ' + String(e && e.message || e).slice(0, 80)); return undefined; }
 };
 const SVG_TYPES = ['VECTOR', 'BOOLEAN_OPERATION', 'STAR', 'POLYGON'];
-const hasText = (n) => typeof n.findAll === 'function' && n.findAll((c) => c.type === 'TEXT').length > 0;
 const partialArc = (n) => !!n.arcData && (n.arcData.innerRadius > 0 || Math.abs(n.arcData.endingAngle - n.arcData.startingAngle) < 2 * Math.PI - 0.0001);
+// icon rule: a vector leaf, or a container (frame / group / component / instance) with no paint of its own whose visible
+// subtree is vector leaves only; an auto-layout container of >= 2 children keeps its layout (each child is an icon)
+const LEAF = ['VECTOR', 'BOOLEAN_OPERATION', 'STAR', 'POLYGON', 'LINE'];
+const BOX = ['FRAME', 'GROUP', 'COMPONENT', 'INSTANCE'];
+const shown = (ps) => Array.isArray(ps) && ps.some((p) => p.visible !== false);
+const ownPaint = (n) => shown(n.fills) || shown(n.strokes) || (Array.isArray(n.effects) && n.effects.some((e) => e.visible !== false));
+const vecLeaf = (n) => LEAF.includes(n.type) || (n.type === 'ELLIPSE' && partialArc(n));
+const vecOnly = (n) => {
+  if (!BOX.includes(n.type) || ownPaint(n) || !Array.isArray(n.children)) return false;
+  const kids = n.children.filter((c) => c.visible !== false);
+  if (!kids.length || (kids.length >= 2 && typeof n.layoutMode === 'string' && n.layoutMode !== 'NONE')) return false;
+  return kids.every((c) => vecLeaf(c) || vecOnly(c));
+};
 
 const walk = async (n, parent, parentAL) => {
   if (n.visible === false) return null;
@@ -207,6 +225,7 @@ const walk = async (n, parent, parentAL) => {
       });
     }
     o.txt = { ah: n.textAlignHorizontal, av: n.textAlignVertical, auto: n.textAutoResize };
+    if (typeof n.autoRename === 'boolean') o.txt.autoName = n.autoRename;
   }
   if (n.type === 'INSTANCE') {
     const m = await n.getMainComponentAsync();
@@ -219,8 +238,7 @@ const walk = async (n, parent, parentAL) => {
     }
   }
 
-  const iconInst = n.type === 'INSTANCE' && n.width <= 64 && n.height <= 64 && !hasText(n);
-  if (SVG_TYPES.includes(n.type) || iconInst || (n.type === 'ELLIPSE' && partialArc(n))) { const k = await exportSvg(n); if (k) o.svg = k; }
+  if (SVG_TYPES.includes(n.type) || (n.type === 'ELLIPSE' && partialArc(n)) || (parent && vecOnly(n))) { const k = await exportSvg(n); if (k) o.svg = k; }
   if (o.fills) { const im = o.fills.find((p) => p.type === 'IMAGE' && p.hash); if (im) o.img = { hash: im.hash, scale: im.scale }; }
   const solids = (o.fills || []).filter((p) => p.type === 'SOLID').length;
   if (n.isMask === true || n.type === 'BOOLEAN_OPERATION' || o.blend || solids >= 2) { const k = await exportPng(n); if (k) o.raster = k; }

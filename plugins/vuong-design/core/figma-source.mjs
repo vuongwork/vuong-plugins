@@ -24,7 +24,9 @@
 //   absFrames = INode ids of containers without auto layout (frames with layoutMode NONE, GROUP, GRID) that have kids:
 //     their kids are placed with `abs` (Figma said so; nothing is inferred).
 //
-// classOf(name) -> class string: '' for a Figma default name (`Frame 12`, `Rectangle`, ... the plan's regex); else
+// classOf(name) -> class string: '' for a Figma default name (`Frame 12`, `Rectangle`, ... the plan's regex) once a
+//   vuong-design spec id is taken off (`n(.N | .gN | .a | .b | .t)*` as the whole name or its last word:
+//   `btn n.0.11.5` -> 'btn'); else
 //   lower case, Vietnamese marks dropped (đ -> d), every character outside [a-z0-9_-] a separator, words joined by
 //   one space ('Button / Primary' -> 'button primary', 'Nút / Chính 🔥' -> 'nut chinh', 'btn--primary' kept).
 //
@@ -38,9 +40,11 @@
 //    name: textarea; select | dropdown -> select; input | field | textfield -> input; button | btn -> button; else div;
 //    everything else frame div 'F'. A LINE becomes a frame as tall as its stroke, filled with the stroke colour.
 //    A node of 0 x 0 is dropped.
-//  - cls: classOf(layer name). An instance: its set class (slug of the set name, spaces -> '-': one class; main
+//  - cls: classOf(layer name); a TEXT named by its characters (read txt.autoName, else name = characters) has none.
+//    An instance: its set class (slug of the set name, spaces -> '-': one class; main
 //    component name when there is no set; the layer name is not used), then one class per variant property (parsed
-//    from the main component name `A=x, B=y`; booleans / text / swap props are not variants): `<axis>-<value>` slugs
+//    from the main component name `A=x, B=y`; booleans / text / swap props are not variants; an instance of a component
+//    outside a set has none: Figma has variant properties only in sets): `<axis>-<value>` slugs
 //    (Size=L -> size-l), except state axes (State / States / Status): `is-<value>` (Disabled -> is-disabled, inventory
 //    STATE; Default / Enabled / Normal / Rest / Idle / None / Base -> no class, the base state), and a boolean axis
 //    named like a state word (Checked=True) -> is-checked (False -> none). An instance without main component: a
@@ -56,9 +60,11 @@
 //    constraints (MIN L / T (cy left out), MAX R / B, STRETCH LR / TB, CENTER C, SCALE).
 //  - paint: one visible SOLID fill -> bg; gradients (linear exact as a CSS angle + stop %, radial as an axis-aligned
 //    ellipse) and image fills of a frame (url(images/<hash>.png), noted) -> bgImage (CSS order, top layer first);
-//    radius -> ['8px' x4]; strokes -> border [{ w, style solid | dashed, color }] x4 from per-side weights (first
+//    radius -> ['8px' x4]; a border overlay child (foldOverlay: the topmost child, at 0, 0, the parent's size,
+//    stretched, solid strokes only, parent unstroked) is not a node: its strokes are the parent's border and the spec
+//    paint gets strokeOverlay: true (as figma-model gives a bordered FILL node); strokes -> border [{ w, style solid | dashed, color }] x4 from per-side weights (first
 //    solid stroke); drop / inner shadows -> CSS shadow string in Figma effect order; layer blur -> filter; opacity;
-//    clipsContent -> clip. Not carried, listed in paint.unsupported and notes: stroke align other than INSIDE,
+//    clipsContent -> clip (frames and icons). Not carried, listed in paint.unsupported and notes: stroke align other than INSIDE,
 //    non-solid strokes, angular / diamond gradients, paint blend modes, background blur, rotation, CROP / TILE images.
 //  - text: runs from the segments (a '\n' is { br: 1 }), font = the first segment: ff family, fs 'Npx', fw, fst
 //    italic | normal, lh px number ('normal' for AUTO, % of the size), ls 'Npx' ('normal' for 0), c, td, tt, ta, ws
@@ -105,8 +111,12 @@ const slug = (name) => {
     .split(/[^a-z0-9_-]+/).filter((w) => w && !/^-+$/.test(w));
   return [...new Set(words)].join(' ');
 };
+// a vuong-design spec id (n, n.0.11.5, n.3.0.t, n.11.g0: segments digits, g<k> synthetic group, a / b / t pseudo and
+// text children) as the whole layer name or its last word: the builder's layer name
+// `<class> <id>`; like a Figma default name it is not a class
+const SPEC_ID = /(^|\s)n(\.(\d+|g\d+|[abt]))*$/;
 export function classOf(name) {
-  const s = String(name ?? '').trim();
+  const s = String(name ?? '').trim().replace(SPEC_ID, '').trim();
   return DEFAULT_NAME.test(s) ? '' : slug(s);
 }
 const one = (name) => slug(name).replace(/ /g, '-');
@@ -134,6 +144,7 @@ function kindOf(name) {
 
 // variant axes of an instance: [{ axis, value, state }] in the main component name's order
 function variantsOf(inst) {
+  if (!inst.set) return []; // variant properties exist only in a component set: a lone component's are text / swap / boolean
   const props = inst.props || {};
   const pairs = String(inst.main || '').split(',').map((p) => p.split('=')).filter((p) => p.length === 2).map(([k, v]) => [k.trim(), v.trim()]);
   const keys = inst.set && pairs.length ? pairs.map(([k]) => k) : Object.keys(props).filter((k) => typeof props[k] === 'string');
@@ -216,6 +227,36 @@ const firstSvgColour = (svg, attr) => {
   return null;
 };
 
+// ---------------- layers that are not layers ----------------
+// a text layer named by its characters (Figma autoRename; an instance keeps its main component's text as the name)
+function textNamed(n) {
+  if (n.type !== 'TEXT') return false;
+  const auto = n.txt && n.txt.autoName;
+  return auto === true || (auto === undefined && n.name === (n.segs || []).map((s) => s.chars).join(''));
+}
+// a border overlay: the topmost child, a FRAME / RECTANGLE at 0, 0 of the parent's size, stretched both ways (absolute
+// in an auto-layout parent), solid strokes only (no fill, effect, kids, opacity, blend, rotation; the parent's radius),
+// over a parent without strokes. The builder draws a per-side border so (strokeOverlay); a designer's own is the same.
+// -> the parent with the overlay's strokes and without that child (the caller marks the spec strokeOverlay)
+const near = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.5;
+function foldOverlay(n) {
+  const kids = n.kids || [];
+  const c = kids[kids.length - 1];
+  if (!c || n.type === 'TEXT' || (n.strokes || []).length) return n;
+  const al = n.layout && (n.layout.mode === 'HORIZONTAL' || n.layout.mode === 'VERTICAL');
+  const ok = (c.type === 'FRAME' || c.type === 'RECTANGLE') && !(c.kids && c.kids.length) && !(c.fills || []).length
+    && !(c.effects || []).length && (c.strokes || []).length && c.strokes.every((p) => p.type === 'SOLID')
+    && c.opacity === undefined && !c.blend && !c.rot && !c.svg && !c.raster && !c.img
+    && near(c.x, 0) && near(c.y, 0) && near(c.w, n.w) && near(c.h, n.h)
+    && c.cons && c.cons.h === 'STRETCH' && c.cons.v === 'STRETCH' && (!al || (c.layout && c.layout.pos === 'ABSOLUTE'))
+    && JSON.stringify(c.radius || null) === JSON.stringify(n.radius || null);
+  if (!ok) return n;
+  const out = { ...n, strokes: c.strokes, kids: kids.slice(0, -1) };
+  for (const k of ['sw', 'sa', 'dash']) if (c[k] !== undefined) out[k] = c[k]; else delete out[k];
+  if (c.bound && c.bound.strokes) out.bound = { ...(n.bound || {}), strokes: c.bound.strokes };
+  return out;
+}
+
 // ---------------- conversion ----------------
 export function toScreen(read, { index = 0, taken } = {}) {
   if (!isObj(read) || read.cut === true || !isObj(read.root)) throw new Error(`figma-source: read ${read && read.id} has no tree (cut: read it again)`);
@@ -228,7 +269,8 @@ export function toScreen(read, { index = 0, taken } = {}) {
 
   const varName = (id) => (id && varById.has(id) ? varById.get(id).name : undefined);
 
-  const conv = (n, id, ox, oy, parentLay) => {
+  const conv = (n0, id, ox, oy, parentLay) => {
+    const n = foldOverlay(n0);
     const lay0 = n.layout || {};
     const name = n.name;
     const x = ox + n.x, y = oy + n.y;
@@ -240,7 +282,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
     const paint = {}, unsup = [];
     const tok = {};
     const bind = (prop, vid) => { const nm = varName(vid); if (nm && tok[prop] === undefined) tok[prop] = nm; };
-    const ir = { id, kind: 'frame', tag: 'div', cls: classOf(name) };
+    const ir = { id, kind: 'frame', tag: 'div', cls: textNamed(n) ? '' : classOf(name) };
     const sn = { id, t: 'F' };
     let walkKids = true;
 
@@ -335,7 +377,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
       else if (sh.length) { unsup.push({ prop: 'text-shadow', value: sh.join(', ') }); note(`text shadow not carried: ${name}`); }
     }
     if (typeof n.opacity === 'number' && n.opacity !== 1 && !raster) paint.opacity = n.opacity;
-    if (lay0.clip && sn.t === 'F') paint.clip = true;
+    if (lay0.clip && (sn.t === 'F' || sn.t === 'V')) paint.clip = true;
     if (n.rot) { unsup.push({ prop: 'rotation', value: `${n.rot}deg` }); note(`rotation not carried: ${name}`); }
     if (unsup.length) paint.unsupported = unsup;
 
@@ -413,6 +455,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
     // the spec gets its own copies: later steps edit the spec, never the IR
     const copy = (o) => JSON.parse(JSON.stringify(o));
     if (Object.keys(paint).length) sn.paint = copy(paint);
+    if (n !== n0 && paint.border) sn.paint.strokeOverlay = true;
     for (const k of ['font', 'runs', 'icon']) if (ir[k]) sn[k] = copy(ir[k]);
     if (sn.t === 'I') { sn.src = ir.src; sn.fit = ir.fit; sn.pos = ir.pos; }
     nodeIds[id] = n.id;

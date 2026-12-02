@@ -32,7 +32,8 @@
 //      in sorted order (named first, then uses descending, then primitive path, then role key).
 //      R4 (plan 10, Figma source): a role whose variable is a Figma variable (inv.vars[name].figma = { id, collection })
 //      is one token per variable (never merged with another), path = the variable name split on '/', each segment
-//      sanitised (color/primary -> role.color.primary); $extensions var = the exact Figma name, collection, id. A path
+//      sanitised (color/primary -> role.color.primary; a leading `role` segment dropped: role/color-bg ->
+//      role.color-bg); $extensions var = the exact Figma name, collection, id. A path
 //      that collides (same path, a token / group overlap, or the same CSS variable name) gets -2 ... on its last
 //      segment and a FIGMA_VAR_RENAMED warning; it stays that variable (figma-vars.mjs reads var / collection / id).
 //    component: empty (plan 3 fills it).
@@ -163,6 +164,12 @@ export function parseShadow(css) {
 }
 
 // ---------------- role names ----------------
+// R4: a Figma variable's role path = its name split on '/', each segment sanitised; a leading `role` segment (the Role
+// collection the HTML path builds: role/color-bg) is dropped, the path is already under role.
+function figmaRolePath(name) {
+  const seg = String(name).split('/').map(sanitize);
+  return (seg.length > 1 && seg[0].toLowerCase() === 'role' ? seg.slice(1) : seg).join('.');
+}
 
 const sanitize = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+|-+$/g, '') || 'x';
 function elemName(sig, parentSig) {
@@ -325,7 +332,7 @@ export function buildTokens(inv, entries = [], names = {}) {
     const primPath = majority(v ? list.filter((u) => varOf(u) === v) : list);
     // R4: a Figma variable is an official token: its own role, path = its name ('/' -> '.', segments sanitised)
     const fv = v && inv.vars && inv.vars[v] && inv.vars[v].figma ? inv.vars[v].figma : null;
-    const base = fv ? v.split('/').map(sanitize).join('.') : v ? sanitize(v.replace(/^--/, '')) : roleBase(role);
+    const base = fv ? figmaRolePath(v) : v ? sanitize(v.replace(/^--/, '')) : roleBase(role);
     const ck = fv ? `figma:${v}|${primPath}` : `${base}|${primPath}`;
     const c = cands.get(ck) || { base, var: v, primPath, roles: [], uses: [], ...(fv ? { figma: fv } : {}) };
     if (v && !c.var) c.var = v;

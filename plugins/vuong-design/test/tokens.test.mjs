@@ -305,3 +305,24 @@ test('tokenMap: the run key shape does not depend on filtering (a run covered by
   const tm = tokenMap(inv, buildTokens(inv, ask).tokens, ask);
   assert.deepEqual(Object.keys(tm.s1['1']), ['type|0']);
 });
+
+test('F4 (plan 10 Task 8 fix): a Figma variable role/<name> is role.<name>; a collision keeps the -2 rule', () => {
+  seq = 0;
+  const fv = (id) => ({ figma: { id, collection: 'Role' } });
+  const inv = {
+    vars: { 'role/color-bg': fv('V:1'), 'role/space/md': fv('V:2'), 'color-bg': fv('V:3') },
+    uses: [
+      use('color', 'bg', '#ffffff', 'div.card|div.in', { node: '0.0', token: 'role/color-bg' }),
+      use('space', 'paddingT', 12, 'div.card|div.in', { node: '0.0', token: 'role/space/md' }),
+      use('color', 'bg', '#eeeeee', 'div.box|div.in', { node: '0.1', token: 'color-bg' }),
+    ],
+  };
+  const { tokens, warnings } = buildTokens(inv, []);
+  const ext = (t) => t.$extensions['vuong-design'];
+  assert.ok(tokens.role.space && tokens.role.space.md, JSON.stringify(Object.keys(tokens.role)));
+  assert.equal(tokens.role.role, undefined);
+  assert.equal(ext(tokens.role.space.md).var, 'role/space/md');
+  const bg = [tokens.role['color-bg'], tokens.role['color-bg-2']];
+  assert.deepEqual(bg.map((t) => t && ext(t).var).sort(), ['color-bg', 'role/color-bg']);
+  assert.equal(warnings.filter((w) => w.code === 'FIGMA_VAR_RENAMED').length, 1);
+});

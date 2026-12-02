@@ -289,3 +289,82 @@ test('text: a non-solid text fill is drawn black and noted', () => {
   assert.ok(r.notes.some((n) => /text fill GRADIENT_LINEAR/.test(n)));
   assert.deepEqual(r.spec.kids[0].paint.unsupported, [{ prop: 'text fill', value: 'GRADIENT_LINEAR' }]);
 });
+
+// ---- Task 8 fix round: F2 one-side border overlays, F3 spec-id / text-named layers ----
+const seg = (chars) => ({ chars, font: { family: 'Inter', style: 'Regular' }, size: 14, weight: 400, lh: { unit: 'AUTO' }, ls: { unit: 'PIXELS', value: 0 }, deco: 'NONE', case: 'ORIGINAL', fill: solid(0, 0, 0), style: '' });
+// a list row (auto layout) whose bottom rule is an absolute overlay frame of the row's size, strokes only
+const overlay = (o = {}) => N('FRAME', 'stroke', { x: 0, y: 0, w: 343, h: 56, layout: { mode: 'NONE', clip: false, pos: 'ABSOLUTE' },
+  cons: { h: 'STRETCH', v: 'STRETCH' }, strokes: [solid(0.89, 0.88, 0.85, { var: 'V:line' })], sw: [0, 0, 1, 0], sa: 'INSIDE', ...o });
+const row = (kids, o = {}) => N('FRAME', 'row', { w: 343, h: 56, layout: AL('HORIZONTAL', { sh: 'FILL', sv: 'HUG' }), kids, ...o });
+test('F2: a one-side overlay child (absolute, stretched, parent size, strokes only) folds into the border, strokeOverlay', () => {
+  const r = conv([row([N('TEXT', 'Label', { segs: [seg('Inbox')] }), overlay()])], { file: { vars: [{ id: 'V:line', name: 'color/line', collection: 'C', mode: 'M', type: 'COLOR', value: { r: 0.89, g: 0.88, b: 0.85, a: 1 } }] } });
+  const k = r.screen.tree.kids[0], s = r.spec.kids[0];
+  assert.equal(k.kids.length, 1);
+  assert.equal(s.kids.length, 1);
+  assert.deepEqual(k.paint.border.map((b) => b.w), [0, 0, 1, 0]);
+  assert.equal(k.paint.border[2].color, 'rgb(227, 224, 217)');
+  assert.equal(s.paint.strokeOverlay, true);
+  assert.equal(k.paint.strokeOverlay, undefined, 'the IR stays as capture gives it');
+  assert.equal(k.tok.borderB, 'color/line');
+  // a frame without auto layout: the overlay is a plain child with STRETCH constraints (no ABSOLUTE)
+  const r2 = conv([row([overlay({ layout: { mode: 'NONE', clip: false } })], { layout: { mode: 'NONE', clip: false } })]);
+  assert.equal(r2.spec.kids[0].kids, undefined);
+  assert.equal(r2.spec.kids[0].paint.strokeOverlay, true);
+  // a designer's own overlay: a RECTANGLE of that shape, any name
+  const r3 = conv([row([N('TEXT', 'Label', { segs: [seg('Inbox')] }), overlay({ type: 'RECTANGLE', name: 'Divider' })])]);
+  assert.equal(r3.spec.kids[0].kids.length, 1);
+  assert.deepEqual(r3.spec.kids[0].paint.border.map((b) => b.w), [0, 0, 1, 0]);
+});
+test('F2: not an overlay -> kept as a child (fill, kids, not stretched, other size, parent stroked, not topmost)', () => {
+  const cases = [
+    [overlay({ fills: [solid(1, 1, 1)] })],
+    [overlay({ kids: [N('TEXT', 'x', { segs: [seg('x')] })] })],
+    [overlay({ cons: { h: 'STRETCH', v: 'MIN' } })],
+    [overlay({ w: 300 })],
+    [overlay({ layout: { mode: 'NONE', clip: false } })], // in an auto-layout parent but not ABSOLUTE: a flow child
+    [overlay(), N('TEXT', 'Label', { segs: [seg('Inbox')] })],
+  ];
+  for (const kids of cases) {
+    const r = conv([row(kids)]);
+    assert.equal(r.spec.kids[0].kids.length, kids.length, JSON.stringify(kids[0]).slice(0, 80));
+    assert.equal((r.spec.kids[0].paint || {}).strokeOverlay, undefined);
+  }
+  const r = conv([row([overlay()], { strokes: [solid(0, 0, 0)], sw: [1, 1, 1, 1] })]);
+  assert.equal(r.spec.kids[0].kids.length, 1);
+});
+test('F3: a spec-id word (n.0.11.5, n.3.0.t) is not a class; the rest of the name stays', () => {
+  assert.equal(classOf('btn n.0.11.5'), 'btn');
+  assert.equal(classOf('n.7.9'), '');
+  assert.equal(classOf('n.3.0.t'), '');
+  assert.equal(classOf('n'), '');
+  assert.equal(classOf('nav-item n.2.1'), 'nav-item');
+  assert.equal(classOf('n.2 row'), 'n 2 row', 'only a whole name or the trailing word');
+  assert.equal(classOf('plan b'), 'plan b');
+  // synthetic groups (infer: n.g0, n.11.g0) and pseudo / text children (.b, .a, .t) are spec ids too
+  assert.equal(classOf('prox n.11.g0'), 'prox');
+  assert.equal(classOf('n.g0'), '');
+  assert.equal(classOf('chip n.4.b'), 'chip');
+});
+test('F3: an instance of a component outside a set has no variant classes (its string props are text / swap props)', () => {
+  const r = conv([
+    N('INSTANCE', 'chip', { inst: { main: 'chip', props: { text: 'All' } } }),
+    N('INSTANCE', 'row', { inst: { main: 'row', props: { title: 'Plan the week', caption: 'Work', icon: '16:1677' } } }),
+    N('INSTANCE', 'nav-item', { inst: { main: 'state=on', set: 'nav-item', props: { text: 'Plan', icon: '16:1677', state: 'on' } } }),
+  ]);
+  assert.deepEqual(r.screen.tree.kids.map((k) => k.cls), ['chip', 'row', 'nav-item is-on']);
+});
+test('F3: a text layer named by its characters (autoRename) has no class; a renamed one keeps it', () => {
+  const r = conv([
+    N('TEXT', 'All', { txt: { ah: 'LEFT', av: 'TOP', auto: 'WIDTH_AND_HEIGHT', autoName: true }, segs: [seg('Work')] }),
+    N('TEXT', 'Today', { segs: [seg('Today')] }),
+    N('TEXT', 'Title', { txt: { ah: 'LEFT', av: 'TOP', auto: 'WIDTH_AND_HEIGHT', autoName: false }, segs: [seg('Title')] }),
+    N('TEXT', 'Heading', { segs: [seg('Plan')] }),
+  ]);
+  assert.deepEqual(r.screen.tree.kids.map((k) => k.cls), ['', '', 'title', 'heading']);
+});
+test('F1 follow-up: an icon container that clips its content keeps paint.clip (as an inline <svg> has it)', () => {
+  const svg = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 0h24v24z" stroke="#000000"/></svg>';
+  const r = conv([N('FRAME', 'ic-calendar', { w: 24, h: 24, layout: { mode: 'NONE', clip: true }, svg: '0badf00d' }),
+    N('VECTOR', 'Line', { w: 24, h: 24, svg: '0badf00d' })], { svgs: { '0badf00d': svg } });
+  assert.deepEqual(r.spec.kids.map((k) => [k.t, (k.paint || {}).clip]), [['V', true], ['V', undefined]]);
+});

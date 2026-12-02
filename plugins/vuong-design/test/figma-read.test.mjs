@@ -169,6 +169,7 @@ test('GROUP child x / y are relative to the group, not the frame', async () => {
   icon.name = 'Holder'; icon.resize(300, 300); icon.x = 7; icon.y = 9;
   const g = icon.children[0]; g.x = 50; g.y = 60;
   const v = g.children[0]; v.x = 10; v.y = 5;
+  kid(g, fig.createFrame()); // a non-vector child: the group is a layer, not one icon (F1)
   // the fake nests coordinates (a group child is relative to its group): the group-relative value is the child's own x / y
   const r = await run(readScreenPayload(s.id), fig);
   const grp = r.root.kids[0].kids[0];
@@ -182,6 +183,7 @@ test('GROUP child: frame-space x / y (real Figma) become group-relative', async 
   const s = screen(fig);
   const g = kid(s, fig.createNodeFromSvg('<svg width="50" height="50"><g><path d="M0 0"/></g></svg>').children[0]);
   const v = g.children[0];
+  kid(g, fig.createFrame()); // a non-vector child: the group is a layer, not one icon (F1)
   // real Figma: absoluteTransform of the group child is its frame-space position; the group is at 50 / 60 in the frame
   Object.defineProperty(g, 'absoluteTransform', { value: [[1, 0, 50], [0, 1, 60]] });
   Object.defineProperty(v, 'absoluteTransform', { value: [[1, 0, 62], [0, 1, 71]] });
@@ -189,11 +191,11 @@ test('GROUP child: frame-space x / y (real Figma) become group-relative', async 
   assert.deepEqual([r.root.kids[0].kids[0].x, r.root.kids[0].kids[0].y], [12, 11]);
 });
 
-test('icon instance: <= 64 px without text is one svg (children skipped); with text or bigger it is walked', async () => {
+test('icon instance: a paintless instance of vectors is one svg (children skipped, no size cap); with text it is walked', async () => {
   const { fig } = await build();
   const s = screen(fig);
   const mkMain = (name, w, h, withText) => {
-    const f = fig.createFrame(); f.name = name; f.resize(w, h);
+    const f = fig.createFrame(); f.name = name; f.resize(w, h); f.fills = [];
     const v = fig.createVector(); v.resize(w / 2, h / 2); f.appendChild(v);
     if (withText) { const t = fig.createText(); t.characters = 'x'; f.appendChild(t); }
     return fig.createComponentFromNode(f);
@@ -208,9 +210,79 @@ test('icon instance: <= 64 px without text is one svg (children skipped); with t
   assert.equal(ni.kids, undefined);
   assert.equal(nl.svg, undefined);
   assert.equal(nl.kids.length, 2);
-  assert.equal(nbg.svg, undefined);
-  assert.ok(nbg.kids.length >= 1);
+  // fix round (F1): no size cap, a vector-only picture of any size is one svg (the HTML path makes any <svg> one node)
+  assert.ok(nbg.svg in r.svgs);
+  assert.equal(nbg.kids, undefined);
   assert.deepEqual([icon.id, labelled.id, big.id], r.root.kids.map((k) => k.id));
+});
+
+// ---- Task 8 fix round: F1 icons are vector-only subtrees ----
+test('F1: a painted instance (FAB: fill, padding, shadow) is walked; its vector child is the icon', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = fig.createFrame(); f.name = 'Fab'; f.resize(56, 56); f.fills = [solid(0.2, 0.4, 0.35)];
+  f.layoutMode = 'VERTICAL'; f.paddingTop = f.paddingRight = f.paddingBottom = f.paddingLeft = 16;
+  f.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 4 }, radius: 12, spread: 0, visible: true }];
+  const plus = fig.createVector(); plus.name = 'Plus'; plus.resize(24, 24); plus.fills = [solid(1, 1, 1)]; f.appendChild(plus);
+  const fab = kid(s, fig.createComponentFromNode(f).createInstance());
+  // a switch track: painted, its knob is a full ellipse
+  const t = fig.createFrame(); t.name = 'Track'; t.resize(44, 24); t.fills = [solid(0.8, 0.8, 0.8)];
+  const knob = fig.createEllipse(); knob.resize(20, 20); knob.fills = [solid(1, 1, 1)]; t.appendChild(knob);
+  kid(s, fig.createComponentFromNode(t).createInstance());
+  const r = await run(readScreenPayload(s.id), fig);
+  const [nf, nt] = r.root.kids;
+  assert.equal(nf.id, fab.id);
+  assert.equal(nf.svg, undefined);
+  assert.deepEqual(nf.fills.map((p) => p.type), ['SOLID']);
+  assert.equal(nf.layout.mode, 'VERTICAL');
+  assert.equal(nf.kids.length, 1);
+  assert.ok(nf.kids[0].svg in r.svgs);
+  assert.equal(nt.svg, undefined);
+  assert.equal(nt.kids[0].type, 'ELLIPSE');
+  assert.equal(nt.kids[0].svg, undefined);
+});
+
+test('F1: a paintless frame > frame > vectors (an icon built of frames) is one svg at the outer frame; a group too', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const outer = kid(s, fig.createFrame()); outer.name = 'ic-calendar'; outer.resize(24, 24); outer.fills = [];
+  const inner = kid(outer, fig.createFrame()); inner.resize(16, 17); inner.fills = [];
+  for (let i = 0; i < 2; i++) { const v = kid(inner, fig.createVector()); v.strokes = [solid(0, 0, 0)]; }
+  const g = kid(s, fig.createNodeFromSvg('<svg width="20" height="20"><g><path d="M0 0"/><path d="M1 1"/></g></svg>').children[0]);
+  // an auto-layout row of two icons keeps its layout; an effect of its own is paint
+  const row = kid(s, fig.createFrame()); row.fills = []; row.layoutMode = 'HORIZONTAL'; row.itemSpacing = 4;
+  kid(row, fig.createVector()); kid(row, fig.createVector());
+  const glow = kid(s, fig.createFrame()); glow.fills = [];
+  glow.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 1 }, radius: 2, spread: 0, visible: true }];
+  kid(glow, fig.createVector());
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const [no, ng, nr, nglow] = r.root.kids;
+  assert.equal(no.id, outer.id);
+  assert.ok(no.svg in r.svgs);
+  assert.equal(no.kids, undefined);
+  assert.equal(ng.id, g.id);
+  assert.ok(ng.svg in r.svgs);
+  assert.equal(nr.svg, undefined);
+  assert.deepEqual(nr.kids.map((k) => !!k.svg), [true, true]);
+  assert.equal(nglow.svg, undefined);
+  assert.ok(nglow.kids[0].svg in r.svgs);
+  // the screen itself is never one picture
+  const lone = screen(fig, { fills: [] });
+  kid(lone, fig.createVector());
+  const r2 = await run(readScreenPayload(lone.id), fig);
+  assert.equal(r2.root.svg, undefined);
+  assert.equal(r2.root.kids.length, 1);
+});
+
+test('F3: a text layer named by its characters (autoRename) says so: txt.autoName', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  await fig.loadFontAsync({ family: 'Inter', style: 'Regular' });
+  const s = screen(fig);
+  const a = kid(s, fig.createText()); a.characters = 'Walk'; a.autoRename = true;
+  const b = kid(s, fig.createText()); b.characters = 'Run'; b.name = 'title'; b.autoRename = false;
+  const r = await run(readScreenPayload(s.id), fig);
+  assert.deepEqual(r.root.kids.map((k) => k.txt.autoName), [true, false]);
 });
 
 test('STAR / POLYGON / partial-arc ELLIPSE are svg, a full ELLIPSE is not', async () => {

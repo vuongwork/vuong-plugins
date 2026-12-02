@@ -22,7 +22,8 @@
 //    figma/shot-<k>.png (get_screenshot gives a URL, fetched with curl; 1x: it caps at the node's size); last --ingest
 //    checks the PNGs and writes <out>/source as the bridge does.
 //  - Writes <out>/source/: read-<k>.json (the FRead, JSON.stringify of the checked result), images/<hash>.png (images of
-//    the reads; files no done read names are removed), shot-<k>.png, decl.json (figmaDecl of every done read, ruling R2),
+//    the reads; <8 hex>.png files no done read names are removed, other files are left alone; a read whose images /
+//    svgs keys are not 8 hex characters is refused), shot-<k>.png, decl.json (figmaDecl of every done read, ruling R2),
 //    read.json { v: 1, at, file, page, screens: [{ k, id, node, name, hash, status: 'done' | 'failed', error? }] }
 //    (id = screen id of figma-source toScreen, ruling R3: toScreen is run on every done read in k order with one `taken`
 //    Set, a failed screen takes its id by the same rule; a read toScreen throws on fails with "convert: ..."; hash =
@@ -127,9 +128,15 @@ function plan(dir, old, picked, only) {
   }).map((s) => s.k);
 }
 
+// keys of images / svgs are content hashes (figma-read.mjs HX: FNV-1a, 8 hex chars); they name files, so nothing else
+export const HASH_KEY = /^[0-9a-f]{8}$/;
 function checkedRead(text, s) {
   const obj = checkRead(typeof text === 'string' ? JSON.parse(text) : text);
   if (obj.id !== s.node) throw new Error(`a read of node ${obj.id}, not of ${s.node}`);
+  for (const f of ['images', 'svgs']) {
+    const bad = Object.keys(obj[f] || {}).filter((k) => !HASH_KEY.test(k));
+    if (bad.length) throw new Error(`FRead.${f}: key ${JSON.stringify(bad[0])} is not a content hash (8 hex characters)`);
+  }
   return obj;
 }
 
@@ -178,7 +185,7 @@ function finish(dir, source, page, picked, notFound, results, old, head = []) {
     if (m && !ks.has(m[2])) rmSync(join(dir, f), { force: true });
   }
   const used = new Set(reads.flatMap((r) => Object.keys(r.images || {})));
-  if (existsSync(join(dir, 'images'))) for (const f of readdirSync(join(dir, 'images'))) if (!used.has(f.replace(/\.png$/, ''))) rmSync(join(dir, 'images', f), { force: true });
+  if (existsSync(join(dir, 'images'))) for (const f of readdirSync(join(dir, 'images'))) { const h = f.slice(0, -4); if (f.endsWith('.png') && HASH_KEY.test(h) && !used.has(h)) rmSync(join(dir, 'images', f), { force: true }); }
   writeJson(join(dir, 'decl.json'), figmaDecl(reads));
   const screens = entries.map(({ k, id, node, name, hash, status, error }) => ({ k, id, node, name, ...(hash ? { hash } : {}), status, ...(error ? { error } : {}) }));
   writeJson(join(dir, 'read.json'), { v: 1, at, file: source.file, page, screens });

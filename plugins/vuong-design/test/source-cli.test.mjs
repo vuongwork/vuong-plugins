@@ -266,3 +266,48 @@ test('courier: a cut read gets a read-NN.js with a larger budget', async () => {
   assert.ok(b1 > b0);
   assert.equal(readFileSync(join(F, 'courier.txt'), 'utf8'), `${join(F, 'read-01.js')} -> ${join(F, 'read-01.json')}\n`);
 });
+
+test('a read whose images / svgs keys are not content hashes is refused (no file outside <out>/source)', async () => {
+  const { p, src } = project();
+  const F = join(src, 'figma');
+  await run(['--project', p, '--route', 'courier']);
+  writeFileSync(join(F, 'list.json'), JSON.stringify({ v: 1, page: 'Screens', screens: LIST() }));
+  await run(['--project', p, '--ingest']);
+  const evil = clone(FIX[0]);
+  evil.images['../../../evil'] = evil.images['5e6f7a8b'];
+  writeFileSync(join(F, 'read-01.json'), JSON.stringify(withSum(evil)));
+  writeFileSync(join(F, 'read-02.json'), JSON.stringify(READS()['20:1']));
+  const r = await run(['--project', p, '--ingest']);
+  assert.equal(r.code, 1);
+  assert.ok(r.lines.some((l) => l.includes(join(F, 'read-01.json')) && /not a content hash/.test(l)), r.lines.join('\n'));
+  assert.ok(!existsSync(join(src, '..', '..', 'evil.png')) && !existsSync(join(src, 'images')));
+  const svg = clone(FIX[0]);
+  svg.svgs['../x'] = 'svg';
+  const r2 = await run(['--project', project().p], { startBridge: fakeBridge({ reads: { ...READS(), '10:1': withSum(svg) } }) });
+  assert.equal(r2.code, 1);
+  assert.ok(r2.lines.some((l) => l.includes('Home') && /not a content hash/.test(l)), r2.lines.join('\n'));
+});
+
+test('images/ cleanup removes only its own unused <hash>.png files', async () => {
+  const { p, src } = project();
+  await run(['--project', p], { startBridge: fakeBridge() });
+  writeFileSync(join(src, 'images', 'notes.txt'), 'mine');
+  writeFileSync(join(src, 'images', 'logo.png'), PNG);
+  writeFileSync(join(src, 'images', '0000abcd.png'), PNG); // looks like ours, no read names it
+  await run(['--project', p], { startBridge: fakeBridge() });
+  assert.deepEqual(readdirSync(join(src, 'images')).sort(), ['5e6f7a8b.png', '9c8d7e6f.png', 'logo.png', 'notes.txt']);
+});
+
+test('R3: screen ids stay stable on a partial rerun (--only the first of two same-name frames)', async () => {
+  const { p, src } = project();
+  const twin = clone(FIX[0]);
+  twin.id = '30:1'; twin.root.id = '30:1';
+  const reads = { '10:1': withSum(FIX[0]), '30:1': withSum(twin) };
+  const list = [{ id: '10:1', name: 'Home', w: 375, h: 812 }, { id: '30:1', name: 'Home', w: 375, h: 812 }];
+  await run(['--project', p], { startBridge: fakeBridge({ reads, list }) });
+  assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => [s.id, s.status]), [['home', 'done'], ['s2', 'done']]);
+  const seen = [];
+  const r = await run(['--project', p, '--only', 'Home'], { startBridge: fakeBridge({ seen, reads, list }) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => [s.id, s.status]), [['home', 'done'], ['s2', 'done']]);
+});

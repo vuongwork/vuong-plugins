@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "project": "sample",
+  "generatedAt": "2026-12-01T00:00:00Z",
+  "screens": [
+    {
+      "code": "ORD01",
+      "name": "Tạo đơn hàng",
+      "scr": "SCR-01",
+      "req": ["REQ-001"],
+      "source": "build",
+      "sections": [{ "code": "ORD01-IN", "name": "input", "root": "ORD01-IN" }],
+      "nodes": [
+        { "id": "ORD01", "kind": "screen", "status": "official", "parent": null, "name": "Tạo đơn hàng", "figma": null, "box": { "x": 0, "y": 0, "w": 1280, "h": 800 }, "cmp": null, "tokens": {} },
+        { "id": "ORD01-IN", "kind": "layout", "status": "official", "parent": "ORD01", "name": "input", "figma": null, "box": { "x": 0, "y": 0, "w": 1280, "h": 400 }, "cmp": null, "tokens": {} },
+        { "id": "ORD01-IN-01", "kind": "input", "status": "official", "parent": "ORD01-IN", "name": "Mã khách hàng", "figma": null, "box": { "x": 24, "y": 24, "w": 320, "h": 40 }, "cmp": null, "tokens": {},
+          "field": { "id": "SCR-01.customerCode", "io": "in", "type": "string", "required": true, "maxLength": 20, "api": { "op": "API-ORD-CREATE", "field": "customerCode" } } },
+        { "id": "ORD01-IN-02", "kind": "input", "status": "official", "parent": "ORD01-IN", "name": "Số lượng", "figma": null, "box": { "x": 24, "y": 80, "w": 160, "h": 40 }, "cmp": null, "tokens": {},
+          "field": { "id": "SCR-01.quantity", "io": "in", "type": "integer", "required": true, "api": { "op": "API-ORD-CREATE", "field": "quantity" } } },
+        { "id": "ORD01-IN-03", "kind": "input", "status": "official", "parent": "ORD01-IN", "name": "Ghi chú", "figma": null, "box": { "x": 24, "y": 136, "w": 640, "h": 80 }, "cmp": null, "tokens": {},
+          "field": { "id": "SCR-01.note", "io": "in", "type": "string", "required": false, "maxLength": 200, "api": { "op": "API-ORD-CREATE", "field": "note" } } },
+        { "id": "ORD01-IN-04", "kind": "text", "status": "official", "parent": "ORD01-IN", "name": "Tổng tiền", "figma": null, "box": { "x": 24, "y": 232, "w": 200, "h": 24 }, "cmp": null, "tokens": {},
+          "field": { "id": "SCR-01.totalAmount", "io": "out", "type": "number", "api": { "op": "API-ORD-CREATE", "field": "totalAmount" } } }
+      ],
+      "loops": []
+    }
+  ],
+  "components": []
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuong-plugins/schemas/ids.v1.schema.json",
+  "title": "vuong-plugins shared IDs v1",
+  "description": "The ID set shared by all plugins (docs/contracts.md section 'Bộ ID chung'). An ID is <PREFIX>-<body>, body = letters/digits in one or more parts joined by '-', e.g. REQ-001, API-ORD-CREATE. A screen field is <SCR ID>.<field name>, e.g. SCR-01.quantity. An ID never changes when its content changes; a removed item keeps its ID with status 'dropped' and the number is never reused. Other schemas reference the definitions here with $ref 'ids.v1.schema.json#/$defs/<NAME>'. The whole schema validates one ID of any kind.",
+  "$ref": "#/$defs/anyId",
+  "$defs": {
+    "REQ": { "type": "string", "pattern": "^REQ-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "AC": { "type": "string", "pattern": "^AC-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "NFR": { "type": "string", "pattern": "^NFR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "ADR": { "type": "string", "pattern": "^ADR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "SCR": { "type": "string", "pattern": "^SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "SCRField": { "type": "string", "pattern": "^SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*\\.[A-Za-z][A-Za-z0-9_]*$" },
+    "API": { "type": "string", "pattern": "^API-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "TBL": { "type": "string", "pattern": "^TBL-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "RULE": { "type": "string", "pattern": "^RULE-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "MSG": { "type": "string", "pattern": "^MSG-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "TC": { "type": "string", "pattern": "^TC-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "Q": { "type": "string", "pattern": "^Q-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$" },
+    "anyId": {
+      "type": "string",
+      "pattern": "^((REQ|AC|NFR|ADR|SCR|API|TBL|RULE|MSG|TC|Q)-[0-9A-Za-z]+(-[0-9A-Za-z]+)*|SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*\\.[A-Za-z][A-Za-z0-9_]*)$"
+    },
+    "status": {
+      "description": "active (default when absent) or dropped. A dropped item keeps its ID; nothing may point to it.",
+      "enum": ["active", "dropped"]
+    }
+  }
+}

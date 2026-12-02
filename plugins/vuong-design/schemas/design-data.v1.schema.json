@@ -75,6 +75,70 @@
         "null"
       ]
     },
+    "scrId": {
+      "type": "string",
+      "pattern": "^SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$"
+    },
+    "reqId": {
+      "type": "string",
+      "pattern": "^REQ-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$"
+    },
+    "field": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*\\.[A-Za-z][A-Za-z0-9_]*$"
+        },
+        "io": {
+          "enum": [
+            "in",
+            "out"
+          ]
+        },
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "date",
+            "datetime",
+            "time"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "api": {
+          "type": "object",
+          "required": [
+            "op",
+            "field"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "pattern": "^API-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$"
+            },
+            "field": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
     "copyIndex": {
       "type": "string",
       "pattern": "^[0-9]+(\\.[0-9]+)*$"
@@ -210,6 +274,9 @@
         "text": {
           "type": "string"
         },
+        "field": {
+          "$ref": "#/$defs/field"
+        },
         "copies": {
           "type": "array",
           "items": {
@@ -312,6 +379,15 @@
         },
         "name": {
           "type": "string"
+        },
+        "scr": {
+          "$ref": "#/$defs/scrId"
+        },
+        "req": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reqId"
+          }
         },
         "source": {
           "enum": [

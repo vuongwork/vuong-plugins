@@ -15,6 +15,8 @@ Claude Code plugin marketplace by vuongwork.
 
 Update with `/plugin marketplace update vuong-plugins`.
 
+Development: code shared by several plugins lives in `shared/` and is copied into each plugin by `python3 tools/sync-shared.py`; enable the check before each commit once per clone with `git config core.hooksPath .githooks`.
+
 ---
 
 <p align="center">

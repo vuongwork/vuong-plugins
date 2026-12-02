@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "reqs": [
+    {
+      "id": "REQ-001",
+      "title": "Tạo đơn hàng",
+      "module": "order",
+      "text": "Người dùng nhập mã khách, số lượng và ghi chú rồi tạo đơn. Hệ thống tính tổng tiền.",
+      "acs": [
+        { "id": "AC-001", "text": "Nhập đủ mã khách và số lượng hợp lệ thì đơn được tạo ở trạng thái NEW" },
+        { "id": "AC-002", "text": "Thiếu mã khách thì không tạo đơn và báo MSG-001" }
+      ]
+    },
+    {
+      "id": "REQ-002",
+      "title": "Huỷ đơn hàng",
+      "module": "order",
+      "text": "Người dùng huỷ đơn khi đơn còn ở trạng thái NEW.",
+      "acs": [
+        { "id": "AC-003", "text": "Đơn ở trạng thái NEW thì huỷ được, đơn chuyển sang CANCELLED" }
+      ]
+    }
+  ],
+  "nfrs": [
+    { "id": "NFR-001", "title": "Thời gian phản hồi API đơn hàng", "category": "performance", "target": "95% request dưới 500 ms với 50 người dùng cùng lúc" }
+  ],
+  "questions": [
+    { "id": "Q-001", "text": "Số lượng tối đa của một đơn là bao nhiêu?", "module": "order", "status": "answered", "answer": "Không giới hạn trên, tối thiểu 1" }
+  ]
+}

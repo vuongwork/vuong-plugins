@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuong-plugins/schemas/requirements.v1.schema.json",
+  "title": "vuong-plugins requirements v1",
+  "description": "requirements.json, written by vuong-spec (requirement part): REQ with their AC, NFR, and the open questions carried over from the intake package. Read by vuong-arch, vuong-design, vuong-spec (design part), vuong-test and the gates ready.mjs and trace.mjs. Rules the schema cannot express are checked by the gates: an active REQ has at least one active AC; IDs are unique; nothing points to a dropped ID. Compatibility: open schema (unknown fields are allowed and ignored by readers); an optional field may be added within v1; a change in the meaning of a field bumps schemaVersion.",
+  "type": "object",
+  "required": ["schemaVersion", "reqs", "nfrs"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "reqs": { "type": "array", "items": { "$ref": "#/$defs/req" } },
+    "nfrs": { "type": "array", "items": { "$ref": "#/$defs/nfr" } },
+    "questions": { "type": "array", "items": { "$ref": "#/$defs/question" } }
+  },
+  "$defs": {
+    "req": {
+      "type": "object",
+      "required": ["id", "title", "module", "acs"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/REQ" },
+        "title": { "type": "string", "minLength": 1 },
+        "module": { "description": "Module ID as listed in code.config.json (vuong-arch).", "type": "string", "minLength": 1 },
+        "status": { "$ref": "ids.v1.schema.json#/$defs/status" },
+        "text": { "type": "string" },
+        "source": { "description": "Where the REQ comes from in the intake package (file and section).", "type": "string" },
+        "acs": { "type": "array", "items": { "$ref": "#/$defs/ac" } }
+      }
+    },
+    "ac": {
+      "type": "object",
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/AC" },
+        "text": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "ids.v1.schema.json#/$defs/status" }
+      }
+    },
+    "nfr": {
+      "type": "object",
+      "required": ["id", "title", "category"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/NFR" },
+        "title": { "type": "string", "minLength": 1 },
+        "category": { "enum": ["performance", "security", "availability", "operability", "compatibility", "other"] },
+        "target": { "description": "Measurable target, e.g. '95% of requests under 500 ms with 50 users'.", "type": "string" },
+        "status": { "$ref": "ids.v1.schema.json#/$defs/status" }
+      }
+    },
+    "question": {
+      "type": "object",
+      "required": ["id", "text", "status"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/Q" },
+        "text": { "type": "string", "minLength": 1 },
+        "module": { "type": "string" },
+        "refs": { "type": "array", "items": { "$ref": "ids.v1.schema.json#/$defs/anyId" } },
+        "status": { "description": "open: no answer yet (blocks the module). answered: the answer is in the REQ/AC. assumed: work goes on with 'assumption', valid only once 'signedBy' is filled.", "enum": ["open", "answered", "assumed"] },
+        "answer": { "type": "string" },
+        "assumption": { "type": "string" },
+        "signedBy": { "description": "Who approved the assumption (role or name), filled by a person, never by an agent.", "type": "string" }
+      }
+    }
+  }
+}

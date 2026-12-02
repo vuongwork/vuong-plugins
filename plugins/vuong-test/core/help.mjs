@@ -63,7 +63,7 @@ const GROUPS = [
     ["hooks/guard-bash.mjs (tự bật)", "Chặn DROP/DELETE FROM, DB client, git reset --hard/clean/push -f, rm -r /, curl ghi"],
   ]],
   ["Thư viện nội bộ (không gọi trực tiếp)", [
-    ["core/parsers.mjs, core/case-id.mjs, core/cases-check.mjs, core/cases-page-html.mjs, core/cases-fix.mjs, core/source-paths.mjs, core/report-style.mjs, core/page-tokens.mjs, core/brand.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, quy tắc ID case TC-<anchor>-<NN>, lint + độ phủ của cases.md, HTML trang duyệt case, sửa cases.md từ trang (Not covered / Source / BLOCKED), đường dẫn tài liệu từ spec-sources.md, CSS báo cáo, màu + logo vuong-test (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
+    ["core/parsers.mjs, core/case-id.mjs, core/design-data.mjs, core/cases-check.mjs, core/cases-page-html.mjs, core/cases-fix.mjs, core/source-paths.mjs, core/report-style.mjs, core/page-tokens.mjs, core/brand.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, quy tắc ID case TC-<anchor>-<NN>, đọc design-data.json của vuong-design (frame, ID node), lint + độ phủ của cases.md, HTML trang duyệt case, sửa cases.md từ trang (Not covered / Source / BLOCKED), đường dẫn tài liệu từ spec-sources.md, CSS báo cáo, màu + logo vuong-test (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
   ]],
 ];
 

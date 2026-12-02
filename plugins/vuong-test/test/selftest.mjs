@@ -103,6 +103,31 @@ section("lint-cases");
   check("lint: text before the # title is an error (broken write)", r.code === 1 && /line 1 must be the "# Cases/.test(r.out), r.all);
   r = run("core/lint-cases.mjs", []);
   check("no args → exit 2", r.code === 2);
+
+  // UI column checked against design-data (fixture repo lc/ui: frame AUTH-01-M with nodes AUTH-01-M, AUTH-01-M-AU-06)
+  const node = (id, kind) => ({ id, kind, status: "official", parent: null, name: id, figma: null, box: { x: 0, y: 0, w: 10, h: 10 } });
+  j("lc/ui/design/design-data.json", { schemaVersion: 1, project: "demo", generatedAt: "2026-12-02", components: [], screens: [{ code: "AUTH-01-M", name: "Login", scr: "SCR-AUTH-01", source: "build", sections: [], loops: [], size: { w: 390, h: 800 }, image: "AUTH-01-M.png", nodes: [node("AUTH-01-M", "screen"), node("AUTH-01-M-AU-06", "button")] }] });
+  w("lc/ui/test.config.json", "{}");
+  j("lc/ui/contracts.config.json", { paths: { designData: "design/design-data.json" } });
+  const UI_HEAD = [...CASE_HEAD, "UI"];
+  const uiMd = (name, rows) => w(name, ["# Cases — demo", "- Flows: flows.md (commit abc)", "- Environment: local   ·   Writes data: Y", "- Approved by: Tester   ·   Date: 2026-11-03", "", table(UI_HEAD, rows), ""].join("\n"));
+  const row = (id, layer, ui) => [id, layer, "E1", "s", "3 rows", "SRS 1", "record R1", "N", ui];
+  const lint = (name, rows) => run("core/lint-cases.mjs", [uiMd(`lc/ui/${name}`, rows), "--no-next"]);
+  r = lint("clean.md", [row("TC-AUTH-01-M-01", "e2e", "AUTH-01-M-AU-06"), row("TC-API-ORD-CREATE-01", "api", ""), row("TC-PRICING-01", "ut", "")]);
+  check("new IDs + UI column: clean", r.code === 0 && !/ERROR|IDs not in the/.test(r.out), r.all);
+  r = lint("errs.md", [row("TC-AUTH-01-M-02", "e2e", "AUTH-01-M-ZZ-09"), row("TC-AUTH-09-M-01", "e2e", "AUTH-01-M"), row("TC-AUTH-01-M-03", "e2e", "—")]);
+  check("UI ID not in design-data → error", /ERROR case TC-AUTH-01-M-02: UI "AUTH-01-M-ZZ-09" is not in design-data\.json/.test(r.out) && r.code === 1, r.all);
+  check("frame anchor not in design-data → error", /case TC-AUTH-09-M-01: frame AUTH-09-M is not in design-data\.json/.test(r.out), r.all);
+  check("frame case with empty UI → error", /case TC-AUTH-01-M-03: UI empty — name the frame or the nodes the case uses/.test(r.out), r.all);
+  r = lint("old.md", [row("A-001", "e2e", ""), row("A-002", "e2e", ""), row("A-003", "e2e", ""), row("A-004", "e2e", ""), row("TC-AUTH-01-M-01", "e2e", "AUTH-01-M")]);
+  check("old IDs → one warning for the file (3 examples), exit 0", (r.out.match(/IDs not in the TC-<anchor>-<NN> form/g) || []).length === 1 && /\(A-001, A-002, A-003, …\)/.test(r.out) && r.code === 0, r.all);
+  const bare = uiMd("lc/nodesign/cases.md", [row("TC-AUTH-01-M-01", "e2e", "")]);
+  w("lc/nodesign/test.config.json", "{}");
+  r = run("core/lint-cases.mjs", [bare, "--no-next"]);
+  check("no design-data → one warning, no UI errors", /design-data\.json not found .* UI column not checked/.test(r.out) && !/ERROR/.test(r.out) && r.code === 0, r.all);
+  const { parseCases } = await import(pathToFileURL(path.join(PLUGIN, "core/parsers.mjs")).href);
+  const f = uiMd("lc/ui/cells.md", [row("TC-AUTH-01-M-01", "e2e", "`AUTH-01-M-AU-06`; AUTH-01-M")]);
+  check("UI cell separators", parseCases(f).cases[0].ui.join("|") === "AUTH-01-M-AU-06|AUTH-01-M" && parseCases(uiMd("lc/ui/dash.md", [row("TC-X-01", "ut", "—")])).cases[0].ui.length === 0);
 }
 
 // ── lint-tests ────────────────────────────────────────────────────────────────
@@ -963,7 +988,7 @@ section("manual runbook / collect --manual / Pre");
   ];
   const good = w("rb/cases.md", md(rows));
   let r = run("core/lint-cases.mjs", [good]);
-  check("lint: manual layer, Type/Priority/Pre accepted", r.code === 0 && !/^warn/m.test(r.out), r.all);
+  check("lint: manual layer, Type/Priority/Pre accepted", r.code === 0 && !/^warn {2}case /m.test(r.out), r.all);
   const bad = w(
     "rb/bad.md",
     md(
@@ -1342,7 +1367,7 @@ section("cases-page");
   html = await (await fetch(s.url)).text();
   r = await post(s.url, { name: "Tester", sha: /data-sha="([0-9a-f]+)"/.exec(html)?.[1] });
   jr = await r.json();
-  check("cases-page: lint warnings listed on the page", /1 warning\(s\)[^<]*<\/summary><ul><li>case P-2: assumption/.test(html), "");
+  check("cases-page: lint warnings listed on the page", /\d+ warning\(s\)[^<]*<\/summary><ul>(<li>[^<]*<\/li>)*<li>case P-2: assumption/.test(html), "");
   check("cases-page: POST with an assumption case → 400", r.status === 400 && jr.reasons.some((x) => /assumption/.test(x)), JSON.stringify(jr));
   await s.close();
 

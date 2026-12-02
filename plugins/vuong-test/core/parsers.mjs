@@ -243,6 +243,7 @@ export function parseE2eJson(file) {
     shots: t.shots || [],
     exchanges: t.exchanges || [],
     dataCreated: t.dataCreated || [],
+    uiIds: t.uiIds || [],
   }));
 }
 

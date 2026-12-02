@@ -116,6 +116,7 @@ const stackEnv = {
   ...(E.baseUrl ? { BASE_URL: E.baseUrl } : {}),
   ...(E.apiBase || E.baseUrl ? { API_BASE: E.apiBase || E.baseUrl } : {}),
   ...(opt.merge ? { E2E_MERGE: "1", API_MERGE: "1" } : {}),
+  ...(cfg.ui?.idAttr ? { VT_UI_ID_ATTR: cfg.ui.idAttr } : {}), // e2e-kit: which attribute names a design ID in an error
 };
 delete stackEnv.VT_CASES; // set per run below, never inherited
 const fresh = server?.fresh || "per-stack";

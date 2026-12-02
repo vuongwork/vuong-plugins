@@ -565,6 +565,53 @@ section("parsers backward compat");
   check("tagsOf: several tags, spaces inside", JSON.stringify(tagsOf("[A-1] and [QA 1.2] x")) === JSON.stringify(["A-1", "QA 1.2"]));
 }
 
+// ── code-ref + collect design block ──────────────────────────────────────────
+section("code-ref");
+{
+  const { codeRefs } = await import(pathToFileURL(path.join(PLUGIN, "core/code-ref.mjs")).href);
+  const ID = "AUTH-01-M-AU-06";
+  w("cr/src/a.vue", `<template>\n<div>\n<button data-vd-id="${ID}">Go</button>\n</div></template>`);
+  w("cr/src/node_modules/x.js", `h("b", { "data-vd-id": "${ID}" })`);
+  w("cr/src/deep/dist/y.js", `<b data-vd-id="${ID}">`);
+  w("cr/src/b.tsx", `const a = <i data-vd-id={'AUTH-01-M-X.1'} />; const o = { "data-vd-id": "${ID}" };`);
+  w("cr/src/notes.txt", `data-vd-id="${ID}"`);
+  const root = path.join(T, "cr");
+  let m = codeRefs([ID, "AUTH-01-M-X.1", "NOPE"], [path.join(root, "src")], { base: root });
+  check("code-ref finds every line, skips node_modules / dist / other extensions", m.get(ID).refs.map((r) => `${r.file}:${r.line}`).join() === "src/a.vue:3,src/b.tsx:1", JSON.stringify(m.get(ID)));
+  check("code-ref: attr={'ID'} form and escaped regex chars (.)", m.get("AUTH-01-M-X.1").refs.length === 1 && m.get("NOPE").refs.length === 0);
+  check("code-ref: missing root is skipped", codeRefs([ID], [path.join(root, "none")], { base: root }).get(ID).refs.length === 0);
+  w("cr7/src/l.js", Array.from({ length: 7 }, () => `<i data-vd-id="${ID}">`).join("\n"));
+  m = codeRefs([ID], [path.join(T, "cr7/src")], { base: path.join(T, "cr7") });
+  check("code-ref caps at 5 and counts the rest", m.get(ID).refs.length === 5 && m.get(ID).more === 2, JSON.stringify(m.get(ID)));
+  m = codeRefs([ID], [path.join(root, "src")], { attr: "data-x", base: root });
+  check("code-ref: custom attr", m.get(ID).refs.length === 0);
+
+  // collect: a failed case gets design + code, a passed case does not
+  const mk = (id, ui) => [id, "e2e", "E1", "go", "ok", "SRS 1", "none: pure function", "N", ui];
+  w("cc/test.config.json", JSON.stringify({ ui: { idAttr: "data-vd-id", sourceDirs: ["src", "missing"] } }));
+  w("cc/src/a.vue", `<template>\n<button data-vd-id="${ID}">Go</button>\n</template>`);
+  w("cc/src/b.vue", `<i data-vd-id="FROM-KIT-1"></i>`);
+  j("cc/design/design-data.json", { screens: [{ code: "AUTH-01-M", scr: "S1", size: { w: 390, h: 844 }, image: "AUTH-01-M.png", nodes: [{ id: ID, kind: "button", box: { x: 1, y: 2, w: 3, h: 4 } }] }, { code: "AUTH-02-M", size: { w: 10, h: 20 }, nodes: [] }] });
+  w("cc/design/AUTH-01-M.png", "png");
+  const head = casesMd([]).replace(/\|.*\n\|.*\n/, "");
+  w("cc/W/cases.md", head + table([...CASE_HEAD, "UI"], [mk("TC-AUTH-01-M-01", ID), mk("TC-AUTH-01-M-02", "AUTH-01-M"), mk("TC-AUTH-01-M-03", ID), mk("TC-PRICING-01", "—"), mk("TC-AUTH-02-M-UI", "AUTH-02-M")]) + "\n");
+  const bad = (n, extra = {}) => ({ file: "e.mjs", name: `[${n}] t`, ids: [n], status: "failed", error: "x", shots: [], ...extra });
+  j("cc/W/e2e/e2e-results.json", { tests: [bad("TC-AUTH-01-M-01"), bad("TC-AUTH-01-M-02", { uiIds: ["FROM-KIT-1"] }), { ...bad("TC-AUTH-01-M-03"), status: "passed" }, bad("TC-PRICING-01"), bad("TC-AUTH-02-M-UI")] });
+  const outR = path.join(T, "cc/W/out/results.json");
+  const r = run("core/collect.mjs", ["--cases", path.join(T, "cc/W/cases.md"), "--out", outR, "--e2e-dir", path.join(T, "cc/W/e2e"), "--root", path.join(T, "cc")]);
+  check("collect (design block) exits 0", r.code === 0, r.all);
+  const R = existsSync(outR) ? readJson(outR) : { cases: [] };
+  const cs = (id) => R.cases.find((c) => c.id === id) || {};
+  const d1 = cs("TC-AUTH-01-M-01").design || {};
+  check("collect: failed case gets design + code", d1.code?.[ID]?.refs.length === 1 && d1.code[ID].refs[0].file === "src/a.vue" && d1.code[ID].refs[0].line === 2, JSON.stringify(d1));
+  check("collect: design.frame from anchor; ids[] frame/box/image (relative to results.json)", d1.frame === "AUTH-01-M" && d1.ids?.[0]?.id === ID && d1.ids[0].box.w === 3 && d1.ids[0].image === "../../design/AUTH-01-M.png", JSON.stringify(d1));
+  const d2 = cs("TC-AUTH-01-M-02").design || {};
+  check("collect: frame code in UI column → frame entry with screen size; kit uiIds searched", d2.ids?.[0]?.box?.w === 390 && d2.code?.["FROM-KIT-1"]?.refs[0].file === "src/b.vue", JSON.stringify(d2));
+  check("collect: image null when the file is missing", cs("TC-AUTH-02-M-UI").design?.ids?.[0]?.image === null, JSON.stringify(cs("TC-AUTH-02-M-UI").design));
+  check("collect: passed case has no design block", !("design" in cs("TC-AUTH-01-M-03")));
+  check("collect: failed case with no ID has no design block", !("design" in cs("TC-PRICING-01")));
+}
+
 // ── kit/e2e-kit.mjs (optional, needs Playwright) ─────────────────────────────
 section("kit/e2e-kit.mjs");
 {
@@ -632,6 +679,10 @@ await run.tc("K-004", "isolate with a request in flight", async ({ settle }) => 
   await run.isolate();
   await settle({ timeout: 2000 });
 });
+await run.tc("K-007", "missing design element", async ({ page }) => {
+  await page.goto(base);
+  await page.locator('[data-vd-id="AUTH-01-M-AU-06"]').click({ timeout: 300 });
+});
 const v1 = await run.cache("probe", async () => ({ n: Math.random() }));
 const v2 = await run.cache("probe", async () => ({ n: -1 }));
 console.log("cache hit:", v1.n === v2.n);
@@ -659,6 +710,9 @@ srv.close();
     check("kit: FE→BE trace — API calls recorded per case", (ro.by("K-001").exchanges || []).some((x) => /\/api\/list$/.test(x.url) && x.status === 200 && x.ms >= 300), JSON.stringify(ro.by("K-001").exchanges));
     check("kit: isolate() drops requests of the closed context (settle does not wait on them)", ro.by("K-004").status === "passed", JSON.stringify(ro.by("K-004")));
     check("kit: a route a case adds ends with the case", ro.by("K-006").note === "200", JSON.stringify(ro.by("K-006")));
+    check("e2e-kit: failing selector → uiIds", ro.by("K-007").status === "failed" && (ro.by("K-007").uiIds || []).join() === "AUTH-01-M-AU-06", JSON.stringify(ro.by("K-007")).slice(0, 400));
+    const ro2 = runKit(false, { VT_UI_ID_ATTR: "data-x-id" });
+    check("e2e-kit: VT_UI_ID_ATTR changes the attribute searched", !(ro2.by("K-007").uiIds || []).length, JSON.stringify(ro2.by("K-007").uiIds));
     check("kit: cache returns the stored value", /cache hit: true/.test(ro.r.stdout), ro.all);
     const wr = runKit(true);
     check("kit: writable env → writes:true case PASS with writes logged", wr.by("K-003").status === "passed" && (wr.by("K-003").writes || []).length >= 1, wr.all + JSON.stringify(wr.by("K-003")));

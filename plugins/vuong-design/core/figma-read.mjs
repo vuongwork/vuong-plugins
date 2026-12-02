@@ -170,8 +170,10 @@ const shown = (ps) => Array.isArray(ps) && ps.some((p) => p.visible !== false);
 const ownPaint = (n) => shown(n.fills) || shown(n.strokes) || (Array.isArray(n.effects) && n.effects.some((e) => e.visible !== false));
 const vecLeaf = (n) => LEAF.includes(n.type) || (n.type === 'ELLIPSE' && partialArc(n));
 // a full ELLIPSE / RECTANGLE (no image fill) counts as a vector leaf inside an icon that has a real vector leaf
-// (clock, info, radio); a container of such shapes only is a box, not an icon
-const shapeLeaf = (n) => (n.type === 'ELLIPSE' || n.type === 'RECTANGLE') && !(Array.isArray(n.fills) && n.fills.some((p) => p.visible !== false && p.type === 'IMAGE'));
+// (clock, info, radio); a container of such shapes only is a box, not an icon. A shape whose fill or stroke is bound to a
+// variable is no icon part (N1): it keeps its token (slider thumb, avatar)
+const boundPaint = (n, k) => !!n.boundVariables && Array.isArray(n.boundVariables[k]) && n.boundVariables[k].length > 0;
+const shapeLeaf = (n) => (n.type === 'ELLIPSE' || n.type === 'RECTANGLE') && !(Array.isArray(n.fills) && n.fills.some((p) => p.visible !== false && p.type === 'IMAGE')) && !boundPaint(n, 'fills') && !boundPaint(n, 'strokes');
 const vecTree = (n) => {
   if (!BOX.includes(n.type) || ownPaint(n) || !Array.isArray(n.children)) return false;
   const kids = n.children.filter((c) => c.visible !== false);

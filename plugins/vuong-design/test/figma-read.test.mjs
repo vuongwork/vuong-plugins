@@ -419,6 +419,51 @@ test('M3: paintless frame > [ellipse (stroke), vector] is one svg; a paintless f
   assert.equal(nb.kids[0].type, 'RECTANGLE');
 });
 
+// ---- N1: a shape with a variable-bound paint keeps its token (not part of an icon) ----
+const alias = (id) => ({ type: 'VARIABLE_ALIAS', id });
+test('N1: paintless frame > [ellipse fill bound to a variable, vector] is walked: the ellipse keeps its bound fill, the vector is its own svg', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = kid(s, fig.createFrame()); f.fills = [];
+  const e = kid(f, fig.createEllipse()); e.resize(8, 8);
+  e.fills = [{ ...solid(1, 0, 0), boundVariables: { color: alias('VariableID:lib/1') } }];
+  e.boundVariables = { fills: [alias('VariableID:lib/1')] };
+  kid(f, fig.createVector());
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const nf = r.root.kids[0];
+  assert.equal(nf.svg, undefined);
+  assert.equal(nf.kids.length, 2);
+  assert.equal(nf.kids[0].fills[0].var, 'VariableID:lib/1');
+  assert.ok(nf.kids[1].svg in r.svgs);
+});
+
+test('N1: paintless frame > [line, ellipse stroke bound] (slider) is walked', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = kid(s, fig.createFrame()); f.fills = [];
+  const l = kid(f, fig.createVector()); l.type = 'LINE'; // the fake has no createLine
+  const e = kid(f, fig.createEllipse()); e.resize(8, 8); e.fills = [];
+  e.strokes = [{ ...solid(0, 0, 1), boundVariables: { color: alias('VariableID:lib/2') } }];
+  e.boundVariables = { strokes: [alias('VariableID:lib/2')] };
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const nf = r.root.kids[0];
+  assert.equal(nf.svg, undefined);
+  assert.equal(nf.kids.find((k) => k.type === 'ELLIPSE').strokes[0].var, 'VariableID:lib/2');
+});
+
+test('N1: paintless frame > [ellipse unbound stroke, vector] is still one svg (M3 unchanged)', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = kid(s, fig.createFrame()); f.fills = [];
+  const e = kid(f, fig.createEllipse()); e.resize(8, 8); e.fills = []; e.strokes = [solid(0, 0, 0)]; e.boundVariables = { strokes: [] };
+  kid(f, fig.createVector());
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  assert.ok(r.root.kids[0].svg in r.svgs);
+});
+
 // ---- final review M6: the file block once per run (list job), not once per screen ----
 test('M6: read { file: false } has no file block but the bound ids; withFile(read, list { file: true }) equals the full read', async () => {
   const fig = makeFakeFigma({ dynamicPage: true, textStyles: ['type/body'] });

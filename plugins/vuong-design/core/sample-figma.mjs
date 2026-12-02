@@ -1,15 +1,16 @@
 // Reads a Figma file as a UI sample (plan 9). Two payloads run inside Figma (the body of an async function taking `figma`: the
 // local bridge or the official MCP use_figma); Node checks and merges what they return into the shared stats (sample-stats.mjs).
 //
-//  - pagesPayload() -> string: returns { k: 'pages', pages: [{ id, name, frames: [{ id, name, w, h }] }], h }. frames = top-level
-//    children of type FRAME / COMPONENT / COMPONENT_SET / SECTION (not walked into).
+//  - pagesPayload() -> string: returns { k: 'pages', pages: [{ id, name, frames: [{ id, name, w, h }] }], cut, h }. frames = top-level
+//    FRAME / COMPONENT / COMPONENT_SET; a SECTION is never a screen, its child frames (one level) are listed instead. Reading
+//    children of a page needs the page loaded, so every page is loaded (nothing is walked); after 8 s it stops, cut: true.
 //  - pageStatsPayload(pageId) -> string: returns { k: 'page', page, counts, nodes, chars, ms, h }. counts = tables of [[value, n]]
-//    (not cut), values RAW: colours 'r,g,b,a' (0..255, a 0..1 rounded 0.01; paint opacity folded into a), type 'size|lh|style'
+//    (not cut), values RAW: SOLID colours only 'r,g,b,a' (0..255, a 0..1 rounded 0.01; paint opacity folded into a), type 'size|lh|style'
 //    (lh = px or 'AUTO', style = Figma style name), radius / gap / pad / tracking px as unit-less strings ('8', '8 16'; tracking
-//    in percent keeps '%'), shadow 'x y blur spread r,g,b,a' (inset first for inner shadows), colorVar = variable name, font =
+//    in percent keeps '%'), shadow '[inset ]x y blur spread r,g,b,a' (one per layer), colorVar = variable name, font =
 //    family. Hidden nodes (and their subtrees) are not counted, icon-font text segments are dropped in Figma, `mixed` radius
 //    counts each distinct non-zero corner, gap counts itemSpacing once per auto-layout frame (+ counterAxisSpacing of a wrap
-//    frame when it differs). screenW = width of top-level frames >= 320 wide. Normalisation happens only in Node (statsFromPages).
+//    frame when it differs). screenW = width of screens (top-level frames, or frames in a SECTION; a SECTION is not counted itself) >= 320 wide. The walk stops after 8 s: cut: true (statsFromPages -> pageNotes). Normalisation happens only in Node (statsFromPages), with padKey / shadowKey shared with the HTML reader.
 //  - Both payloads set figma.skipInvisibleInstanceChildren = true and end with `return {...o, h: H(JSON.stringify(o))}`, H = fnv of
 //    figma-encode.mjs (its source is embedded, one copy); checkResult(obj) -> obj throws when h does not match.
 //  - pickScreens(pages, n) -> [{ id, name, w, h, page }]: skips pages named like component / cover / archive / playground / _x / -x
@@ -17,7 +18,7 @@
 //  - statsFromPages(results) -> Stats { source: 'measured' } merged from the page results.
 import { fnv } from './figma-encode.mjs';
 import { ICON_FONT_SOURCE } from './font-map.mjs';
-import { newCounts, bump, normColor, typeKey, toStats } from './sample-stats.mjs';
+import { newCounts, bump, normColor, typeKey, padKey, shadowKey, toStats } from './sample-stats.mjs';
 
 const HEAD = `figma.skipInvisibleInstanceChildren = true;
 const H = ${fnv.toString()};
@@ -25,14 +26,22 @@ const done = (o) => ({ ...o, h: H(JSON.stringify(o)) });
 `;
 
 export function pagesPayload() {
-  return `${HEAD}const pages = [];
+  return `${HEAD}const t0 = Date.now();
+const KIND = ['FRAME', 'COMPONENT', 'COMPONENT_SET'];
+const pages = [];
+let cut = false;
 for (const pg of figma.root.children) {
+  if (Date.now() - t0 > 8000) { cut = true; break; }
   await pg.loadAsync();
   const frames = [];
-  for (const f of pg.children) if (['FRAME', 'COMPONENT', 'COMPONENT_SET', 'SECTION'].includes(f.type)) frames.push({ id: f.id, name: f.name, w: Math.round(f.width), h: Math.round(f.height) });
+  const add = (f) => frames.push({ id: f.id, name: f.name, w: Math.round(f.width), h: Math.round(f.height) });
+  for (const f of pg.children) {
+    if (KIND.includes(f.type)) add(f);
+    else if (f.type === 'SECTION') for (const g of f.children) if (KIND.includes(g.type)) add(g);
+  }
   pages.push({ id: pg.id, name: pg.name, frames });
 }
-return done({ k: 'pages', pages });
+return done({ k: 'pages', pages, cut });
 `;
 }
 
@@ -47,12 +56,13 @@ const r2 = (x) => Math.round(x * 100) / 100;
 const col = (c, o) => Math.round(c.r * 255) + ',' + Math.round(c.g * 255) + ',' + Math.round(c.b * 255) + ',' + r2((c.a == null ? 1 : c.a) * (o == null ? 1 : o));
 const vname = {};
 try { for (const v of await figma.variables.getLocalVariablesAsync()) vname[v.id] = v.name; } catch (e) {}
-let nodes = 0, chars = 0;
+let nodes = 0, chars = 0, cut = false;
 const paint = (key, ps) => {
   if (!Array.isArray(ps)) return;
   for (const p of ps) {
     if (p.visible === false) continue;
-    if (p.type === 'SOLID') bump(key, col(p.color, p.opacity)); else bump(key, p.type);
+    if (p.type !== 'SOLID') continue;
+    bump(key, col(p.color, p.opacity));
     const b = p.boundVariables && p.boundVariables.color;
     if (b) bump('colorVar', vname[b.id] || b.id);
   }
@@ -60,6 +70,8 @@ const paint = (key, ps) => {
 const px = (v) => String(r2(v));
 const walk = (n) => {
   if (n.visible === false) return;
+  if (Date.now() - t0 > 8000) { cut = true; return; }
+  if (n.type === 'SECTION') { for (const c of n.children) walk(c); return; }
   nodes++;
   if (n.type !== 'TEXT' && 'fills' in n) paint('fill', n.fills);
   if ('strokes' in n && n.strokes.length) paint('stroke', n.strokes);
@@ -88,7 +100,8 @@ const walk = (n) => {
       if (s.letterSpacing.value) bump('tracking', px(s.letterSpacing.value) + (s.letterSpacing.unit === 'PERCENT' ? '%' : ''), w);
       if (Array.isArray(s.fills)) for (const p of s.fills) {
         if (p.visible === false) continue;
-        bump('textColor', p.type === 'SOLID' ? col(p.color, p.opacity) : p.type, w);
+        if (p.type !== 'SOLID') continue;
+        bump('textColor', col(p.color, p.opacity), w);
         const b = p.boundVariables && p.boundVariables.color;
         if (b) bump('colorVar', vname[b.id] || b.id, w);
       }
@@ -96,13 +109,14 @@ const walk = (n) => {
   }
   if ('children' in n) for (const c of n.children) walk(c);
 };
+const screen = (f) => { if (['FRAME', 'COMPONENT', 'COMPONENT_SET'].includes(f.type) && f.visible !== false && f.width >= 320) bump('screenW', px(f.width)); };
 for (const f of page.children) {
-  if (['FRAME', 'COMPONENT', 'COMPONENT_SET'].includes(f.type) && f.visible !== false && f.width >= 320) bump('screenW', px(f.width));
+  if (f.type === 'SECTION') { if (f.visible !== false) for (const g of f.children) screen(g); } else screen(f);
   walk(f);
 }
 const counts = {};
 for (const k of Object.keys(C)) counts[k] = [...C[k]];
-return done({ k: 'page', page: ${JSON.stringify(String(pageId))}, counts, nodes, chars, ms: Date.now() - t0 });
+return done({ k: 'page', page: ${JSON.stringify(String(pageId))}, counts, nodes, chars, cut, ms: Date.now() - t0 });
 `;
 }
 
@@ -127,11 +141,16 @@ export function pickScreens(pages, n) {
   return list.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, n);
 }
 
-// raw 'r,g,b,a' -> '#rrggbb[aa]' | null (a paint type such as GRADIENT_LINEAR stays as it is)
+// raw 'r,g,b,a' -> '#rrggbb[aa]' | null
 const rawColor = (s) => {
   const m = /^(\d+),(\d+),(\d+),([\d.]+)$/.exec(s);
-  return m ? normColor({ r: m[1] / 255, g: m[2] / 255, b: m[3] / 255 }, Number(m[4])) : /^[A-Z_]+$/.test(s) ? s : null;
+  return m ? normColor({ r: m[1] / 255, g: m[2] / 255, b: m[3] / 255 }, Number(m[4])) : null;
 };
+
+// one line per page job that stopped at its time budget (the numbers are of the part read)
+export function pageNotes(results) {
+  return results.filter((r) => r && r.cut).map((r) => (r.k === 'pages' ? 'page list: stopped after 8 s, some pages are missing' : `page ${r.page}: stopped after 8 s, the numbers cover only the part read (${r.nodes} nodes)`));
+}
 
 export function statsFromPages(results) {
   const c = newCounts();
@@ -146,10 +165,13 @@ export function statsFromPages(results) {
         else if (key === 'type') {
           const [size, lh, ...rest] = v.split('|');
           k = typeKey({ size, lineHeight: lh, weight: rest.join('|') });
+        } else if (key === 'pad') {
+          const [t, r2, b, l] = v.split(' ');
+          k = padKey(t, r2, b, l);
         } else if (key === 'shadow') {
-          const i = v.lastIndexOf(' ');
-          const hex = rawColor(v.slice(i + 1));
-          k = hex ? `${v.slice(0, i)} ${hex}` : null;
+          const inset = v.startsWith('inset ');
+          const [x, y, blur, spread, color] = (inset ? v.slice(6) : v).split(' ');
+          k = shadowKey({ x, y, blur, spread, color: rawColor(color) || null, inset });
         }
         bump(c, key, k, n);
       }

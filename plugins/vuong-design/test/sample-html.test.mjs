@@ -22,7 +22,7 @@ const has = (rows, key) => (rows || []).find(([k]) => k === key);
 test('fonts without icon fonts, fills and radius from computed styles', { skip }, async () => {
   const f = page('a.html', `<!doctype html><style>
     body{margin:0;font-family:"Be Vietnam Pro",sans-serif}
-    .btn{display:flex;gap:8px;padding:8px 16px;background:#00288e;color:#fff;border-radius:9999px;border:1px solid #112233;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+    .btn{display:flex;gap:8px;padding:8px 16px;background:#00288e;color:#fff;border-radius:9999px;border:1px solid #112233;box-shadow:0 1px 2px rgba(0,0,0,.2), inset 0 0 4px 1px rgb(255,0,0)}
     .ic{font-family:"Material Symbols Outlined"}
   </style><div class="btn"><span class="ic">home</span><span>Save changes</span></div>`);
   const { stats } = await measureHtml(browser, f);
@@ -34,7 +34,9 @@ test('fonts without icon fonts, fills and radius from computed styles', { skip }
   assert.ok(r && r[1] > 0);
   assert.ok(has(stats.gap, '8'));
   assert.ok(has(stats.pad, '8 16'));
-  assert.ok(stats.shadow.length);
+  assert.deepEqual(stats.shadow.map(([k]) => k).sort(), ['0 1 2 0 #00000033', 'inset 0 0 4 1 #ff0000']);
+  assert.equal(stats.chars, 24, 'icon text "home" is not counted (12 chars x 2 widths)');
+  assert.equal(stats.type.length, 1, JSON.stringify(stats.type));
   assert.deepEqual(stats.screenW.map(([k]) => k).sort(), ['1280', '390']);
   assert.equal(stats.source, 'measured');
 });

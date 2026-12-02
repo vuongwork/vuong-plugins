@@ -8,6 +8,7 @@
 //    opacity multiplies the alpha; fully transparent or unreadable -> null.
 //  - typeKey({ size, lineHeight, weight }) -> '14/20 600' ('normal' / 'AUTO' line height -> 'auto'; Figma style names such
 //    as 'SemiBold' -> 600 via styleWeight; italic adds ' italic').
+//  - padKey(t, r, b, l) / shadowKey({ x, y, blur, spread, color, inset }): the one key form of padding and of a shadow layer, used by every reader.
 //  - toStats(counts, { source: 'measured' | 'static' }) -> { v: 1, source, nodes, chars, <key>: [[value, n], ...] },
 //    sorted by n descending then value, TOP_N rows, empty tables left out.
 //  - mergeStats(list) -> one Stats with the counts summed by value (several pages / screens), cut to TOP_N again.
@@ -59,6 +60,23 @@ export function typeKey({ size, lineHeight, weight }) {
     else { w = n; italic = it; }
   } else w = Number(w) || 400;
   return `${num(size)}/${num(lineHeight)} ${w}${italic ? ' italic' : ''}`;
+}
+
+// padKey(t, r, b, l) -> CSS shorthand of unit-less px values: '8' / '8 16' / '8 16 4' / '8 16 4 2'; all zero -> ''.
+export function padKey(t, r, b, l) {
+  const v = [t, r, b, l].map((x) => String(Math.round((parseFloat(x) || 0) * 100) / 100));
+  if (v.every((x) => x === '0')) return '';
+  if (v[1] === v[3]) { v.pop(); if (v[0] === v[2]) { v.pop(); if (v[0] === v[1]) v.pop(); } }
+  return v.join(' ');
+}
+
+// shadowKey({ x, y, blur, spread, color, inset }) -> '0 4 8 0 #0000001a' ('inset ' first); one key per shadow layer.
+// color: anything normColor reads; unreadable / transparent -> null (the layer is not counted).
+export function shadowKey({ x, y, blur, spread, color, inset }) {
+  const c = normColor(color);
+  if (!c) return null;
+  const n = (v) => String(Math.round((parseFloat(v) || 0) * 100) / 100);
+  return `${inset ? 'inset ' : ''}${n(x)} ${n(y)} ${n(blur)} ${n(spread)} ${c}`;
 }
 
 const cut = (map) => [...map].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, TOP_N);

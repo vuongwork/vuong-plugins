@@ -7,8 +7,8 @@
 //  - measureHtml(browser, file, { widths, shotDir, shotName }) -> { stats, shots, blocked, failed, notes }
 //      stats   Stats (source 'measured'), widths merged with mergeStats. Counted per visible element (size > 0, not
 //              visibility:hidden): fill, stroke (top border colour), radius (border-top-left-radius; unit-less px '9999', '%' kept: '50%'),
-//              gap (once per box when row = column gap) / pad of flex / grid boxes (px, no unit), tracking (letter-spacing px, by chars), shadow, and text (direct text nodes only, weight =
-//              characters: textColor, font = first family minus icon fonts, type), screenW.
+//              gap (once per box when row = column gap) / pad of flex / grid boxes (px, no unit), tracking (letter-spacing px, by chars), shadow (one key per layer, shadowKey), and text (direct text nodes only, weight =
+//              characters; icon-font text is not counted at all: textColor, font = first family, type), screenW.
 //      shots   <shotDir>/<shotName>-<w>.png per width (only when shotDir is given).
 //      notes   one line per cut-short render (load / network idle / fonts / measuring / screenshot timeouts); never throws for those
 //      blocked origins that were aborted (no duplicates); failed origins whose request failed for another reason.
@@ -16,7 +16,7 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { newCounts, bump, normColor, typeKey, toStats, mergeStats } from './sample-stats.mjs';
+import { newCounts, bump, normColor, typeKey, padKey, shadowKey, toStats, mergeStats } from './sample-stats.mjs';
 import { ICON_FONT_SOURCE, firstFamily, isIconFont } from './font-map.mjs';
 
 export const ALLOW_HOSTS = ['cdn.tailwindcss.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -69,7 +69,23 @@ const px = (v) => {
   const n = parseFloat(v);
   return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : '';
 };
-const pxList = (v) => String(v).split(/\s+/).map(px).join(' ');
+// computed padding 'T R B L' -> shorthand key
+const padOf = (v) => { const [t, r, b, l] = String(v).split(/\s+/); return padKey(t, r, b ?? t, l ?? r); };
+// computed box-shadow (layers split on commas outside brackets) -> one key per layer
+function shadowLayers(v) {
+  const out = [];
+  let depth = 0, cur = '';
+  for (const ch of `${v},`) {
+    if (ch === '(') depth++; else if (ch === ')') depth--;
+    if (ch === ',' && !depth) { out.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  return out.filter(Boolean).map((l) => {
+    const color = (/(rgba?\([^)]*\)|hsla?\([^)]*\)|#[0-9a-f]{3,8}\b)/i.exec(l) || [])[1];
+    const nums = l.replace(color || '', ' ').replace(/\binset\b/, ' ').trim().split(/\s+/).filter(Boolean);
+    const [x, y, blur, spread] = nums;
+    return shadowKey({ x, y, blur, spread, color: color || 'rgb(0, 0, 0)', inset: /\binset\b/.test(l) });
+  });
+}
 
 function count(raw, width) {
   const c = newCounts();
@@ -81,14 +97,15 @@ function count(raw, width) {
     // one count per box when both gaps are equal, both when they differ
     const gaps = e.rg === e.cg ? [e.rg] : [e.rg, e.cg];
     for (const g of gaps) if (g && g !== 'normal' && parseFloat(g) > 0) bump(c, 'gap', px(g));
-    if (/[1-9]/.test(e.pad || '')) bump(c, 'pad', pxList(e.pad));
-    if (e.sh && e.sh !== 'none') bump(c, 'shadow', e.sh);
+    if (/[1-9]/.test(e.pad || '')) bump(c, 'pad', padOf(e.pad));
+    if (e.sh && e.sh !== 'none') for (const k of shadowLayers(e.sh)) bump(c, 'shadow', k);
   }
   for (const t of raw.texts) {
+    const fam = firstFamily(t.family);
+    if (t.icon || isIconFont(fam)) continue; // icon glyphs are not text: not in chars, type, colour or font
     c.chars += t.chars;
     bump(c, 'textColor', normColor(t.color), t.chars);
-    const fam = firstFamily(t.family);
-    if (!t.icon && !isIconFont(fam)) bump(c, 'font', fam, t.chars);
+    bump(c, 'font', fam, t.chars);
     if (t.ls && t.ls !== 'normal' && parseFloat(t.ls) !== 0) bump(c, 'tracking', px(t.ls), t.chars);
     bump(c, 'type', typeKey({ size: t.size, lineHeight: t.lh, weight: t.weight }) + (t.italic ? ' italic' : ''), t.chars);
   }

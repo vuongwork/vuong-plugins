@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pagesPayload, pageStatsPayload, checkResult, pickScreens, statsFromPages } from '../core/sample-figma.mjs';
+import { pagesPayload, pageStatsPayload, checkResult, pickScreens, statsFromPages, pageNotes } from '../core/sample-figma.mjs';
 
 const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
 const run = (code, figma) => new AsyncFn('figma', code)(figma);
@@ -50,6 +50,7 @@ test('page payload: compiles, counts raw values, hash checks', async () => {
   assert.deepEqual(st.textColor, [['#ff664d', 13]]);
   assert.deepEqual(st.fill, [['#0000ff80', 1]]);
   assert.equal(st.chars, 13);
+  assert.deepEqual(st.pad, [['8 16', 1]]);
 });
 
 test('page payload: icon fonts and hidden nodes are left out, mixed radius counts each corner', async () => {
@@ -103,4 +104,55 @@ test('statsFromPages merges pages: raw keys normalise to one value, shadow colou
   assert.deepEqual(st.fill, [['#ffffff', 3]]);
   assert.deepEqual(st.shadow, [['0 4 8 0 #0000001a', 1]]);
   assert.deepEqual(st.gap, [['8', 1]]);
+});
+
+test('page payload: shadows, strokes, variables, line height %, tracking, wrap gap, non-solid paints', async () => {
+  const seg = (chars, over) => ({ characters: chars, fontName: { family: 'Inter', style: 'Book' }, fontSize: 16, lineHeight: { unit: 'PERCENT', value: 150 }, letterSpacing: { unit: 'PERCENT', value: 5 }, fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, boundVariables: { color: { id: 'V:1' } } }], ...over });
+  const t = text('', { getStyledTextSegments: () => [seg('abcd'), seg('ef', { letterSpacing: { unit: 'PIXELS', value: 0.5 }, fills: [{ type: 'GRADIENT_LINEAR' }] })] });
+  const card = frame([t], {
+    layoutWrap: 'WRAP', itemSpacing: 8, counterAxisSpacing: 12, paddingTop: 8, paddingRight: 8, paddingBottom: 8, paddingLeft: 8,
+    fills: [{ type: 'GRADIENT_LINEAR' }],
+    strokes: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 }, boundVariables: { color: { id: 'V:2' } } }],
+    effects: [
+      { type: 'DROP_SHADOW', visible: true, offset: { x: 0, y: 4 }, radius: 8, spread: 0, color: { r: 0, g: 0, b: 0, a: 0.1 } },
+      { type: 'INNER_SHADOW', visible: true, offset: { x: 0, y: 0 }, radius: 4, spread: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      { type: 'LAYER_BLUR', visible: true, radius: 4 },
+    ],
+  });
+  const fig = fakeFigma([card]);
+  fig.variables.getLocalVariablesAsync = async () => [{ id: 'V:1', name: 'text/main' }, { id: 'V:2', name: 'line/red' }];
+  const out = await run(pageStatsPayload('1:1'), fig);
+  const st = statsFromPages([out]);
+  assert.deepEqual(st.shadow.sort(), [['0 4 8 0 #0000001a', 1], ['inset 0 0 4 1 #ff0000', 1]]);
+  assert.deepEqual(st.stroke, [['#ff0000', 1]]);
+  assert.equal(st.fill, undefined, 'gradient is not a colour');
+  assert.deepEqual(st.colorVar.sort(), [['line/red', 1], ['text/main', 4]]);
+  assert.deepEqual(st.type, [['16/24 Book', 6]]);
+  assert.deepEqual(st.tracking.sort(), [['0.5', 2], ['5%', 4]]);
+  assert.deepEqual(st.textColor, [['#000000', 4]]);
+  assert.deepEqual(st.gap.sort(), [['12', 1], ['8', 1]]);
+  assert.deepEqual(st.pad, [['8', 1]]);
+  assert.equal(out.cut, false);
+});
+
+test('SECTION is not a screen: its frames are; pad / shadow keys equal the HTML ones', async () => {
+  const mk = (id, w, h) => frame([], { id, name: 'S' + id, width: w, height: h });
+  const section = { type: 'SECTION', id: '9:9', name: 'Flow', visible: true, width: 5000, height: 3000, children: [mk('2:1', 390, 844), mk('2:2', 1280, 900)], fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }] };
+  const list = await run(pagesPayload(), fakeFigma([section]));
+  assert.deepEqual(list.pages[0].frames.map((f) => f.id), ['2:1', '2:2']);
+  const out = await run(pageStatsPayload('1:1'), fakeFigma([section]));
+  assert.deepEqual(out.counts.screenW.sort(), [['1280', 1], ['390', 1]]);
+  assert.equal(out.counts.fill.length, 1, 'only the two screens (same fill), not the section');
+  assert.deepEqual(pickScreens(list.pages, 5).map((s) => s.id), ['2:2', '2:1']);
+});
+
+test('time budget: a long walk returns cut: true (inside the hash) and a note', async () => {
+  const real = Date.now;
+  let t = 0;
+  Date.now = () => (t += 5000);
+  let out;
+  try { out = await run(pageStatsPayload('1:1'), fakeFigma([frame([text('x')])])); } finally { Date.now = real; }
+  assert.equal(out.cut, true);
+  assert.doesNotThrow(() => checkResult(out));
+  assert.match(pageNotes([out])[0], /stopped after 8 s/);
 });

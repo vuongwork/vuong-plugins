@@ -69,3 +69,15 @@ test('typeKey: unmappable style name stays in the key, missing weight is 400', (
   assert.equal(typeKey({ size: 14, lineHeight: 20, weight: '' }), '14/20 400');
   assert.equal(typeKey({ size: 14, lineHeight: 20, weight: null }), '14/20 400');
 });
+
+test('padKey collapses like CSS shorthand; shadowKey one layer', async () => {
+  const { padKey, shadowKey } = await import('../core/sample-stats.mjs');
+  assert.equal(padKey(8, 8, 8, 8), '8');
+  assert.equal(padKey('8px', 16, 8, 16), '8 16');
+  assert.equal(padKey(8, 16, 4, 16), '8 16 4');
+  assert.equal(padKey(8, 16, 4, 2), '8 16 4 2');
+  assert.equal(padKey(0, 0, 0, 0), '');
+  assert.equal(shadowKey({ x: 0, y: 4, blur: 8, color: 'rgba(0,0,0,0.1)' }), '0 4 8 0 #0000001a');
+  assert.equal(shadowKey({ x: 0, y: 0, blur: 4, spread: 1, color: '#f00', inset: true }), 'inset 0 0 4 1 #ff0000');
+  assert.equal(shadowKey({ x: 0, y: 0, blur: 4, color: 'rgba(0,0,0,0)' }), null);
+});

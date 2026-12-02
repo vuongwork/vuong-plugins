@@ -72,7 +72,7 @@ test('readScreenPayload: tree, layout, segments, instance, svg, nothing written'
   assert.equal(v.id, vec.id);
 });
 
-test('readScreenPayload: image fill bytes, raster PNG for 2 solid fills / blend, file variables and styles', async () => {
+test('readScreenPayload: image fill bytes, raster PNG for a blend (2 solid fills: none, R5), file variables and styles', async () => {
   const fig = makeFakeFigma({ dynamicPage: true, textStyles: ['type/body'], effectStyles: ['shadow/sm'] });
   const coll = fig.variables.createVariableCollection('Colors');
   const v = fig.variables.createVariable('color/brand', coll, 'COLOR');
@@ -92,7 +92,7 @@ test('readScreenPayload: image fill bytes, raster PNG for 2 solid fills / blend,
   const [na, nb, nc, nd] = r.root.kids;
   assert.equal(r.images[na.img.hash], Buffer.from([1, 2, 3, 4]).toString('base64'));
   assert.equal(na.img.scale, 'FILL');
-  assert.ok(nb.raster in r.images);
+  assert.equal(nb.raster, undefined); // R5: stacked solids are composited by figma-source, not rastered
   assert.ok(nc.raster in r.images);
   assert.equal(na.raster, undefined);
   assert.equal(nd.fills[0].var, v.id);
@@ -144,7 +144,7 @@ test('listScreensPayload: top-level frames >= 320 wide, in sections too, named p
 const screen = (fig, over = {}) => { const s = fig.createFrame(); s.name = 'Scr'; s.resize(360, 640); Object.assign(s, over); return s; };
 const kid = (s, f) => { s.appendChild(f); return f; };
 
-test('R1 raster: isMask and BOOLEAN_OPERATION (svg + png, children never walked)', async () => {
+test('R1 raster: isMask and BOOLEAN_OPERATION (png only: a raster is not also an svg, R5; children never walked)', async () => {
   const fig = makeFakeFigma({ dynamicPage: true });
   const s = screen(fig);
   const m = kid(s, fig.createFrame()); m.isMask = true; m.name = 'Mask';
@@ -157,7 +157,7 @@ test('R1 raster: isMask and BOOLEAN_OPERATION (svg + png, children never walked)
   assert.ok(nm.raster in r.images);
   assert.equal(nm.svg, undefined);
   assert.ok(nb.raster in r.images);
-  assert.ok(nb.svg in r.svgs);
+  assert.equal(nb.svg, undefined);
   assert.equal(nb.kids, undefined);
   assert.equal(np.raster, undefined);
 });
@@ -338,4 +338,59 @@ test('budget cut in the middle of the walk returns the cut result', async () => 
     assert.equal(r.root, undefined);
     assert.equal(checkRead(r).id, home.id);
   } finally { Date.now = real; }
+});
+
+// ---- final review I1 (ruling R5): the root is never a raster; solid stacks are not rasters; a raster only for a node
+// with no text below it, whose subtree is then neither walked nor exported ----
+const countExports = (fig) => { const seen = []; const orig = fig.createFrame().constructor.prototype.exportAsync;
+  return { seen, wrap: (n) => { n.exportAsync = async function (s) { seen.push([this.id, s && s.format]); return orig.call(this, s); }; } }; };
+
+test('R5: a screen root and a card with 2 solid fills are walked, not rastered', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  await fig.loadFontAsync({ family: 'Inter', style: 'Regular' });
+  const s = screen(fig, { name: 'Home' });
+  s.fills = [solid(1, 1, 1), { ...solid(0, 0, 0), opacity: 0.04 }];
+  const card = kid(s, fig.createFrame()); card.name = 'Card';
+  card.fills = [solid(1, 1, 1), { ...solid(0, 0, 1), opacity: 0.08 }];
+  const t = kid(card, fig.createText()); t.characters = 'Hi';
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  assert.equal(r.root.raster, undefined);
+  assert.equal(r.root.kids[0].raster, undefined);
+  assert.deepEqual(r.root.kids[0].fills.map((p) => p.type), ['SOLID', 'SOLID']);
+  assert.equal(r.root.kids[0].kids[0].type, 'TEXT');
+  assert.deepEqual(r.images, {});
+});
+
+test('R5: a blend / mask / paint-blend / solid-over-gradient node with text below keeps its kids; without text it is one PNG, its kids neither walked nor exported', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  await fig.loadFontAsync({ family: 'Inter', style: 'Regular' });
+  const s = screen(fig);
+  const blendText = kid(s, fig.createFrame()); blendText.blendMode = 'MULTIPLY';
+  const tt = kid(blendText, fig.createText()); tt.characters = 'Label';
+  const maskText = kid(s, fig.createFrame()); maskText.isMask = true;
+  const mt = kid(maskText, fig.createText()); mt.characters = 'M';
+  const blendDeco = kid(s, fig.createFrame()); blendDeco.blendMode = 'SCREEN';
+  const deco = kid(blendDeco, fig.createFrame()); const decoVec = kid(deco, fig.createVector());
+  const pb = kid(s, fig.createFrame()); pb.fills = [{ ...solid(1, 0, 0), blendMode: 'MULTIPLY' }];
+  const grad = { type: 'GRADIENT_LINEAR', gradientTransform: [[1, 0, 0], [0, 1, 0]], gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }] };
+  const over = kid(s, fig.createFrame()); over.fills = [grad, { ...solid(0, 0, 0), opacity: 0.2 }];
+  const under = kid(s, fig.createFrame()); under.fills = [solid(1, 1, 1), grad];
+  const ex = countExports(fig);
+  for (const n of [blendDeco, deco, decoVec]) ex.wrap(n);
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const [nbt, nmt, nbd, npb, nov, nun] = r.root.kids;
+  assert.equal(nbt.raster, undefined);
+  assert.equal(nbt.blend, 'MULTIPLY');
+  assert.equal(nbt.kids[0].type, 'TEXT');
+  assert.equal(nmt.raster, undefined);
+  assert.equal(nmt.mask, true);
+  assert.equal(nmt.kids[0].type, 'TEXT');
+  assert.ok(nbd.raster in r.images);
+  assert.equal(nbd.kids, undefined);
+  assert.deepEqual(ex.seen, [[blendDeco.id, 'PNG']]);
+  assert.ok(npb.raster in r.images);
+  assert.ok(nov.raster in r.images);
+  assert.equal(nun.raster, undefined);
 });

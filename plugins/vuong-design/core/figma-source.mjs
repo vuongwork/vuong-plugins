@@ -34,8 +34,9 @@
 //   one entry per component set that has an instance in the reads (sorted keys); vd-components.json `classes` shape.
 //
 // Mapping (Figma -> IR / spec):
-//  - kind / tag / t: TEXT -> text span 'T' (no characters: an empty frame); a node with `raster` (ruling R1: mask,
-//    boolean, blend, >= 2 solid fills) -> image img 'I' of that PNG (its kids, baked in, are dropped; paint {});
+//  - kind / tag / t: TEXT -> text span 'T' (no characters: an empty frame); a node with `raster` (ruling R5: mask,
+//    boolean, blend, a fill blend, a solid above a gradient / image; never the root, never over text) -> image img 'I'
+//    of that PNG (the read has no kids for it: baked in; paint {});
 //    `svg` -> icon svg 'V'; a leaf whose only fill is an image -> image img 'I'; an instance -> tag by its set (main)
 //    name: textarea; select | dropdown -> select; input | field | textfield -> input; button | btn -> button; else div;
 //    everything else frame div 'F'. A LINE becomes a frame as tall as its stroke, filled with the stroke colour.
@@ -58,14 +59,15 @@
 //    carried (no lay, kids abs, noted).
 //  - abs: every kid of a container without lay, and a kid with layoutPositioning ABSOLUTE: { x, y, c, cy? } from
 //    constraints (MIN L / T (cy left out), MAX R / B, STRETCH LR / TB, CENTER C, SCALE).
-//  - paint: one visible SOLID fill -> bg; gradients (linear exact as a CSS angle + stop %, radial as an axis-aligned
+//  - paint: one visible SOLID fill -> bg; >= 2 SOLID fills -> one bg, composited exactly (over(): alpha over, bottom
+//    first; tok bg = the top fill's variable only when that fill alone gives the colour); gradients (linear exact as a CSS angle + stop %, radial as an axis-aligned
 //    ellipse) and image fills of a frame (url(images/<hash>.png), noted) -> bgImage (CSS order, top layer first);
 //    radius -> ['8px' x4]; a border overlay child (foldOverlay: the topmost child, at 0, 0, the parent's size,
 //    stretched, solid strokes only, parent unstroked) is not a node: its strokes are the parent's border and the spec
 //    paint gets strokeOverlay: true (as figma-model gives a bordered FILL node); strokes -> border [{ w, style solid | dashed, color }] x4 from per-side weights (first
 //    solid stroke); drop / inner shadows -> CSS shadow string in Figma effect order; layer blur -> filter; opacity;
 //    clipsContent -> clip (frames and icons). Not carried, listed in paint.unsupported and notes: stroke align other than INSIDE,
-//    non-solid strokes, angular / diamond gradients, paint blend modes, background blur, rotation, CROP / TILE images.
+//    a node blend mode / a mask on a node kept as a structure (text below it, R5), non-solid strokes, angular / diamond gradients, paint blend modes, background blur, rotation, CROP / TILE images.
 //  - text: runs from the segments (a '\n' is { br: 1 }), font = the first segment: ff family, fs 'Npx', fw, fst
 //    italic | normal, lh px number ('normal' for AUTO, % of the size), ls 'Npx' ('normal' for 0), c, td, tt, ta, ws
 //    normal; a run's `s` holds what differs from it.
@@ -176,6 +178,17 @@ const hexRgb = (h) => {
   return `rgb(${parseInt(x.slice(0, 2), 16)}, ${parseInt(x.slice(2, 4), 16)}, ${parseInt(x.slice(4, 6), 16)})`;
 };
 const pct = (v) => `${r2(v * 100)}%`;
+// solid paints composited bottom first, exactly (Porter-Duff source-over; a solid paint's alpha is its opacity):
+//   a = as + ad * (1 - as),  c = (cs * as + cd * ad * (1 - as)) / a  per channel r, g, b (0..1)
+function over(solids) {
+  let d = { r: 0, g: 0, b: 0, a: 0 };
+  for (const p of solids) {
+    const as = p.opacity ?? 1, a = as + d.a * (1 - as);
+    const ch = (k) => (a > 0 ? (p.color[k] * as + d[k] * d.a * (1 - as)) / a : 0);
+    d = { r: ch('r'), g: ch('g'), b: ch('b'), a };
+  }
+  return d;
+}
 
 // node-space point of a gradient-space point (inverse of Figma's gradientTransform)
 function invPt(T, u, v) {
@@ -277,6 +290,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
     let w = n.w, h = n.h;
     const fills = n.fills || [], strokes = n.strokes || [];
     const solidFill = fills.find((p) => p.type === 'SOLID');
+    const solids = fills.filter((p) => p.type === 'SOLID');
     const solidStroke = strokes.find((p) => p.type === 'SOLID');
     const sw = n.sw || [1, 1, 1, 1];
     const paint = {}, unsup = [];
@@ -346,8 +360,8 @@ export function toScreen(read, { index = 0, taken } = {}) {
         fills.forEach((p, i) => {
           if (p.blend) { unsup.push({ prop: 'fill blend', value: p.blend }); note(`fill blend mode not carried: ${name}`); }
           if (p.type === 'SOLID') {
-            paint.bg = rgb(p.color, p.opacity ?? 1);
-            if (i > 0) note(`solid fill above other fills drawn at the bottom: ${name}`);
+            paint.bg = solids.length >= 2 ? rgb(over(solids)) : rgb(p.color, p.opacity ?? 1);
+            if (fills.slice(0, i).some((q) => q.type !== 'SOLID')) note(`solid fill above other fills drawn at the bottom: ${name}`);
           } else if (p.type === 'IMAGE') {
             if (p.hash) { layers.unshift(`url(images/${p.hash}.png)`); note(`image fill on a frame not carried: ${name}`); }
           } else {
@@ -378,6 +392,8 @@ export function toScreen(read, { index = 0, taken } = {}) {
     }
     if (typeof n.opacity === 'number' && n.opacity !== 1 && !raster) paint.opacity = n.opacity;
     if (lay0.clip && (sn.t === 'F' || sn.t === 'V')) paint.clip = true;
+    if (!raster && n.blend) { unsup.push({ prop: 'blend', value: n.blend }); note(`blend mode ${n.blend} not carried: ${name}`); }
+    if (!raster && n.mask) { unsup.push({ prop: 'mask', value: 'isMask' }); note(`mask not carried: ${name}`); }
     if (n.rot) { unsup.push({ prop: 'rotation', value: `${n.rot}deg` }); note(`rotation not carried: ${name}`); }
     if (unsup.length) paint.unsupported = unsup;
 
@@ -428,7 +444,10 @@ export function toScreen(read, { index = 0, taken } = {}) {
 
     // tokens
     const b = n.bound || {};
-    const fillVar = (solidFill && solidFill.var) || b.fills;
+    // composited solids: the top fill's variable only when that fill alone gives the colour
+    const top = solids[solids.length - 1];
+    const bgSolid = solids.length >= 2 ? (top && paint.bg === rgb(top.color, top.opacity ?? 1) ? top : null) : solidFill;
+    const fillVar = (bgSolid && bgSolid.var) || (solids.length >= 2 ? undefined : b.fills);
     const strokeVar = (solidStroke && solidStroke.var) || b.strokes;
     if (sn.t === 'F') bind('bg', fillVar);
     if (sn.t === 'V') { bind('fill', fillVar); bind('stroke', strokeVar); }

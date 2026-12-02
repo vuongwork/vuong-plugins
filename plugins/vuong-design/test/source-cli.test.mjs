@@ -26,6 +26,8 @@ function project(source = {}) {
   return { p, src: join(d, 'build', 'vd-ds', 'source') };
 }
 const run = (argv, extra = {}) => runSource(argv, { log: () => {}, pluginDir: join(tmp(), 'plugin'), ...extra });
+// the courier read is kept for the carrier read to come but refused on the CLI (final review I2); its tests reach it so
+const runC = (argv, extra = {}) => run(argv, { courierRead: true, ...extra });
 
 // reads: node id -> FRead (sum added); list: the screens the list job returns
 const READS = () => Object.fromEntries(FIX.map((r) => [r.id, withSum(r)]));
@@ -193,10 +195,21 @@ test('bridge: source.screens picks and orders the screens; a name not on the pag
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => [s.k, s.name, s.status]), [['01', 'Log in', 'done']]);
 });
 
+test('I2: --route courier and --ingest exit 2: the courier source needs the carrier read; use the bridge', async () => {
+  const { p, src } = project();
+  for (const argv of [['--project', p, '--route', 'courier'], ['--project', p, '--ingest']]) {
+    const r = await run(argv);
+    assert.equal(r.code, 2);
+    assert.equal(r.lines[0], 'error: Figma source by courier needs the carrier read (not built yet); use the bridge (Figma Desktop)');
+    assert.ok(!r.lines.some((l) => /--ingest|courier\]/.test(l)), r.lines.join('\n'));
+  }
+  assert.ok(!existsSync(join(src, 'figma')));
+});
+
 test('courier: list.js round, read-NN.js round (hash checked), get_screenshot round, then done', async () => {
   const { p, src } = project();
   const F = join(src, 'figma');
-  const r1 = await run(['--project', p, '--route', 'courier']);
+  const r1 = await runC(['--project', p, '--route', 'courier']);
   assert.equal(r1.code, 0, r1.lines.join('\n'));
   assert.ok(existsSync(join(F, 'list.js')));
   assert.ok(!FORBIDDEN.test(readFileSync(join(F, 'list.js'), 'utf8')));
@@ -205,12 +218,12 @@ test('courier: list.js round, read-NN.js round (hash checked), get_screenshot ro
   assert.ok(r1.lines.includes(`then run again: node ${script} --project ${p} --ingest`), r1.lines.join('\n'));
   assert.ok(r1.lines.length <= 15);
 
-  const miss = await run(['--project', p, '--ingest']);
+  const miss = await runC(['--project', p, '--ingest']);
   assert.equal(miss.code, 1);
   assert.ok(miss.lines.some((l) => l.includes(join(F, 'list.json'))));
 
   writeFileSync(join(F, 'list.json'), JSON.stringify({ v: 1, page: 'Screens', screens: LIST() }));
-  const r2 = await run(['--project', p, '--ingest']);
+  const r2 = await runC(['--project', p, '--ingest']);
   assert.equal(r2.code, 0, r2.lines.join('\n'));
   for (const k of ['01', '02']) assert.ok(!FORBIDDEN.test(readFileSync(join(F, `read-${k}.js`), 'utf8')));
   assert.equal(readFileSync(join(F, 'courier.txt'), 'utf8').trim().split('\n').length, 2);
@@ -218,13 +231,13 @@ test('courier: list.js round, read-NN.js round (hash checked), get_screenshot ro
   const reads = READS();
   writeFileSync(join(F, 'read-01.json'), JSON.stringify(reads['10:1']));
   writeFileSync(join(F, 'read-02.json'), JSON.stringify({ ...reads['20:1'], name: 'Changed' })); // changed after hashing
-  const bad = await run(['--project', p, '--ingest']);
+  const bad = await runC(['--project', p, '--ingest']);
   assert.equal(bad.code, 1);
   assert.ok(bad.lines.some((l) => l.includes(join(F, 'read-02.json')) && /hash mismatch/.test(l)), bad.lines.join('\n'));
   assert.ok(!existsSync(join(src, 'read.json')));
 
   writeFileSync(join(F, 'read-02.json'), JSON.stringify(reads['20:1'], null, 2)); // pretty-printed is fine
-  const r3 = await run(['--project', p, '--ingest']);
+  const r3 = await runC(['--project', p, '--ingest']);
   assert.equal(r3.code, 0, r3.lines.join('\n'));
   const shots = r3.lines.filter((l) => /^get_screenshot nodeId /.test(l));
   assert.equal(shots.length, 2, r3.lines.join('\n'));
@@ -232,11 +245,11 @@ test('courier: list.js round, read-NN.js round (hash checked), get_screenshot ro
 
   writeFileSync(join(F, 'shot-01.png'), 'not an image');
   writeFileSync(join(F, 'shot-02.png'), PNG);
-  const badPng = await run(['--project', p, '--ingest']);
+  const badPng = await runC(['--project', p, '--ingest']);
   assert.equal(badPng.code, 1);
   assert.ok(badPng.lines.some((l) => l.includes(join(F, 'shot-01.png')) && /not a PNG/.test(l)));
   writeFileSync(join(F, 'shot-01.png'), PNG);
-  const r4 = await run(['--project', p, '--ingest']);
+  const r4 = await runC(['--project', p, '--ingest']);
   assert.equal(r4.code, 0, r4.lines.join('\n'));
   assert.equal(r4.lines.at(-1), `read.json: ${join(src, 'read.json')}`);
   const rd = json(join(src, 'read.json'));
@@ -246,20 +259,20 @@ test('courier: list.js round, read-NN.js round (hash checked), get_screenshot ro
   assert.deepEqual(readdirSync(join(src, 'images')).sort(), ['5e6f7a8b.png', '9c8d7e6f.png']);
   // the same bytes as the bridge writes for the same read
   const { p: pb, src: sb } = project();
-  await run(['--project', pb], { startBridge: fakeBridge() });
+  await runC(['--project', pb], { startBridge: fakeBridge() });
   assert.equal(json(join(sb, 'read.json')).screens[1].hash, rd.screens[1].hash);
 });
 
 test('courier: a cut read gets a read-NN.js with a larger budget', async () => {
   const { p, src } = project();
   const F = join(src, 'figma');
-  await run(['--project', p, '--route', 'courier']);
+  await runC(['--project', p, '--route', 'courier']);
   writeFileSync(join(F, 'list.json'), JSON.stringify({ v: 1, page: 'Screens', screens: LIST() }));
-  await run(['--project', p, '--ingest']);
+  await runC(['--project', p, '--ingest']);
   const b0 = Number(readFileSync(join(F, 'read-01.js'), 'utf8').match(/const BUDGET = (\d+)/)[1]);
   writeFileSync(join(F, 'read-01.json'), JSON.stringify(withSum({ v: 1, id: '10:1', cut: true })));
   writeFileSync(join(F, 'read-02.json'), JSON.stringify(READS()['20:1']));
-  const r = await run(['--project', p, '--ingest']);
+  const r = await runC(['--project', p, '--ingest']);
   assert.equal(r.code, 0, r.lines.join('\n'));
   assert.ok(!existsSync(join(F, 'read-01.json')), 'the cut result is removed so the new one can be saved');
   const b1 = Number(readFileSync(join(F, 'read-01.js'), 'utf8').match(/const BUDGET = (\d+)/)[1]);
@@ -270,20 +283,20 @@ test('courier: a cut read gets a read-NN.js with a larger budget', async () => {
 test('a read whose images / svgs keys are not content hashes is refused (no file outside <out>/source)', async () => {
   const { p, src } = project();
   const F = join(src, 'figma');
-  await run(['--project', p, '--route', 'courier']);
+  await runC(['--project', p, '--route', 'courier']);
   writeFileSync(join(F, 'list.json'), JSON.stringify({ v: 1, page: 'Screens', screens: LIST() }));
-  await run(['--project', p, '--ingest']);
+  await runC(['--project', p, '--ingest']);
   const evil = clone(FIX[0]);
   evil.images['../../../evil'] = evil.images['5e6f7a8b'];
   writeFileSync(join(F, 'read-01.json'), JSON.stringify(withSum(evil)));
   writeFileSync(join(F, 'read-02.json'), JSON.stringify(READS()['20:1']));
-  const r = await run(['--project', p, '--ingest']);
+  const r = await runC(['--project', p, '--ingest']);
   assert.equal(r.code, 1);
   assert.ok(r.lines.some((l) => l.includes(join(F, 'read-01.json')) && /not a content hash/.test(l)), r.lines.join('\n'));
   assert.ok(!existsSync(join(src, '..', '..', 'evil.png')) && !existsSync(join(src, 'images')));
   const svg = clone(FIX[0]);
   svg.svgs['../x'] = 'svg';
-  const r2 = await run(['--project', project().p], { startBridge: fakeBridge({ reads: { ...READS(), '10:1': withSum(svg) } }) });
+  const r2 = await runC(['--project', project().p], { startBridge: fakeBridge({ reads: { ...READS(), '10:1': withSum(svg) } }) });
   assert.equal(r2.code, 1);
   assert.ok(r2.lines.some((l) => l.includes('Home') && /not a content hash/.test(l)), r2.lines.join('\n'));
 });

@@ -7,7 +7,8 @@
 // Steps, in order (the first one not done is the next):
 //   html        the source page exists (else: write it, e.g. with the spec-to-html skill)
 //   source      (instead of html, a project with "source": { kind: 'figma' }) <out>/source/read.json exists and no screen in
-//               it failed (else: source.mjs --project, which reads only the missing / failed screens). The ds step then
+//               it failed (else: source.mjs --project, the bridge read, which reads only the missing / failed screens;
+//               never --route courier, which source.mjs refuses until the carrier read exists). The ds step then
 //               takes read.json as its page: ds is out of date when read.json is newer than report.json, and its note
 //               always says to read the Figma screens again when they changed. Part 1 ends after the ids step: a Figma
 //               source prints FIGMA_PART2 (project-file.mjs) as the last step and no figma.mjs command

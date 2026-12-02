@@ -34,10 +34,14 @@
 //                >= 2 children is not one (its layout is kept, each child is read). No size cap: a vector-only subtree of
 //                any size is one picture (the HTML path makes any inline <svg> one node). A node with paint of its own
 //                (a button, a switch track) is never collapsed: its vector-only child is the icon. Children of an svg node
-//                are not walked; BOOLEAN_OPERATION children are never walked
+//                are not walked; BOOLEAN_OPERATION children are never walked (a raster wins over svg)
 //      img     = { hash (key in images), scale (scaleMode) } for the first IMAGE fill
-//      raster  = key in images (PNG, scale 2) for what a browser cannot paint alone: isMask, BOOLEAN_OPERATION, a blend mode
-//                other than NORMAL / PASS_THROUGH, >= 2 visible SOLID fills (controller ruling R1)
+//      mask    = true when the node is a mask (isMask)
+//      raster  = key in images (PNG, scale 2) for what a browser cannot paint alone (ruling R5, amends R1): isMask,
+//                BOOLEAN_OPERATION, a node blend mode other than NORMAL / PASS_THROUGH, a fill blend mode, a SOLID fill
+//                above a gradient / image fill. Never the screen root, never a node with a TEXT in its visible subtree
+//                (kept as a structure, its paint noted by figma-source). >= 2 SOLID fills are not rastered (figma-source
+//                composites them). A raster node is neither exported as svg nor walked: no kids
 //  Hashes of svgs / images / raster are FNV-1a 32 bit (hex, 8 chars) of the content string (SHA-1 is not in the Figma sandbox).
 //  Variables not in the local list (library variables) are named in notes; the walk stops after budgetMs.
 import { fnv } from './figma-encode.mjs';
@@ -143,6 +147,16 @@ const vecOnly = (n) => {
   if (!kids.length || (kids.length >= 2 && typeof n.layoutMode === 'string' && n.layoutMode !== 'NONE')) return false;
   return kids.every((c) => vecLeaf(c) || vecOnly(c));
 };
+// raster rule (ruling R5, amends R1): what a browser cannot paint alone: isMask, BOOLEAN_OPERATION, a node blend mode
+// other than NORMAL / PASS_THROUGH, a fill blend mode, a SOLID fill above a gradient / image fill. Never the screen
+// root, never a node with a TEXT below it (its structure is kept; figma-source notes the paint). Stacked solid fills
+// are not on the list: figma-source composites them exactly.
+const needsPixels = (n, o) => {
+  if (n.isMask === true || n.type === 'BOOLEAN_OPERATION' || o.blend) return true;
+  const fl = o.fills || [];
+  return fl.some((p) => p.blend) || fl.some((p, i) => p.type === 'SOLID' && fl.slice(0, i).some((q) => q.type !== 'SOLID'));
+};
+const hasText = (n) => n.type === 'TEXT' || (Array.isArray(n.children) && n.children.some((c) => c.visible !== false && hasText(c)));
 
 const walk = async (n, parent, parentAL) => {
   if (n.visible === false) return null;
@@ -238,12 +252,12 @@ const walk = async (n, parent, parentAL) => {
     }
   }
 
-  if (SVG_TYPES.includes(n.type) || (n.type === 'ELLIPSE' && partialArc(n)) || (parent && vecOnly(n))) { const k = await exportSvg(n); if (k) o.svg = k; }
+  if (n.isMask === true) o.mask = true;
+  if (parent && needsPixels(n, o) && !hasText(n)) { const k = await exportPng(n); if (k) o.raster = k; }
+  if (!o.raster && (SVG_TYPES.includes(n.type) || (n.type === 'ELLIPSE' && partialArc(n)) || (parent && vecOnly(n)))) { const k = await exportSvg(n); if (k) o.svg = k; }
   if (o.fills) { const im = o.fills.find((p) => p.type === 'IMAGE' && p.hash); if (im) o.img = { hash: im.hash, scale: im.scale }; }
-  const solids = (o.fills || []).filter((p) => p.type === 'SOLID').length;
-  if (n.isMask === true || n.type === 'BOOLEAN_OPERATION' || o.blend || solids >= 2) { const k = await exportPng(n); if (k) o.raster = k; }
 
-  if (!o.svg && n.type !== 'BOOLEAN_OPERATION' && Array.isArray(n.children)) {
+  if (!o.svg && !o.raster && n.type !== 'BOOLEAN_OPERATION' && Array.isArray(n.children)) {
     const kids = [];
     for (const ch of n.children) { const k = await walk(ch, n, isAL); if (k) kids.push(k); }
     if (kids.length) o.kids = kids;

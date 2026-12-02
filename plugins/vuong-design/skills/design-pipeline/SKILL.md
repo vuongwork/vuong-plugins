@@ -26,8 +26,8 @@ Find `vd-project.json` in the project (it is usually next to `vd-rules.json`). I
 
 - **Figma as the input** (the user's screens are already in Figma): create `source` instead of `html`:
   `{ "kind": "figma", "file": "<Figma file name>", "link": "<figma.com/design URL>" }` (`page`, `screens` optional).
-  next.mjs then starts with `source.mjs`: run what it prints (bridge: the user runs "vuong-design bridge" in the file;
-  no Desktop: `vd-figma-courier`, then `source.mjs --ingest`). It only reads Figma. Run it again when the user changed
+  next.mjs then starts with `source.mjs`: run what it prints (bridge: the user runs "vuong-design bridge" in Figma
+  Desktop; there is no courier route for a Figma source yet: without Desktop, say so). It only reads Figma. Run it again when the user changed
   the Figma screens. Then ds, components and ids as below; the Figma build steps wait for part 2 (next.mjs says so).
   Never edit rules or allowlist files by hand here either.
 

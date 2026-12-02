@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { readProject, projectDefaults, ProjectError, sourceKind } from '../core/project-file.mjs';
 import { parseCli } from '../core/layout.mjs';
 import { main as approveMain, startApproveServer } from '../core/approve.mjs';
@@ -887,6 +887,14 @@ test('next (Figma source): a source step replaces html: no read.json, or a faile
   assert.match(nextSteps(s.project()).steps.find((x) => x.id === 'ds').note, RE_AGAIN, 'the ds note carries the reminder before ds ran');
 });
 
+test('next (Figma source): the source step is the bridge command only, even with figma.route courier (final review I2)', () => {
+  const d = tmp();
+  const path = put(d, 'p.json', { version: 1, source: { kind: 'figma', file: 'Fake file', link: 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake' }, out: 'ds', figma: { out: 'fig', route: 'courier' } });
+  const n = nextSteps(readProject(path));
+  assert.equal(n.next.id, 'source');
+  assert.doesNotMatch(n.next.cmd, /courier|--route|--ingest/);
+});
+
 test('next (Figma source): ds is out of date when read.json is newer than report.json; the reminder stays on a done ds', () => {
   const s = figmaStage();
   s.read(3000);
@@ -920,6 +928,21 @@ test('next (Figma source): after ids the part-2 sentence, no figma.mjs command; 
   ds(h.out, [screen(true)]);
   age(put(h.out, 'components.json', { components: [] }), 2500);
   assert.equal(nextSteps(h.project()).next.id, 'figma-plan');
+});
+
+test('figma.mjs plan --ds / check --out on a Figma-source ds folder: exit 2 and the part-2 sentence, whatever the flags (final review I3)', async () => {
+  const d = tmp();
+  const dsDir = join(d, 'ds'), figOut = join(d, 'fig');
+  for (const x of [join(figOut, 'figma'), dsDir, join(d, 'rep')]) mkdirSync(x, { recursive: true });
+  put(dsDir, 'ir.json', { file: 'x', source: 'figma', screens: [{ id: 'home', W: [375, 375] }] });
+  put(join(figOut, 'figma'), 'state.json', { version: 2, ds: dsDir, screens: {}, batches: [] });
+  const only = put(join(d, 'rep'), 'report.json', { args: { source: 'figma', file: 'x' }, screens: [] });
+  put(join(d, 'rep'), 'ir.json', { file: 'x', screens: [{ id: 'home', W: [375, 375] }] });
+  for (const argv of [['plan', '--ds', dsDir, '--out', join(d, 'p1')], ['plan', `--ds=${dirname(only)}`, '--out', join(d, 'p2'), '--no-components'], ['check', '--out', figOut, '--html', join(d, 'a.html'), '--root', 'body']]) {
+    const lines = [];
+    assert.equal(await figma(argv, { log: (m) => lines.push(m) }), 2, argv.join(' '));
+    assert.equal(lines.join('\n'), FIGMA_SENTENCE, argv.join(' '));
+  }
 });
 
 test('figma.mjs plan | serve | check --project with a Figma source: exit 2 and the part-2 sentence', async () => {

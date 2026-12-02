@@ -2,7 +2,8 @@
 // Figma CLI (plan 3 Task 7). The script never calls Figma: it prepares `use_figma` calls, takes their results back, and
 // verifies the real Figma screens with the plan 1-2 verifier (README "Figma CLI").
 //
-//   plan|serve|check with --project <vd-project.json> whose "source" is Figma: exit 2 and the FIGMA_PART2 sentence (project-file.mjs);
+//   plan|serve|check with --project <vd-project.json> whose "source" is Figma, plan --ds / check --out on a ds folder whose
+//   ir.json or report.json says source 'figma' (whatever the other flags): exit 2 and the FIGMA_PART2 sentence (project-file.mjs);
 //   building and editing in Figma for such a project comes with part 2.
 //   node core/figma.mjs plan   --ds <ds.mjs output folder> --out <dir> [--page Screens] [--max-calls 40] [--force <screen>]... [--redo] [--prof] [--no-components] [--no-arrange] [--cmp-page Components] [--ids <dir>] [--theme <mode>=<page.html>]...
 //   --theme Dark=dark.html: the colour custom properties of that page's :root become the mode "Dark" of the Role
@@ -209,9 +210,19 @@ const args = (argv, options) => {
 };
 
 // ---------------- plan ----------------
+// a ds folder of a Figma source (ir.json or report.json says source 'figma', layout.mjs): no Figma build in part 1
+class Part2Error extends Error {}
+function refuseFigmaDs(ds) {
+  const rp = join(ds, 'report.json');
+  const rep = existsSync(rp) ? readJson(rp) : null;
+  const ir = existsSync(join(ds, 'ir.json')) ? readJson(join(ds, 'ir.json')) : null;
+  if ((ir && ir.source === 'figma') || (rep && rep.args && rep.args.source === 'figma')) throw new Part2Error(FIGMA_PART2);
+}
+
 function readDs(dsDir) {
   const ds = resolve(dsDir);
   if (!existsSync(join(ds, 'ir.json'))) throw new UsageError(`${ds}: no ir.json (pass the --out folder of ds.mjs --html; in corpus mode, its <file stem> subfolder)`);
+  refuseFigmaDs(ds);
   const ir = readJson(join(ds, 'ir.json'));
   const tokens = readJson(join(ds, 'tokens.json'), 'tokens.json (ds.mjs output)');
   const map = readJson(join(ds, 'token-map.json'), 'token-map.json (ds.mjs output)');
@@ -1317,6 +1328,7 @@ async function check(argv, log, deps) {
   const o = args(argv, CHECK_OPTS);
   if (!o.out) throw new UsageError('--out <dir> is required');
   const st = loadState(o.out), F = figDir(o.out);
+  if (st.ds) refuseFigmaDs(st.ds);
   const verifyOpts = {};
   for (const [k, n] of [['tol-frame', 'tolFrame'], ['tol-text', 'tolText'], ['tol-model', 'tolModel'], ['tol-text-round', 'tolTextRound']]) { const v = num(k, o[k]); if (v != null) verifyOpts[n] = v; }
   const src = { ...(st.source || {}) };
@@ -1531,6 +1543,7 @@ export async function main(argv, deps = {}) {
     throw new UsageError(cmd ? `unknown command ${cmd}` : 'a command is required (plan, ingest, left, serve, shots, ingest-shots, shots-clean, scan, ingest-scan, check)');
   } catch (e) {
     if (e instanceof UsageError) { log(`error: ${e.message}\n${USAGE}`); return 2; }
+    if (e instanceof Part2Error) { log(FIGMA_PART2); return 2; }
     throw e;
   }
 }

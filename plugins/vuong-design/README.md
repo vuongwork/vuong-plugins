@@ -76,11 +76,11 @@ Figma screens as the input instead of an HTML page (part 1 of plan 10). Same flo
 `file`, `link` (a figma.com `/design/` or `/file/` URL) and `kind` are required; `page` and `screens` (frame names, in order) are optional (default: every top-level frame >= 320 px wide of the current page, sections included). `next.mjs` prints `source.mjs --project vd-project.json` as the first step; read again whenever the Figma screens changed (only missing / failed screens or `--only <names>` are sent; a screen whose node hash changed prints `changed: <name>`).
 
 ```
-node core/source.mjs --project <vd-project.json> [--out <ds out>] [--route bridge|courier] [--ingest] [--only <name,...>]
+node core/source.mjs --project <vd-project.json> [--out <ds out>] [--only <name,...>]
 ```
 
 - **bridge** (default): one bridge run on `source.file` (plugin "vuong-design bridge" open in Figma Desktop): a list job, then per screen a read job and a PNG shot (scale 2). A read cut by its time budget is sent again with 8 s, 30 s, 120 s.
-- **courier** (no Figma Desktop): the first run writes `figma/list.js`, then `--ingest` writes `read-NN.js` per screen, and shots as `get_screenshot` lines (1x: it caps at the node's size). `vd-figma-courier` sends the pairs of `courier.txt` read-only, results saved verbatim; run `source.mjs --ingest` after each round.
+- **courier: not available yet.** `--route courier` (and `--ingest`) exits 2: "Figma source by courier needs the carrier read (not built yet); use the bridge (Figma Desktop)". A read result is about 113 KB per screen (676 KB / 6 screens above), more than a model can save verbatim; a carrier-based read would write a temporary page into the user's file, which waits for the user's decision. Until then a Figma source needs Figma Desktop.
 - **Read-only**: the jobs only read (no `create*`, no `set*`, no plugin data). Nothing is written to the Figma file.
 - Output `<out>/source/`: `read-NN.json` (never read by the model), `shot-NN.png`, `images/`, `decl.json`, `read.json`. stdout is at most 15 lines.
 - **Failed screens**: `read.json` marks them `failed`, stdout names them and the cause, exit 1 and `next.mjs` stays at the source step; run `source.mjs` again (the screens read are kept). `ds` reports them as `sourceFailed` in `report.json`.
@@ -90,7 +90,8 @@ Mapping, in short:
 - Icons: a node whose visible subtree is only vector leaves under containers with no paint of their own (fill, stroke, effect) is one icon, at any size; a node with paint of its own (button, switch track) is never collapsed.
 - A one-side or per-side border drawn as an overlay child (stretched, parent size, strokes only) folds into the parent's border (`strokeOverlay`).
 - A layer name that is a spec id (`n.0.11.5`, as the whole name or last word) or an auto text name is not a class; Figma default names (`Frame 12`) are not classes either. Variant classes come only from component sets.
-- Raster (PNG of the node, not rebuilt): mask, boolean operation, blend mode other than normal, 2 or more visible solid fills.
+- Raster (PNG of the node, not rebuilt; R5): mask, boolean operation, a node or fill blend mode other than normal, a solid fill above a gradient / image fill, and only for a node with no text below it (its subtree is then not read). The screen itself is never one. A node with text below keeps its structure; the paint it cannot carry is noted and listed in `paint.unsupported`.
+- 2 or more solid fills (a base colour plus a tint) become one background colour, composited exactly (alpha over, bottom first: `a = as + ad(1 - as)`, `c = (cs·as + cd·ad(1 - as)) / a`).
 - One width only: the A/B size rules are skipped for these screens (`counts.oneWidthSkipped`) instead of guessing.
 
 Measured round trip (2026-12-02, Figma Desktop, bridge): `templates/starter.html` (6 screens) built into a test file by the HTML path (12/12 jobs, 26.9 s in Figma, 92.4 KB sent, `figma check` 6/6 pass, 31/31 variants), then a second project with `source` on that page read it back.

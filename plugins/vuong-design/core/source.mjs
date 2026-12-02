@@ -2,10 +2,10 @@
 // The jobs only read Figma (figma-read.mjs payloads, PNG export): nothing is created, set or stored in the file.
 // The model never reads read-*.json: it reads stdout (at most 15 lines) and read.json.
 //
-//  node core/source.mjs --project <vd-project.json> [--out <ds out>] [--route bridge|courier] [--ingest] [--only <name,…>]
+//  node core/source.mjs --project <vd-project.json> [--out <ds out>] [--only <name,…>]
 //
 //  - runSource(argv, deps = {}) -> Promise<{ code, lines }>; deps: startBridge (figma-bridge.mjs), log (progress, default
-//    stderr), pluginDir, bridgeOpts. <out> = --out, else the project's "out".
+//    stderr), pluginDir, bridgeOpts, courierRead (tests only, see route courier). <out> = --out, else the project's "out".
 //  - Screens: listScreensPayload(source.page) lists the page; source.screens (names) picks and orders them (a name not
 //    on the page is printed, exit 1; every frame of that name is taken), else every listed screen in page order.
 //    k = the screen's position in that list, 2 digits from 01.
@@ -16,7 +16,10 @@
 //    and a shot job (PNG, scale 2). A read that comes back cut ({ cut: true }) is sent again at once with a larger
 //    budget (8 s, 30 s, 120 s); cut at 120 s -> the screen fails ("ran out of its time budget"). A failed read / shot
 //    fails its screen only: the other screens go on and are written.
-//  - Route courier: round 1 writes figma/list.js (+ courier.txt pairs, figma/state.json); --ingest: list.json ->
+//  - Route courier: refused on the CLI (`--route courier` or `--ingest`: exit 2, COURIER_REFUSED; final review I2: a
+//    read result is ~113 KB per screen, more than a model can save verbatim; the carrier read, which writes a temporary
+//    page into the user's file, waits for the user's decision). The code below stays for that read, reached only with
+//    deps.courierRead. Round 1 writes figma/list.js (+ courier.txt pairs, figma/state.json); --ingest: list.json ->
 //    read-<k>.js per screen sent; read-<k>.json (checkRead: a hash mismatch / bad file is refused, named, nothing written;
 //    a cut one gets a new read-<k>.js with the next budget, its result file removed) -> get_screenshot lines into
 //    figma/shot-<k>.png (get_screenshot gives a URL, fetched with curl; 1x: it caps at the node's size); last --ingest
@@ -46,7 +49,8 @@ import { isPng, render } from './sample.mjs';
 import { wrapLong } from './pipeline.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
-const USAGE = 'usage: node core/source.mjs --project <vd-project.json> [--out <dir>] [--route bridge|courier] [--ingest] [--only <name,…>]';
+const USAGE = 'usage: node core/source.mjs --project <vd-project.json> [--out <dir>] [--only <name,…>]';
+export const COURIER_REFUSED = 'Figma source by courier needs the carrier read (not built yet); use the bridge (Figma Desktop)';
 export const BUDGETS = [8000, 30000, 120000];
 
 class UsageError extends Error {}
@@ -380,6 +384,7 @@ export async function runSource(argv, deps = {}) {
   const log = deps.log || ((m) => process.stderr.write(`${m}\n`));
   try {
     const o = parse(argv);
+    if ((o.ingest || o.route === 'courier') && !deps.courierRead) return { code: 2, lines: [`error: ${COURIER_REFUSED}`, USAGE] };
     if (o.ingest) return courierIngest(o);
     if (o.route === 'courier') return courierRound1(o);
     return await runBridge(o, deps, log);

@@ -204,7 +204,7 @@ for (const [what, o] of [
   ['mask', { isMask: true }],
   ['boolean', { type: 'BOOLEAN_OPERATION' }],
   ['blend', { blend: 'MULTIPLY' }],
-  ['two solid fills', { fills: [solid(1, 0, 0), solid(0, 1, 0, { opacity: 0.5 })] }],
+  ['solid over a gradient', { fills: [{ type: 'GRADIENT_LINEAR', stops: [], transform: [[1, 0, 0], [0, 1, 0]] }, solid(0, 1, 0, { opacity: 0.5 })] }],
 ]) {
   test(`raster: ${what} -> t:'I' with the node's PNG, noted`, () => {
     const n = N(o.type || 'FRAME', 'Blob', { raster: 'feedbeef', kids: [N('TEXT', 'Inner', { segs: [] })], ...o });
@@ -367,4 +367,37 @@ test('F1 follow-up: an icon container that clips its content keeps paint.clip (a
   const r = conv([N('FRAME', 'ic-calendar', { w: 24, h: 24, layout: { mode: 'NONE', clip: true }, svg: '0badf00d' }),
     N('VECTOR', 'Line', { w: 24, h: 24, svg: '0badf00d' })], { svgs: { '0badf00d': svg } });
   assert.deepEqual(r.spec.kids.map((k) => [k.t, (k.paint || {}).clip]), [['V', true], ['V', undefined]]);
+});
+
+// ---- final review I1 (ruling R5) ----
+test('R5: >= 2 normal solid fills are composited into one bg (exact alpha over), root and card; kids kept', () => {
+  const card = N('FRAME', 'Card', { fills: [solid(1, 1, 1), solid(0, 0, 1, { opacity: 0.08 })], kids: [N('TEXT', 'Hi', { segs: [seg('Hi')] })] });
+  const r = conv([card], { root: { fills: [solid(1, 1, 1), solid(0, 0, 0, { opacity: 0.04 })] } });
+  assert.equal(r.spec.paint.bg, 'rgb(245, 245, 245)');
+  assert.equal(r.spec.kids[0].paint.bg, 'rgb(235, 235, 255)');
+  assert.equal(r.spec.kids[0].kids[0].t, 'T');
+  const semi = conv([N('FRAME', 'Tint', { fills: [solid(1, 0, 0, { opacity: 0.5 }), solid(0, 1, 0, { opacity: 0.5 })] })]);
+  assert.equal(semi.spec.kids[0].paint.bg, 'rgba(85, 170, 0, 0.75)');
+  assert.ok(!semi.notes.some((x) => /drawn at the bottom/.test(x)));
+});
+
+test('R5: a composited bg keeps the top fill variable only when the top fill alone gives that colour', () => {
+  const file = { vars: [{ id: 'V:a', name: 'surface', collection: 'C', mode: 'M', type: 'COLOR', value: { r: 1, g: 1, b: 1, a: 1 } }, { id: 'V:b', name: 'brand', collection: 'C', mode: 'M', type: 'COLOR', value: { r: 0, g: 0, b: 1, a: 1 } }] };
+  const r = conv([
+    N('FRAME', 'Opaque', { fills: [solid(1, 1, 1, { var: 'V:a' }), solid(0, 0, 1, { var: 'V:b' })] }),
+    N('FRAME', 'Tinted', { fills: [solid(1, 1, 1, { var: 'V:a' }), solid(0, 0, 1, { var: 'V:b', opacity: 0.5 })] }),
+  ], { file });
+  assert.deepEqual(r.screen.tree.kids.map((k) => k.tok), [{ bg: 'brand' }, undefined]);
+  assert.equal(r.spec.kids[0].paint.bg, 'rgb(0, 0, 255)');
+});
+
+test('R5: a blend / mask node that kept its kids (text below) notes the paint and lists it unsupported', () => {
+  const kidText = () => N('TEXT', 'Label', { segs: [seg('Label')] });
+  const r = conv([N('FRAME', 'Glow', { blend: 'MULTIPLY', kids: [kidText()] }), N('FRAME', 'Clip', { mask: true, kids: [kidText()] })]);
+  const [g, m] = r.spec.kids;
+  assert.deepEqual([g.t, g.kids.length, m.t, m.kids.length], ['F', 1, 'F', 1]);
+  assert.deepEqual(g.paint.unsupported, [{ prop: 'blend', value: 'MULTIPLY' }]);
+  assert.deepEqual(m.paint.unsupported, [{ prop: 'mask', value: 'isMask' }]);
+  assert.ok(r.notes.includes('blend mode MULTIPLY not carried: Glow'));
+  assert.ok(r.notes.includes('mask not carried: Clip'));
 });

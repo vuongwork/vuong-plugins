@@ -6,6 +6,7 @@ import io, json, os, re, shutil, subprocess, sys, tempfile, unittest, zipfile
 
 SK = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills', 'vuong-trans', 'scripts')
 sys.path.insert(0, SK)
+sys.path.insert(0, os.path.join(SK, '_shared'))     # the shared reading code (copy of shared/docread)
 
 
 def run(*args):
@@ -18,6 +19,7 @@ class Tmp(unittest.TestCase):
         self.d = tempfile.mkdtemp(prefix='vt_test_')
         self.addCleanup(shutil.rmtree, self.d, True)
         os.environ['VTRANS_DATA'] = os.path.join(self.d, 'data')
+        os.environ['DOCREAD_HOME'] = os.path.join(self.d, 'docread')      # shared venvs + OCR cache
 
     def p(self, *n):
         return os.path.join(self.d, *n)
@@ -425,6 +427,45 @@ class OcrEngineTests(Tmp):
         import ocr_engines
         self.assertIsNone(ocr_engines.find(['ja', 'en'], 'none'))
         self.assertIsNone(ocr_engines.find(['ja', 'en'], 'no-such-engine'))
+
+
+class SharedReadTests(Tmp):
+    """The reading code in _shared/ (copy of shared/docread): OCR cache and venvs shared across plugins."""
+    def test_ocr_result_is_read_once_per_picture_content(self):
+        """Same picture bytes under another name (another deck, project or plugin): the engine runs once; another
+        engine version reads again."""
+        from PIL import Image
+        import ocr_engines
+        Image.new('RGB', (80, 40), 'white').save(self.p('a.png'))
+        shutil.copyfile(self.p('a.png'), self.p('b.png'))
+        calls = []
+
+        class Fake(ocr_engines.Engine):
+            name = 'fake'
+
+            def _find_version(self):
+                return '1.0'
+
+            def read(self, paths, langs):
+                calls.extend(paths)
+                return {p: [{'box': [0, 0, 9, 9], 'text': '在庫', 'conf': 0.9}] for p in paths}
+        e = Fake()
+        self.assertEqual(e.read_image(self.p('a.png'), ['ja', 'en']), e.read_image(self.p('b.png'), ['ja', 'en']))
+        self.assertEqual(calls, [self.p('a.png')])
+        newer = Fake()
+        newer._version = '2.0'
+        newer.read_image(self.p('b.png'), ['ja', 'en'])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(os.path.isdir(os.path.join(os.environ['DOCREAD_HOME'], 'cache', 'ocr')))
+
+    def test_old_vuong_trans_venv_is_used_until_the_shared_one_exists(self):
+        import common, docread_env
+        old = docread_env.venv_python(common.vt_home('pdf'))
+        os.makedirs(os.path.dirname(old)); open(old, 'w').close()
+        self.assertEqual(common.env_python('pdf'), old)
+        new = docread_env.venv_python(docread_env.env_dir('pdf'))
+        os.makedirs(os.path.dirname(new)); open(new, 'w').close()
+        self.assertEqual(common.env_python('pdf'), new)
 
 
 class CheckMapTests(Tmp):

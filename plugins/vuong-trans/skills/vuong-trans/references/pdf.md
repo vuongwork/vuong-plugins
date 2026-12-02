@@ -2,7 +2,7 @@
 
 Read this only when a source file is a PDF. `$SK`, `$W`, `<SUF>`, `<P>` as in SKILL.md.
 
-Needs PyMuPDF in a private venv: `python3 $SK/scripts/setup_env.py pdf` (once; hosts pypi.org, files.pythonhosted.org) — the LAST line it prints is `$PY`.
+Needs PyMuPDF in a private venv: `python3 $SK/scripts/setup_env.py pdf` (once; hosts pypi.org, files.pythonhosted.org; venv in `~/.vuong-docread/env/`, shared with other plugins) — the LAST line it prints is `$PY`.
 
 1. Extract the **lines** (not blocks) still needing translation, page-ordered chunks, pages without text layer:
    ```bash
@@ -11,7 +11,7 @@ Needs PyMuPDF in a private venv: `python3 $SK/scripts/setup_env.py pdf` (once; h
    → `lines.json`, `docs.json` (tag d1, d2… per file), `pages_k.json` (`{"d1 page 3": [lines in order]}`), `src.json`, `noTextPages.json`.
    With `--project`, pages whose lines are all in the TM are left out (their lines → `<lang>_chunk_0_tm.json`, so use
    `--maps "$W/<lang>_*.json"` as below); a page with any new line is sent whole.
-   Run `find_entities.py $W/src.json` for the proper-noun table as usual.
+   Run `_shared/find_entities.py $W/src.json` for the proper-noun table as usual.
 2. Translators: `references/brief-text.md` with these changes — input is `pages_k.json`; output a flat `{exact line: translation}`;
    each line is drawn back into its own box (keep ≤ 1.6× JA length); neighbouring lines are one sentence split across lines →
    read the whole page and split the translation so the lines read in order; a pure sentence tail may map to `""`.

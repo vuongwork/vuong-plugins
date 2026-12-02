@@ -15,7 +15,9 @@ Then run ocr.py WORKDIR/img and overlay agents exactly as for pptx images.
 """
 import argparse, json, os, glob, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared'))
 from runlog import track
+from images_read import pdf_pictures
 from common import find_font, fonts           # also switches stdout to UTF-8 (Windows)
 import pymupdf
 ap = argparse.ArgumentParser(); ap.add_argument('cmd'); ap.add_argument('work')
@@ -66,29 +68,14 @@ def draw_vector(p, m):
     return 1
 
 if a.cmd == 'crop':
-    Z = a.dpi / 72; meta = []
+    meta = []
     notext = {(f, p) for f, p in json.load(open(f'{a.work}/noTextPages.json', encoding='utf-8'))}
     srcs = list(docs)
     for pdf in a.pdfs:
         # match a translated file to its source by order given (same order as pdf_extract) or by stem
         src = next((s for s in srcs if os.path.splitext(os.path.basename(s))[0] in os.path.basename(pdf)), None)
         assert src, f'cannot match {pdf} to a source in docs.json'
-        tag = docs[src]; d = pymupdf.open(pdf)
-        for pi, p in enumerate(d):
-            if (src, pi) in notext: rects = [p.rect]
-            else:
-                rects = []
-                for b in p.get_text('dict')['blocks']:
-                    if b['type'] != 1: continue
-                    r = pymupdf.Rect(b['bbox']) & p.rect
-                    if r.width < 90 or r.height < 50: continue
-                    if r.width > p.rect.width * .95 and r.height > p.rect.height * .95: continue
-                    rects.append(r)
-            for i, r in enumerate(rects):
-                n = f'{tag}p{pi + 1:02d}_{i}'
-                assert not any(m['name'] == n for m in meta), f'duplicate image name {n}'
-                p.get_pixmap(matrix=pymupdf.Matrix(Z, Z), clip=r).save(f'{IMG}/{n}.png')
-                meta.append(dict(name=n, src=src, page=pi, rect=list(r), whole=(src, pi) in notext, dpi=a.dpi))
+        pdf_pictures(pdf, docs[src], src, {p for f, p in notext if f == src}, IMG, a.dpi, meta)   # _shared/images_read.py
     json.dump(meta, open(f'{IMG}/meta.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
     print(len(meta), 'images ->', IMG)
 elif a.cmd == 'put':

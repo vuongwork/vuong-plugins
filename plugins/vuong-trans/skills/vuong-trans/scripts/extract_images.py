@@ -1,4 +1,5 @@
-"""Extract the pictures of a .pptx (or, through media.py, a .docx / .xlsx) to PNG for OCR/overlay (every picture by default; duplicates by content hash are listed once).
+"""Extract the pictures of a .pptx / .docx / .xlsx to PNG for OCR/overlay (every picture by default; duplicates by content hash are listed once).
+The extraction itself is _shared/images_read.py; this script adds the vector pictures of a pptx and the run log.
 
 PNG/JPEG blobs are saved as PNG; icons below --min-px are skipped. Vector pictures (WMF/EMF, e.g. pasted Excel tables) are cropped from a
 high-DPI render of the slide (render.py: PowerPoint or LibreOffice → PDF → pdftoppm / PyMuPDF) so they stay sharp.
@@ -7,12 +8,13 @@ Usage: extract_images.py SRC.pptx|docx|xlsx --out IMGDIR [--min-width 0] [--min-
 Writes IMGDIR/<name>.png and IMGDIR/meta.json [{name, slide, shape_id, sha1, px, dup_of?, vector?, missing?}].
 Which images need overlay is decided by ocr.py (todo.json), not by size.
 """
-import argparse, hashlib, io, json, os, shutil, subprocess, sys
+import argparse, os, shutil, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared'))
 from runlog import track
-import render, formats, media
+import render, formats
 import common  # noqa: F401  (UTF-8 stdout on Windows)
-from pptx import Presentation
+from images_read import pptx_pictures, media_pictures, save_meta
 from PIL import Image
 
 
@@ -29,14 +31,6 @@ def render_page_png(pdf, page_no, dpi, out_png):
         raise SystemExit('Needs poppler (pdftoppm) or PyMuPDF (pip install pymupdf) in this Python to crop WMF/EMF pictures.')
     doc = pymupdf.open(pdf)
     doc[page_no - 1].get_pixmap(dpi=dpi).save(out_png)
-
-
-def walk(shapes):
-    for s in shapes:
-        if s.shape_type == 6:
-            yield from walk(s.shapes)
-        elif s.shape_type == 13:
-            yield s
 
 
 def render_pdf(src, tmp):
@@ -56,10 +50,6 @@ def render_pdf(src, tmp):
     return pdf
 
 
-def save_meta(out, meta):
-    json.dump(meta, open(f'{out}/meta.json', 'w', encoding='utf-8'), indent=0)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('src')
@@ -72,49 +62,15 @@ def main():
     a = ap.parse_args()
     track(a.out, 'extract_images')
     os.makedirs(a.out, exist_ok=True)
-    if formats.kind(a.src, allow={'pptx', 'xlsx', 'docx'}) != 'pptx':    # media folder of the zip: media.py
-        meta, skipped, unread = media.extract(a.src, a.out, a.min_px)
+    if formats.kind(a.src, allow={'pptx', 'xlsx', 'docx'}) != 'pptx':    # media folder of the zip
+        meta, skipped, unread = media_pictures(a.src, a.out, a.min_px)
         dups = sum('dup_of' in m for m in meta)
         print(f'{len(meta) - dups} unique images, {dups} duplicate(s) reuse them, {skipped} icon(s) < {a.min_px} px '
               f'skipped -> {a.out}')
         if unread:
             print(f'  not extracted (vector / unreadable) — view these yourself, translate text in them by hand: {unread}')
         return
-    prs = Presentation(a.src)
-    W, H = prs.slide_width, prs.slide_height
-    meta, vector, first, skipped, unread = [], [], {}, 0, []
-    for i, sl in enumerate(prs.slides, 1):
-        for k, s in enumerate([p for p in walk(sl.shapes) if p.width > W * a.min_width], 1):
-            name = f's{i:03d}_{k}'
-            try:
-                blob, ext = s.image.blob, s.image.ext.lower()
-            except Exception:                   # linked (not embedded) picture
-                unread.append(name)
-                continue
-            h = hashlib.sha1(blob).hexdigest()
-            m = {'name': name, 'slide': i, 'shape_id': s.shape_id, 'sha1': h}
-            if h in first:                      # same picture already listed: OCR / overlay it once, reuse the output
-                m['dup_of'] = first[h]
-                meta.append(m)
-                continue
-            if ext in ('wmf', 'emf'):
-                m['vector'] = True
-                vector.append((m, s))
-            else:
-                try:
-                    im = Image.open(io.BytesIO(blob))
-                    im.load()
-                except Exception:               # format Pillow cannot read (e.g. SVG): list it for the user
-                    unread.append(name)
-                    continue
-                if max(im.size) < a.min_px:
-                    skipped += 1
-                    continue
-                keep_alpha = im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info)
-                im.convert('RGBA' if keep_alpha else 'RGB').save(f'{a.out}/{name}.png')   # alpha kept: icons on transparent
-                m['px'] = list(im.size)
-            first[h] = name
-            meta.append(m)
+    meta, vector, skipped, unread = pptx_pictures(a.src, a.out, a.min_width, a.min_px)
     save_meta(a.out, meta)                      # raster pictures are usable even if the vector render below fails
     if vector:
         tmp = render.tmpdir('render')          # removed at exit, also when the render fails
@@ -127,14 +83,14 @@ def main():
             print(f'{e}\n  meta.json written; {len(vector)} vector picture(s) marked "missing" (re-run after fixing LibreOffice).')
             sys.exit(2)
         pages = {}
-        for m, s in vector:
+        for m, (x0, y0, x1, y1) in vector:
             i = m['slide']
             if i not in pages:                  # one render per slide, not per picture
                 pages[i] = os.path.join(tmp, f'page{i}.png')
                 render_page_png(pdf, i, a.dpi, pages[i])
             with Image.open(pages[i]) as im:
                 iw, ih = im.size
-                box = (int(s.left / W * iw), int(s.top / H * ih), int((s.left + s.width) / W * iw), int((s.top + s.height) / H * ih))
+                box = (int(x0 * iw), int(y0 * ih), int(x1 * iw), int(y1 * ih))
                 crop = im.crop(box)
                 crop.save(f"{a.out}/{m['name']}.png")
                 m['px'] = list(crop.size)

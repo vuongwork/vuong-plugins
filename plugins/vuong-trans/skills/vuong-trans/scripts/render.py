@@ -205,7 +205,7 @@ def pdf_pages(pdf):
         return _mupdf(pdf)
     except ImportError:
         pass
-    py = common.venv_python(common.vt_home('pdf'))
+    py = common.env_python('pdf')
     if py and os.path.exists(py):
         out = subprocess.run([py, '-I', os.path.abspath(__file__), '--mupdf-json', pdf], check=True,
                              capture_output=True).stdout.decode('utf-8')

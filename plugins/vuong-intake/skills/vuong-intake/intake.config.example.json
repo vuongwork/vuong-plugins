@@ -1,0 +1,8 @@
+{
+  "out": "intake",
+  "id_prefix": "SRC",
+  "short_chars": 20,
+  "icon_px": 64,
+  "few_colors": 3,
+  "few_colors_max_px": 512
+}

@@ -127,7 +127,7 @@ def prepare(a):
     k = source(a, W)
     run('extract.py', a.src, '--out', W, '--target', a.target, '--project', a.project, *(['--chunk', a.chunk] if a.chunk else []),
         *(['--keep', keep] if os.path.exists(keep) else []))
-    ents = run('find_entities.py', os.path.join(W, 'src.json'), quiet=True)
+    ents = run(os.path.join('_shared', 'find_entities.py'), os.path.join(W, 'src.json'), quiet=True)
     open(os.path.join(W, 'entities.txt'), 'w', encoding='utf-8').write(ents + '\n')
     print(f'    {sum(not l.startswith("##") for l in ents.splitlines())} proper-noun candidates -> {W}/entities.txt')
     img = os.path.join(W, 'img')

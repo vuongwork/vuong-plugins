@@ -222,7 +222,7 @@ test('sample job: pages without children are skipped; screens are capped at 12, 
   assert.deepEqual(pickScreens(pages, 2).map((s) => s.id), ['4:14', '4:13']);
 });
 
-test('sample job: budget hit after page 1 -> left holds page 2 (not cut, page 1 complete)', async () => {
+test('sample job: budget hit after page 1 -> left holds page 2 (page 1 complete)', async () => {
   const real = Date.now;
   let clock = 0;
   Date.now = () => clock;
@@ -231,12 +231,12 @@ test('sample job: budget hit after page 1 -> left holds page 2 (not cut, page 1 
   slow.getStyledTextSegments = () => { clock += 9000; return seg(); };
   let out;
   try { out = await run(sampleStatsPayload(), fakePages([{ name: 'A', kids: [frame([slow], { id: '2:1' })] }, { name: 'B', kids: flat() }])); } finally { Date.now = real; }
-  assert.deepEqual([out.done, out.left, out.cut], [['1:1'], ['1:2'], false]);
+  assert.deepEqual([out.done, out.left, out.cut], [['1:1'], ['1:2'], true]);
   assert.equal(out.nodes, 2);
   assert.doesNotThrow(() => checkResult(out));
 });
 
-test('sample job: a result well under 9,000 chars on a big fake file (counts cut to 16 rows per key)', async () => {
+test('sample job: a result well under 9,000 chars on a big fake file (counts cut to 48 rows per key)', async () => {
   const kids = [];
   for (let i = 0; i < 60; i++) {
     kids.push(frame([text('Label ' + i, { getStyledTextSegments: () => [{ characters: 'Label ' + i, fontName: { family: 'Font' + (i % 30), style: 'Style' + (i % 7) }, fontSize: 10 + i, lineHeight: { unit: 'PIXELS', value: 12 + i }, letterSpacing: { unit: 'PIXELS', value: i / 10 }, fills: [{ type: 'SOLID', color: { r: i / 100, g: 0.2, b: 0.3 } }] }] })], {
@@ -247,7 +247,7 @@ test('sample job: a result well under 9,000 chars on a big fake file (counts cut
     }));
   }
   const out = await run(sampleStatsPayload(), fakePages([{ name: 'Screens', kids }]));
-  for (const rows of Object.values(out.counts)) assert.ok(rows.length <= 16);
+  for (const rows of Object.values(out.counts)) assert.ok(rows.length <= 48);
   const size = JSON.stringify(out).length;
   console.log(`# measured: single job result of a 60-frame fake file = ${size} chars`);
   assert.ok(size < 9000, `${size}`);
@@ -257,4 +257,67 @@ test('read-only: no payload creates, appends or uploads', () => {
   for (const code of [pagesPayload(), pageStatsPayload('1:1'), sampleStatsPayload()]) {
     for (const w of ['create', 'appendChild', 'upload', 'insertChild', 'setPluginData', 'remove()', 'figma.ui']) assert.ok(!code.includes(w), w);
   }
+});
+
+const seg1 = (chars, size, style) => ({ characters: chars, fontName: { family: 'Inter', style }, fontSize: size, lineHeight: { unit: 'PIXELS', value: 20 }, letterSpacing: { unit: 'PIXELS', value: 0 }, fills: [] });
+
+test('sample job: two raw spellings of one weight, each below the raw cut, merge into the top rows', async () => {
+  const kids = [];
+  for (let s = 20; s < 40; s++) kids.push(frame([text('', { getStyledTextSegments: () => [seg1('x'.repeat(10 + (s % 3)), s, 'Regular')] })], { id: `7:${s}` }));
+  // 'SemiBold' and '600' are the same weight: 20 raw rows rank above each of them (past the old 16 cut), together they are the top row
+  kids.push(frame([text('', { getStyledTextSegments: () => [seg1('y'.repeat(9), 14, 'SemiBold'), seg1('y'.repeat(9), 14, '600')] })], { id: '7:1' }));
+  const out = await run(sampleStatsPayload(), fakePages([{ name: 'Screens', kids }]));
+  assert.ok(out.counts.type.length <= 48);
+  assert.equal(out.counts.type.filter((r) => r[0].startsWith('14|')).length, 2, 'both spellings survive the raw cut');
+  const full = await run(pageStatsPayload('1:1'), fakePages([{ name: 'Screens', kids }]));
+  assert.deepEqual(statsFromPages([out]).type.slice(0, 1), statsFromPages([full]).type.slice(0, 1));
+});
+
+test('sample job under the cut: top rows of every key equal the merge of the page jobs', async () => {
+  const pageKids = [[], []];
+  for (let v = 1; v <= 70; v++) {
+    for (let k = 0; k < v; k++) {
+      pageKids[k % 2].push(frame([text('', { getStyledTextSegments: () => [seg1('z'.repeat(v), 10 + v, 'Regular')] })], {
+        id: `8:${v}-${k}`, name: 'N', width: 100, height: 100, cornerRadius: v, itemSpacing: v, paddingTop: v, paddingRight: v, paddingBottom: v, paddingLeft: v,
+        fills: [{ type: 'SOLID', color: { r: v / 100, g: 0.5, b: 0.5 } }], strokes: [{ type: 'SOLID', color: { r: 0.5, g: v / 100, b: 0.5 } }],
+        effects: [{ type: 'DROP_SHADOW', visible: true, offset: { x: 0, y: v }, radius: v, spread: 0, color: { r: 0, g: 0, b: 0, a: 0.1 } }],
+      }));
+    }
+  }
+  const mk = () => fakePages([{ name: 'P1', kids: pageKids[0] }, { name: 'P2', kids: pageKids[1] }]);
+  const one = await run(sampleStatsPayload(), mk());
+  assert.ok(Object.values(one.counts).some((rows) => rows.length === 48), 'the cut is hit');
+  const a = await run(pageStatsPayload('1:1'), mk());
+  const b = await run(pageStatsPayload('1:2'), mk());
+  const s1 = statsFromPages([one]);
+  const s2 = statsFromPages([a, b]);
+  for (const k of ['type', 'fill', 'stroke', 'radius', 'gap', 'pad', 'shadow']) {
+    assert.ok(s2[k] && s2[k].length === 16, k);
+    assert.deepEqual(s1[k], s2[k], k);
+  }
+  assert.deepEqual([s1.nodes, s1.chars], [s2.nodes, s2.chars]);
+});
+
+test('sample job: the budget runs out inside page 2 -> page 2 is left whole, totals are page 1 only, final stats = the two page jobs', async () => {
+  const mk = (slow) => {
+    const tx = text('hello there', {});
+    const seg = tx.getStyledTextSegments;
+    if (slow) tx.getStyledTextSegments = () => { clock += 9000; return seg(); };
+    return fakePages([{ name: 'A', kids: flat() }, { name: 'B', kids: [frame([tx], { id: '2:1' }), frame([text('later')], { id: '2:2' })] }]);
+  };
+  const real = Date.now;
+  let clock = 0;
+  Date.now = () => clock;
+  let one;
+  try { one = await run(sampleStatsPayload(), mk(true)); } finally { Date.now = real; }
+  clock = 0;
+  const a = await run(pageStatsPayload('1:1'), mk(false));
+  const b = await run(pageStatsPayload('1:2'), mk(false));
+  assert.deepEqual([one.done, one.left, one.cut], [['1:1'], ['1:2'], true]);
+  assert.deepEqual([one.nodes, one.chars], [a.nodes, a.chars]);
+  assert.deepEqual(statsFromPages([one]), statsFromPages([a]));
+  assert.deepEqual(one.screens.map((s) => s.id), ['3:1'], 'screens of the unfinished page are not kept');
+  assert.deepEqual(statsFromPages([one, b]), statsFromPages([a, b]));
+  assert.doesNotThrow(() => checkResult(one));
+  assert.deepEqual(pageNotes([one]), [], 'the single job is not a "cut" page: its note is the round-2 count in sample.mjs');
 });

@@ -167,13 +167,14 @@ test('Figma bridge: one job reads the file, shot from a page that is not Compone
 test('Figma bridge: pages left by the budget get one page job each, merged, with a note', async () => {
   const out = join(tmp(), 'out');
   const seen = [];
-  const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen, false, sampleResult({ left: ['1:2', '1:3'] })) });
+  const r = await run(['--out', out, '--main', LINK, '--figma-file', 'Fake'], { startBridge: fakeBridge(seen, false, sampleResult({ left: ['1:2', '1:3'], cut: true })) });
   assert.equal(r.code, 0, r.lines.join('\n'));
   assert.deepEqual(seen.map((j) => j.key), ['sample', 'page-01', 'page-02', 'shot-01']);
   assert.ok(seen[1].code.includes('"1:2"') && seen[2].code.includes('"1:3"'));
   const s = json(sampleFile(out)).sources[0];
   assert.equal(json(join(out, 'sample', s.stats)).nodes, 15);
   assert.ok(s.notes.some((n) => /2 pages? went to a second round/.test(n)), s.notes.join('|'));
+  assert.ok(!s.notes.some((n) => /only the part read/.test(n)), s.notes.join('|'));
 });
 
 test('Figma bridge: a changed result stops the run and names the job', async () => {

@@ -90,7 +90,7 @@
 // Output order: uses sorted by screen, node id in tree order (DOM path; ::before and the sole text child first, then
 // synthetic groups, then children by index, ::after last), cat, prop, run, then value. vars = the screens' vars merged
 // by name, keys sorted: { value (first screen by id), uses (sum), screens, values? ({screen: value}, only when the
-// value differs between screens) }.
+// value differs between screens), figma? ({ id, collection }: a Figma variable, from screen.figma.vars) }.
 import { parseColor, toHex } from './color.mjs';
 import { firstFamily } from './font-map.mjs';
 
@@ -398,6 +398,9 @@ export function inventory(screens) {
     for (const name of Object.keys(screen.vars || {}).sort(cmpStr)) {
       const v = screen.vars[name];
       const e = acc[name] ||= { value: v.value, uses: 0, screens: [], per: {} };
+      // plan 10 (R4): a Figma variable (figma-source screen.figma.vars) keeps its identity { id, collection }
+      const fm = screen.figma && screen.figma.vars && Object.hasOwn(screen.figma.vars, name) ? screen.figma.vars[name] : null;
+      if (fm && !e.figma) e.figma = { id: fm.id, collection: fm.collection };
       e.uses += v.uses || 0;
       e.screens.push(sid);
       e.per[sid] = v.value;

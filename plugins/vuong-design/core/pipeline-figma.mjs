@@ -12,6 +12,8 @@
 //   entry = { screen, inferred: { spec, flags: [] }, modelled: { spec, flags: [] }, report, target? }
 //     screen = toScreen's screen + H: [h, h] (the frame height; the ID review page draws the picture at W x H) and
 //       png: [shot, shot] (the shot-<k>.png bytes, as read: never rescaled).
+//     Image nodes: src 'images/<hash>.png' (toScreen, relative to sourceDir) becomes 'source/images/<hash>.png', relative
+//       to the ds folder (<out>, sourceDir's parent) that ds writes and the component preview resolves against.
 //     inferred.spec / modelled.spec: toScreen's spec (two copies). report = { id, checked: n, total: n, unchecked: [],
 //       uncheckedReasons: {}, roots: [], needsApproval: [], data: [], flags: [], skipped: [FIGMA_SKIP], pixel: null,
 //       crop: [], cropLinked: [], modelAccepted: [], figmaSource: true, absFrames, notes, shot: { file, w, h, scale } }
@@ -44,6 +46,9 @@ function shotInfo(file, buf, W, H) {
   return { shot: { file, ...s, scale }, note: scale ? null : `${file} is ${s.w} × ${s.h} px, the screen ${W} × ${H} px (neither 1x nor 2x): the picture is used as it is` };
 }
 
+// images/<hash>.png -> source/images/<hash>.png (ds folder relative), in place
+export const SOURCE_PREFIX = 'source/';
+const rebase = (n) => { if (typeof n.src === 'string' && n.src.startsWith('images/')) n.src = SOURCE_PREFIX + n.src; (n.kids || []).forEach(rebase); };
 const countNodes = (n) => 1 + (n.kids || []).reduce((a, k) => a + countNodes(k), 0);
 
 export async function runFigmaSource(sourceDir, { normalize } = {}) {
@@ -62,6 +67,7 @@ export async function runFigmaSource(sourceDir, { normalize } = {}) {
     if (!existsSync(join(sourceDir, shotFile))) throw new FigmaSourceError(`${join(sourceDir, shotFile)} not found; ${AGAIN}`);
     const read = JSON.parse(text.toString('utf8'));
     const { screen, spec, notes, absFrames } = toScreen(read, { index: i + 1, taken });
+    rebase(screen.tree); rebase(spec);
     if (screen.id !== e.id) throw new FigmaSourceError(`${f}: screen id "${screen.id}" is not read.json's "${e.id}"; ${AGAIN}`);
     taken.add(screen.id);
     const png = readFileSync(join(sourceDir, shotFile));

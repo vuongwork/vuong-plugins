@@ -1013,7 +1013,7 @@ function renderComponents(c) {
 ${rows}</table></div>`;
 }
 
-export function renderReportHtml({ title = 'vuong-design layout report', generated = '', args = {}, screens = [], components = null }) {
+export function renderReportHtml({ title = 'vuong-design layout report', generated = '', args = {}, screens = [], components = null, sourceFailed = null }) {
   const total = screens.length, passed = screens.filter((v) => v.summary.pass).length;
   const groups = groupRepeats(screens);
   groups.figma = screens.some((v) => v.figma); // plan 8: the Figma report asks keep / rebuild / fix per finding
@@ -1050,7 +1050,7 @@ ${BRAND_HEAD}<title>Layout report</title><style>${CSS}</style></head><body>
   ? `<button type="button" class="review" id="ap-jump" aria-pressed="false" title="${groups.figma ? 'Show only the findings left to decide (same as the box in the Decide bar)' : 'Show only the items left to approve (same as the box in the Approve bar)'}">${groups.figma ? `Decide <b>${toApprove}</b> ${toApprove === 1 ? 'finding' : 'findings'}` : `Review <b>${toApprove}</b> ${toApprove === 1 ? 'item' : 'items'}`} →</button>`
   : '<span class="review none">Nothing left to review</span>'}</div></header>
 ${groups.figma ? HOWTO.replace(/<dt>Approve<\/dt><dd>.*?<\/dd>/, HOWTO_FIGMA_DT) : HOWTO}
-<div class="wrap"><table class="brief"><tr><th>screen</th><th>result</th><th>findings</th><th>you can approve</th></tr>
+${sourceFailed && sourceFailed.length ? `<section class="screen is-fail"><h2>Figma screens not read (${sourceFailed.length}) <span class="badge fail">fail</span></h2><p class="verdict fail">These screens failed in source.mjs and are not in this report: run source.mjs again.</p><ul>${sourceFailed.map((f) => `<li>${esc(f.name)} (<code>${esc(f.id)}</code>): ${esc(f.error)}</li>`).join('')}</ul></section>\n` : ''}<div class="wrap"><table class="brief"><tr><th>screen</th><th>result</th><th>findings</th><th>you can approve</th></tr>
 ${brief}</table></div>
 <details class="more"><summary>All numbers and run settings</summary>
 <p class="muted">${esc(Object.entries(args).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' '))}</p>

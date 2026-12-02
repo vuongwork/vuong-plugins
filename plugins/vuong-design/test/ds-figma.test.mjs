@@ -13,6 +13,9 @@ import { main as cmpMain } from '../core/cmp.mjs';
 import { main as idsMain } from '../core/ids.mjs';
 import { runFigmaSource } from '../core/pipeline-figma.mjs';
 import { shotSource } from '../core/ids-shots.mjs';
+import { varsPlan, varNames, varsPayload } from '../core/figma-vars.mjs';
+import { encodeScreen, newTables } from '../core/figma-encode.mjs';
+import { makeFakeFigma } from './fake-figma.mjs';
 
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/figma-read-mini.json', import.meta.url), 'utf8'));
 const LINK = 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake';
@@ -111,10 +114,34 @@ test('ds.mjs --project on a Figma source: no browser, no lint, every ds file; to
   assert.deepEqual(ir.screens.map((s) => s.id), json(join(fp.src, 'read.json')).screens.map((s) => s.id));
   assert.ok(ir.screens.every((s) => s.darkMode === true), 'darkMode from the Figma collections (two modes), not from HTML');
   assert.ok(ir.screens.every((s) => !s.png), 'no PNG in ir.json');
-  // the Figma variable is the token's source name, as a CSS variable is for HTML (role key: '/' -> '-')
-  const role = json(join(fp.out, 'tokens.json')).role['color-primary'];
-  assert.ok(role, 'role color-primary');
-  assert.equal(role.$extensions['vuong-design'].var, 'color/primary');
+  // R4: the Figma variable is the token: path = its name (role.color.primary), its identity in $extensions
+  const tok = json(join(fp.out, 'tokens.json'));
+  const role = tok.role.color && tok.role.color.primary;
+  assert.ok(role, JSON.stringify(Object.keys(tok.role)));
+  assert.equal(tok.role['color-primary'], undefined);
+  const ext = role.$extensions['vuong-design'];
+  assert.deepEqual([ext.var, ext.collection, ext.id], ['color/primary', 'Colors', 'VariableID:1:1']);
+  assert.ok(tok.role.space && tok.role.space.md, 'space/md -> role.space.md');
+  // figma-vars: the Figma variables are existing ones (bound by their exact name, never created); no primitive is made
+  // for a value only they use
+  const plan = varsPlan(tok);
+  assert.deepEqual(plan.existing.map((x) => [x.name, x.coll, x.id]), [['color/primary', 'Colors', 'VariableID:1:1'], ['space/md', 'Space', 'VariableID:1:2']]);
+  assert.ok(!plan.vars.some((v) => v.name === 'color/primary' || v.name.startsWith('role/')), JSON.stringify(plan.vars.map((v) => v.name)));
+  const prim = role.$value.slice(1, -1);
+  assert.ok(plan.skipped.some((x) => x.path === prim && x.reason === 'figma-variable'), JSON.stringify(plan.skipped));
+  assert.ok(!plan.vars.some((v) => v.name === prim.replace(/^primitive\./, '').replace(/\./g, '/')));
+  const names = varNames(tok);
+  assert.ok(names.includes('color/primary') && names.includes('space/md'));
+  const code = varsPayload(tok).join('\n');
+  assert.ok(code.includes('getVariableByIdAsync') && code.includes('"VariableID:1:1"'));
+  assert.ok(!/\["color\/primary",[01],/.test(code), 'no create / set entry for color/primary');
+  // the encoder binds the buttons' fill to the Figma variable itself
+  const map = json(join(fp.out, 'token-map.json'));
+  const home = ir.screens[0], tables = newTables(names);
+  const enc = encodeScreen(json(join(fp.out, 'spec-norm-home.json')), { screen: home.id, file: ir.file, W: home.W, map, svgDefs: home.svgDefs, tables, tokens: tok });
+  assert.ok(!enc.unboundList.some((u) => u.path === 'role.color.primary'), JSON.stringify(enc.unboundList));
+  assert.ok(enc.tables.V.includes('color/primary'));
+  assert.ok(map.home && Object.values(map.home).some((props) => Object.values(props).includes('role.color.primary')), 'the map names the Figma token');
   const html = readFileSync(join(fp.out, 'report.html'), 'utf8');
   assert.ok(html.includes('not applicable (Figma source)'));
   assert.ok(html.includes('n.1'), 'absFrames listed');
@@ -136,9 +163,23 @@ test('ds on a Figma source: a failed screen is reported, not converted; ids foll
   const rd = json(join(fp.src, 'read.json'));
   assert.deepEqual(rd.screens.map((s) => [s.id, s.status]), [['home', 'failed'], ['log-in', 'done'], ['s3', 'done']]);
   const r = await ds(fp);
-  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.equal(r.code, 1, r.lines.join('\n'));
   assert.ok(r.lines.some((l) => l.includes('Home') && /failed/.test(l) && l.includes('boom')), r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => l.includes('run source.mjs again')), r.lines.join('\n'));
   assert.deepEqual(json(join(fp.out, 'ir.json')).screens.map((s) => s.id), ['log-in', 's3']);
+  const rep = json(join(fp.out, 'report.json'));
+  assert.deepEqual(rep.sourceFailed.map((f) => [f.id, f.name]), [['home', 'Home']]);
+  assert.match(rep.sourceFailed[0].error, /boom/);
+  const html = readFileSync(join(fp.out, 'report.html'), 'utf8');
+  assert.ok(html.includes('Figma screens not read (1)') && html.includes('boom'));
+});
+
+test('ds on a Figma source: no screen read -> exit 1 before any output, "run source.mjs again"', async () => {
+  const fp = await figmaProject({ fail: { '10:1': 'boom', '20:1': 'boom' } });
+  const r = await ds(fp);
+  assert.equal(r.code, 1, r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => l.includes('run source.mjs again')), r.lines.join('\n'));
+  assert.ok(!existsSync(join(fp.out, 'ir.json')));
 });
 
 test('ds on a Figma source: shot scale 1 (courier) is kept as is; a shot of another size is noted', async () => {
@@ -179,10 +220,47 @@ test('cmp.mjs --project on a Figma source: Button from the Figma declarations; t
   assert.equal(btn.kind, 'button');
   assert.ok(btn.variants.length >= 2, JSON.stringify(btn.variants.map((v) => v.props)));
   assert.ok(q.lines.some((l) => l.includes('decl.json')), q.lines.join('\n'));
+  // the preview resolves against the ds folder: Figma images are source/images/<hash>.png there, and the file exists
+  const refs = [...new Set(readFileSync(join(fp.out, 'components.html'), 'utf8').match(/(?:source\/)?images\/[0-9a-f]{8}\.png/g) || [])];
+  assert.ok(refs.length, 'the preview draws a Figma image');
+  for (const ref of refs) { assert.ok(ref.startsWith('source/'), ref); assert.ok(existsSync(join(fp.out, ref)), ref); }
   // the user's vd-components.json declares the same class: theirs is used, the Figma one is not merged into it
   writeFileSync(join(fp.d, 'vd-components.json'), JSON.stringify({ version: 1, classes: { button: { name: 'Knob', kind: 'button' } } }));
   assert.equal(await cmpMain(['--project', fp.p], { log: () => {}, err: () => {}, cwd: fp.d, generated: 'x' }), 0);
   const names = json(join(fp.out, 'components.json')).components.map((c) => c.name);
   assert.ok(names.some((n) => n.startsWith('Knob')), JSON.stringify(names));
   assert.ok(!names.includes('Button'), JSON.stringify(names));
+});
+
+test('figma-vars on a Figma source: the payload finds the Figma variables (id, else collection + name), never creates or sets them', async () => {
+  const fp = await figmaProject();
+  assert.equal((await ds(fp)).code, 0);
+  const tok = json(join(fp.out, 'tokens.json'));
+  const run = async (f) => { const out = []; for (const c of varsPayload(tok)) out.push(await new (async () => {}).constructor('figma', c)(f)); return out; };
+  // the user's file: color/primary in Colors (another id than the read gave: found by collection + name), space/md in Space
+  const f = makeFakeFigma();
+  const colors = f.variables.createVariableCollection('Colors'), space = f.variables.createVariableCollection('Space');
+  const cp = f.variables.createVariable('color/primary', colors, 'COLOR');
+  cp.setValueForMode(colors.modes[0].modeId, { r: 0.1, g: 0.2, b: 0.3, a: 1 });
+  const sm = f.variables.createVariable('space/md', space, 'FLOAT');
+  sm.setValueForMode(space.modes[0].modeId, 99);
+  const rs = await run(f);
+  assert.deepEqual(rs.flatMap((r) => r.errors), []);
+  assert.equal(rs.reduce((a, r) => a + r.variables.existing, 0), 2);
+  const all = await f.variables.getLocalVariablesAsync();
+  assert.equal(all.filter((v) => v.name === 'color/primary').length, 1, 'not duplicated');
+  assert.ok(!all.some((v) => v.name.startsWith('role/')), JSON.stringify(all.map((v) => v.name)));
+  assert.deepEqual(cp.valuesByMode[colors.modes[0].modeId], { r: 0.1, g: 0.2, b: 0.3, a: 1 }, 'value untouched');
+  assert.equal(sm.valuesByMode[space.modes[0].modeId], 99, 'value untouched');
+  // a Figma variable missing from the file is an error, never created
+  const g = makeFakeFigma();
+  const rs2 = await run(g);
+  assert.deepEqual(rs2.flatMap((r) => r.errors.map((e) => e.name)).sort(), ['color/primary', 'space/md']);
+  assert.ok(!(await g.variables.getLocalVariablesAsync()).some((v) => v.name === 'color/primary' || v.name === 'space/md'));
+  // the same tokens without the Figma identity (an HTML token set): no lookup code, no x data (the HTML payload is unchanged)
+  const html = JSON.parse(JSON.stringify(tok));
+  for (const t of [html.role.color.primary, html.role.space.md]) { delete t.$extensions['vuong-design'].id; delete t.$extensions['vuong-design'].collection; }
+  const code = varsPayload(html).join('\n');
+  assert.ok(!code.includes('getVariableByIdAsync') && !code.includes('"x":'));
+  assert.equal(varsPlan(html).existing, undefined);
 });

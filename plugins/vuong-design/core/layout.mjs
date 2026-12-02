@@ -26,7 +26,8 @@
 // --project with a Figma source (project "source", plan 10; no --html given): no browser, no lint, no capture: the screens
 //   come from <out>/source (source.mjs) through pipeline-figma.mjs runFigmaSource (one width, report skipped
 //   'verify: not applicable (Figma source)', which the gate lets pass). Failed screens of read.json are logged, not
-//   converted. ir.json is { file, source: 'figma', screens }; report.json args { source: 'figma', file }. --root /
+//   converted: report.json sourceFailed [{ id, name, error }], listed in report.html, exit 1 ("run source.mjs again");
+//   no screen read at all: exit 1 before any output. ir.json is { file, source: 'figma', screens }; report.json args { source: 'figma', file }. --root /
 //   --widen / --name / --widen-by / --viewport / --mutate are usage errors there. A missing or stale <out>/source: exit 2.
 // --no-webfonts: no Google Fonts are fetched (R9 opt-out); families that do not render are then reported.
 // --mutate: also runs the mutation check (spec §14 layer 4, ≈30 s per screen); --mutate-sample n: n screens per file.
@@ -159,7 +160,7 @@ export async function main(argv, deps = {}, ext = null) {
 
   const t0 = Date.now();
   let browser = deps.browser, own = false;
-  const results = [];
+  const results = [], sourceFailed = [];
   try {
     // a Figma source renders nothing: no browser (screenView / changeCrops cut no picture for it)
     if (!browser && o.source !== 'figma') { const { launchBrowser } = await import('./browser.mjs'); browser = await launchBrowser(); own = true; }
@@ -189,7 +190,13 @@ export async function main(argv, deps = {}, ext = null) {
       if (j.source === 'figma') {
         log(`${j.file}: reading the Figma screens of ${j.path}`);
         const res = await runFigmaSource(j.path, ext ? { normalize: (items) => ext.normalize(j, items, state) } : {});
-        for (const f of res.failed) log(`  ${f.name}: failed in source.mjs (${f.error}), not converted: read it again with source.mjs`);
+        for (const f of res.failed) log(`  ${f.name}: failed in source.mjs (${f.error}), not converted`);
+        sourceFailed.push(...res.failed.map(({ id, name, error }) => ({ id, name, error })));
+        if (!res.screens.length) {
+          log(`no screen of ${join(j.path, 'read.json')} was read: run source.mjs again`);
+          if (own && browser) await browser.close();
+          return 1;
+        }
         for (const e of res.screens) log(`  ${e.report.id}: ${gate(e.report, allowlist, { file: j.file, screen: e.report.id, tree: e.screen.tree }).pass ? 'pass' : 'fail'} (Figma source, no browser verify)`);
         results.push({ job: j, res });
         continue;
@@ -240,13 +247,14 @@ export async function main(argv, deps = {}, ext = null) {
     const { pass, missed } = runVerdict(screensOut);
     const seconds = Math.round((Date.now() - t0) / 100) / 10;
     const args = { ...(o.corpus ? { corpus: o.corpus } : o.source === 'figma' ? { source: 'figma', file: o.sourceFile } : { html: o.html, root: jobs[0].root }), ...(state && state.args ? state.args : {}), ...(!o.corpus && jobs[0].widen ? { widen: jobs[0].widen } : {}), webFonts: o.webFonts, tol: o.verify, mutate: o.mutate, allowlistApproved: allowlist.filter((e) => e && e.approved === true).length };
-    writeFileSync(join(o.out, 'report.json'), JSON.stringify({ generated: new Date().toISOString(), seconds, args, pass, ...(o.mutate ? { mutationsMissed: missed } : {}), screens: screensOut }, null, 1));
-    writeFileSync(join(o.out, 'report.html'), renderReportHtml({ generated: `${new Date().toISOString()} · ${seconds} s`, args, screens: views }));
+    writeFileSync(join(o.out, 'report.json'), JSON.stringify({ generated: new Date().toISOString(), seconds, args, pass, ...(o.mutate ? { mutationsMissed: missed } : {}), ...(sourceFailed.length ? { sourceFailed } : {}), screens: screensOut }, null, 1));
+    writeFileSync(join(o.out, 'report.html'), renderReportHtml({ generated: `${new Date().toISOString()} · ${seconds} s`, args, screens: views, ...(sourceFailed.length ? { sourceFailed } : {}) }));
     const failed = screensOut.filter((s) => !s.summary.pass).length;
     log(`${screensOut.length - failed}/${screensOut.length} screens pass in ${seconds} s; report: ${join(o.out, 'report.html')}`);
     if (missed.length) log(`the mutation check missed ${missed.length} planted error${missed.length === 1 ? '' : 's'} (${missed.join(', ')}): the verifier cannot be trusted; exit 1`);
     if (ext) ext.finish({ state, log, pass });
-    return pass ? 0 : 1;
+    if (sourceFailed.length) log(`${sourceFailed.length} Figma screen${sourceFailed.length === 1 ? '' : 's'} failed to read (${sourceFailed.map((f) => f.name).join(', ')}): run source.mjs again; exit 1`);
+    return pass && !sourceFailed.length ? 0 : 1;
   } finally {
     if (own && browser) await browser.close();
   }

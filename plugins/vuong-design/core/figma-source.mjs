@@ -5,7 +5,8 @@
 //
 // toScreen(read: FRead, { index, taken? }) -> { screen, spec, notes, absFrames }
 //   screen = { id, name, W: [w, w], oneWidth: true, tree: INode, vars, svgDefs, fontsRendered, fontSubs: [], darkMode,
-//              figma: { nodeIds: { [irId]: figma node id } } }
+//              figma: { nodeIds: { [irId]: figma node id }, vars: { [variable name]: { id, collection } } } }
+//     figma.vars (ruling R4): the Figma identity of each entry of vars, so the tokens built from them stay these variables.
 //     id (ruling R3) = classOf(name) with spaces -> '-', unless empty or in `taken` (a Set of the ids the other screens
 //       use: uniqueness across screens is the caller's job), then `s<index>`.
 //     INode = { id, kind: frame | text | icon | image, tag, cls, rA, rB (= rA, one width), paint, font?, runs?, icon?,
@@ -444,10 +445,11 @@ export function toScreen(read, { index = 0, taken } = {}) {
     if (v.type === 'FLOAT') return `${r4(val)}px`;
     return String(val);
   };
-  const vars = {};
+  const vars = {}, varMeta = {};
   for (const v of [...(file.vars || [])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.id < b.id ? -1 : 1))) {
     if (Object.hasOwn(vars, v.name)) { note(`variable name used twice, first kept: ${v.name}`); continue; }
     vars[v.name] = { value: valueOf(v), uses: uses[v.name] || 0 };
+    varMeta[v.name] = { id: v.id, collection: v.collection || '' };
   }
   // style names on tok (text / effect styles) are not variables: they have no entry in vars
 
@@ -458,7 +460,7 @@ export function toScreen(read, { index = 0, taken } = {}) {
   const screen = {
     id, name: read.name, W: [read.w, read.w], oneWidth: true, tree, vars, svgDefs, fontsRendered, fontSubs: [],
     darkMode: (file.collections || []).some((c) => Array.isArray(c.modes) && c.modes.length >= 2),
-    figma: { nodeIds },
+    figma: { nodeIds, vars: varMeta },
   };
   return { screen, spec, notes, absFrames };
 }

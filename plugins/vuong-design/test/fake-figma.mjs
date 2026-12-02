@@ -690,6 +690,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     variables: {
       async getLocalVariablesAsync() { return [...VARS]; },
       async getLocalVariableCollectionsAsync() { return [...COLLS]; },
+      async getVariableByIdAsync(id) { return VARS.find((v) => v.id === id) || null; },
       createVariableCollection(name) {
         const id = 'VariableCollectionId:' + (COLLS.length + 1);
         const c = { id, name, modes: [{ modeId: id + ':0', name: 'Mode 1' }], defaultModeId: id + ':0', variableIds: [],

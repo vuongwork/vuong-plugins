@@ -61,3 +61,11 @@ test('mergeStats sums by value and nodes', () => {
   assert.deepEqual(m.fill, [['#ffffff', 5], ['#000000', 1]]);
   assert.equal(m.nodes, 6); assert.equal(m.chars, 6); assert.equal(m.source, 'measured');
 });
+
+test('typeKey: unmappable style name stays in the key, missing weight is 400', () => {
+  assert.equal(typeKey({ size: 14, lineHeight: 20, weight: 'Book' }), '14/20 Book');
+  assert.equal(typeKey({ size: 14, lineHeight: 20, weight: 'Heavy' }), '14/20 Heavy');
+  assert.equal(typeKey({ size: 14, lineHeight: 20 }), '14/20 400');
+  assert.equal(typeKey({ size: 14, lineHeight: 20, weight: '' }), '14/20 400');
+  assert.equal(typeKey({ size: 14, lineHeight: 20, weight: null }), '14/20 400');
+});

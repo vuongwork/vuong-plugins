@@ -52,10 +52,12 @@ const num = (v) => {
 
 export function typeKey({ size, lineHeight, weight }) {
   let w = weight, italic = false;
-  if (typeof w === 'string' && !/^\d+$/.test(w.trim())) {
+  if (w == null || (typeof w === 'string' && !w.trim())) w = 400;
+  else if (typeof w === 'string' && !/^\d+$/.test(w.trim())) {
     const [n, it] = styleWeight(w);
-    w = n; italic = it;
-  } else w = Number(w);
+    if (n == null) w = w.trim(); // 'Book', 'Heavy': the style name stays in the key (it already says italic if it is)
+    else { w = n; italic = it; }
+  } else w = Number(w) || 400;
   return `${num(size)}/${num(lineHeight)} ${w}${italic ? ' italic' : ''}`;
 }
 

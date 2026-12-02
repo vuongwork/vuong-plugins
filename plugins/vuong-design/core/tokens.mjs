@@ -30,6 +30,12 @@
 //      class is named <parent element>-<tag>; sides and corners collapse: padding, border-width, border-color,
 //      radius). Role keys with the same name and the same primitive share one token; other collisions get -2, -3 ...
 //      in sorted order (named first, then uses descending, then primitive path, then role key).
+//      Plan 11 (A1-A2): $extensions var = the variable that named the token (one); besides it a role token lists
+//      every CSS variable it stands for: vars (typography roles only) = { size?, family?, lineHeight?, weight?,
+//      letterSpacing? }, per key of the type uses' `tokens` the variable most of the token's uses carry (ties: name
+//      order), omitted when no use has `tokens`; aliases = the other variables seen in ALL uses of the token's role
+//      keys (also uses of another value), minus var, the vars values and every variable that is the var of a role
+//      token, sorted; omitted when empty. Task 3 (export) resolves a node's variable through var, vars and aliases.
 //      R4 (plan 10, Figma source): a role whose variable is a Figma variable (inv.vars[name].figma = { id, collection })
 //      is one token per variable (never merged with another), path = the variable name split on '/', each segment
 //      sanitised (color/primary -> role.color.primary; a leading `role` segment dropped: role/color-bg ->
@@ -68,6 +74,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const r4 = (v) => Math.round(v * 10000) / 10000;
 const VD = 'vuong-design';
 export const PILL_PX = 9999; // R70: radius.full
+const TYPE_VAR_KEYS = ['size', 'family', 'lineHeight', 'weight', 'letterSpacing']; // inventory type use `tokens` keys
 
 const fmtNum = (v, d) => (d <= 2 ? String(r2(v)) : String(Number(v.toFixed(d))));
 export const numName = (v, d = 2) => fmtNum(v, d).replace('-', 'm').replace('.', '_');
@@ -419,11 +426,39 @@ export function buildTokens(inv, entries = [], names = {}) {
     reg.push(t);
   }
   const primByPath = new Map(reg.map((t) => [t.path, t]));
+  // plan 11 A1-A2: every CSS variable a role token stands for. vars (typography): per key the variable most of the
+  // token's uses carry; aliases: the other variables seen in the role's uses that are no role token's own `var`
+  const roleVars = new Set(roleList.map((c) => c.var).filter(Boolean));
+  const topVar = (list) => {
+    const m = new Map();
+    for (const v of list) m.set(v, (m.get(v) || 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]))[0]?.[0];
+  };
+  const varsOf = (c) => {
+    const out = {};
+    for (const k of TYPE_VAR_KEYS) {
+      const v = topVar(c.uses.map((u) => u.tokens && u.tokens[k]).filter(Boolean));
+      if (v) out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const aliasesOf = (c, vars) => {
+    const seen = new Set();
+    for (const role of c.roles) for (const u of byRole.get(role)) {
+      if (u.cat === 'type') { for (const v of Object.values(u.tokens || {})) if (v) seen.add(v); } else if (u.token) seen.add(u.token);
+    }
+    const own = new Set(Object.values(vars || {}));
+    return [...seen].filter((v) => v !== c.var && !own.has(v) && !roleVars.has(v)).sort(cmpStr);
+  };
   for (const c of roleList) {
     const target = primByPath.get(c.primPath);
     const ns = nodesScreens(c.uses);
     const ext = { uses: c.uses.length, nodes: ns.nodes, screens: ns.screens, roles: [...c.roles].sort(cmpStr) };
     if (c.var) ext.var = c.var;
+    const vars = c.uses[0].cat === 'type' ? varsOf(c) : null;
+    if (vars) ext.vars = vars;
+    const aliases = aliasesOf(c, vars);
+    if (aliases.length) ext.aliases = aliases;
     if (c.figma) Object.assign(ext, { collection: c.figma.collection, id: c.figma.id });
     const t = { path: c.path, named: !!c.var, ext, $description: describe(c.uses, c.figma ? ` (Figma variable ${c.var})` : c.var ? ` (CSS variable ${c.var})` : '') };
     if (target.$type) t.$type = target.$type;

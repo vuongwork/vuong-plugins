@@ -31,6 +31,7 @@ const GROUPS = [
     [`node ${P}/core/merge-cases.mjs W`, "Gộp W/_cases/<writer>.md → cases.md (đánh lại ID theo layer, Pre theo ID mới), data-plan.md (gộp nhu cầu trùng), câu hỏi BA mới → spec-sources.md; rồi sync-tables + lint + cases-summary"],
     [`node ${P}/core/fill-rows.mjs <file.md> <fill.md>`, "Điền nhiều ô của một bảng từ một bảng nhỏ (cột đầu = khoá, vd # / ID): thay cho sửa từng dòng hay sed -i, vd Case / Matches Expected? của existing-tests.md"],
     [`node ${P}/core/lint-cases.mjs W/cases.md [--require-approval]`, "Kiểm tra cases.md: thiếu nguồn, thiếu data, layer, ID trùng, Pre sai thứ tự, chưa duyệt"],
+    [`node ${P}/core/test-cases-json.mjs W/cases.md [--out <file>]`, "Ghi test-cases.json (hợp đồng 5.3: id, module, title, refs) từ cases.md ĐÃ DUYỆT; refs = SCR của frame + API-… + AC-/REQ- ở cột Source; gộp theo ID, giữ ca của module khác; ca không có ref được liệt kê"],
   ]],
   ["Viết test (bước 6)", [
     [`import { createRun } from "${P}/kit/e2e-kit.mjs"`, "E2E Playwright: settle (không chờ cứng), chặn ghi, chặn theo môi trường, ảnh, trace API FE→BE"],

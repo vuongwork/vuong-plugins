@@ -1791,6 +1791,61 @@ section("case-id");
   check("next after 99 uses 3 digits", nextCaseId("PRICING", ["TC-PRICING-99"]) === "TC-PRICING-100");
 }
 
+// ── test-cases.json (core/test-cases-json.mjs) ────────────────────────────────
+section("test-cases-json");
+{
+  const REPO = "tj";
+  const node = (id, kind) => ({ id, kind, status: "official", parent: null, name: id, figma: null, box: { x: 0, y: 0, w: 10, h: 10 } });
+  j(`${REPO}/design/design-data.json`, { schemaVersion: 1, project: "demo", generatedAt: "2026-12-02", components: [], screens: [{ code: "AUTH-01-M", name: "Login", scr: "SCR-AUTH-01", source: "build", sections: [], loops: [], size: { w: 390, h: 800 }, image: "AUTH-01-M.png", nodes: [node("AUTH-01-M", "screen")] }] });
+  w(`${REPO}/test.config.json`, "{}");
+  j(`${REPO}/spec/requirements.json`, { schemaVersion: 1, reqs: [{ id: "REQ-1", title: "Login", module: "auth", acs: [{ id: "AC-1", text: "ok" }] }], nfrs: [] });
+  const md = (rows, name, approved = true) => w(`${REPO}/work/${name}`, ["# Cases — auth", "- Flows: flows.md (commit abc)", "- Environment: local   ·   Writes data: Y", approved ? "- Approved by: Tester   ·   Date: 2026-11-03" : "- Approved by: <name>   ·   Date: <YYYY-MM-DD>", "", table(CASE_HEAD, rows), "", "## Not covered", "", table(["Flow ref", "Reason"], [["F9", "out of scope"]]), ""].join("\n"));
+  const row = (id, flow, source) => [id, "api", flow, "s", "ok", source, "record R1", "N"];
+  const rows = [
+    row("TC-AUTH-01-M-01", "Login ok", "SRS 1 AC-1, NFR-9, REQ-1"),
+    row("TC-API-ORD-CREATE-01", "Create order", "AC-1 AC-1"),
+    row("TC-PRICING-01", "Price", "REQ-1"),
+    row("TC-PRICING-02", "Price b", "SRS 2 only"),
+  ];
+  const outFile = path.join(T, REPO, "test/test-cases.json");
+  const casesFile = md(rows, "cases.md");
+  let r = run("core/test-cases-json.mjs", [casesFile]);
+  const d = existsSync(outFile) ? readJson(outFile) : { cases: [] };
+  const by = Object.fromEntries(d.cases.map((c) => [c.id, c]));
+  check("tcj: exit 0 and writes the contract path", r.code === 0 && d.schemaVersion === 1, r.all);
+  check("tcj: frame case refs = scr, then Source AC/REQ (deduped, NFR ignored)", JSON.stringify(by["TC-AUTH-01-M-01"]?.refs) === JSON.stringify(["SCR-AUTH-01", "AC-1", "REQ-1"]), JSON.stringify(by["TC-AUTH-01-M-01"]));
+  check("tcj: api case refs = anchor then Source IDs", JSON.stringify(by["TC-API-ORD-CREATE-01"]?.refs) === JSON.stringify(["API-ORD-CREATE", "AC-1"]), JSON.stringify(by["TC-API-ORD-CREATE-01"]));
+  check("tcj: scope case refs = Source IDs; module = scope, title = Flow", JSON.stringify(by["TC-PRICING-01"]?.refs) === JSON.stringify(["REQ-1"]) && by["TC-PRICING-01"].module === "auth" && by["TC-PRICING-01"].title === "Price");
+  check("tcj: case without ref is listed, not written, exit 0", /no ref: TC-PRICING-02 — add AC-\/REQ- to Source/.test(r.out) && !by["TC-PRICING-02"]);
+  const text = existsSync(outFile) ? readFileSync(outFile, "utf8") : "";
+  check("tcj: sorted by id, 2-space JSON, trailing newline", d.cases.map((c) => c.id).join() === d.cases.map((c) => c.id).sort().join() && text.startsWith('{\n  "schemaVersion": 1,') && text.endsWith("}\n"));
+  const tr = run("contracts/trace.mjs", ["--root", path.join(T, REPO), "--only", "tc-ref"]);
+  const tcRows = tr.out.split("\n").filter((l) => /TC trỏ/.test(l));
+  check("tcj: trace tc-ref flags only the API that does not exist in the fixture", tcRows.length === 1 && /API-ORD-CREATE/.test(tcRows[0]), tr.all);
+  const rd = run("contracts/ready.mjs", ["auth", "--root", path.join(T, REPO)]);
+  check("tcj: ready.mjs reports no TC row for the frame case", !/TC-AUTH-01-M-01/.test(rd.out), rd.all);
+  // merge: another module's case stays, same id replaced
+  const cur = readJson(outFile);
+  cur.cases.push({ id: "TC-OTHER-01", module: "billing", title: "x", refs: ["REQ-7"] }, { id: "TC-PRICING-01", module: "old", title: "old", refs: ["REQ-9"] });
+  j(`${REPO}/test/test-cases.json`, cur);
+  r = run("core/test-cases-json.mjs", [casesFile]);
+  const d2 = readJson(outFile);
+  check("tcj: merge keeps another module's case and replaces the same id", r.code === 0 && d2.cases.some((c) => c.id === "TC-OTHER-01" && c.module === "billing") && d2.cases.filter((c) => c.id === "TC-PRICING-01").length === 1 && d2.cases.find((c) => c.id === "TC-PRICING-01").module === "auth");
+  r = run("core/test-cases-json.mjs", [casesFile, "--out", path.join(T, REPO, "sub/dir/tc.json")]);
+  check("tcj: --out creates the parent dir", r.code === 0 && existsSync(path.join(T, REPO, "sub/dir/tc.json")), r.all);
+  const before = readFileSync(outFile, "utf8");
+  r = run("core/test-cases-json.mjs", [md(rows, "pending.md", false)]);
+  check("tcj: not approved → one line, exit 1, nothing written", r.code === 1 && r.err.trim() === "cases.md is not approved: approve it before writing test-cases.json" && readFileSync(outFile, "utf8") === before, r.all);
+  w(`${REPO}/bad/tc.json`, "{ nope");
+  r = run("core/test-cases-json.mjs", [casesFile, "--out", path.join(T, REPO, "bad/tc.json")]);
+  check("tcj: malformed existing file → error, exit 1, not overwritten", r.code === 1 && /not a valid test-cases\.json/.test(r.err) && readFileSync(path.join(T, REPO, "bad/tc.json"), "utf8") === "{ nope", r.all);
+  j(`${REPO}/contracts.config.json`, { paths: { testCases: "qa/tc.json" } });
+  r = run("core/test-cases-json.mjs", [casesFile]);
+  check("tcj: default path follows contracts.config.json", r.code === 0 && existsSync(path.join(T, REPO, "qa/tc.json")), r.all);
+  r = run("core/test-cases-json.mjs", []);
+  check("tcj: no args → exit 2", r.code === 2);
+}
+
 // ── node --check every script ─────────────────────────────────────────────────
 section("syntax");
 for (const dir of ["core", "kit", "hooks"]) {

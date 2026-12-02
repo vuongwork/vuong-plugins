@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
+import { readProject, projectDefaults, ProjectError, sourceKind } from '../core/project-file.mjs';
 import { parseCli } from '../core/layout.mjs';
 import { main as approveMain, startApproveServer } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
@@ -835,4 +835,29 @@ test('a project without "rules" / "allowlist": answer / approve create them next
   put(d, 'vd-rules.json', { version: 1, answers: {} });
   assert.equal(readProject(path).rules, join(d, 'vd-rules.json'));
   assert.deepEqual(projectDefaults(readProject(path), {}, ['rules']), { rules: join(d, 'vd-rules.json') });
+});
+
+test('readProject: "source" (Figma) replaces "html"; exactly one of them; shape is checked', () => {
+  const d = tmp();
+  const src = { kind: 'figma', file: 'Demo file', link: 'https://www.figma.com/design/AbC/x' };
+  const p = readProject(put(d, 'f.json', { version: 1, source: { ...src, page: 'Screens', screens: ['Login', 'Home'] }, out: 'b' }));
+  assert.equal(sourceKind(p), 'figma');
+  assert.equal(p.html, undefined);
+  assert.deepEqual(p.source, { ...src, page: 'Screens', screens: ['Login', 'Home'] });
+  const min = readProject(put(d, 'm.json', { version: 1, source: src, out: 'b' }));
+  assert.equal(sourceKind(min), 'figma');
+  assert.equal(min.source.page, undefined);
+  assert.equal(readProject(put(d, 'old.json', { version: 1, source: { ...src, link: 'https://www.figma.com/file/AbC/x' } })).source.kind, 'figma');
+  const h = readProject(put(d, 'h.json', { version: 1, html: 'a.html' }));
+  assert.equal(sourceKind(h), 'html');
+  assert.equal(h.source, undefined);
+  assert.throws(() => readProject(put(d, 'both.json', { version: 1, html: 'a.html', source: src })), /"html" or "source"/);
+  assert.throws(() => readProject(put(d, 'none.json', { version: 1, out: 'b' })), /"html" or "source"/);
+  const bad = [
+    { ...src, kind: 'sketch' }, { file: 'x', link: src.link }, { kind: 'figma', file: 'x' }, { ...src, link: 'https://example.com/design/AbC/x' },
+    { ...src, link: 'https://www.figma.com/board/AbC/x' }, { ...src, link: 42 }, { ...src, file: '' }, { ...src, page: '' }, { ...src, page: 3 },
+    { ...src, screens: 'Login' }, { ...src, screens: ['Login', ''] }, { ...src, screens: [1] }, { ...src, extra: 1 }, 'figma', [], null,
+  ];
+  for (const s of bad) assert.throws(() => readProject(put(d, 'bad.json', { version: 1, source: s })), ProjectError, JSON.stringify(s));
+  assert.throws(() => readProject(put(d, 'bad.json', { version: 1, rools: 1, html: 'a' })), /source/, 'unknown-key message lists "source"');
 });

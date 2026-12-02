@@ -813,7 +813,7 @@ Measured 2026-12-02 (local Chromium; Figma: one file of 13,549 nodes). Each line
 | courier, single job: one round | 55.1 s, 61.6k subagent tokens (the agent reads the script whole) |
 | courier: 3 `get_screenshot` shots + download | about 14 s (13.7 s and 14.3 s in two runs) |
 | courier, the earlier two-round form | 174.4 s whole run |
-| bridge (single job) | to be measured |
+| bridge: single read-only job + 3 shots | 8.6 s from plugin connect to done (14.6 s whole run, incl. 6.0 s waiting for the plugin to connect); stats identical to the courier run |
 
 The Figma node counts of the bridge and `use_figma` can differ because `use_figma` skips hidden children of instances. Before the icon font was left out, Material Symbols showed up in the HTML font table (154 characters).
 

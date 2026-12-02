@@ -122,7 +122,7 @@
 //   vs the proxy DOM's `shadow` / `bgImage`; a DOM without them puts 'effect' in `skipped`). Data findings are never
 //   allowlistable (pipeline gate).
 //   crops: input.crops = [{id, width, ratio, diff, peak}] from measureCrops at A and B on source nodes whose box has
-//   area <= 4000px² and (R50) on leaves that paint content (text, icon, image) of any size, each window with the boxes of its own cropped descendants masked (R45: a container compares its
+//   area <= 4000px² and (R50) on leaves that paint content (text, icon, image) of any size, each window with the boxes of its own cropped descendants masked, and (R102) of the cropped nodes drawn later that overlap it (R45: a container compares its
 //   own paint; children are compared in their own crops). Fails when ratio (differing / ink pixels) > 0.05 or peak (differing pixels in the densest
 //   8x8 CSS px square) >= 40. A failure on a node that is (inside) a raster node is in `cropExplained`. R44: a failure on a
 //   node that is itself a size root at that width (size delta > the 1px crop search) shares the root's status: in
@@ -276,6 +276,11 @@ const PLAIN_PAINT = new Set(['bg', 'radius', 'border', 'pos', 'clip', 'opacity',
 // n: a source tree node (kind 'frame') or a spec node (t 'F'); same paint keys
 export const figPlainFrame = (n) => !!n && (n.t === 'F' || n.kind === 'frame') && !n.syn && !(n.kids && n.kids.length) && !n.icon && n.kind !== 'icon' && n.kind !== 'image'
   && !!n.paint && n.paint.bg != null && Object.keys(n.paint).every((k) => PLAIN_PAINT.has(k)) && (!n.paint.opacity || n.paint.opacity === 1 || n.paint.opacity === '1');
+// R82 for a container (R102): its crop masks every cropped descendant (R45; a cropped container is at most maxArea, so
+// every descendant with a box has its own crop), so the window compares the frame's own plain paint as for a leaf.
+// Measured on vuong-travel (2026-12-01, real Figma): a 40 px avatar circle with its initial, pill chips with a label:
+// ratio 0.036-0.045, peak 44-55 at the round edges, equal boxes; the chip covered by another node: 0.835 / 202.
+const figPlainBox = (n) => figPlainFrame({ ...n, kids: [] });
 const FIG_ICON_RATIO = 0.25;
 const FIG_ICON_PEAK = 100;
 const CROP_MAX_AREA = 4000;
@@ -1567,7 +1572,7 @@ export function verifyScreen(input, opts = {}) {
     return Array.isArray(b) && b.some((x) => x && x.w > 0 && /^(dashed|dotted)$/.test(x.style)) && !figUnread.has('stroke-style');
   };
   const figIcon = (e) => figReal && !!e && e.n.kind === 'icon' && !(e.n.kids && e.n.kids.length);
-  const figPlain = (e) => figReal && !!e && figPlainFrame(e.n);
+  const figPlain = (e) => figReal && !!e && figPlainBox(e.n);
   const cropFails = (c, e) => (figIcon(e) ? c.ratio > (opts.figIconRatio ?? FIG_ICON_RATIO) || (c.peak ?? 0) >= (opts.figIconPeak ?? FIG_ICON_PEAK)
     : figPlain(e) ? c.ratio > (opts.figPlainRatio ?? FIG_PLAIN_RATIO) || (c.ratio > cropRatio && (c.peak ?? 0) >= cropPeak) : failing(c));
   const cropReference = [];
@@ -1727,10 +1732,20 @@ export async function measureCrops(browser, screen, proxy, opts = {}) {
       for (const k of n.kids || []) { const r = cropped.get(k.id); if (r) { out[0].push(r[0]); out[1].push(r[1]); } descMasks(k, out); }
       return out;
     };
-    for (const { n } of flat) {
+    // R102: a node drawn later in the tree (not a descendant) whose source box overlaps this one by at least 1 px on
+    // both axes paints over it (a card over a picture, a control over a chip): when it has its own crop it is masked
+    // too, so the window holds this node's own pixels only. Descendants are contiguous after the node (preorder).
+    const at = new Map(flat.map(({ n }, i) => [n, i])), last = flat.map((_, i) => i);
+    for (let i = flat.length - 1; i > 0; i--) { const j = at.get(flat[i].parent.n); if (last[i] > last[j]) last[j] = last[i]; }
+    const over = (a, b) => Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]) >= 1 && Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]) >= 1;
+    for (const [i, { n }] of flat.entries()) {
       const r = cropped.get(n.id);
       if (!r || (only && !only.has(n.id))) continue;
       const [ma, mb] = descMasks(n);
+      for (let j = last[i] + 1; j < flat.length; j++) {
+        const o = cropped.get(flat[j].n.id);
+        if (o && over(r[0], o[0])) { ma.push(o[0]); mb.push(o[1]); }
+      }
       pairs.push({ id: n.id, rectA: r[0], rectB: textAnchor(n, r[0], r[1]), ...(ma.length ? { masksA: ma, masksB: mb } : {}) });
     }
     if (!pairs.length) continue;

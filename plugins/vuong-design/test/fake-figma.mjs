@@ -212,6 +212,13 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       this._ok();
       if (throwIf('resize', this)) throw new Error('fake failure on resize');
       if (!(w >= 0.01 && h >= 0.01)) throw new Error('resize: size must be >= 0.01');
+      // a child with SCALE constraints (createNodeFromSvg makes its shapes so) scales with a frame without auto layout;
+      // a group's shapes follow their own constraints (real Figma 2026-12-01: an svg picture placed in a 100 x 100 frame
+      // grew x5.1 / x7.6 when the frame was then sized 510 x 759)
+      const fx = w / this.width, fy = h / this.height;
+      const sc = (k) => { if (k.type === 'GROUP') return (k._kids || []).forEach(sc); const c = k._c || {};
+        if (c.horizontal === 'SCALE') { k._x *= fx; k.width *= fx; } if (c.vertical === 'SCALE') { k._y *= fy; k.height *= fy; } };
+      if (!isAL(this) && this._kids && Number.isFinite(fx) && Number.isFinite(fy)) this._kids.forEach(sc);
       this.width = w; this.height = h;
       if (isAL(this)) { this._lsh = 'FIXED'; this._lsv = 'FIXED'; }
     }
@@ -264,6 +271,11 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       this._ok(); c._ok();
       if (c.parent) c.parent._kids.splice(c.parent._kids.indexOf(c), 1);
       this._kids.push(c); c.parent = this; log.push(['append', this.id, c.id, c.width, c.height]);
+    }
+    insertChild(i, c) {
+      this._ok(); c._ok();
+      if (c.parent) c.parent._kids.splice(c.parent._kids.indexOf(c), 1);
+      this._kids.splice(Math.max(0, Math.min(i, this._kids.length)), 0, c); c.parent = this;
     }
   }
 
@@ -381,6 +393,14 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     set fills(v) { throw new Error('a group has no fills'); }
     get strokes() { return undefined; }
     set strokes(v) { throw new Error('a group has no strokes'); }
+  }
+
+  // a section (figma-layout.mjs): its children's x / y are relative to it; resizeWithoutConstraints leaves them in place;
+  // real Figma: a section lives on a page or in another section only
+  class Section extends Parent {
+    constructor() { super('SECTION'); this.name = 'Section'; this._born = true; }
+    resizeWithoutConstraints(w, h) { this._ok(); this.width = w; this.height = h; }
+    appendChild(c) { if (c.type === 'PAGE') throw new Error('a page cannot go in a section'); super.appendChild(c); }
   }
 
   class Page extends Parent {
@@ -583,6 +603,9 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       const s = new Frame(); s.type = 'COMPONENT_SET'; s.fills = []; s._pd = {};
       parent.appendChild(s);
       for (const c of comps) s.appendChild(c);
+      // real Figma: a set holds only variant components
+      const ap = s.appendChild.bind(s);
+      s.appendChild = (c) => { if (c.type !== 'COMPONENT' || !/=/.test(c.name)) throw new Error('a component set holds only components named axis=value'); ap(c); };
       s.addComponentProperty = function (name, type, def) { return addProp(this, name, type, def); };
       Object.defineProperty(s, 'componentPropertyDefinitions', { get: () => ({ ...(DEFS.get(s) || {}) }) });
       return s;
@@ -610,6 +633,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     _pageSets: 0,
     createPage() { const p = new Page('Page ' + (root.children.length + 1)); root.children.push(p); return p; },
     createFrame: () => born(new Frame()),
+    createSection: () => born(new Section()),
     createText: () => born(new Text()),
     createNodeFromSvg(svg) {
       if (!/^<svg[\s>]/.test(svg) || /<invalid/.test(svg)) throw new Error('Failed to parse SVG');
@@ -626,7 +650,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       const vbw = +((/viewBox="[\d.-]+ [\d.-]+ ([\d.]+)/.exec(svg) || [])[1] || f.width);
       const sw = (tag) => { const m = /\sstroke-width="([\d.]+)"/.exec(tag || ''); return m ? +m[1] : null; };
       for (const pt of svg.match(/<path\b[^>]*>/g) || ['<path>']) {
-        const v = new Vector(); into.appendChild(v);
+        const v = new Vector(); into.appendChild(v); v._c = { horizontal: 'SCALE', vertical: 'SCALE' };
         v.strokeWeight = (sw(pt) ?? sw(g && g[0]) ?? 1) * f.width / vbw;
         v.fills = own(pt, 'fill') || (g && own(g[0], 'fill')) || []; v.strokes = own(pt, 'stroke') || (g && own(g[0], 'stroke')) || [];
       }

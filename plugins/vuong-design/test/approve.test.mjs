@@ -466,6 +466,39 @@ test('browser: Figma approve page: Submit needs a choice per finding; rebuild wa
   } finally { await browser.close(); await srv.close(); }
 });
 
+test('browser: Figma approve page: the answered findings can be submitted while others wait; not while a choice conflicts', { skip: process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core' }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const v = figView([figAp('n.1'), figAp('n.2'), figAp('n.3')]);
+  v.file = 'f.html';
+  const browser = await launchBrowser();
+  const { path, srv } = await figServer({ html: renderReportHtml({ screens: [v] }) });
+  try {
+    const errors = [];
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url);
+    const box = (n) => page.locator(`.approve[data-node="${n}"]`);
+    await page.click('#ap-submit');
+    assert.equal(await page.locator('#ap-anyway').count(), 0, 'nothing answered: nothing to send anyway');
+    await box('n.1').locator('input[value="keep"]').check();
+    await box('n.2').locator('input[value="rebuild"]').check();
+    await page.click('#ap-submit');
+    assert.match(await page.textContent('#ap-gate'), /1 finding not answered on S1: n\.3/);
+    assert.equal(await page.locator('#ap-anyway').count(), 0, 'a keep and a rebuild on S1 conflict: no partial submit');
+    assert.match(await page.textContent('#ap-msg'), /conflict/);
+    await box('n.2').locator('input[value="fix"]').check();
+    await page.click('#ap-submit');
+    assert.match(await page.textContent('#ap-msg'), /1 finding without a choice/);
+    await page.click('#ap-anyway');
+    await page.waitForFunction(() => /Next|Saved|saved/.test(document.getElementById('ap-msg').textContent));
+    const kept = JSON.parse(readFileSync(path, 'utf8')).allowlist.filter((e) => e.screen === 'S1');
+    assert.deepEqual(kept.map((e) => e.node), ['n.1']);
+    assert.equal(await box('n.3').locator('span.qstate').textContent(), 'Not answered');
+    assert.equal(await box('n.3').locator('input[value="keep"]').isDisabled(), false, 'the unanswered one stays open');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); await srv.close(); }
+});
+
 test('mergeRebuild and the server: keeps and rebuilds of earlier Submits count; a later rebuild joins the unused list; a used or older rebuild.json does not block', async () => {
   const { mergeRebuild } = await import('../core/approve.mjs');
   const report = FREP();

@@ -1289,6 +1289,20 @@ test('R45: measureCrops masks the cropped descendants of a container (each is co
   assert.equal(crops.filter((c) => c.id === 'n.0').length, 2);
 });
 
+test('R102: measureCrops masks a later node that overlaps (a card over a picture); a node drawn earlier or apart is not masked', { skip }, async () => {
+  const pic = `<div style="position:absolute;left:10px;top:10px;width:80px;height:50px;background:#9bc"></div>`;
+  const card = (c) => `<div style="position:absolute;left:20px;top:40px;width:30px;height:16px;background:${c};border:1px solid #234"></div>`;
+  const src = await shot(pic + card('#fff')), prx = await shot(pic + card('#e33'));
+  const tree = (cardFirst) => {
+    const p = { id: 'n.p', kind: 'frame', rA: [10, 10, 80, 50], rB: [10, 10, 80, 50] }, c = { id: 'n.c', kind: 'frame', rA: [20, 40, 32, 18], rB: [20, 40, 32, 18] };
+    return { id: 'n', kind: 'frame', rA: [0, 0, 100, 100], rB: [0, 0, 100, 100], kids: cardFirst ? [c, p] : [p, c] };
+  };
+  const boxes = { n: [0, 0, 100, 100], 'n.p': [10, 10, 80, 50], 'n.c': [20, 40, 32, 18] };
+  const run = async (t) => (await measureCrops(browser, { tree: t, png: [src, src] }, { A: { png: prx, boxes }, B: { png: prx, boxes } })).filter(fails).map((c) => `${c.id} ${c.width}`);
+  assert.deepEqual(await run(tree(false)), ['n.c A', 'n.c B'], 'the repainted card fails on its own; the picture under it passes');
+  assert.ok((await run(tree(true))).includes('n.p A'), 'a node earlier in the tree is not over the picture: not masked');
+});
+
 // ---- R44: crop fails attached to size roots ----
 test('R44: a crop fail on a size root is attached to that root (and its status); one inside its subtree stands alone', () => {
   const bad = (id, width) => ({ id, width, ratio: 0.3, diff: 90, peak: 50 });
@@ -2347,6 +2361,23 @@ test('R82 figma-real: a plain frame crop fails above 0.25, or on ratio and peak 
   assert.deepEqual(run(true, { id: 'n.1', width: 'A', ratio: 0.305, diff: 60, peak: 32 }, bar), ['n.1'], 'the weakest measured hidden frame (t8 s2): ratio over 0.25');
   assert.deepEqual(run(false, aa, bar), ['n.1'], 'not a Figma readback: as before');
   assert.deepEqual(run(true, aa, { ...bar, shadow: 'rgb(0, 0, 0) 0px 1px 2px 0px' }), ['n.1'], 'a shadow is not read back: the crop gates as before');
+});
+
+// R102 (vuong-travel avatar / chips, 2026-12-01): a plain frame with children compares its own paint (children masked)
+test('R102 figma-real: a plain frame with children gates its crop as a plain leaf; a covered one still fails', () => {
+  const run = (real, crop) => {
+    const inp = fixture();
+    const n = inp.screen.tree.kids[0];
+    n.paint = { bg: 'rgb(239, 106, 76)', radius: ['999px', '999px', '999px', '999px'] };
+    assert.ok(n.kids && n.kids.length, 'the fixture node has children');
+    if (real) for (const M of ['A', 'B']) Object.assign(inp.proxy[M], { mark: 'figma-real', unread: [] });
+    inp.crops = [{ ...crop, id: n.id }];
+    return verifyScreen(inp).crop.map((c) => c.id);
+  };
+  const edge = { width: 'A', ratio: 0.037, diff: 40, peak: 44 }, covered = { width: 'A', ratio: 0.835, diff: 430, peak: 202 };
+  assert.deepEqual(run(true, edge), []);
+  assert.equal(run(true, covered).length, 1, 'a covered chip fails');
+  assert.equal(run(false, edge).length, 1, 'not a Figma readback: as before');
 });
 
 // R83 (t8 s11, user-approved 2026-11-24): on a real-Figma check a norm root (Figma drew other than predicted) can be

@@ -483,6 +483,102 @@ test('components in several batches: a later batch keeps the components an earli
   assert.deepEqual(edited, []);
 });
 
+// a component whose variants do not fit one call (real project 2026-12-01: table, 59 939 B) goes in parts: tab (2 497 B
+// with its two variants) over a 2 400 B limit, every other unit under it
+const SPLIT = 2400;
+const splitBatches = (s, o = {}) => cmpBatchesOf(s, { limit: SPLIT, split: true, ...o });
+async function buildSplit(s, fig = makeFakeFigma()) {
+  await run(runtimeInstallCode(), fig);
+  await run(runtimeCmpInstallCode(), fig);
+  const res = [];
+  for (const b of splitBatches(s)) res.push(await run(b.code, fig));
+  return { fig, res };
+}
+
+test('split: a component over one call goes in parts, one batch each, marked D.cs; without split or for one variant: OversizeError', () => {
+  const s = setup();
+  assert.throws(() => cmpBatchesOf(s, { limit: SPLIT }), (e) => e.name === 'OversizeError' && e.screen === 'cmp:tab/state=default');
+  const bs = splitBatches(s);
+  assert.ok(bs.every((b) => b.bytes <= SPLIT), bs.map((b) => b.bytes).join(' '));
+  const parts = bs.filter((b) => b.data.cs);
+  assert.deepEqual(parts.map((b) => [b.screens, b.data.cs]), [
+    [['cmp:tab/state=default'], { tab: { p: 0, k: ['tab/state=default', 'tab/state=on'] } }],
+    [['cmp:tab/state=on'], { tab: { p: 1, k: ['tab/state=default', 'tab/state=on'] } }],
+  ]);
+  assert.equal(parts[1].n, parts[0].n + 1, 'the parts follow each other');
+  assert.deepEqual(bs.flatMap((b) => b.screens), s.cmp.items.map((x) => x.screen), 'same items, same order');
+  // under the limit nothing changes: no D.cs, byte for byte the batches without split
+  assert.deepEqual(cmpBatchesOf(s, { split: true }).map((b) => b.code), s.cmpBatches.map((b) => b.code));
+  // one variant alone over the limit cannot be split
+  assert.throws(() => splitBatches(s, { limit: 2100 }), (e) => e.name === 'OversizeError');
+});
+
+test('split: the parts form one set with every variant and the properties of an unsplit build; screens use it without errors', async () => {
+  const s = setup();
+  const { fig, res } = await buildSplit(s);
+  const bs = splitBatches(s);
+  for (const r of res) {
+    assert.deepEqual(r.cm.errors, [], `batch ${r.batch}`);
+    for (const x of r.screens) { assert.ok(x.root, `${x.screen} built`); assert.deepEqual(x.errors, [], x.screen); }
+    const D = bs.find((b) => b.n === r.batch).data;
+    for (const x of decode(r, D).screens) for (const [o, n] of Object.entries(x.N || {})) assert.ok(!n.d, `${x.screen} ${o}: ${JSON.stringify(n.d)}`);
+  }
+  const top = cmpOf(fig).filter((n) => n.parent.type === 'PAGE');
+  assert.deepEqual(top.map((n) => `${n.type}:${n.name}`).sort(), ['COMPONENT:card', 'COMPONENT:icon/i-a', 'COMPONENT:icon/i-b', 'COMPONENT:row', 'COMPONENT_SET:tab']);
+  const tab = top.find((n) => n.name === 'tab');
+  assert.deepEqual(tab.children.map((c) => c.name), ['state=default', 'state=on']);
+  const { fig: f0 } = await build(s);
+  const defs = (f) => Object.values(cmpOf(f).find((n) => n.name === 'tab').componentPropertyDefinitions).map((d) => d.type).sort();
+  assert.deepEqual(defs(fig), defs(f0));
+  for (const b of s.batches) { const r = await run(b.code, fig); for (const x of r.screens) assert.deepEqual(x.errors, [], x.screen); }
+  const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+  const on = Object.values(s1).find((n) => n.type === 'INSTANCE' && n.mainComponent && n.mainComponent.name === 'state=on');
+  assert.ok(on && on.mainComponent.parent === tab, 'the selected tab is an instance of the variant in the one set');
+});
+
+test('split: built again in parts (or first unsplit): one set, the old variants go, nothing reads as edited', async () => {
+  for (const first of ['split', 'whole']) {
+    const s = setup();
+    const { fig } = first === 'split' ? await buildSplit(s) : await build(s);
+    for (const b of s.batches) await run(b.code, fig);
+    const old = cmpOf(fig).find((n) => n.name === 'tab');
+    const again = [];
+    for (const b of splitBatches(s)) again.push(await run(b.code, fig));
+    assert.deepEqual(again.flatMap((r) => r.cm.errors), [], first);
+    assert.deepEqual(again.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), [], first);
+    const sets = cmpOf(fig).filter((n) => n.name === 'tab');
+    assert.equal(sets.length, 1, first);
+    assert.notEqual(sets[0], old, `${first}: a new set`);
+    assert.equal(old.removed, true, `${first}: the old set goes once its variants are replaced`);
+    assert.deepEqual(sets[0].children.map((c) => c.name), ['state=default', 'state=on'], first);
+    const s1 = byVd(page(fig, 'Screens').children.find((n) => n.name === 's1'));
+    assert.ok(Object.values(s1).filter((n) => n.type === 'INSTANCE' && n.mainComponent && /^state=/.test(n.mainComponent.name)).every((n) => n.mainComponent.parent === sets[0]), first);
+  }
+});
+
+test('split: a variant of the later part edited by hand keeps the whole set in every part; a later part without its first: an error', async () => {
+  const s = setup();
+  const { fig } = await buildSplit(s);
+  const tab = cmpOf(fig).find((n) => n.name === 'tab');
+  const on = tab.children.find((c) => c.name === 'state=on');
+  on.children[0].resize(on.children[0].width + 5, on.children[0].height);
+  const ids = tab.children.map((c) => c.id);
+  const res = [];
+  for (const b of splitBatches(s)) res.push(await run(b.code, fig));
+  const x = res.flatMap((r) => r.screens).filter((y) => /^cmp:tab\//.test(y.screen));
+  assert.deepEqual(x.map((y) => [y.screen, y.edited, y.root]), [['cmp:tab/state=default', true, ids[0]], ['cmp:tab/state=on', true, ids[1]]]);
+  assert.deepEqual(res.flatMap((r) => r.cm.errors), []);
+  assert.deepEqual(cmpOf(fig).filter((n) => n.name === 'tab'), [tab]);
+  // the later part alone on a new file: no set of this build to add to
+  const f2 = makeFakeFigma();
+  await run(runtimeInstallCode(), f2);
+  await run(runtimeCmpInstallCode(), f2);
+  const bs = splitBatches(s);
+  for (const b of bs.filter((b) => !(b.data.cs && b.data.cs.tab))) await run(b.code, f2);
+  const r = await run(bs.find((b) => b.data.cs && b.data.cs.tab && b.data.cs.tab.p === 1).code, f2);
+  assert.match(r.cm.errors.map((e) => `${e.o}: ${e.msg}`).join(), /^tab: the set tab of an earlier part of this build is missing/);
+});
+
 test('documentAccess dynamic-page: everything builds without the sync mainComponent getter', async () => {
   const s = setup();
   const { res } = await build(s, makeFakeFigma({ dynamicPage: true }));
@@ -564,7 +660,7 @@ test('plan with components.json: runtime-cmp and cmp batches before the screens;
   const h = cmpDs(), lines = [];
   assert.equal(await main(['plan', '--ds', h.ds, '--out', h.out], { log: (m) => lines.push(m) }), 0);
   const st = rj(h.F, 'state.json');
-  assert.deepEqual(st.order.filter((k) => !k.startsWith('vars')), ['runtime', 'runtime-cmp', 'cmp-01', 'batch-01']);
+  assert.deepEqual(st.order.filter((k) => !k.startsWith('vars')), ['runtime', 'runtime-cmp', 'cmp-01', 'batch-01', 'layout']);
   assert.equal(st.batches['cmp-01'].kind, 'cmp');
   assert.ok(lines.some((l) => /^components: 4 variants of 3 components, 2 icon components, \d+ instances/.test(l)), lines.join('\n'));
   const fig = makeFakeFigma();

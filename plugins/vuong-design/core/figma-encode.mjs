@@ -35,6 +35,8 @@
 //   replaced by the JSON of the batch data D = { batch: n, page?, force?, C, F, I, V, S, M, screens: [{ screen, file, W, T }] }.
 //   Each batch has its own tables, holding only what its screens use (indices remapped, first-use order). A screen
 //   that does not fit alone throws OversizeError { screen, bytes } (bytes = runtime + that screen alone); nothing is cut.
+//   split (component batches): a unit (unit(enc), a component's variants) that does not fit one call goes in parts,
+//   greedily, each from a new batch (D.cs marks them, see build below); only a single variant over the limit throws.
 //
 // ---- the encoded format (what figma-runtime.js decodes) ----
 // Tables (per batch): C colours '#rrggbb' or '#rrggbbaa' (alpha only when < 1, lower case); F fonts [family, weight
@@ -71,7 +73,8 @@
 //       [length, { f?, fs?, lh?, ls?, c?, td?, tt?, ts?, v? }] = range overrides (same codes; ts/v as below).
 //   ic  icon: svg { i: I, c?: currentColor C, f?: fill C, s?: stroke C (-1 = none), w?: stroke-width px } or glyph
 //       { g: characters } (a text node drawn in the node's font: f, fs, c ... as text).
-//   im  image { m: M, f?: CSS object-fit, p?: CSS object-position }
+//   im  image { m: M, f?: CSS object-fit, p?: CSS object-position }, or an SVG picture { m: M (the svg markup), v: [k, ax,
+//       ay] } built as vectors (figma-svgimg.mjs): an <img> of an SVG data URI, an inline svg off its box's proportions
 //   ts  text style (S)   es  effect style (S)
 //   v   variable bindings { code: V } on the node; codes: bg (fill paint of bg), sc (stroke paint), c (text / glyph
 //       fill; on a run: that range), vf / vs (svg icon fill / stroke colour), pt pr pb pl (padding), g (itemSpacing),
@@ -97,6 +100,7 @@ import { isPillRadius } from './inventory.mjs';
 import { firstFamily } from './font-map.mjs';
 import { PAYLOAD_LIMIT } from './pipeline.mjs';
 import { varsPlan } from './figma-vars.mjs';
+import { svgImage, svgOffRatio } from './figma-svgimg.mjs';
 
 const r2 = (v) => Math.round(v * 100) / 100 + 0; // + 0: no -0
 const r4 = (v) => Math.round(v * 10000) / 10000 + 0;
@@ -527,11 +531,15 @@ export function encodeScreen(spec, ctx = {}) {
       });
     } else if (n.t === 'V') {
       const ic = n.icon || {};
+      let si = null;
       if (ic.glyph != null) {
         e.ic = { g: String(ic.glyph) };
         if (n.font) textProps(e, n.font, rawOut);
         if (ic.color != null) { const hx = hexOf(ic.color); if (!hx) rawOut.color = ic.color; else if (hx !== '#000000') e.c = hx; else delete e.c; }
+      } else if (ic.svg && svgOffRatio(ic.svg, n.w, n.h) && !(si = svgImage(String(ic.svg).replace(/currentColor/g, hexOf(ic.color) || '#000000'), { inline: true, w: n.w, h: n.h })).err) {
+        e.t = 'I'; e.im = { m: si.svg, v: si.v }; // a picture drawn as an inline svg (figma-svgimg.mjs)
       } else {
+        if (si && si.err) rawOut.svg = si.err;
         const x = {};
         const def = ic.svg ? [null, String(ic.svg)] : ic.ref ? icons(ic.ref) : null;
         if (def) x.i = def; else rawOut.icon = ic.ref ?? ic;
@@ -544,7 +552,9 @@ export function encodeScreen(spec, ctx = {}) {
         e.ic = x;
       }
     } else if (n.t === 'I') {
-      if (n.src) { e.im = { m: String(n.src) }; if (n.fit) e.im.f = n.fit; if (n.pos) e.im.p = n.pos; }
+      const si = n.src ? svgImage(n.src, { fit: n.fit, pos: n.pos, w: n.w, h: n.h }) : null;
+      if (si && !si.err) e.im = { m: si.svg, v: si.v };
+      else if (n.src) { e.im = { m: String(n.src) }; if (n.fit) e.im.f = n.fit; if (n.pos) e.im.p = n.pos; if (si) rawOut.svg = si.err; }
       else { rawOut.src = n.src ?? null; if (n.fit) rawOut.fit = n.fit; if (n.pos) rawOut.pos = n.pos; } // canvas / iframe / video without a source
     }
 
@@ -706,8 +716,12 @@ export function planBatches(encs, opts = {}) {
     if (typeof runtime !== 'string' || runtime.split('__DATA__').length !== 2) throw new Error('planBatches: runtime must contain __DATA__ exactly once');
     [pre, post] = runtime.split('__DATA__');
   }
+  // split (plan 3b, component batches): a unit too big for one call goes in parts, one batch after another; each
+  // batch holding a part gets D.cs = { [unit name]: { p: part (0 = the first), k: [K names of the whole unit] } }
+  const part = new Map(), cs = new Map();
   const build = (group, n) => {
     const data = batchData(group, n, page, force, prof, extra);
+    for (const enc of group) if (part.has(enc)) (data.cs ||= {})[enc.cm.n] = { p: part.get(enc), k: cs.get(enc.cm.n) };
     const code = wrap ? wrap(data) : pre + JSON.stringify(data) + post;
     return { n, screens: group.map((e) => e.screen), bytes: Buffer.byteLength(code, 'utf8'), code, data };
   };
@@ -723,11 +737,24 @@ export function planBatches(encs, opts = {}) {
     const n = out.length + first;
     const tryB = build([...group, ...us], n);
     if (tryB.bytes <= limit) { group.push(...us); cur = tryB; continue; }
-    if (!group.length) throw new OversizeError(us[0].screen, tryB.bytes, limit);
-    out.push(cur);
-    const alone = build(us, n + 1);
-    if (alone.bytes > limit) throw new OversizeError(us[0].screen, alone.bytes, limit);
-    group = [...us]; cur = alone;
+    if (group.length) out.push(cur);
+    const alone = group.length ? build(us, n + 1) : tryB;
+    if (alone.bytes <= limit) { group = [...us]; cur = alone; continue; }
+    if (!opts.split || us.length < 2 || !us[0].cm) throw new OversizeError(us[0].screen, alone.bytes, limit);
+    // parts, greedily in order; a variant that does not fit alone is still an OversizeError
+    cs.set(us[0].cm.n, us.map((e) => e.tables.K[e.cm.k]));
+    let p = 0; group = []; cur = null;
+    for (const enc of us) {
+      part.set(enc, p);
+      const t = build([...group, enc], out.length + first);
+      if (t.bytes <= limit) { group.push(enc); cur = t; continue; }
+      if (!group.length) throw new OversizeError(enc.screen, t.bytes, limit);
+      out.push(cur);
+      part.set(enc, ++p);
+      const one = build([enc], out.length + first);
+      if (one.bytes > limit) throw new OversizeError(enc.screen, one.bytes, limit);
+      group = [enc]; cur = one;
+    }
   }
   if (group.length) out.push(cur);
   return out;

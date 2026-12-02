@@ -308,6 +308,16 @@ test('R80: no size use on an axis that stretches (abs LR / TB / SCALE); the othe
   assert.deepEqual(mk({ x: 0, y: 0, c: 'SCALE', cy: 'TB' }), []);
   assert.deepEqual(mk({ x: 0, y: 0, c: 'L', cy: 'SCALE' }), ['width']);
   assert.deepEqual(mk({ x: 0, y: 0, c: 'R' }), ['height', 'width']);
+  // an svg (a map drawn width 100% in the box) stretched with its parent: no icon size use on that axis
+  const svg = (abs) => {
+    const screen = { id: 's', W: [375, 495], tree: { id: 'n', kind: 'frame', tag: 'div', cls: 'map', rA: [0, 0, 343, 200], rB: [0, 0, 463, 200], kids: [
+      { id: 'n.0', kind: 'icon', tag: 'svg', cls: 'map-img', rA: [0, 0, 343, 200], rB: [0, 0, 463, 200], icon: { svg: '<svg viewBox="0 0 1200 700"></svg>' } }] } };
+    const spec = { id: 'n', t: 'F', sz: ['FIXED', 'FIXED'], w: 343, h: 200, kids: [{ id: 'n.0', t: 'V', sz: ['FIXED', 'FIXED'], w: 343, h: 200, abs, icon: { svg: '<svg viewBox="0 0 1200 700"></svg>' } }] };
+    return inventory([{ screen, spec }]).uses.filter((u) => u.cat === 'icon' && /width|height/.test(u.prop)).map((u) => u.prop).sort();
+  };
+  assert.deepEqual(svg({ x: 0, y: 0, c: 'LR' }), ['height']);
+  assert.deepEqual(svg({ x: 0, y: 0, c: 'L' }), ['height', 'width']);
+  assert.deepEqual(svg({ x: 0, y: 0, c: 'SCALE', cy: 'TB' }), []);
 });
 
 test('R86: with authored gaps (screen.gp) a gap none of them is derived; a synthetic group takes the gaps of its source element', () => {

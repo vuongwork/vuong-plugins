@@ -22,8 +22,9 @@
 //   (p.rebuild-warn, shown when chosen: "Rebuilds the whole screen <S>: every hand edit on it is lost", or with repeats
 //   "Rebuilds the whole screens S1, S2 (the finding repeats there): every hand edit on them is lost"; span.lost filled
 //   from approve.mjs GET /rebuild-info with ", also the official IDs of nodes added by hand (<IDs>)", per screen "S1:
-//   <IDs>; S2: <IDs>" with repeats), fix "I will fix it in Figma". Submit needs a choice on every finding not saved yet:
-//   else div#ap-gate lists "N findings not answered on S1: <nodes> → Go to" and sends nothing; a screen with both a
+//   <IDs>; S2: <IDs>" with repeats), fix "I will fix it in Figma". A finding without a choice stops Submit:
+//   div#ap-gate lists "N findings not answered on S1: <nodes> → Go to" and, when some are answered and none conflict,
+//   button#ap-anyway "Submit the answered ones anyway" (the others stay open for the next check); a screen with both a
 //   rebuild and a keep (repeats count on their own screen; keeps saved earlier, from GET /allowlist, count too: "…
 //   (kept on an earlier Submit, in the allowlist)") is named "S1: rebuilding the screen drops the kept edit on <node>",
 //   and a keep on a screen of the unused rebuild.json (GET /rebuild-info pending, or rebuilt by an earlier Submit of the
@@ -800,6 +801,13 @@ function figmaApprovePage() {
       line(x.t, x.b, x.drop && !offered[x.drop] ? x.drop : null, x.cancel && !offeredC[x.cancel] ? x.cancel : null);
       if (x.drop) offered[x.drop] = 1; if (x.cancel) offeredC[x.cancel] = 1;
     });
+    // some answered, none in conflict: the answered ones can go; the others stay open for the next check
+    if (c.missing.length && !c.conflicts.length && c.missing.length < boxes.filter(function (b) { return !done(b); }).length) {
+      var p = document.createElement('p'), k = document.createElement('button');
+      k.type = 'button'; k.id = 'ap-anyway'; k.textContent = 'Submit the answered ones anyway';
+      k.addEventListener('click', function () { submit(true); });
+      p.appendChild(k); gate.appendChild(p);
+    }
     gate.hidden = !gate.firstChild;
   }
   function markDone(b, note) {
@@ -891,11 +899,12 @@ function figmaApprovePage() {
     update();
   });
   document.getElementById('ap-submit').addEventListener('click', function () { submit(); });
-  function submit() {
+  function submit(anyway) {
     var c = collect();
-    if (c.missing.length || c.conflicts.length) {
+    if ((c.missing.length && !anyway) || c.conflicts.length) {
       showGate(c);
-      say(c.missing.length ? 'Not sent: every finding needs a choice (see the list above).'
+      say(c.missing.length && !c.conflicts.length ? 'Not sent: ' + plural(c.missing.length, 'finding') + ' without a choice (see the list above); Submit the answered ones anyway, or choose for them.'
+        : c.missing.length ? 'Not sent: change the choices in conflict named above; findings without a choice can wait.'
         : 'Not sent: change one of the choices named above' + (gate.querySelector('button.drop-kept') ? ', or rebuild anyway and drop the kept entries.' : gate.querySelector('button.cancel-rebuild') ? ', or cancel the rebuild chosen earlier.' : '.'), 1);
       return;
     }

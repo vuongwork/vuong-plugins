@@ -10,7 +10,7 @@ for(const v of await F.variables.getLocalVariablesAsync())VM.set(v.name,v)&&VN.s
 for(const s of[...await F.getLocalTextStylesAsync(),...await F.getLocalEffectStylesAsync()])SM.set(s.name,s)&&SN.set(s.id,s.name);
 const wt=s=>{const k=s.toLowerCase().replace(/[\s_-]/g,''),i=/italic|oblique/.test(k);return[WL.indexOf(k.replace(/italic|oblique/,'')||'regular')*100+100,i]};
 for(const{fontName:f}of await F.listAvailableFontsAsync()){const[w,it]=wt(f.style);if(w)(AV.get(f.family)||AV.set(f.family,[]).get(f.family)).push({s:f.style,w,it})}
-let S;
+let S;const SV={};
 pt('init',T0);
 const font=async(i,o)=>{let r=FC[i];
 if(!r){const[fa,w,x]=D.F[i],it=!!x,fm=AV.has(fa)?fa:'Inter',p=(AV.get(fm)||[]).slice().sort((a,b)=>(a.it!=it)-(b.it!=it)||Math.abs(a.w-w)-Math.abs(b.w-w))[0]||{s:'Regular'},u=fm+' '+p.s;
@@ -68,7 +68,10 @@ if(b.d)n.dashPattern=DP(b)},
 paint=async(n,e,o)=>{const v=e.v||{},fl=[],im=e.im;
 if(e.bg!=U)fl.push(bp(o,'bg',v.bg,PC(e.bg)));
 for(const g of e.gr||[])fl.push(grad(g,e));
-if(im){const s=D.M[im.m],m=/^data:[^,]*;base64,(.*)$/.exec(s);
+if(im&&im.v)try{const m=im.m,T=SV[m]||(SV[m]=F.createNodeFromSvg(D.M[m])),c=T.clone(),[k,ax,ay]=im.v,x=e.w/c.width,y=e.h/c.height;
+c.rescale(k=='n'?1:Math[k=='c'?'max':'min'](x,y));const dx=(e.w-c.width)*ax,dy=(e.h-c.height)*ay;
+n.resize(e.w,e.h);for(const q of[...c.children]){n.appendChild(q);q.x+=dx;q.y+=dy}c.remove();n.clipsContent=true}catch(z){NI(o).im='svg '+z}
+else if(im){const s=D.M[im.m],m=/^data:[^,]*;base64,(.*)$/.exec(s);
 if(m)fl.push({type:'IMAGE',imageHash:F.createImage(F.base64Decode(m[1])).hash,scaleMode:/contain|scale-down/.test(im.f)?'FIT':'FILL'});else NI(o).im=s.slice(0,120)}
 if(fl[0])n.fills=fl;
 if(e.cl)n.clipsContent=true;
@@ -152,7 +155,7 @@ g=sg.map(s=>[s.characters.length,s.fontSize,s.fontName.family+'|'+wt(s.fontName.
 ck('text',t,n.characters);
 if(J(g)!=J(run(e,t)))d.runs=g.map((x,i)=>(x[2]=fn(sg[i].fontName),x))}
 else{const b=e.bd,st=pl(n.strokes);
-ck('fills',ov?[]:[...e.bg!=U?[D.C[e.bg]]:[],...(e.gr||[]).map(GT),...e.im?['IMAGE']:[]],pl(n.fills)||[]);
+ck('fills',ov?[]:[...e.bg!=U?[D.C[e.bg]]:[],...(e.gr||[]).map(GT),...e.im&&!e.im.v?['IMAGE']:[]],pl(n.fills)||[]);
 ck('strokes',b&&(ov||!b.o)?{c:[D.C[b.c]],w:W4(b),...b.d&&{d:DP(b)}}:null,st?{c:st,w:SI.map(k=>r2(n[k])),...n.dashPattern[0]&&{d:n.dashPattern.map(r2)}}:null);
 const ri=e.rd>=0?X4(e.rd):e.rd||[0,0,0,0];ck('radius',ri,CO.map((k,i)=>bv[k]?ri[i]:r2(n[k])));// bound corner: vars checks it
 ck('es',ov?'':D.S[e.es]||'',SN.get(n.effectStyleId)||'');
@@ -160,6 +163,7 @@ for(const k of['fills','strokes'])if(pv(n[k]))vg[k]=pv(n[k])}
 ck('op',ov||e.op==U?1:e.op,r2(n.opacity));
 for(const k in v)if(ov?/^(sc|b\d|r\d)$/.test(k):!(o2&&/^(sc|b\d)$/.test(k))&&!(T&&k=='c'))vw[VF[k]]=D.V[v[k]];
 for(const k in bv){const a=BA(bv,k);if(a&&a.id&&k!='fills'&&k!='strokes')vg[k]=VN.get(a.id)||a.id}
+if(e.im&&e.im.v&&!n.findAll(()=>1)[0])d.icon=0;
 if(e.ic&&e.ic.i!=U&&!ov){const x=n.findAll(()=>1);if(!x[0])d.icon=0;for(const[k,c]of[['vf','fills'],['vs','strokes']]){const p=x.map(y=>pv(y[c])).find(z=>z);if(p)vg[k]=p}}
 const sw=vw[SI[0]];if(sw&&SI.every(k=>vw[k]==sw)&&SI.some(k=>vg[k]==sw)&&SI.every(k=>!vg[k]||vg[k]==sw))SI.forEach(k=>vg[k]=sw);
 if(so(vw)!=so(vg))d.vars=vg;
@@ -169,15 +173,18 @@ PG=D.page||'Screens',pg=F.root.children.find(p=>p.name==PG)||(()=>{const p=F.cre
 await F.setCurrentPageAsync(pg);
 for(let i=0;i<12;i+=2)VF[PD[i]]=PD[i+1];
 CO.forEach((f,i)=>{VF['r'+i]=f;VF['b'+i]=SI[i]});
-// the first frame of the screen is replaced (after the new one is built) unless edited; other copies: extra, kept
+// the first frame of the screen is replaced (after the new one is built) unless edited; other copies: extra, kept.
+// Frames are looked for on the page and in its sections (figma-layout.mjs moves them there); a rebuilt frame takes the
+// old one's place in its section
+const SW=p=>p.children.flatMap(c=>c.type=='SECTION'?SW(c):[c]);
 const screen=async sc=>{
-const t0=NOW(),res={screen:sc.screen},M0=pg.children.filter(c=>gd(c,'screen')==sc.screen&&gd(c,'file')==sc.file),t=M0[0];
+const t0=NOW(),res={screen:sc.screen},M0=SW(pg).filter(c=>gd(c,'screen')==sc.screen&&gd(c,'file')==sc.file),t=M0[0];
 if(M0[1])res.extra=M0.slice(1).map(c=>c.id);
 if(t&&gd(t,'sig')&&gd(t,'sig')!=sig(t)&&gd(t,'sig')!=sig(t,1)&&(D.force||[]).indexOf(sc.screen)<0)return{...res,root:t.id,edited:true,sig:gd(t,'sig')};// no sig = interrupted build
 pt('sigOld',t0);const x=t?t.x:pg.children.reduce((m,c)=>Math.max(m,c.x+c.width+80),0),y=t?t.y:0,tb=NOW(),root=S.root=await mk(sc.T,null,sc);pt('build',tb);
 if(root){root.name=sc.screen;
 let tq=NOW();const L=S.late.reverse();for(const f of[ab,place])for(const l of L)try{f(l)}catch(z){fail(gd(l[0],'id'),z)}
-root.x=x;root.y=y;pt('late',tq);
+if(t&&t.parent!=pg)t.parent.insertChild(t.parent.children.indexOf(t),root);root.x=x;root.y=y;pt('late',tq);
 const box=()=>{const R=root.absoluteBoundingBox,m={};
 // a transformed node: its box before the transform (place() inverted), as the proxy measures it
 for(const[o,n,e,ov]of S.reg)if(!S.bad.has(o))try{const b=n.absoluteBoundingBox,t=!ov&&e.tf,T=t&&n.absoluteTransform;
@@ -204,5 +211,7 @@ out={batch:D.batch,page:pg.name,pageId:pg.id,z:1,screens:[]};
 for(const sc of D.screens){S={reg:[],late:[],i:{},fm:[],er:[],bad:new Set};
 try{out.screens.push(await screen(sc))}catch(z){try{S.root&&S.root.remove()}catch(y){}// keep the old frame, drop the half-built one
 out.screens.push({screen:sc.screen,fontMissing:S.fm,errors:[...S.er,{o:sc.T.o,msg:String(z&&z.message||z).slice(0,200)}]})}}
+// the svg pictures' masters (paint)
+for(const k in SV)SV[k].remove();
 if(PR){pt('total',T0);out.prof=PR}
 return out;

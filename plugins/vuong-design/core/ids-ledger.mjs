@@ -95,7 +95,11 @@ export function natCmp(a, b) {
 
 // why an answer cannot take this old entry
 const notFree = (e, id) => (!e ? `no ID ${id}` : e.status === 'deleted' ? `${id} is deleted` : e.node != null ? `${id} is already used by ${e.node}` : `${id} is not an HTML ID`);
-const fpParts = (fp) => { try { const a = JSON.parse(fp); return Array.isArray(a) && a.length >= 6 ? a : null; } catch { return null; } };
+// a picture is one element whether the HTML draws it as <img> or as an inline <svg> (an <img src="data:image/svg+xml...">
+// rewritten to <svg class="map-img">): for matching, tag svg counts as img and the inline svg's text '@svg' as none,
+// so the old ID stays with it (parent, class, kid count and index still have to agree)
+const pic = (a) => (a[1] === 'svg' || a[1] === 'img' ? [a[0], 'img', a[2], a[3] === '@svg' ? '' : a[3], ...a.slice(4)] : a);
+const fpParts = (fp) => { try { const a = JSON.parse(fp); return Array.isArray(a) && a.length >= 6 ? pic(a) : null; } catch { return null; } };
 const ROUNDS = [(a) => [a[1], a[2], a[3], a[4]], (a) => [a[1], a[2], a[3]], (a) => [a[1], a[2]]];
 
 // news: [{ key, fp, kindL, sec }] in display order; olds: [{ id, fp, kind, sec }] sorted by id.
@@ -125,7 +129,10 @@ function pairKids(news, olds, forced = {}) {
     N.forEach((x) => add(x, 0));
     O.forEach((x) => add(x, 1));
     const used = new Set();
-    for (const [a, b] of groups.values()) {
+    for (const [a, b0] of groups.values()) {
+      // more olds than news: the official ones win when exactly they are as many (a proposed ID that never became
+      // official, e.g. given to the node on a run when it was not recognised, yields to the official ID it lost)
+      const b = a.length === b0.length ? b0 : b0.filter((o) => o.st !== 'proposed');
       if (a.length !== b.length) continue;
       a.forEach((x, i) => { out.set(x.key, b[i].id); used.add(x); used.add(b[i]); });
     }
@@ -168,7 +175,7 @@ function place(L, items, forced = {}, held = {}) {
       const par = stateOf(it.parent);
       if (typeof par === 'string') { for (const g of group) decided.set(g.node, par); continue; }
       const olds = L.nodes.filter((e) => e.parent === par.id && free(e))
-        .sort((a, b) => natCmp(a.id, b.id)).map((e) => ({ id: e.id, fp: e.fp, kind: e.kind, sec: SR.has(e.id) }));
+        .sort((a, b) => natCmp(a.id, b.id)).map((e) => ({ id: e.id, fp: e.fp, kind: e.kind, sec: SR.has(e.id), st: e.status }));
       const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.layout ? 'layout' : g.kind, sec: g.section === g.node })), olds, forced);
       for (const g of group) {
         const r = res.get(g.node);
@@ -196,7 +203,8 @@ function place(L, items, forced = {}, held = {}) {
     if (!olds.length) break;
     const sec = it.section === it.node;
     const key = k4(it.fp, sec);
-    const exact = olds.filter((e) => k4(e.fp, SR.has(e.id)) === key);
+    const exact0 = olds.filter((e) => k4(e.fp, SR.has(e.id)) === key), off = exact0.filter((e) => e.status !== 'proposed');
+    const exact = exact0.length > 1 && off.length === 1 ? off : exact0; // the official one wins, as in pairKids
     const twins = items.filter((x) => decided.get(x.node) === 'new' && k4(x.fp, x.section === x.node) === key);
     if (exact.length === 1 && twins.length === 1) {
       claim(it, exact[0]);
@@ -390,6 +398,16 @@ export function approve(ledger, answers = {}) {
     const items = L.pending;
     L.pending = [];
     place(L, items, matches);
+    // the other candidates of an answered match that have the node's very fingerprint would make the next ids run ask
+    // the same question again (every run matches by fingerprint): they forget it, so they are gone on the next run
+    const same = (a, b) => { const p = fpParts(a), q = fpParts(b); return !!p && !!q && JSON.stringify(p.slice(1)) === JSON.stringify(q.slice(1)); };
+    for (const it of items) {
+      if (!(it.node in matches)) continue;
+      for (const id of it.candidates) {
+        const e = L.nodes.find((x) => x.id === id);
+        if (e && e.node == null && e.status !== 'deleted' && same(e.fp, it.fp)) e.fp = '';
+      }
+    }
   }
   const byId = new Map(L.nodes.map((e) => [e.id, e]));
   for (const id of answers.deleted || []) {
@@ -519,7 +537,7 @@ function placeComponentNodes(c, recs, forced = {}, taken = new Set()) {
     const pid = state.has(r.parent) ? state.get(r.parent) : byNode.get(r.parent) ?? 'wait';
     if (pid === 'wait') { for (const g of group) state.set(g.node, 'wait'); continue; }
     const olds = c.nodes.filter((k) => k.parent === pid && k.node == null && k.status !== 'deleted' && k.origin !== 'figma')
-      .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false }));
+      .sort((a, b) => natCmp(a.id, b.id)).map((k) => ({ id: k.id, fp: k.fp, kind: k.kind, sec: false, st: k.status }));
     const res = pairKids(group.map((g) => ({ key: g.node, fp: g.fp, kindL: g.kind, sec: false })), olds, forced);
     for (const g of group) {
       const x = res.get(g.node);

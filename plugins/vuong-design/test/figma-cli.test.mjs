@@ -61,17 +61,17 @@ test('plan on a two-screen ds folder: batches under 50 000 bytes, both screens p
   for (const f of ['vars-01.js', 'batch-01.js', 'batch-01.data.json', 'state.json']) assert.ok(existsSync(join(h.F, f)), f);
   assert.ok(Buffer.byteLength(readFileSync(join(h.F, 'batch-01.js'), 'utf8')) <= 50000);
   const st = readJson(h.F, 'state.json');
-  assert.deepEqual(st.order, ['vars-01', 'runtime', 'batch-01']);
+  assert.deepEqual(st.order, ['vars-01', 'runtime', 'batch-01', 'layout']);
   assert.ok(existsSync(join(h.F, 'runtime.js')));
   assert.equal(st.runtime, RUNTIME_VERSION);
   assert.deepEqual(Object.entries(st.screens).map(([s, x]) => [s, x.status, x.batch]), [['s0', 'pending', 'batch-01'], ['s1', 'pending', 'batch-01']]);
   assert.deepEqual(st.batches['batch-01'].screens, ['s0', 's1']);
   assert.equal(st.page, 'Screens');
-  assert.deepEqual(st.run.calls, { useFigma: 3, screenshot: 2, total: 5 });
-  assert.deepEqual(st.run.send, ['vars-01', 'runtime', 'batch-01']);
-  assert.ok(q.lines.some((l) => /^estimate: 3 use_figma calls \(1 vars \+ 1 runtime \+ 1 screen batches\), 2 get_screenshot calls, [\d.]+ KB to send$/.test(l)), q.lines.join('\n'));
+  assert.deepEqual(st.run.calls, { useFigma: 4, screenshot: 2, total: 6 });
+  assert.deepEqual(st.run.send, ['vars-01', 'runtime', 'batch-01', 'layout']);
+  assert.ok(q.lines.some((l) => /^estimate: 4 use_figma calls \(1 vars \+ 1 runtime \+ 1 screen batches \+ 1 layout\), 2 get_screenshot calls, [\d.]+ KB to send$/.test(l)), q.lines.join('\n'));
   // the summary's parts add up to its total (the runtime batch was left out of them)
-  assert.ok(q.lines.some((l) => /^plan: 3 batches \(1 vars, 1 runtime, 1 screen\), 2 screens/.test(l)), q.lines.join('\n'));
+  assert.ok(q.lines.some((l) => /^plan: 4 batches \(1 vars, 1 runtime, 1 screen, 1 layout\), 2 screens/.test(l)), q.lines.join('\n'));
   // the data file is the D inside the code (compact: ids derivable from the parent left out, a JS literal)
   const D = readJson(h.F, 'batch-01.data.json');
   const code = readFileSync(join(h.F, 'batch-01.js'), 'utf8');
@@ -98,15 +98,50 @@ test('resume: an ingested batch is kept on the next plan (not written again) unl
   assert.equal(st.batches['batch-01'].status, 'done');
   assert.equal(st.screens.s0.status, 'done', 'screen state kept');
   assert.equal(statSync(join(h.F, 'batch-01.js')).mtimeMs, mtime, 'batch-01.js not written again');
-  assert.deepEqual(st.run.send, ['vars-01', 'runtime']);
+  // the layout job was not sent: it stays pending
+  assert.deepEqual(st.run.send, ['vars-01', 'runtime', 'layout']);
   assert.ok(q2.lines.some((l) => /1 already done \(kept\)/.test(l)), q2.lines.join('\n'));
-  assert.ok(q2.lines.some((l) => /^estimate: 2 use_figma calls \(1 vars \+ 1 runtime \+ 0 screen batches\), 0 get_screenshot calls/.test(l)), q2.lines.join('\n'));
+  assert.ok(q2.lines.some((l) => /^estimate: 3 use_figma calls \(1 vars \+ 1 runtime \+ 0 screen batches \+ 1 layout\), 0 get_screenshot calls/.test(l)), q2.lines.join('\n'));
   assert.ok(q2.lines.some((l) => l === 'screens unchanged since they were built (not sent again): s0, s1'), q2.lines.join('\n'));
   // --redo: everything pending again
   await main(['plan', '--ds', h.ds, '--out', h.out, '--redo'], { log: () => {} });
   st = readJson(h.F, 'state.json');
   assert.equal(st.batches['batch-01'].status, 'pending');
   assert.equal(st.screens.s0.status, 'pending');
+  rmSync(h.d, { recursive: true, force: true });
+});
+
+test('layout job: sent after the screen batches, it puts the frames into sections; done stays done until a screen is sent again; --no-arrange has none', async () => {
+  const h = handDs(), q = quiet(), fig = makeFakeFigma({ fonts: DEFAULT_FONTS });
+  await main(['plan', '--ds', h.ds, '--out', h.out], { log: q.log });
+  assert.ok(q.lines.some((l) => /^layout: the screen frames go into sections on page Screens: Mobile \(s0 1, s1 1\)/.test(l)), q.lines.join('\n'));
+  const res = await sendAll(h.F, fig);
+  assert.deepEqual(res.layout, { layout: 1, moved: 2, missing: [], sections: 3 });
+  for (const k of ['vars-01', 'runtime', 'batch-01', 'layout']) assert.equal(await main(['ingest', '--out', h.out, '--result', save(h.d, `${k}.json`, res[k])], { log: q.log }), 0, k);
+  assert.ok(q.lines.includes('layout: done; 2 screen frames in 3 sections'), q.lines.join('\n'));
+  const pg = fig.root.children.find((p) => p.name === 'Screens');
+  assert.deepEqual(pg.children.map((c) => [c.type, c.name]), [['SECTION', 'Mobile']]);
+  assert.deepEqual(pg.children[0].children.map((c) => [c.name, c.children.map((x) => x.name)]), [['s0', ['s0']], ['s1', ['s1']]]);
+  let st = readJson(h.F, 'state.json');
+  assert.equal(st.batches.layout.status, 'done');
+  await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} });
+  st = readJson(h.F, 'state.json');
+  assert.deepEqual([st.batches.layout.status, st.run.send], ['done', []]);
+  // a screen changes: its batch and the layout go again; the rebuilt frame stays in its section
+  writeFileSync(join(h.ds, 'spec-norm-s1.json'), JSON.stringify(screenSpec('Changed')));
+  await main(['plan', '--ds', h.ds, '--out', h.out], { log: () => {} });
+  st = readJson(h.F, 'state.json');
+  assert.deepEqual(st.run.send, ['batch-02', 'layout']);
+  const r2 = await runCode(readFileSync(join(h.F, 'batch-02.js'), 'utf8'), fig);
+  assert.deepEqual(r2.screens.map((x) => x.errors), [[]]);
+  assert.deepEqual(pg.children.map((c) => c.type), ['SECTION'], 'the rebuilt s1 is in its section, not on the page');
+  // a result that is not a layout result
+  const [c] = [await main(['ingest', '--out', h.out, '--batch', 'layout', '--result', save(h.d, 'bad.json', { layout: 1, moved: 'x', missing: [] })], { log: () => {} })];
+  assert.equal(c, 2);
+  // --no-arrange: no layout job, the old layout.js goes
+  await main(['plan', '--ds', h.ds, '--out', h.out, '--no-arrange'], { log: () => {} });
+  st = readJson(h.F, 'state.json');
+  assert.ok(!st.order.includes('layout') && !existsSync(join(h.F, 'layout.js')));
   rmSync(h.d, { recursive: true, force: true });
 });
 
@@ -169,7 +204,7 @@ test('plan: --max-calls stops at a batch boundary and warns; --force goes into D
   const st = readJson(h.F, 'state.json');
   assert.deepEqual([st.run.send, st.run.stopBefore, st.run.sendCalls], [['vars-01', 'runtime'], 'batch-01', 2]);
   assert.ok(q.lines.some((l) => /stops before batch-01/.test(l)));
-  assert.ok(q.lines.some((l) => /^warning: the plan needs 5 calls, over --max-calls 2/.test(l)), q.lines.join('\n'));
+  assert.ok(q.lines.some((l) => /^warning: the plan needs 6 calls, over --max-calls 2/.test(l)), q.lines.join('\n'));
   const D = readJson(h.F, 'batch-01.data.json');
   assert.deepEqual([D.force, D.page], [['s1'], 'Màn hình']);
   const e = async (argv) => { const x = quiet(); const c = await main(argv, { log: x.log }); return [c, x.lines.join('\n')]; };
@@ -208,7 +243,7 @@ test('runtime installed once; a batch checks its version and data hash; ingest c
   writeFileSync(join(h.ds, 'spec-norm-s1.json'), JSON.stringify(screenSpec('Changed')));
   const [, m2] = await e(['plan', '--ds', h.ds, '--out', h.out]);
   const st = readJson(h.F, 'state.json');
-  assert.deepEqual(st.run.send, ['vars-01', 'batch-02']);
+  assert.deepEqual(st.run.send, ['vars-01', 'batch-02', 'layout']);
   assert.deepEqual(st.batches['batch-02'].screens, ['s1']);
   assert.deepEqual([st.screens.s0.status, st.screens.s0.batch, st.screens.s1.status, st.screens.s1.batch], ['done', 'batch-01', 'pending', 'batch-02']);
   assert.match(m2, /changed since they were sent: s1/);

@@ -39,6 +39,10 @@ DELETE/PUT/POST/PATCH or a body), mkfs/dd/shutdown. A blocked command → Claude
 themselves (`!` prefix).
 
 - Project-specific patterns: env `VUONG_TEST_GUARD_EXTRA=<regex>`.
+- Allowed write targets: a `curl/wget` write passes when every URL in the command is allowed. Built in: the
+  Figma MCP upload URL `https://mcp.figma.com/mcp/upload/<id>/submit` (vuong-design sends batch data there,
+  to Figma as `use_figma` does). More: env `VUONG_TEST_GUARD_ALLOW=<regex>` (matched against each URL).
+- Curl flags are matched case-sensitively: `-f` (fail) and `-D` (dump headers) are not a body.
 - Turn it off: env `VUONG_TEST_GUARD=off` (or disable the plugin in that project).
 - It matches text, so a command that merely mentions a blocked pattern (e.g. inside `echo`) is blocked too.
 

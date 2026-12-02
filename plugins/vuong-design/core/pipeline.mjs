@@ -61,6 +61,22 @@ import { launchBrowser } from './browser.mjs';
 import { screenCache, slotOf, screenKey } from './cache.mjs';
 
 export const PAYLOAD_LIMIT = 50000;
+// wrapLong(lit): a JSON / jsLiteral data literal with a line break after a comma outside strings once a line reaches
+// LINE_MAX UTF-8 bytes. A use_figma courier reads a script with Read, which stops at a token cap (about 31 KB of batch
+// data, 2026-12-02): a 48 KB single-line literal could not be read whole. Line breaks between values change nothing the
+// runtime parses or hashes (the loader hashes JSON.stringify(D), not the text).
+export const LINE_MAX = 8000;
+export function wrapLong(lit, max = LINE_MAX) {
+  let out = '', line = 0, q = '', esc = false, last = 0;
+  for (let i = 0; i < lit.length; i++) {
+    const c = lit[i], k = lit.charCodeAt(i);
+    line += k < 128 ? 1 : k < 2048 ? 2 : k >= 0xd800 && k < 0xdc00 ? 4 : k >= 0xdc00 && k < 0xe000 ? 0 : 3;
+    if (q) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === q) q = ''; continue; }
+    if (c === "'" || c === '"') q = c;
+    else if (c === ',' && line >= max) { out += lit.slice(last, i + 1) + '\n'; last = i + 1; line = 0; }
+  }
+  return out + lit.slice(last);
+}
 
 export async function runScreen(browser, screen, inferred, fontMap, opts = {}) {
   if (!screen.png || !screen.origin) throw new Error('runScreen: screen needs png and origin (captureScreens with { png: true })');

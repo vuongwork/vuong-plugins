@@ -102,7 +102,7 @@ What each step needs from you:
 - **figma-approve** (`approve.mjs --project --figma`): the user decides on every finding, then check runs again. Tell
   them the three choices: Keep the Figma version (saved in the allowlist), Rebuild from the HTML (the whole screen is
   built again, its hand edits are lost; the page names the official IDs of hand-added nodes lost) and I will fix it in
-  Figma (nothing saved; new shots, scan, check). Submit reports the findings not answered and refuses Rebuild and Keep
+  Figma (nothing saved; new shots, scan, check). Submit reports the findings not answered (they can submit the answered ones anyway) and refuses Rebuild and Keep
   on one screen ("Rebuild anyway: drop the kept entries" resolves keeps saved earlier). When next.mjs prints
   `figma.mjs plan … --force …` for a pending `rebuild.json`, run it as printed (then send); never write rebuild.json or
   the allowlist yourself.

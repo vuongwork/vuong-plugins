@@ -21,7 +21,7 @@ Một dự án có thể có nhiều app (ví dụ 3 hệ thống, mỗi hệ th
 Cách dùng Figma cũng phải mở: thường một người dựng Figma và team dev xem. Có tài khoản Pro thì DS chung là một library ở file riêng; không có thì mọi thứ nằm trong một file (trang `Components` + mỗi app một trang).
 
 **Hiện trạng (đã đọc code):**
-- Mỗi project (`vd-project.json`) đọc một nguồn: một file HTML (`html`) hoặc các màn của một trang Figma (`source: { kind: 'figma', file, link, page?, screens?, route? }`, plan 10 phần 1). Bắt buộc có đúng một trong hai (`core/project-file.mjs:5-10, 30-34`; commit `ca987e4`). ds rút token, vai trò, thang giá trị trong phạm vi nguồn đó (`README.md`, "Design system CLI"). Chưa có khái niệm DS chung.
+- Mỗi project (`vd-project.json`) đọc một nguồn: một file HTML (`html`) hoặc các màn của một trang Figma (`source: { kind: 'figma', file, link, page?, screens?, route? }`, plan 10 phần 1). Bắt buộc có đúng một trong hai (`core/project-file.mjs:124-125`; khóa `source`: `:5-10, 30-34`; commit `ca987e4`). ds rút token, vai trò, thang giá trị trong phạm vi nguồn đó (`README.md`, "Design system CLI"). Chưa có khái niệm DS chung.
 - Màn trong Figma được nhận diện bằng cặp (mã màn, tên file nguồn) và chỉ tìm trong trang đích, kể cả trong section của trang đó (`core/figma-runtime.js:91, 172, 179, 181`; tên file là `basename` của HTML, `core/layout.mjs:153`). Hai app cùng tên file (ví dụ cùng `screens.html`), cùng mã màn `S1`, cùng một trang thì **app sau dựng đè màn của app trước**. Xem §15.2.
 - **Component được nhận diện bằng plugin data `cmp`** trên trang Components (`core/figma-runtime-cmp.js:17`). Giá trị là tên K: `<tên>`, `<tên>/<trục=giá trị, …>` cho từng variant, `icon/<ref>` cho icon (`core/figma-cmp.mjs:8-9`). Bộ variant chia nhiều lô có thêm khóa toàn file `cs:<tên>` trên `figma.root` (`core/figma-runtime-cmp.js:98`). Tên layer không dùng để tìm. Hai project cùng có `Button` thì project sau sửa luôn `Button` của project trước.
 - **Biến được tìm theo tên và bị cập nhật khi giá trị khác** (`README.md`, "Figma variables"). Tên màu gốc lại đánh số theo số lần dùng (`core/tokens.mjs:287-297`), nên `color/c01` của app 2 có thể là màu khác `color/c01` của app 1. Đẩy app 2 vào cùng file thì app 1 đổi màu. App nguồn Figma thì role giữ đúng tên biến Figma (R4, `core/tokens.mjs:33-38`; commit `c9622b8`); chỉ primitive mới đánh số `cNN`.
@@ -52,7 +52,7 @@ Cách dùng Figma cũng phải mở: thường một người dựng Figma và t
 ## 3. Ràng buộc
 
 - Không phụ thuộc npm; Node ≥ 18, ESM `.mjs`, `node:test`, như phần còn lại của plugin.
-- Giới hạn lô Figma như hiện nay: 50 KB với bridge (`core/pipeline.mjs:64`), 400 KB với courier (`core/figma.mjs:405-410`).
+- Giới hạn lô Figma như hiện nay: 50 KB với bridge (`core/pipeline.mjs:64`), 400 KB với courier (`core/next.mjs:261, 272`: `next.mjs` truyền `--batch-kb 400` khi route courier; mặc định của `--batch-kb` là 50, khoảng 10-600, `core/figma.mjs:405-410`).
 - Runtime khi cài (LF, bỏ dòng chú thích, đo như test):
   - Runtime màn (`core/figma-runtime.js`): ≤ 17 408 B (`test/figma-runtime.test.mjs:82`; người dùng chốt giữ giới hạn này 2026-12-03). Đo 2026-12-03: 16 962 B, còn **446 B**.
   - Runtime component (`core/figma-runtime-cmp.js`): ≤ 16 384 B (`test/figma-cmp.test.mjs:86`). Đo 2026-12-03: 10 758 B, còn 5 626 B.
@@ -65,7 +65,7 @@ Cách dùng Figma cũng phải mở: thường một người dựng Figma và t
 | Hướng | Nội dung | Được | Mất |
 |---|---|---|---|
 | **1 (chọn)** | Kho DS chung là một thư mục riêng, có sổ tên. Mỗi app khai báo trỏ tới kho. ds của app so với kho, rồi mở trang duyệt 3 nhóm | Mỗi lần chỉ chạy màn của một app; app nào làm trước cũng được (case f); tên chung cố định; theo khuôn sổ và trang duyệt đã có | Thêm một thư mục và một sổ phải giữ |
-| 2 | Một project bao cả 3 app, một lần ds đọc mọi HTML và tự chia | Thấy toàn cảnh | Mỗi lần chạy phải mở lại màn của mọi app trong trình duyệt (cache chỉ bỏ qua phần tính toán, `core/cache.mjs`); vẫn cần sổ tên như hướng 1 |
+| 2 | Một project bao cả 3 app, một lần ds đọc mọi HTML và tự chia | Thấy toàn cảnh | Mỗi lần chạy phải mở lại màn của mọi app trong trình duyệt (cache giữ kết quả proxy và verify của từng màn, `core/cache.mjs:1-2`, nhưng vẫn phải mở trình duyệt để capture, `core/pipeline.mjs:181-196`); vẫn cần sổ tên như hướng 1 |
 | 3 | App 1 làm gốc, app sau trỏ vào kết quả của app 1 | Ít code nhất | Lệch về app 1; không hợp case d và f; sửa phần chung thành sửa app 1 |
 
 Người dùng chọn **hướng 1** và **cách A** (người duyệt quyết chung hay riêng).
@@ -151,7 +151,7 @@ Sau Submit: kho được ghi, các app khác thấy kho mới hơn báo cáo ds 
 
 ### 7.4 Trang
 
-Dùng khuôn trang duyệt hiện có (`answer.mjs`, chọn bằng radio, "Not answered" khi chưa chọn, Submit báo các mục chưa trả lời; `core/report-html.mjs:20, 344, 735`). Mở bằng `answer.mjs --project <app> --shared`.
+Dùng khuôn trang duyệt hiện có (`answer.mjs`, chọn bằng radio, "Not answered" khi chưa chọn, Submit báo các mục chưa trả lời; khuôn trang của `answer.mjs`: `core/ids-page.mjs:32-33`). Mở bằng `answer.mjs --project <app> --shared`.
 
 ## 8. Chặn ghi đè kho
 
@@ -200,7 +200,7 @@ Plugin thử cách 1 trước (số mode tối đa lấy từ bước thăm dò,
 
 ## 10. Phải đo trước khi chốt chi tiết
 
-**Đã đo (2026-12-03, file Pro `vd-carrier-bench`, một job thăm dò qua `use_figma`):**
+**Đã đo:** đo bằng `use_figma` trên file `vd-carrier-bench` (gói Pro), 2026-12-03 (phiên làm việc; script thăm dò chưa có trong repo).
 
 | Việc | Kết quả |
 |---|---|
@@ -245,7 +245,7 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 - Sổ ID: component chung có ID trong kho (`C-<tên>`), component riêng của app có ID trong sổ của app (`C-A2-Card` cho component `A2-Card`, §9.1).
 - Bước layout của app (`core/figma-layout.mjs`) phải biết mã app khi đặt section (§15.7).
 - `export`:
-  - Component: nguồn (`shared` / mã app) là trường tùy chọn mới của `component` trong `design-data.v1`. Schema này đóng (`additionalProperties: false`; `component` chỉ có `id, key, nodes, figma`, `schemas/design-data.v1.schema.json:471-479`). Thêm trường phải sửa schema gốc ở `schemas/`, chạy `tools/sync-shared.py` để chép sang `plugins/vuong-test/contracts/` và `plugins/vuong-design/schemas/` (ba bản hiện trùng từng byte).
+  - Component: nguồn (`shared` / mã app) là trường tùy chọn mới của `component` trong `design-data.v1`. Schema này đóng (`additionalProperties: false`; `component` chỉ có `id, key, nodes, figma`, `schemas/design-data.v1.schema.json:471-479`). Thêm trường phải sửa schema gốc ở `schemas/`. `tools/sync-shared.py` chỉ chép sang `plugins/vuong-test/contracts/` (`tools/sync-shared.json:6-16`). Bản `plugins/vuong-design/schemas/` phải chép tay cho trùng từng byte; `test/schema-check.test.mjs:116-118` chặn khi lệch. Hiện ba bản trùng từng byte.
   - Token không nằm trong `design-data`. Nguồn của token ghi trong `$extensions` của `tokens.json` mà export chép ra. Việc chép `tokens.json` sang `export/` là của plan 11 (`docs/superpowers/plans/2026-12-02-vuong-design-plan-11-ui-check-inputs.md`, nhánh `feat/ui-check-ids`, chưa gộp).
 
 ## 12. Kiểm chứng
@@ -267,7 +267,7 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 - **Kho thắng, tự áp.** Sau khi "Sửa phần chung", HTML của app khác vẫn giữ giá trị cũ. ds của app đó coi giá trị của kho là một mục chuẩn hoá đã duyệt (như câu hỏi chuẩn hoá đã trả lời): bản đích (`spec-norm`) dùng giá trị kho, Figma dựng theo giá trị kho, phần kiểm tra so với bản đã chuẩn hoá. Không bắt sửa HTML. Thay đổi hiện trong mục "changes" của trang ds, nguồn ghi là kho.
 - **App đã dựng Figma vẫn tham gia kho được, đổi tên tại chỗ.** Plugin đổi tên biến và component trong Figma (thêm tiền tố app theo §9.1, gắn dữ liệu nguồn), giữ nguyên node, instance và chỉnh sửa tay. Component đã dựng trước đây không có dữ liệu nguồn thì được coi là của app đã dựng nó (theo `file` trong plugin data, `core/figma-runtime-cmp.js:91`; nếu không có thì theo project đang chạy). Cần một bước di chuyển riêng, có test trên fake Figma và một lần chạy thật.
 
-**Đề xuất của người viết (người dùng soát khi duyệt)**
+**Người dùng đã chốt (2026-12-02, khi duyệt doc)**
 
 - **Phạm vi "không đổi một byte" (§2):** áp cho đầu ra của ds, cmp, ids, export và các script `figma.mjs plan` ghi ra khi project không có `shared`. Runtime Figma được phép lên phiên bản (tìm component theo (tên, nguồn), không có dữ liệu nguồn thì tìm theo tên như cũ), nhưng việc lên phiên bản runtime **không được làm gửi lại màn hay component** đã dựng.
 - **Chữ ký component (§7.1):** so cấu trúc, trạng thái, và token gắn vào **theo tên role**, không theo giá trị. Bỏ qua nội dung chữ và icon cụ thể. Nhờ vậy case b (cùng Button, khác màu thương hiệu) rơi vào nhóm Trùng.
@@ -303,14 +303,15 @@ Người dùng đã duyệt các điểm dưới đây. Các điểm "đề xu�
 - **Bố cục trang của cách một file (người dùng đã chốt):**
   - Không giới hạn trang (Pro trở lên, hoặc Drafts): mỗi app một trang màn, cộng trang `Components`.
   - Có giới hạn: plugin đếm số chỗ trang còn lại, tức giới hạn trừ các trang không phải do plugin tạo (Cover, ghi chú…).
-  - **Chừa 1 chỗ cho trang tạm của plugin.** Plugin tạo trang tạm: `_vd-carriers` (courier, `core/figma-carrier.mjs:16`; chỉ xoá khi không phải trang duy nhất, `:86, 90`), `_vd-shots` (chụp màn, `core/figma.mjs:868`), `_vd-probe` (thăm dò, `core/figma-probe.mjs:4`). Mỗi lúc chỉ có một trang tạm. Không chừa chỗ thì courier, shots và thăm dò đều hỏng.
+  - **Chừa 1 chỗ cho trang tạm của plugin.** Plugin tạo trang tạm: `_vd-carriers` (courier, `core/figma-carrier.mjs:16`; chỉ xoá khi không phải trang duy nhất, `:86, 90`), `_vd-shots` (chụp màn, `core/figma.mjs:868`), `_vd-probe` (thăm dò, `core/figma-probe.mjs:4`). Không chừa chỗ thì courier, shots và thăm dò đều hỏng.
+    - **Việc phải làm:** "mỗi lúc chỉ có một trang tạm" chưa được code bảo đảm. `_vd-probe` không bao giờ bị xoá (`core/figma-probe.mjs:44-47` tạo hoặc dùng lại trang, phần dọn chỉ xoá node và collection, `:200-201, 410-411`). `_vd-carriers` chỉ đi khi gửi `carriers-clean.js` (`core/figma-carrier.mjs:86`). Mỗi job tạo trang tạm phải xoá trang của mình khi xong (trừ khi là trang duy nhất), và bước thăm dò đếm trang tạm còn sót như trang của plugin.
     - **Còn dưới 3 chỗ:** dừng trước khi dựng. Người dùng phải tạo file mới. `next.mjs` nêu số trang đang có và giới hạn. Không có bố cục dồn mọi thứ vào 1 trang.
     - **Số app ≤ 2 và còn ≥ (số app + 2) chỗ:** mỗi app một trang, cộng trang `Components`, cộng 1 chỗ trang tạm.
     - **Còn lại (từ 3 app trở lên, hoặc thiếu chỗ):** trang `Components`, cộng một trang `Screens` có mỗi app một section mang mã app, cộng 1 chỗ trang tạm. Frame màn trong section vẫn có tiền tố app (§15.2).
   - Plugin báo bố cục đã chọn bằng một dòng.
   - Câu lỗi Figma trả về khi chạm giới hạn trang: Chưa có thông tin (đo trên file Starter, §10).
 - **Bước thăm dò (người dùng chốt 2026-12-03):**
-  - Là **một job riêng, gửi trước plan**: bước `figma-probe` trong `next.mjs`, qua bridge hoặc courier, theo khuôn `figma-probe.mjs`. `figma.mjs plan` không gọi Figma (chỉ ghi script và `state.json`; gửi là `serve` hoặc courier, `core/figma.mjs:8, 181`, `core/next.mjs:261-273`), nên thăm dò không thể nằm trong plan.
+  - Là **một job riêng, gửi trước plan**: bước `figma-probe` trong `next.mjs`, qua bridge hoặc courier, theo khuôn `figma-probe.mjs`. `figma.mjs` không bao giờ gọi Figma (chỉ chuẩn bị lệnh `use_figma` và nhận kết quả, `core/figma.mjs:2`; gửi là `serve` hoặc courier, `core/next.mjs:261-273`), nên thăm dò không thể nằm trong plan.
   - Đo: số trang đang có, tạo rồi xoá một trang, thêm mode đến khi bị từ chối, liệt kê library.
   - Chi phí đo trên Pro (2026-12-03, §10): 2,0 s trong Figma, phần lớn là liệt kê library (1 891 ms). Qua courier thêm khoảng 8 s cho lần gọi (`core/figma.mjs:406-407`).
   - **Đề xuất (chờ duyệt):** chỉ liệt kê library khi `vd-shared.json` chọn cách library; cách một file thì bỏ, còn khoảng 0,1 s trong Figma.
@@ -323,7 +324,7 @@ Người dùng đã duyệt các điểm dưới đây. Các điểm "đề xu�
   - Mỗi lần đổi cách, plugin báo một dòng cho người dùng.
   - Không có nhánh nào dừng giữa chừng do chạm giới hạn.
 - **Hạn mức gọi MCP (route courier trên Starter):**
-  - Một lượt courier tốn nhiều lần gọi MCP: `carrier.js` (1 lần mỗi file), `upload_assets` (1 lần cho tối đa 60 key), 1 `use_figma` mỗi key, `download_assets` mỗi wave có carrier, cộng 1 lần dọn (`agents/vd-figma-courier.md:15-28`). `figma.mjs` đã ghi số lần gọi của lượt dựng vào `st.run.calls` (`core/figma.mjs:602`). Lượt đọc nguồn gộp tốn khoảng 4-5 lần gọi (cài carrier, upload, `src-batch-1`, download, `src-clean`; `core/source.mjs:362-364`).
+  - Một lượt courier tốn nhiều lần gọi MCP: `carrier.js` (1 lần mỗi file), `upload_assets` (1 lần cho tối đa 60 key), 1 `use_figma` mỗi key, `download_assets` mỗi wave có carrier (`agents/vd-figma-courier.md:14-28`; `carrier.js` ở dòng 14). Lượt dựng chưa có bước dọn trong file courier; `figma.mjs` có ghi `carriers-clean.js` (`core/figma.mjs:635`), gửi nó thì thêm 1 lần gọi. `figma.mjs` đã ghi số lần gọi của lượt dựng vào `st.run.calls` (`core/figma.mjs:602`). Lượt đọc nguồn gộp tốn khoảng 4-5 lần gọi (cài carrier, upload, `src-batch-1`, download, `src-clean`; `core/source.mjs:362-364`, `agents/vd-figma-courier.md:40`).
   - Quy tắc: trước khi in lệnh courier, `next.mjs` in số lần gọi MCP của lượt này và cảnh báo khi project khai báo gói có hạn mức. Không đoán số lần còn lại, vì Figma không trả về.
   - Route bridge đi qua plugin bridge trong Figma Desktop, không qua MCP (`README.md:82`). Lời cảnh báo nêu route này như cách không tốn hạn mức.
 
@@ -390,10 +391,12 @@ Những gì đổi khi app có nguồn Figma:
   - Biến và component chung là cùng một node Figma, nên sửa một lần thì mọi màn của mọi app đổi ngay.
   - Các app bị ảnh hưởng chạy lại ds chỉ để báo cáo và sổ khớp với kho.
   - `figma.mjs plan` phải ra **0 lô màn** cho các app đó. Một test chặn việc gửi lại.
-  - **Điều kiện để ra 0 lô màn: ký lại khung (R99) phải phủ mọi app.** Đổi giá trị biến làm đổi chữ ký `sig` của mọi màn dùng biến đó. Hiện R99 chỉ ký lại khung trên các trang `[figma.page, cmpPage]` của project đang chạy (`core/figma.mjs:288`), và chỉ con trực tiếp của trang (`core/figma-vars.mjs:296-298`, không vào SECTION). Bước layout đã dời mọi màn vào section (`core/figma-layout.mjs:50-57`). Màn không được ký lại thì lần dựng sau runtime coi là "edited" (`core/figma-runtime.js:183`; `core/figma-vars.mjs:290`: "the screens may then read as edited").
-  - Quy tắc: lô biến của phần chung ký lại khung có `sig` trên **mọi trang có màn của app dùng kho** (lấy từ `apps.json` → `figma.page` của từng project) và trong mọi section, đi đệ quy như `SW` (`core/figma-runtime.js:179`).
-  - Test: sửa một biến chung rồi chạy cả hai app, không màn nào bị coi là edited.
-  - Ghi chú: việc R99 không vào section cũng ảnh hưởng một app hiện nay. Đã kiểm trên Figma thật hay chưa: Chưa có thông tin.
+  - **Điều kiện 1: ký lại khung (R99) phải phủ mọi app.** Đổi giá trị biến làm đổi chữ ký `sig` của mọi màn dùng biến đó. Hiện R99 chỉ ký lại trên các trang `[figma.page, cmpPage]` của project đang chạy (`core/figma.mjs:288`), và chỉ con trực tiếp của trang cùng con của COMPONENT_SET (`core/figma-vars.mjs:296-298`), không vào SECTION. Bước layout dời mọi màn vào section (`core/figma-layout.mjs:50-57`); component trong section của trang Components cũng bị bỏ qua. Màn không được ký lại thì lần dựng sau runtime coi là "edited" (`core/figma-runtime.js:183`; `core/figma-vars.mjs:290`: "the screens may then read as edited").
+  - Quy tắc: lô biến của phần chung ký lại khung có `sig` trên **mọi trang có màn hoặc component của bất kỳ app nào dùng kho** (lấy từ `apps.json` → `figma.page`, `figma.cmpPage` của từng project), đi đệ quy vào mọi SECTION như `SW` (`core/figma-runtime.js:179`).
+  - **Lỗi đã xác nhận trong 0.10.1**, cả với một app: sau bước layout, đổi một giá trị khoảng cách / text style chỉ ký lại 6 gốc component, 2 màn nằm trong section sau đó bị báo "edited by hand" (tái hiện trên fake Figma). Sửa ở nhánh `fix/vuong-design-r99-sections`.
+  - **Điều kiện 2: quyết định giữ màn của plan không coi đổi giá trị biến chung là thay đổi.** Plan chỉ giữ màn khi hash dữ liệu không đổi (`core/figma.mjs:462-465`). Hash tính trên dữ liệu đã thay giá trị thật vào (`core/figma.mjs:252`; bảng giá trị `core/figma-encode.mjs:42`). Với "kho thắng, tự áp" (§13), `spec-norm` của app khác đổi giá trị, nên hash đổi và màn bị gửi lại.
+  - **Việc phải làm:** khi project có `shared`, hash của thuộc tính gắn biến chung tính theo id / tên biến, không theo giá trị. Đổi giá trị chỉ đến màn qua biến chung đã gắn thì không đổi hash. Project không có `shared` giữ hash như hiện nay (§13, phạm vi "không đổi một byte").
+  - Test: sửa một biến chung rồi chạy cả hai app, plan ra 0 lô màn và không màn nào bị coi là edited.
 - **Cách library:**
   - Plan của kho gửi thay đổi vào file library.
   - `next.mjs` in bước của người dùng: publish library, rồi nhận cập nhật ở từng file app.
@@ -437,6 +440,7 @@ Một app có thể chuyển từ "trang riêng" sang "section trong trang `Scre
   - màn: (app, mã màn, file);
   - component: (tên, nguồn);
   - section: (`sec`, app).
+- **Chỉ áp khi project có `shared`.** Gửi node id trong dữ liệu lô và tìm trên mọi trang làm đổi byte script `plan`, trái với phạm vi "không đổi một byte" của §13. Cách rẻ và nhất quán: node id chỉ nằm trong dữ liệu lô khi project có `shared`; không có `shared` thì dữ liệu lô như hiện nay và runtime tìm như cũ (runtime được lên phiên bản theo §13).
 - **Tìm trên mọi trang của file**, không chỉ trang đích. Chỉ phải đổi năm chỗ ở trên: runtime màn, runtime component, layout, ký lại R99, danh sách của job đọc. Shots, ids, scan đã tra theo id; `check`, `export` không đọc Figma.
   - Có hai bản cùng khoá thì dừng, báo cả hai vị trí. Không tự chọn bản nào.
   - **Chi phí (tối ưu tối đa):** không quét toàn file mỗi lô.
@@ -483,7 +487,7 @@ Lý do chung: soát lại theo code 0.10.1 (`905169b`) và quyết định của
 | 7 | §6 | `readProject` phải nhận khóa mới; `next.mjs` truyền `--cmp-page`; `source.route` khác `figma.route` | Code hiện từ chối khóa lạ |
 | 8 | §7.1 | Role theo nguồn (HTML / Figma); biến library chưa thành token; `spec-to-html` nhận `tokens.css` của kho | Thiếu logic nguồn Figma và cách app sau lấy bộ biến |
 | 9 | §9.1, §11, §15.2, §15.6 | Tiền tố component dùng `-` (`A2-Card`, ID `C-A2-Card`); biến giữ `/` | `/` là dấu tách variant; `componentId` lấy phần trước `/` |
-| 10 | §9.1 | Đề xuất (chờ duyệt): từ chối tên chung bắt đầu bằng `<mã app>-` | Giữ bảo đảm không trùng tên khi tiền tố là `-` |
+| 10 | §9.1 | Đề xuất (chờ duyệt): từ chối tên chung bắt đầu bằng `<mã app>-` hoặc `<mã app>/` | Giữ bảo đảm không trùng tên khi tiền tố là `-` |
 | 11 | §9.2 | App nguồn Figma dừng ở `FIGMA_PART2`; lô chung cùng plan với màn | Phần 2 chưa có; waves chỉ tính trong một plan |
 | 12 | §9.2 | Không chạy courier / shots hai app cùng lúc; key carrier có mã app | Trang `_vd-carriers`, `_vd-shots` và key carrier là của cả file |
 | 13 | §9.3 | Số mode cần và giới hạn 10 mode của Pro | Đo 2026-12-03 |
@@ -503,3 +507,12 @@ Lý do chung: soát lại theo code 0.10.1 (`905169b`) và quyết định của
 | 27 | §15.7 | Section của layout có mã app | Khóa `sec` hiện không có app |
 | 28 | §15.7 | Job đọc lọc theo app / section trên trang dùng chung | Job đọc hiện lấy mọi frame của trang |
 | 29 | §15.7 | So bản đọc theo node id và hash, không theo `read-<k>.json`; toạ độ theo `figma-read.mjs:204` | `k` là vị trí trong danh sách; gốc màn đặt ở (0, 0) khi đọc |
+| 30 | §15.4 | Thêm điều kiện 2: hash giữ màn tính theo biến chung đã gắn (việc phải làm) | Plan giữ màn theo hash trên giá trị thật (`figma.mjs:462-465`); "kho thắng" đổi giá trị nên màn bị gửi lại |
+| 31 | §15.4 | R99 đệ quy vào SECTION trên mọi trang có màn hoặc component của mọi app | R99 bỏ qua cả component trong section (`figma-vars.mjs:298`) |
+| 32 | §15.4 | R99 không vào section: lỗi đã xác nhận trong 0.10.1, sửa ở `fix/vuong-design-r99-sections` | Tái hiện trên fake Figma |
+| 33 | §15.7 | Node id và tìm mọi trang chỉ khi có `shared` | Giữ phạm vi "không đổi một byte" của §13 |
+| 34 | §15.1 | "Một trang tạm mỗi lúc" thành việc phải làm | `_vd-probe` không bị xoá; `_vd-carriers` chỉ đi với `carriers-clean.js` |
+| 35 | §11 | `sync-shared.py` chỉ chép sang vuong-test; bản vuong-design chép tay, test chặn lệch | `tools/sync-shared.json:6-16`, `test/schema-check.test.mjs:116-118` |
+| 36 | §3, §1, §4, §7.4, §15.1 | Sửa dẫn nguồn: 400 KB (`next.mjs:261, 272`), trang `answer.mjs` (`ids-page.mjs:32-33`), `figma.mjs:2`, `project-file.mjs:124-125`, `carrier.js` (`vd-figma-courier.md:14`, không có bước dọn), cache | Dẫn sai chỗ ở bản trước |
+| 37 | §13 | Đổi nhãn "Đề xuất của người viết" thành đã chốt | Người dùng duyệt §13 ngày 2026-12-02 |
+| 38 | §10 | Ghi nguồn số đo Pro (phiên làm việc, script chưa có trong repo) | Mọi số phải có nguồn |

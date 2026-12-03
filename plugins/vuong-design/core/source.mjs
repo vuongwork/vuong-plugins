@@ -357,8 +357,8 @@ function courierRound1(o) {
   const skip = keptNodes(o.dir, loadOld(o.dir), o.only);
   script(F, 'src-batch-1', readBatchPayload({ page: o.source.page ?? null, names: o.source.screens || null, skip }));
   // n: the batch out (null: none); inBatch: its k (src-batch-1: the planned screens); single: k -> BUDGETS step of a
-  // screen read alone; tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); have: k read (F/read-<k>.json); noShot: k without a shot
-  writeJson(statePath(F), { v: 3, step: 'read', only: o.only, n: 1, inBatch: null, single: {}, tries: {}, have: [], noShot: [], failed: {} });
+  // screen read alone; skip: the node ids sent as skip in src-batch-1 (ingest keeps those, whatever plan says now); tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); have: k read (F/read-<k>.json); noShot: k without a shot
+  writeJson(statePath(F), { v: 3, step: 'read', only: o.only, skip, n: 1, inBatch: null, single: {}, tries: {}, have: [], noShot: [], failed: {} });
   return { code: 0, lines: render(courierLines(F, ['src-batch-1'], o), warns, `read.json: ${join(o.dir, 'read.json')}`) };
 }
 
@@ -400,7 +400,9 @@ function courierRead(o, st, old) {
 
   if (B && !st.picked) {
     const { picked, notFound } = pick(B, o.source);
-    const send = plan(o.dir, old, picked, st.only);
+    // the skip src-batch-1 was written with decides which screens the batch did not read (plan over today's page can differ)
+    const planned = plan(o.dir, old, picked, st.only);
+    const send = Array.isArray(st.skip) ? picked.filter((s) => !st.skip.includes(s.node) || !keepable(o.dir, old, s)).map((s) => s.k) : planned;
     Object.assign(st, { page: B.page, picked, notFound, send, fileBlock: { file: B.file, notes: B.notes }, inBatch: send });
   }
   const keep = (k, r, b64) => {

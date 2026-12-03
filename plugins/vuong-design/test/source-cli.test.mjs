@@ -602,3 +602,23 @@ test('courier batched: screens left untried (budget / maxBytes spent on others) 
   assert.ok(!shotLinesOf(r5).length);
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ids.map(() => 'done'));
 });
+
+test('courier batched: ingest uses the skip src-batch-1 was written with (an old failed screen gone from the page): kept screens are not sent again', async () => {
+  const S3 = screensOf(3);
+  const { p, src } = project();
+  await run(['--project', p], { startBridge: fakeBridge({ reads: S3.reads, list: S3.list }) });
+  const F = join(src, 'figma'), R = join(F, 'results');
+  const rd = json(join(src, 'read.json'));
+  rd.screens[2] = { ...rd.screens[2], status: 'failed', error: 'x' }; delete rd.screens[2].hash;
+  writeFileSync(join(src, 'read.json'), JSON.stringify(rd));
+  await run(['--project', p, '--route', 'courier']);
+  assert.deepEqual(JSON.parse(readFileSync(join(F, 'src-batch-1.js'), 'utf8').match(/SKIP = new Set\((\[.*\])\)/)[1]), ['10:1', '20:1']);
+  // the failed screen is gone from the page: the batch lists the 2 kept screens and reads nothing
+  const S2 = { reads: Object.fromEntries(Object.entries(S3.reads).slice(0, 2)), list: S3.list.slice(0, 2) };
+  putPng(R, 'src-batch-1', batch(S2, { read: [] }));
+  const r = await run(['--project', p, '--ingest']);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(!existsSync(join(F, 'src-batch-2.js')), 'no src-batch-2');
+  assert.ok(!r.lines.some((l) => l.startsWith('courier:')), r.lines.join('\n'));
+  assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ['done', 'done']);
+});

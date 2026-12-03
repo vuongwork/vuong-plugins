@@ -41,6 +41,7 @@
 // projectDefaults(project, have, wanted) -> { [option]: value } for the options in `wanted` the command line left out
 //   (`have`: option name -> value given). A rules / names / allowlist / components file that does not exist yet is
 //   left out (a new project has none), except for the commands that create it (answer: rules, approve: allowlist).
+//   Plan 14: shared / app (ds.mjs --shared --app) and cmp-page (figma.cmpPage).
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -139,7 +140,7 @@ export function readProject(path) {
 
 // option name (as the CLI spells it) -> project key
 const OPT = { html: 'html', root: 'root', widen: 'widen', name: 'name', out: 'out', rules: 'rules', names: 'names', allowlist: 'allowlist',
-  components: 'components', ids: 'ids', viewport: 'viewport', 'widen-by': 'widenBy', ds: 'out' };
+  components: 'components', ids: 'ids', viewport: 'viewport', 'widen-by': 'widenBy', ds: 'out', shared: 'shared', app: 'app', 'cmp-page': 'figma.cmpPage' };
 const OPTIONAL_FILES = new Set(['rules', 'names', 'allowlist', 'components']);
 
 export function projectDefaults(project, have, wanted, { create = [] } = {}) {
@@ -148,6 +149,7 @@ export function projectDefaults(project, have, wanted, { create = [] } = {}) {
     if (have[opt] !== undefined) continue;
     if (opt === 'no-webfonts') { if (project.webFonts === false) d[opt] = true; continue; }
     const k = OPT[opt];
+    if (k && k.startsWith('figma.')) { const fv = project.figma && project.figma[k.slice(6)]; if (fv !== undefined) d[opt] = fv; continue; }
     const v = k && (project[k] !== undefined ? project[k] : k === 'ids' ? join(project.dir, 'ids')
       : DEFAULT_FILES[k] && create.includes(opt) ? join(project.dir, DEFAULT_FILES[k]) : undefined);
     if (v === undefined || v === false) continue;

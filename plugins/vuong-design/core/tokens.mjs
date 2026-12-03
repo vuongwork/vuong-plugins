@@ -81,6 +81,12 @@
 //    name = the token path without its tier, '.' -> '-', camelCase -> kebab-case. Typography is a `font` shorthand
 //    of the primitive variables (letter spacing and transform are not part of it).
 //  - warnings: [{ code, path?, message }] sorted by code then path.
+//  - shared (plan 14, decision G, R14-5; only for an app with a shared design system; null = the 0.11.1 output):
+//    { app, paths: { [path after the names file]: hub path }, themes?: { [hub path]: { mode: hex } } }. A token in
+//    `paths` takes the hub path and $extensions src 'shared' (plus `themes` when given: the hub themes the app lacks);
+//    every other token is private, src = app: a primitive gets the app segment after the tier (primitive.color.c01 ->
+//    primitive.A2.color.c01, its app ledger number kept), a role keeps its path. Aliases, css and map follow. Two tokens
+//    on one path, or a token and a group on one path, throw. tokenMap takes the same option.
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
 import { emptyLedger, issueNames, formatName, seedLedger } from './names-ledger.mjs';
@@ -232,8 +238,8 @@ const CAT_ORDER = ['color', 'space', 'size', 'radius', 'border', 'shadow', 'opac
   'font.lineHeight', 'font.letterSpacing', 'typography'];
 
 // per-node token map (see the header); `tokens` must be the tokens built from the same inv, entries and names
-export function tokenMap(inv, tokens, entries = [], names = {}, { ledger = null } = {}) {
-  const built = buildTokens(inv, entries, names, { ledger });
+export function tokenMap(inv, tokens, entries = [], names = {}, { ledger = null, shared = null } = {}) {
+  const built = buildTokens(inv, entries, names, { ledger, shared });
   if (JSON.stringify(built.tokens) !== JSON.stringify(tokens)) throw new Error('tokenMap: tokens do not come from this inventory, entries, names and name ledger');
   const ask = entryIndex(entries, ['ask']);
   const asked = (u) => {
@@ -322,7 +328,7 @@ export function ledgerFromTokens(tokens, names = {}) {
   return seedLedger(out);
 }
 
-export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {}) {
+export function buildTokens(inv, entries = [], names = {}, { ledger = null, shared = null } = {}) {
   let led = ledger || emptyLedger();
   const idx = entryIndex(entries);
   const warnings = [];
@@ -556,7 +562,22 @@ export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {
   const { rename, errors, warnings: nw } = validateNames(names || {}, reg.map((t) => ({ path: t.path, named: t.named })));
   if (errors.length) throw new Error(`names: ${errors.join('; ')}`);
   warnings.push(...nw);
-  const fin = (p) => rename.get(p) ?? p;
+  const finNames = (p) => rename.get(p) ?? p;
+  // plan 14 (decision G, R14-5): merged names of an app with a shared design system, on top of the names file
+  const priv = (p) => (p.startsWith('primitive.') ? `primitive.${shared.app}.${p.slice('primitive.'.length)}` : p);
+  const sharedTo = shared ? new Map(Object.entries(shared.paths || {})) : null;
+  const fin = shared ? (p) => { const q = finNames(p); return sharedTo.get(q) ?? priv(q); } : finNames;
+  if (shared) {
+    const owner = new Map();
+    for (const t of reg) {
+      const q = fin(t.path);
+      if (owner.has(q)) throw new Error(`shared: "${owner.get(q)}" and "${t.path}" would both be named "${q}"`);
+      owner.set(q, t.path);
+    }
+    const all = [...owner.keys()].sort(cmpStr);
+    for (let i = 0; i + 1 < all.length; i++) if (all[i + 1].startsWith(`${all[i]}.`)) throw new Error(`shared: "${all[i]}" would be both a token and the group of "${all[i + 1]}"`);
+  }
+  const sharedSet = shared ? new Set(sharedTo.values()) : null;
   const resolveAliases = (v) => {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       if (typeof v.alias === 'string' && Object.keys(v).length === 1) return `{${fin(v.alias)}}`;
@@ -575,7 +596,10 @@ export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {
     if (t.$type) o.$type = t.$type;
     o.$value = resolveAliases(t.$value);
     o.$description = t.$description;
-    o.$extensions = { [VD]: t.ext };
+    if (shared) {
+      const q = fin(t.path), th = shared.themes && shared.themes[q];
+      o.$extensions = { [VD]: { ...t.ext, ...(th && Object.keys(th).length ? { themes: { ...th } } : {}), src: sharedSet.has(q) ? 'shared' : shared.app } };
+    } else o.$extensions = { [VD]: t.ext };
     g[segs[segs.length - 1]] = o;
   }
 

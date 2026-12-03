@@ -17,6 +17,8 @@
 //   spec-norm at the component's template node (the `default` state variant, else the first): t = the node's t, kind = its
 //   `syn`, bind = { property: token path } from token-map.json (key = absolute node id), kids in order. specs =
 //   { [screen]: spec-norm root }, map = token-map.json. A template that cannot be found leaves `template` out.
+// appThemes(pages) -> { mode: { '--var': value } } of the project's `themes` pages (themeColors of each :root); throws
+//   UsageError for a page that is missing. loadApp and ds.mjs (plan 14 Task 9) use it.
 // loadApp(project) -> { app, tokens, components, themes, ledger, rel } the app side applyChoices and compareHub take
 //   (rel = project file path relative to the hub, '/' separators); throws UsageError.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -68,6 +70,15 @@ export function enrichComponents(components, { specs = {}, map = {} } = {}) {
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
 
+export function appThemes(pages) {
+  const themes = {};
+  for (const [mode, file] of Object.entries(pages || {})) {
+    if (!existsSync(file)) throw new UsageError(`theme page not found: ${file}`);
+    themes[mode] = Object.fromEntries(Object.entries(themeColors(readFileSync(file, 'utf8'))).map(([k, v]) => [`--${k}`, v]));
+  }
+  return themes;
+}
+
 export function loadApp(project) {
   if (!project.shared || !project.app) throw new UsageError('the project needs "shared" (the shared design system folder) and "app" (its code)');
   if (!project.out) throw new UsageError('the project needs "out" (the ds output folder)');
@@ -88,11 +99,7 @@ export function loadApp(project) {
     const sc = v.template && v.template.screen;
     if (sc !== undefined && specsById[sc] === undefined && specs[safe(sc)]) specsById[sc] = specs[safe(sc)];
   }
-  const themes = {};
-  for (const [mode, file] of Object.entries(project.themes || {})) {
-    if (!existsSync(file)) throw new UsageError(`theme page not found: ${file}`);
-    themes[mode] = Object.fromEntries(Object.entries(themeColors(readFileSync(file, 'utf8'))).map(([k, v]) => [`--${k}`, v]));
-  }
+  const themes = appThemes(project.themes);
   const rel = relative(project.shared, project.path).split(sep).join('/');
   return { app: project.app, tokens, components: enrichComponents(cmps || [], { specs: specsById, map }), themes, ledger: readLedger(join(out, 'names.json')) || ledgerFromTokens(tokens), rel };
 }

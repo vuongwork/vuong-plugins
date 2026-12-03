@@ -29,6 +29,14 @@
 // browser, no lint; screens[i].darkMode comes from the Figma read; design-system.html has no before / after crops.
 // screens[i].darkMode (coverage, §8.4) = the page CSS has a prefers-color-scheme media query: the HTML file's text and
 // the local stylesheets it links (<link rel="stylesheet" href> relative to the file; remote ones are not read).
+// plan 14 (only with --shared <hub dir> --app <code>, from the project's "shared" / "app"; without them every output is
+// the 0.11.1 one): the hub (hub.mjs readHub) and the saved choices (vd-shared-choices.json next to the project file, else
+// in the current folder) are read at setup, never written. sharedDesign (below) gives: HUB_NEAR questions (a colour near
+// a hub colour, the hub value recommended), entries source 'hub' (a role shared before and changed in the hub since: the
+// hub value wins; design-system.html lists them under HUB, source shared design system), a merged tokens.json (shared
+// tokens under the hub names, src 'shared'; private ones src <app>, primitives under primitive.<app>.*), token-map.json
+// and tokens.css with the same names. names.json stays the app ledger (0.11.1). A Figma-source app gets no hub entries:
+// normalisation.json hubPending and design-system.html list the hub values not applied yet.
 // Exit codes (as layout.mjs): 0 every screen passes the plan-1 gate (an unexplained root of layer 'norm', i.e. a
 // change of the target spec no report entry explains, fails its screen and is never allowlistable) and no mutation
 // was missed; 1 otherwise; 2 usage / setup error (bad rules or names file, an answer that is not an option). Open
@@ -38,7 +46,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as layoutMain, UsageError } from './layout.mjs';
 import { inventory } from './inventory.mjs';
-import { normalize } from './normalize.mjs';
+import { normalize, hubEntries } from './normalize.mjs';
 import { applyNorm } from './apply-norm.mjs';
 import { readRules, rulesTemplate } from './rules-file.mjs';
 import { readNames } from './names-file.mjs';
@@ -50,13 +58,19 @@ import { answerImpact } from './report-html.mjs';
 import { specJson } from './pipeline.mjs';
 import { timed } from './runs.mjs';
 import { rulesDsKey } from './gates.mjs';
+import { readProject } from './project-file.mjs';
+import { readHub } from './hub.mjs';
+import { compareHub, primitives, roles, stripAppPrefix } from './hub-compare.mjs';
+import { readChoices, openItems, CHOICE_DEFAULT, CHOICES_FILE } from './hub-choices.mjs';
+import { appThemes } from './shared.mjs';
 
 export const DS_USAGE = `usage: node core/ds.mjs --html <file> --root <selector> --out <dir> [--rules <json>] [--names <json>] [layout options]
        node core/ds.mjs --corpus <corpus.json> [--corpus-dir <dir>] --out <dir> [--rules <json>] [--names <json>] [layout options]
        node core/ds.mjs --project <vd-project.json> [any option, overriding the project file]
 options: --rules <json> (default ./vd-rules.json when present) --names <json> (default ./vd-names.json when present)
          --widen <sel> --name <sel> --widen-by <px> --viewport <px> --tol-frame <px> --tol-text <px> --tol-model <px>
-         --no-webfonts --allowlist <json> --mutate --mutate-sample <n>`;
+         --no-webfonts --allowlist <json> --mutate --mutate-sample <n>
+         --shared <hub dir> --app <code> (plan 14; from the project's "shared" / "app")`;
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
 const json = (x) => `${JSON.stringify(x, null, 1)}\n`;
@@ -81,13 +95,20 @@ export function hasDarkMode(htmlPath) {
 // The design system of one HTML file. items = [{ screen, spec (modelled) }] in any order; rules = readRules(),
 // names = readNames(). Pure and deterministic. Returns { inv, norm, targets: { [screen id]: { spec, applied } },
 // built (buildTokens), cov, questions, draft, stale }.
-export function designSystem(items, { rules = { version: 1, answers: {} }, names = {}, checklist = loadChecklist(), ledger = null } = {}) {
+export function designSystem(items, { rules = { version: 1, answers: {} }, names = {}, checklist = loadChecklist(), ledger = null, shared = null } = {}) {
   const pairs = items.map(({ screen, spec }) => ({ screen, spec }));
   const inv = inventory(pairs);
-  const norm = normalize(inv, rules);
+  let norm = shared ? normalize(inv, rules, { hub: { colors: hubColors(shared.hub, shared.app) } }) : normalize(inv, rules);
+  let tokOpts = { ledger }, hubPending = null;
+  if (shared) {
+    const sd = sharedDesign(inv, norm.entries, { names, ledger, ...shared });
+    norm = { ...norm, entries: sd.entries };
+    tokOpts = sd.tokOpts;
+    hubPending = sd.pending;
+  }
   const targets = {};
   for (const { screen, spec } of pairs) targets[String(screen.id ?? screen.name)] = applyNorm(spec, norm.entries, String(screen.id ?? screen.name));
-  const built = buildTokens(inv, norm.entries, names, { ledger });
+  const built = buildTokens(inv, norm.entries, names, tokOpts);
   const screens = pairs.map((p) => p.screen);
   const cov = coverage(checklist, { inv, tokens: built.tokens, screens, rules });
   const pq = projectQuestions({ inv, screens, tokens: built.tokens, rules });
@@ -95,19 +116,89 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
   const draft = rulesTemplate(questions);
   // answers to the §8.4 confirmations are no normalize question: not stale
   const stale = norm.stale.filter((k) => !pq.some((q) => q.key === k));
-  return { inv, norm, targets, built, cov, questions, draft, stale, ledger };
+  return { inv, norm, targets, built, cov, questions, draft, stale, ledger, tokOpts, hubPending };
+}
+
+// plan 14: the colour values of the shared design system (HUB_NEAR questions)
+const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : null, app)].filter(([id]) => id.startsWith('primitive:color:')).map(([, p]) => p.value);
+
+// plan 14 (spec §13, decisions G and I, R14-5): the design system of an app with a shared design system. Pure.
+// sharedDesign(inv, entries, { names, ledger, app, hub, choices, themes, figma }) -> { entries, pending, tokOpts, items }
+//   entries = normalize() entries; hub = readHub(); choices = readChoices() (vd-shared-choices.json); themes = { mode:
+//   { '--var': value } } of the project's theme pages; figma = a Figma-source app.
+//   1. The app tokens are built and compared with the hub (compareHub). A role item that is Different (base value) and
+//      whose saved choice is `shared` (the app shared it, then another app changed the hub: edit-shared) gets the hub
+//      value: hubEntries (normalize.mjs) adds answered entries, source 'hub'; for a Figma-source app they are `pending`.
+//   2. The tokens are built again with those entries and compared again. An item is shared when it is Same and its
+//      choice is `shared` (a saved choice that still matches the item, else the group default: Same shared, New private;
+//      a Different item with no choice keeps the app value). tokOpts = { ledger, shared: { app, paths, themes } } for
+//      buildTokens / tokenMap: a shared primitive takes the hub's name (its number in the hub ledger), a shared role the
+//      hub's path and the hub themes the app lacks (item.hubThemes); every other token is private (tokens.mjs).
+//   items = the compare of step 2. A saved choice is looked up by the item id, for a role also by role:<hub path>.
+export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub, choices = {}, themes = {}, figma = false } = {}) {
+  const H = hub && hub.exists ? hub : { exists: false, tokens: null, components: {}, apps: [] };
+  const saved = (choices && choices.choices) || choices || {};
+  const hubRoles = roles(H.tokens, app, true);
+  const roleTokens = (tokens) => {
+    const out = new Map(); // item id -> { path, key }
+    const walk = (g, p) => {
+      for (const [k, v] of Object.entries(g || {})) {
+        if (k.startsWith('$') || !v || typeof v !== 'object') continue;
+        const path = `${p}.${k}`;
+        if (!('$value' in v)) { walk(v, path); continue; }
+        const e = (v.$extensions && v.$extensions['vuong-design']) || {};
+        const id = `role:${stripAppPrefix(path, app)}`;
+        if (!out.has(id)) out.set(id, { path, key: e.var ? stripAppPrefix(e.var, app) : stripAppPrefix(path, app) });
+      }
+    };
+    walk(tokens && tokens.role, 'role');
+    return out;
+  };
+  const compare = (tokens) => compareHub({ app, tokens, components: [], themes }, H).items;
+  const recOf = (it, rt) => {
+    if (saved[it.id]) return saved[it.id];
+    const h = it.kind === 'role' && rt.get(it.id) ? hubRoles.get(rt.get(it.id).key) : null;
+    return h ? saved[`role:${h.path}`] : undefined;
+  };
+  const b0 = buildTokens(inv, entries, names, { ledger });
+  const items0 = compare(b0.tokens), rt0 = roleTokens(b0.tokens);
+  const wins = items0.filter((it) => it.kind === 'role' && it.group === 'diff' && !it.mode && (recOf(it, rt0) || {}).choice === 'shared');
+  const he = hubEntries({ inv, entries, map: b0.map, tokens: b0.tokens, wins, app, figma });
+  const changed = JSON.stringify(he.entries) !== JSON.stringify(entries);
+  const b1 = changed ? buildTokens(inv, he.entries, names, { ledger }) : b0;
+  const items = changed ? compare(b1.tokens) : items0, rt = changed ? roleTokens(b1.tokens) : rt0;
+  const resolved = {};
+  for (const it of items) { const r = recOf(it, rt); if (r) resolved[it.id] = r; }
+  const open = new Set(openItems(items, resolved).map((i) => i.id));
+  const choice = (it) => (open.has(it.id) ? CHOICE_DEFAULT(it) : resolved[it.id].choice);
+  const hubPrims = primitives(H.tokens, app), appPrims = primitives(b1.tokens, app);
+  const paths = {}, themeOf = {};
+  for (const it of items) {
+    if (it.group !== 'same' || choice(it) !== 'shared') continue;
+    if (it.kind === 'primitive') paths[appPrims.get(it.id).name] = hubPrims.get(it.id).name;
+    else if (it.kind === 'role') {
+      const t = rt.get(it.id), h = t && hubRoles.get(t.key);
+      if (!h) continue;
+      paths[t.path] = h.path;
+      const th = Object.fromEntries((it.hubThemes || []).filter((m) => h.themes[m] !== undefined).map((m) => [m, h.themes[m]]));
+      if (Object.keys(th).length) themeOf[h.path] = th;
+    }
+  }
+  return { entries: he.entries, pending: he.pending, tokOpts: { ledger, shared: { app, paths, themes: themeOf } }, items };
 }
 
 // 0.11.1: the name ledger of a ds output folder: <dir>/names.json; without it, seeded from the tokens.json an earlier
 // run (or version) wrote there (its primitive names, renames of `names` followed back); null for a new folder.
 // A names.json that does not read throws (setup: exit 2).
-export function loadNamesLedger(dir, names = {}) {
+export function loadNamesLedger(dir, names = {}, app = null) {
   const led = readLedger(join(dir, 'names.json'));
   if (led) return led;
   const tj = join(dir, 'tokens.json');
   if (!existsSync(tj)) return null;
   let tokens;
   try { tokens = JSON.parse(readFileSync(tj, 'utf8')); } catch { return null; }
+  // plan 14: a merged tokens.json keeps the app's own numbers under primitive.<app> (shared ones carry hub numbers)
+  if (app && tokens && tokens.primitive && tokens.primitive[app]) return ledgerFromTokens({ primitive: tokens.primitive[app] }, {});
   return ledgerFromTokens(tokens, names);
 }
 
@@ -138,7 +229,7 @@ async function changeCrops(browser, entries, res, limit = 60) {
 
 export const DS_EXT = {
   usage: DS_USAGE,
-  options: { rules: { type: 'string' }, names: { type: 'string' } },
+  options: { rules: { type: 'string' }, names: { type: 'string' }, shared: { type: 'string' }, app: { type: 'string' } },
   async setup(o, deps = {}, jobs = []) {
     const cwd = deps.cwd || process.cwd();
     const pick = (given, file) => (given ? resolve(cwd, given) : existsSync(join(cwd, file)) ? join(cwd, file) : null);
@@ -146,9 +237,19 @@ export const DS_EXT = {
     if (o.rules && !existsSync(rulesPath)) throw new UsageError(`rules file not found: ${rulesPath}`);
     if (o.names && !existsSync(namesPath)) throw new UsageError(`names file not found: ${namesPath}`);
     const rules = readRules(rulesPath), names = readNames(namesPath), checklist = loadChecklist();
+    // plan 14: an app with a shared design system (project "shared" / "app", or --shared / --app)
+    let shared = null;
+    if (o.shared !== undefined || o.app !== undefined) {
+      if (!o.shared || !o.app) throw new UsageError('--shared <hub dir> and --app <code> go together');
+      if (!/^[A-Za-z][A-Za-z0-9]{0,7}$/.test(o.app)) throw new UsageError(`--app ${o.app}: a letter then letters or digits, at most 8 characters`);
+      const project = o.project ? readProject(resolve(cwd, o.project)) : null;
+      let themes = {};
+      try { themes = appThemes(project && project.themes); } catch (e) { throw new UsageError(e.message); }
+      shared = { app: o.app, hub: readHub(resolve(cwd, o.shared)), choices: readChoices(join(project ? project.dir : cwd, CHOICES_FILE)), themes };
+    }
     // 0.11.1: one name ledger per output folder (corpus: per file), read before any output is written
-    const ledgers = new Map((jobs || []).map((j) => [j.path, o.out ? loadNamesLedger(join(o.out, j.dir || ''), names) : null]));
-    return { rules, names, checklist, ledgers, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath, ...(rulesPath ? { rulesKey: rulesDsKey(rulesPath) } : {}) } };
+    const ledgers = new Map((jobs || []).map((j) => [j.path, o.out ? loadNamesLedger(join(o.out, j.dir || ''), names, shared ? shared.app : null) : null]));
+    return { rules, names, checklist, ledgers, shared, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath, ...(rulesPath ? { rulesKey: rulesDsKey(rulesPath) } : {}) } };
   },
   normalize(job, items, state) {
     // plan 10: a Figma source carries darkMode on each screen (a variable collection with a second mode); no HTML to read
@@ -156,7 +257,8 @@ export const DS_EXT = {
       const dark = hasDarkMode(job.path);
       for (const it of items) it.screen.darkMode = dark;
     }
-    const ds = designSystem(items.map((it) => ({ screen: it.screen, spec: it.modelled.spec })), { ...state, ledger: state.ledgers ? state.ledgers.get(job.path) : null });
+    const shared = state.shared ? { ...state.shared, figma: job.source === 'figma' } : null;
+    const ds = designSystem(items.map((it) => ({ screen: it.screen, spec: it.modelled.spec })), { ...state, shared, ledger: state.ledgers ? state.ledgers.get(job.path) : null });
     state.files.set(job.path, ds);
     // m8: verify cross-checks every applied record against the entries
     return items.map((it) => ({ ...ds.targets[String(it.screen.id ?? it.screen.name)], entries: ds.norm.entries }));
@@ -191,9 +293,9 @@ export const DS_EXT = {
     for (const f of readdirSync(dir)) if (/^screen-.+\.png$/.test(f) && !shots.has(f)) rmSync(join(dir, f), { force: true });
     writeFileSync(join(dir, 'tokens.json'), json(built.tokens));
     writeFileSync(join(dir, 'tokens.css'), built.css);
-    writeFileSync(join(dir, 'token-map.json'), json(tokenMap(ds.inv, built.tokens, norm.entries, state.names, { ledger: ds.ledger })));
+    writeFileSync(join(dir, 'token-map.json'), json(tokenMap(ds.inv, built.tokens, norm.entries, state.names, ds.tokOpts)));
     writeLedger(join(dir, 'names.json'), built.ledger);
-    writeFileSync(join(dir, 'normalisation.json'), json({ entries: norm.entries, counts: norm.counts, unparsed: norm.unparsed, stale: ds.stale, ...(layoutImpact.length ? { layoutImpact } : {}), ...(built.warnings && built.warnings.length ? { warnings: built.warnings } : {}) }));
+    writeFileSync(join(dir, 'normalisation.json'), json({ entries: norm.entries, counts: norm.counts, unparsed: norm.unparsed, stale: ds.stale, ...(layoutImpact.length ? { layoutImpact } : {}), ...(built.warnings && built.warnings.length ? { warnings: built.warnings } : {}), ...(ds.hubPending && ds.hubPending.length ? { hubPending: ds.hubPending } : {}) }));
     writeFileSync(join(dir, 'questions.json'), json(questions));
     writeFileSync(join(dir, 'vd-rules.draft.json'), json(draft));
     writeFileSync(join(dir, 'coverage.json'), json(cov));
@@ -203,6 +305,7 @@ export const DS_EXT = {
       tokens: built.tokens, entries: norm.entries, questions, coverage: cov, counts: norm.counts, samples, crops,
       title: `Design system proposal: ${job.file}`, generated: new Date().toISOString(),
       answer: { rulesPath: state.rulesPath, rules: state.rules },
+      ...(ds.hubPending && ds.hubPending.length ? { hubPending: ds.hubPending } : {}),
     }));
     // R106: one count everywhere: the questions of questions.json the answer page shows (normalize questions and the
     // PROJECT confirmations), as next.mjs counts them; changes are counted apart (an answer may change many elements,

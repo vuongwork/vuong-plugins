@@ -1,0 +1,217 @@
+// plan 14 Task 9: ds of an app that uses the shared design system (hub): merged tokens.json with src, hub values win
+// through normalisation entries, near values ask with the hub value first, primitive names from the hub / app ledgers.
+// Pure parts always run; the ds run on app1.html needs the browser (VD_PLAYWRIGHT_FROM).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { normalize } from '../core/normalize.mjs';
+import { buildTokens, tokenMap } from '../core/tokens.mjs';
+import { sharedDesign } from '../core/ds.mjs';
+import { renderDsReport } from '../core/ds-report.mjs';
+import { emptyLedger, issueNames } from '../core/names-ledger.mjs';
+import { CHOICES_FILE } from '../core/hub-choices.mjs';
+
+const VD = 'vuong-design';
+let seq = 0;
+const use = (cat, prop, value, role, o = {}) => ({
+  screen: o.screen ?? 's1', node: o.node ?? `0.${seq++}`, cat, prop, value, raw: typeof value === 'number' ? `${value}px` : String(value),
+  role: `${cat}|${prop}|${role}`, ...o,
+});
+const inv = (uses) => ({ uses, vars: {} });
+const col = (hex) => ({ $type: 'color', $value: { colorSpace: 'srgb', components: [0, 0, 0], hex } });
+const roleTok = (alias, ext = {}) => ({ $type: 'color', $value: `{${alias}}`, $extensions: { [VD]: ext } });
+const hubOf = (tokens, names = null) => ({ dir: '/x/hub', exists: true, decl: { version: 1 }, tokens, names, components: {}, apps: [], lock: null, figmaState: null });
+const EMPTY_HUB = { dir: '/x/hub', exists: false, decl: null, tokens: null, names: null, components: {}, apps: [], lock: null, figmaState: null };
+const leaves = (o, p = [], out = []) => {
+  for (const [k, v] of Object.entries(o || {})) {
+    if (k.startsWith('$')) continue;
+    if (v && typeof v === 'object' && '$value' in v) out.push([[...p, k].join('.'), v]); else leaves(v, [...p, k], out);
+  }
+  return out;
+};
+const at = (tokens, path) => path.split('.').reduce((g, s) => g && g[s], tokens);
+const srcOf = (tokens, path) => at(tokens, path).$extensions[VD].src;
+
+// app: #ff0000 x3 (unnamed role div.x), #1a73e8 x2 (--color-primary), padding 16 x2
+function appUses() {
+  seq = 0;
+  return [
+    use('color', 'bg', '#ff0000', 'div.x|div.p'), use('color', 'bg', '#ff0000', 'div.x|div.p'), use('color', 'bg', '#ff0000', 'div.x|div.p'),
+    use('color', 'bg', '#1a73e8', 'a.btn|div.p', { token: '--color-primary' }), use('color', 'bg', '#1a73e8', 'a.btn|div.p', { token: '--color-primary' }),
+    use('space', 'paddingT', 16, 'div.card|div.p'), use('space', 'paddingT', 16, 'div.card|div.p'),
+  ];
+}
+function design(uses, hub, { choices = {}, ledger = null, themes = {}, figma = false, names = {} } = {}) {
+  const I = inv(uses);
+  const n = normalize(I, { version: 1, answers: {} }, { hub: { colors: [] } });
+  const s = sharedDesign(I, n.entries, { names, ledger, app: 'A2', hub, choices, themes, figma });
+  const built = buildTokens(I, s.entries, names, s.tokOpts);
+  return { I, s, built };
+}
+
+test('mergedTokens: shared and private tokens with src; private primitive path primitive.A2.color.c01', () => {
+  const hub = hubOf({
+    primitive: { color: { c01: col('#1a73e8') } },
+    role: { 'color-primary': roleTok('primitive.color.c01', { var: '--color-primary', themes: { Dark: '#8ab4f8' }, src: 'shared' }) },
+    component: {},
+  });
+  const { I, s, built } = design(appUses(), hub);
+  const T = built.tokens;
+  // the hub colour keeps its hub name; the app's own colour is private under primitive.A2 with its app number
+  assert.equal(at(T, 'primitive.color.c01').$value.hex, '#1a73e8');
+  assert.equal(srcOf(T, 'primitive.color.c01'), 'shared');
+  assert.equal(at(T, 'primitive.A2.color.c01').$value.hex, '#ff0000');
+  assert.equal(srcOf(T, 'primitive.A2.color.c01'), 'A2');
+  assert.equal(srcOf(T, 'primitive.A2.space.16'), 'A2');
+  assert.equal(at(T, 'primitive.color.c02'), undefined);
+  // a shared role keeps the hub path, aliases the hub primitive and takes the hub theme the app lacks (Review Focus 4)
+  const r = at(T, 'role.color-primary');
+  assert.equal(r.$value, '{primitive.color.c01}');
+  assert.equal(r.$extensions[VD].src, 'shared');
+  assert.deepEqual(r.$extensions[VD].themes, { Dark: '#8ab4f8' });
+  // every token has src; a private role keeps its path
+  for (const [p, t] of leaves(T)) assert.ok(['shared', 'A2'].includes(t.$extensions[VD].src), p);
+  const priv = leaves(T.role).filter(([, t]) => t.$extensions[VD].src === 'A2');
+  assert.deepEqual(priv.map(([, t]) => t.$value).sort(), ['{primitive.A2.color.c01}', '{primitive.A2.space.16}']);
+  // the css layer and the token map follow the merged names; tokenMap rebuilds the same tokens
+  assert.match(built.css, /--a2-color-c01: #ff0000;/);
+  assert.match(built.css, /--role-color-primary: var\(--color-c01\);/);
+  const m = tokenMap(I, T, s.entries, {}, s.tokOpts);
+  const privColor = `role.${priv.find(([, t]) => t.$value === '{primitive.A2.color.c01}')[0]}`;
+  assert.ok(Object.values(m.s1).some((n) => n.bg === privColor), JSON.stringify(m));
+  assert.ok(Object.values(m.s1).some((n) => n.bg === 'role.color-primary'));
+  // a choice 'private' for the Same colour keeps it private
+  const id = 'primitive:color:#1a73e8';
+  const { built: b2 } = design(appUses(), hub, { choices: { [id]: { value: '#1a73e8', hub: '#1a73e8', choice: 'private' } } });
+  assert.equal(at(b2.tokens, 'primitive.A2.color.c02').$value.hex, '#1a73e8');
+  assert.equal(srcOf(b2.tokens, 'primitive.A2.color.c02'), 'A2');
+  // without the shared option buildTokens is the 0.11.1 output (no src)
+  const plain = buildTokens(I, s.entries);
+  for (const [p, t] of leaves(plain.tokens)) assert.equal(t.$extensions[VD].src, undefined, p);
+});
+
+test('hub entries: an app colour #1A73E8 with the hub at #1565C0 (choice shared) gives an answered entry to #1565c0 with source hub', () => {
+  const hub = hubOf({
+    primitive: { color: { c01: col('#1a73e8'), c02: col('#1565c0') } },
+    role: { 'color-primary': roleTok('primitive.color.c02', { var: '--color-primary', src: 'shared' }) },
+    component: {},
+  });
+  // the app chose shared when the hub was still #1a73e8 (another app then changed the shared colour)
+  const choices = { 'role:role.color-primary': { value: '#1a73e8', hub: '#1a73e8', choice: 'shared' } };
+  const { s, built } = design(appUses(), hub, { choices });
+  const hubE = s.entries.filter((e) => e.source === 'hub');
+  assert.equal(hubE.length, 1);
+  assert.deepEqual([hubE[0].status, hubE[0].from, hubE[0].to, hubE[0].source, hubE[0].cat, hubE[0].prop], ['answered', '#1a73e8', '#1565c0', 'hub', 'color', 'bg']);
+  assert.equal(hubE[0].nodes.length, 2);
+  assert.deepEqual(s.pending, []);
+  // the app now uses the hub value: the role is shared and aliases the hub's c02
+  assert.equal(at(built.tokens, 'role.color-primary').$value, '{primitive.color.c02}');
+  assert.equal(srcOf(built.tokens, 'primitive.color.c02'), 'shared');
+  assert.equal(at(built.tokens, 'primitive.color.c01'), undefined);
+  // design-system.html names the source
+  const html = renderDsReport({ tokens: built.tokens, entries: s.entries, questions: [], title: 't', generated: 'x' });
+  assert.match(html, /shared design system/);
+  // a Different item with no record keeps the app value, no entry, no error
+  const { s: s2, built: b2 } = design(appUses(), hub);
+  assert.equal(s2.entries.filter((e) => e.source === 'hub').length, 0);
+  // (the primitive #1a73e8 is still Same with the hub's c01; the role keeps the app value, private)
+  assert.equal(srcOf(b2.tokens, 'primitive.color.c01'), 'shared');
+  assert.equal(srcOf(b2.tokens, 'role.color-primary'), 'A2');
+  assert.equal(at(b2.tokens, 'role.color-primary').$value, '{primitive.color.c01}');
+  // a Figma-source app: the hub value is not applied to its nodes; it is listed as not applied yet
+  const { s: s3 } = design(appUses(), hub, { choices, figma: true });
+  assert.equal(s3.entries.filter((e) => e.source === 'hub').length, 0);
+  assert.deepEqual(s3.pending.map((p) => [p.item, p.from, p.to]), [['role:role.color-primary', '#1a73e8', '#1565c0']]);
+  const html3 = renderDsReport({ tokens: {}, entries: s3.entries, questions: [], title: 't', generated: 'x', hubPending: s3.pending });
+  assert.match(html3, /not applied yet/);
+});
+
+test('near value: #1A73E9 asks with #1a73e8 (hub) recommended', () => {
+  seq = 0;
+  const uses = [use('color', 'bg', '#1a73e9', 'div.x|div.p'), use('color', 'bg', '#1a73e9', 'div.x|div.p')];
+  const r = normalize(inv(uses), { version: 1, answers: {} }, { hub: { colors: ['#1a73e8'] } });
+  const q = r.questions.find((x) => x.code === 'HUB_NEAR');
+  assert.ok(q, JSON.stringify(r.questions));
+  assert.equal(q.key, 'hub|color|#1a73e9|#1a73e8');
+  assert.equal(q.options[0], '#1a73e8');
+  assert.equal(q.default, '#1a73e8');
+  assert.equal(q.recommended, '#1a73e8');
+  assert.match(q.text, /shared design system/);
+  assert.deepEqual(r.entries.map((e) => [e.code, e.status, e.from, e.to]), [['HUB_NEAR', 'ask', '#1a73e9', '#1a73e9']]);
+  const a = normalize(inv(uses), { version: 1, answers: { 'hub|color|#1a73e9|#1a73e8': '#1a73e8' } }, { hub: { colors: ['#1a73e8'] } });
+  assert.deepEqual(a.entries.map((e) => [e.code, e.status, e.to]), [['HUB_NEAR', 'answered', '#1a73e8']]);
+  // a far colour and a project without a hub ask nothing
+  assert.equal(normalize(inv(uses), { version: 1, answers: {} }, { hub: { colors: ['#00ff00'] } }).questions.length, 0);
+  assert.deepEqual(normalize(inv(uses), { version: 1, answers: {} }), normalize(inv(uses)));
+  assert.equal(normalize(inv(uses)).questions.length, 0);
+});
+
+test('a shared primitive takes the hub ledger name; a private one keeps its app ledger number under primitive.A2.color', () => {
+  // hub: #1a73e8 is the hub's c07 (issued by A1); app ledger: #1a73e8 = 1, #ff0000 = 3
+  const hubLedger = issueNames(emptyLedger(), 'color', ['#aaaaaa', '#bbbbbb', '#cccccc', '#dddddd', '#eeeeee', '#111111', '#1a73e8'], { by: 'A1', at: '2026-12-01' }).ledger;
+  const hub = hubOf({ primitive: { color: { c07: col('#1a73e8') } }, role: {}, component: {} }, hubLedger);
+  let app = issueNames(emptyLedger(), 'color', ['#1a73e8', '#00aa66', '#ff0000']).ledger;
+  const { built } = design(appUses(), hub, { ledger: app });
+  assert.equal(at(built.tokens, 'primitive.color.c07').$value.hex, '#1a73e8');
+  assert.equal(at(built.tokens, 'primitive.A2.color.c03').$value.hex, '#ff0000');
+  assert.deepEqual(Object.keys(built.tokens.primitive.A2.color), ['c03']);
+  // the app ledger stays the 0.11.1 one (no meta), numbers unchanged
+  assert.equal(built.ledger.meta, undefined);
+  assert.deepEqual(built.ledger.color, { '#1a73e8': 1, '#00aa66': 2, '#ff0000': 3 });
+  app = built.ledger;
+  // the first app (no hub folder yet): every primitive private
+  const { built: b0 } = design(appUses(), EMPTY_HUB, { ledger: app });
+  assert.deepEqual(Object.keys(b0.tokens.primitive), ['A2']);
+  assert.equal(at(b0.tokens, 'primitive.A2.color.c01').$value.hex, '#1a73e8');
+});
+
+// ---- the ds run (browser) --------------------------------------------------------------------------------------------
+
+const skipPw = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
+let browser = null;
+const tmps = [];
+before(async () => { if (!skipPw) { const { launchBrowser } = await import('../core/browser.mjs'); browser = await launchBrowser(); } });
+after(async () => { if (browser) await browser.close(); for (const d of tmps) rmSync(d, { recursive: true, force: true }); });
+
+test('ds run with --shared on app1.html: tokens.json has src on every token; a second run writes the same bytes', { skip: skipPw }, async () => {
+  const { main } = await import('../core/ds.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'vd-ds-shared-'));
+  tmps.push(root);
+  const dir = join(root, 'app1');
+  mkdirSync(dir, { recursive: true });
+  copyFileSync(new URL('./fixtures/ds-mini.html', import.meta.url), join(dir, 'app1.html'));
+  writeFileSync(join(dir, 'vd-project.json'), JSON.stringify({ version: 1, html: 'app1.html', root: '.scr', out: 'ds', webFonts: false, shared: '../hub', app: 'A1' }));
+  // the hub: the chip blue, and role ink at #111111 that this app chose to share when it was #222222
+  const hubDir = join(root, 'hub');
+  mkdirSync(hubDir, { recursive: true });
+  writeFileSync(join(hubDir, 'vd-shared.json'), JSON.stringify({ version: 1 }));
+  writeFileSync(join(hubDir, 'tokens.json'), JSON.stringify({
+    primitive: { color: { c01: col('#1a73e8'), c02: col('#111111') } },
+    role: { ink: roleTok('primitive.color.c02', { var: '--ink', src: 'shared' }) }, component: {},
+  }));
+  writeFileSync(join(dir, CHOICES_FILE), JSON.stringify({ v: 1, choices: { 'role:role.ink': { value: '#222222', hub: '#222222', choice: 'shared' } } }));
+  const fonts = ['Inter', 'Georgia'];
+  const fm = { available: fonts, substitute: (f) => (fonts.includes(String(f).trim().replace(/^["']|["']$/g, '')) ? f : 'Georgia') };
+  const files = ['tokens.json', 'tokens.css', 'token-map.json', 'normalisation.json', 'questions.json', 'names.json'];
+  const runOnce = async () => {
+    const lines = [];
+    const code = await main(['--project', join(dir, 'vd-project.json')], { fontMap: fm, browser, log: (m) => lines.push(String(m)), cwd: dir });
+    assert.equal(code, 0, lines.join('\n'));
+    return Object.fromEntries(files.map((f) => [f, readFileSync(join(dir, 'ds', f), 'utf8')]));
+  };
+  const a = await runOnce();
+  const T = JSON.parse(a['tokens.json']);
+  const all = leaves(T);
+  assert.ok(all.length > 5);
+  for (const [p, t] of all) assert.ok(['shared', 'A1'].includes(t.$extensions[VD].src), `${p}: ${t.$extensions[VD].src}`);
+  assert.equal(srcOf(T, 'primitive.color.c01'), 'shared');
+  assert.equal(srcOf(T, 'role.ink'), 'shared');
+  assert.equal(T.role.ink.$value, '{primitive.color.c02}');
+  const norm = JSON.parse(a['normalisation.json']);
+  assert.ok(norm.entries.some((e) => e.source === 'hub' && e.from === '#222222' && e.to === '#111111'), a['normalisation.json']);
+  assert.match(readFileSync(join(dir, 'ds', 'design-system.html'), 'utf8'), /shared design system/);
+  const b = await runOnce();
+  for (const f of files) assert.equal(b[f], a[f], f);
+});

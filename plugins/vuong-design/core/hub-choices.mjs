@@ -1,16 +1,19 @@
 // Choices kept across runs (plan 14 Task 6, spec §7.2, rulings R14-2 / R14-4). Pure but for the two file functions.
 //
-// <app out>/vd-shared-choices.json (CHOICES_FILE) = { v: 1, choices: { [item id]: { value, hub, choice } } }, written by the
-// review page (Task 8) only. `value` = valueSig(item) (the app side of the compare Item: the token value, or a component's
-// signature plus its state difference), `hub` = item.hub (hub value / signature, null for New).
+// <app out>/vd-shared-choices.json (CHOICES_FILE) = { v: 1, choices: { [item id]: { value, hub, choice, themes? } } }, written by
+// the review page (Task 8) only. `value` = valueSig(item) (the app side of the compare Item: the token value, or a component's
+// signature plus its state difference), `hub` = item.hub (hub value / signature, null for New), `themes` (Task 13, spec §13)
+// = item.appModes, the app's own theme values of a role at the choice (modes sorted; absent when the item has none).
 // readChoices(path) -> { v: 1, choices } ({} when the file is missing or not usable).
 // writeChoices(path, c) -> true when written, false when the bytes would not change. c = { v, choices } (or a bare map of
 //   choices); ids sorted, JSON with 2 spaces and a final newline.
 // valueSig(item) / choiceRecord(item, choice) -> what a saved choice stores.
 // CHOICE_OPTIONS(item) -> the choice ids allowed for the item's group; CHOICE_DEFAULT(item) -> the default or undefined.
+// themesKept(rec, item) -> false when the record has `themes` and the item's appModes differ (the app changed a theme value
+//   itself since the choice: asked again, the hub does not win, ds.mjs).
 // openItems(items, choices) -> the items still to decide: every item whose saved choice is missing, not allowed for its
-//   group or made for another value / hub (it asks again, no choice applied); each carries `default` (Same shared, New
-//   private, Different none).
+//   group, made for another value / hub, or for other app theme values (themesKept) (it asks again, no choice applied);
+//   each carries `default` (Same shared, New private, Different none).
 // openCounts(items, choices) -> { decide, confirm } (final review I6): open items with no default / with a default.
 // withDependencies(items, picks, components) -> { picks, added }: picks = { [item id]: choice }; components = { [name]:
 //   enriched component } (template node tree { tag|t, kids, bind: { slot: token path } }, variants[].bind, bind). A component
@@ -31,7 +34,11 @@ export const CHOICE_DEFAULT = (it) => DEFAULTS[groupOf(it)];
 export function valueSig(it) {
   return it.states ? `${it.app}|states:${JSON.stringify([it.states.appOnly || [], it.states.hubOnly || []])}` : String(it.app);
 }
-export const choiceRecord = (it, choice) => ({ value: valueSig(it), hub: it.hub ?? null, choice });
+const sortedModes = (m) => Object.fromEntries(Object.keys(m).sort(cmp).map((k) => [k, m[k]]));
+export const choiceRecord = (it, choice) => ({ value: valueSig(it), hub: it.hub ?? null, choice, ...(it.appModes ? { themes: sortedModes(it.appModes) } : {}) });
+// Task 13: the app's theme values are what they were at the choice (a record without `themes`, made before 0.12.0 or for an
+// item with no theme pages, always matches)
+export const themesKept = (rec, it) => !rec || rec.themes === undefined || JSON.stringify(sortedModes(rec.themes)) === JSON.stringify(sortedModes(it.appModes || {}));
 
 export function readChoices(path) {
   const empty = { v: 1, choices: {} };
@@ -44,7 +51,7 @@ export function readChoices(path) {
 
 export function writeChoices(path, c) {
   const map = c && c.choices && typeof c.choices === 'object' ? c.choices : c || {};
-  const sorted = Object.fromEntries(Object.keys(map).sort(cmp).map((k) => [k, { value: map[k].value, hub: map[k].hub ?? null, choice: map[k].choice }]));
+  const sorted = Object.fromEntries(Object.keys(map).sort(cmp).map((k) => [k, { value: map[k].value, hub: map[k].hub ?? null, choice: map[k].choice, ...(map[k].themes && typeof map[k].themes === 'object' ? { themes: sortedModes(map[k].themes) } : {}) }]));
   const text = `${JSON.stringify({ v: 1, choices: sorted }, null, 2)}\n`;
   if (existsSync(path) && readFileSync(path, 'utf8') === text) return false;
   mkdirSync(dirname(path), { recursive: true });
@@ -57,7 +64,7 @@ export function openItems(items, choices) {
   const out = [];
   for (const it of items) {
     const s = saved[it.id];
-    if (s && s.value === valueSig(it) && (s.hub ?? null) === (it.hub ?? null) && CHOICE_OPTIONS(it).includes(s.choice)) continue;
+    if (s && s.value === valueSig(it) && (s.hub ?? null) === (it.hub ?? null) && CHOICE_OPTIONS(it).includes(s.choice) && themesKept(s, it)) continue;
     const d = CHOICE_DEFAULT(it);
     out.push(d === undefined ? { ...it } : { ...it, default: d });
   }

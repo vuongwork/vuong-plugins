@@ -61,7 +61,7 @@ import { rulesDsKey } from './gates.mjs';
 import { readProject } from './project-file.mjs';
 import { readHub } from './hub.mjs';
 import { compareHub, primitives, roles, stripAppPrefix } from './hub-compare.mjs';
-import { readChoices, openItems, CHOICE_DEFAULT, CHOICES_FILE, valueSig } from './hub-choices.mjs';
+import { readChoices, openItems, CHOICE_DEFAULT, CHOICES_FILE, valueSig, themesKept } from './hub-choices.mjs';
 import { parseColor, toHex } from './color.mjs';
 import { appThemes } from './shared.mjs';
 
@@ -133,7 +133,9 @@ const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : 
 //      and whose saved choice is `shared`, only when the app side is unchanged since that choice (record value =
 //      valueSig(item)) and the hub side changed (record hub != item.hub); a role Different only in a theme value
 //      (item.mode) wins when the record value is the app's base value. A changed app value is left to the review page
-//      (the item is open; ds keeps the app value). Base value: hubEntries (normalize.mjs) gives colour / number roles
+//      (the item is open; ds keeps the app value). Task 13: no win either when the record keeps the app's theme values
+//      (`themes`) and the app's own theme values now differ (hub-choices.mjs themesKept; an old record without them wins
+//      as before). Base value: hubEntries (normalize.mjs) gives colour / number roles
 //      answered entries, source 'hub' (a retargeted answered question gets `hub` = the value now applied; a question
 //      whose ask entries the hub took over entirely gets resolved and `hub`); Task 12 (user 2026-12-03): typography /
 //      shadow roles too (hubValueOf: the hub value resolved from the hub tokens; entries for family, size, weight, line
@@ -190,6 +192,8 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
     if (it.kind !== 'role' || it.group !== 'diff' || it.states) return false;
     const rec = recOf(it, rt0);
     if (!rec || rec.choice !== 'shared') return false;
+    // Task 13 (spec §13): a theme value the app changed itself since the choice is asked again (the app value is kept)
+    if (!themesKept(rec, it)) return false;
     // (rec.hub may be the old hub value, or the hub value saved after an earlier win: both mean "follow the hub")
     if (!it.mode) return rec.value === valueSig(it);
     const t = rt0.get(it.id), a = t && appRoles0.get(t.key);

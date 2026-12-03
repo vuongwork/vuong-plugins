@@ -62,3 +62,29 @@ test('withDependencies: promoting Card promotes its New role tokens', () => {
   assert.deepEqual(again.added, []);
   assert.deepEqual(withDependencies(items, { 'component:Card': 'private' }, comps).added, []);
 });
+
+// Task 13 (spec §13, user 2026-12-03): the record keeps the app's own theme values (item.appModes) next to `value`
+test('choiceRecord keeps the app theme values (themes); writeChoices writes them sorted; a record without them stays as it was', async () => {
+  const { choiceRecord } = await import('../core/hub-choices.mjs');
+  const it = { ...same, appModes: { Dark: '#8ab4f8ff', Contrast: '#000000ff' } };
+  assert.deepEqual(choiceRecord(it, 'shared'), { value: valueSig(it), hub: it.hub, choice: 'shared', themes: { Contrast: '#000000ff', Dark: '#8ab4f8ff' } });
+  assert.deepEqual(choiceRecord(same, 'shared'), { value: valueSig(same), hub: same.hub, choice: 'shared' });
+  const f = path.join(tmp(), CHOICES_FILE);
+  writeChoices(f, { [it.id]: choiceRecord(it, 'shared'), [fresh.id]: { value: valueSig(fresh), hub: null, choice: 'private' } });
+  const txt = fs.readFileSync(f, 'utf8');
+  assert.ok(txt.indexOf('"Contrast"') < txt.indexOf('"Dark"'));
+  const back = readChoices(f).choices;
+  assert.deepEqual(back[it.id].themes, { Contrast: '#000000ff', Dark: '#8ab4f8ff' });
+  assert.equal('themes' in back[fresh.id], false);
+});
+
+test('openItems: a record whose app theme values differ from the item\'s is open again; an old record without themes is not', () => {
+  const it = { ...same, appModes: { Dark: '#8ab4f8ff' } };
+  const rec = { value: valueSig(it), hub: it.hub, choice: 'shared' };
+  assert.deepEqual(openItems([it], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } }), []);
+  const r = openItems([{ ...it, appModes: { Dark: '#7799ffff' } }], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } });
+  assert.deepEqual(r.map((i) => [i.id, i.default]), [[it.id, 'shared']]);
+  // a mode the app added since the record counts as a change too
+  assert.equal(openItems([{ ...it, appModes: { Dark: '#8ab4f8ff', Contrast: '#000000ff' } }], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } }).length, 1);
+  assert.deepEqual(openItems([it], { [it.id]: rec }), []);
+});

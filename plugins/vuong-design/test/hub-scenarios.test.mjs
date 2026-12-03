@@ -13,7 +13,7 @@ import { main as sharedMain, componentSources, loadApp } from '../core/shared.mj
 import { startAnswerServer } from '../core/answer.mjs';
 import { readProject } from '../core/project-file.mjs';
 import { readHub, hubSig } from '../core/hub.mjs';
-import { readChoices, CHOICES_FILE } from '../core/hub-choices.mjs';
+import { readChoices, openItems, CHOICES_FILE } from '../core/hub-choices.mjs';
 import { affectedScreens } from '../core/hub-impact.mjs';
 import { nextSteps } from '../core/next.mjs';
 import { normalize } from '../core/normalize.mjs';
@@ -33,10 +33,12 @@ const DEFAULT_COMPS = [{ name: 'Button', role: 'primary', kids: 1 }, { name: 'Ca
 
 // one app folder <root>/<code lower case>: two screens <code>-01 / <code>-02, each with one instance of every component;
 // colors = { key: hex } -> role.color-<key> (CSS variable --color-<key>); comps = [{ name, role (colour key), kids }]
-function makeApp(root, code, { colors = { primary: '#1a73e8', surface: '#ffffff' }, comps = DEFAULT_COMPS } = {}) {
+// dark = the Dark theme page's --color-primary (Task 13): vd-project `themes: { Dark: 'dark.html' }`
+function makeApp(root, code, { colors = { primary: '#1a73e8', surface: '#ffffff' }, comps = DEFAULT_COMPS, dark } = {}) {
   const dir = path.join(root, code.toLowerCase()), out = path.join(dir, 'out');
   const screens = [`${code}-01`, `${code}-02`];
-  json(path.join(dir, 'vd-project.json'), { version: 1, html: 'app.html', out: 'out', shared: '../ds-shared', app: code });
+  json(path.join(dir, 'vd-project.json'), { version: 1, html: 'app.html', out: 'out', shared: '../ds-shared', app: code, ...(dark ? { themes: { Dark: 'dark.html' } } : {}) });
+  if (dark) setDark(dir, dark);
   fs.writeFileSync(path.join(dir, 'app.html'), '<html></html>');
   tick(path.join(dir, 'app.html'));
   const map = {};
@@ -49,6 +51,8 @@ function makeApp(root, code, { colors = { primary: '#1a73e8', surface: '#ffffff'
   fakeDs(app);
   return app;
 }
+
+const setDark = (dir, hex) => fs.writeFileSync(path.join(dir, 'dark.html'), `<style>:root { --color-primary: ${hex}; }</style>`);
 
 // what ds (and cmp) write for the app with the hub as it is now: the hub tokens and components this app uses (apps.json
 // `uses`) are the hub's (src shared; a role whose own value differs carries appValue), the others are the app's own
@@ -251,6 +255,43 @@ test('case e: A2 edits a shared colour', async () => {
   fakeDs(a1);
   { const c1 = await compare(a1); assert.deepEqual([c1.decide, c1.confirm], [0, 0]); }
   settled(a1);
+});
+
+test('Task 13: a theme value A2 changes itself after a hub theme win is asked again; the page saves A2\'s theme values', async () => {
+  const root = tmp();
+  const a1 = await firstApp(root, 'A1', { dark: '#8ab4f8' });
+  assert.deepEqual(readHub(a1.hub).tokens.role['color-primary'].$extensions[VD].themes, { Dark: '#8ab4f8' });
+  // A2 joins with the same Dark value: Same, saved by the page with A2's own theme values
+  const a2 = makeApp(root, 'A2', { dark: '#8ab4f8' });
+  const rep = await review(a2);
+  assert.equal(groups(rep.items, 'role')['role.color-primary'], 'same');
+  const rec = () => readChoices(path.join(a2.dir, CHOICES_FILE)).choices['role:role.color-primary'];
+  assert.deepEqual([rec().choice, rec().themes], ['shared', { Dark: '#8ab4f8' }]);
+  // A1 changes the shared Dark value for every app
+  setDark(a1.dir, '#99ccff');
+  fakeDs(a1);
+  await review(a1, () => ({ 'role:role.color-primary': 'edit-shared' }));
+  assert.deepEqual(readHub(a1.hub).tokens.role['color-primary'].$extensions[VD].themes, { Dark: '#99ccff' });
+  // ds of A2 (pure steps), its Dark page as given
+  const dsA2 = () => {
+    let seq = 0;
+    const use = (value, token) => ({ screen: 'A2-01', node: `0.${seq++}`, cat: 'color', prop: 'bg', value, raw: value, role: `color|bg|div.${token}|div.p`, token: `--color-${token}` });
+    const inv = { uses: [use('#1a73e8', 'primary'), use('#1a73e8', 'primary'), use('#ffffff', 'surface'), use('#ffffff', 'surface')], vars: {} };
+    const n = normalize(inv, { version: 1, answers: {} });
+    const choices = readChoices(path.join(a2.dir, CHOICES_FILE));
+    const s = sharedDesign(inv, n.entries, { app: 'A2', hub: readHub(a2.hub), choices, themes: loadApp(readProject(a2.project)).themes, questions: n.questions });
+    return { s, choices, tok: buildTokens(inv, s.entries, {}, s.tokOpts).tokens.role['color-primary'].$extensions[VD] };
+  };
+  // A2's Dark unchanged: the hub wins (HUB-THEME listed)
+  const w = dsA2();
+  assert.deepEqual([w.tok.src, w.tok.themes], ['shared', { Dark: '#99ccff' }]);
+  assert.deepEqual(w.s.themeWins.map((x) => [x.mode, x.from, x.to]), [['Dark', '#8ab4f8', '#99ccff']]);
+  // A2 edits its own Dark page: no win, A2's value kept, the item is open to decide
+  setDark(a2.dir, '#7799ff');
+  const c = dsA2();
+  assert.deepEqual([c.tok.src, c.s.themeWins], ['A2', []]);
+  const open = openItems(c.s.items, c.choices).find((i) => i.id === 'role:role.color-primary');
+  assert.deepEqual([open.group, open.mode, open.default], ['diff', 'Dark', undefined]);
 });
 
 test('case f: A1 and A2 in parallel, no first app', async () => {

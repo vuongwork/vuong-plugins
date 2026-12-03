@@ -15,8 +15,10 @@
 //   tokens = tokens.json; components = components.json's list (or the file object); themes = { mode: { '--var': value } };
 //   share = names the app proposes to share (default: its component names that do not start with its own prefix).
 //   Item = { id, kind: 'primitive' | 'role' | 'component', group: 'same' | 'new' | 'diff', name, app, hub,
-//            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode?, hubModes? }
+//            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode?, hubModes?, appModes? }
 //   hubModes (a role the hub has with themes): { mode: hex } the hub's theme values at this compare (Task 11).
+//   appModes (Task 13; a role of both sides with a CSS variable, in a project with theme pages): { mode: hex } the app's
+//   own value of every theme page that sets the variable ({} when none); the saved choice keeps it as `themes`.
 //   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same (a composite value is read without the app segment of its aliases, {primitive.A2.x} = {primitive.x}, Task 11).
 //   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
 //   token's var is compared with the hub token's var; a role with no var by its path (a hub role with no var renamed
@@ -103,6 +105,7 @@ export function valueOf(tok) {
   if (v && typeof v === 'object' && 'value' in v) return String(v.value);
   return typeof v === 'string' ? v : JSON.stringify(v);
 }
+const themeHex = (av) => (Array.isArray(av) ? toHex({ r: av[0], g: av[1], b: av[2], a: av[3] ?? 1 }) : norm(av));
 const norm = (s) => (typeof s === 'string' && /^#[0-9a-f]{3,8}$/i.test(s) ? toHex(parseColor(s)) : s);
 
 function flat(tokens) {
@@ -180,6 +183,7 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
   // roles
   const hr = roles(H.tokens, app, true);
   const ar = roles(tokens, app, false);
+  const modes = Object.keys(themes || {}).sort(cmp);
   for (const [key, a] of ar) {
     const id = `role:${a.path}`;
     const h = hr.get(key);
@@ -192,7 +196,7 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
       // plan 14 Task 9: a role the hub won carries the hub themes it follows (appThemes = its own, before the win)
       const av = ae.appThemes && ae.themes && ae.themes[m] !== undefined ? ae.themes[m] : themes[m] && varName !== undefined ? themes[m][varName] : undefined;
       if (av === undefined) { missing.push(m); continue; }
-      const an = Array.isArray(av) ? toHex({ r: av[0], g: av[1], b: av[2], a: av[3] ?? 1 }) : norm(av);
+      const an = themeHex(av);
       if (an !== norm(hv)) { group = 'diff'; appV = an; hubV = norm(hv); mode = m; break; }
     }
     // plan 14 Task 9: the app side of a role the hub won is the app's own value (ds wrote it as appValue)
@@ -203,6 +207,11 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
     // Task 11 fix 1: the hub's theme values at this compare (next.mjs tells a later hub change from them)
     const hm = Object.entries(h.themes || {}).sort((x, y) => cmp(x[0], y[0]));
     if (hm.length) it.hubModes = Object.fromEntries(hm.map(([m, v]) => [m, norm(v)]));
+    // Task 13: the app's own theme values of the role (its theme pages), kept by the saved choice (hub-choices.mjs)
+    if (modes.length && varName !== undefined) {
+      it.appModes = {};
+      for (const m of modes) { const av = themes[m] && themes[m][varName]; if (av !== undefined) it.appModes[m] = themeHex(av); }
+    }
     items.push(it);
   }
 

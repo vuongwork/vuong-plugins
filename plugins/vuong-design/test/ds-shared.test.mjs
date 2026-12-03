@@ -757,3 +757,84 @@ test('design-data of an app with hub wins: every node value equals the value of 
   assert.deepEqual([tn.font.ff, parseFloat(tn.font.fs), Number(tn.font.fw), Number(tn.font.lh), parseFloat(tn.font.ls)], ['Arial', 18, 700, 26, 0.5]);
   assert.ok([...title.values()].some((n) => n.paint && n.paint.shadow === SH_HUB15));
 });
+
+// ---- Task 13 (spec §13, user 2026-12-03): a theme value the app changes after a hub win is asked again ----------------
+
+// the hub changed the Dark value of role.color-primary (#8ab4f8 -> #99ccff); the app's record of `shared` was made when
+// both had #8ab4f8 (themes = the app's own theme values then)
+const T13_HUB = () => hubOf({
+  primitive: { color: { c01: col('#1a73e8') } },
+  role: { 'color-primary': roleTok('primitive.color.c01', { var: '--color-primary', themes: { Dark: '#99ccff' }, src: 'shared' }) },
+  component: {},
+});
+const T13_REC = { value: '#1a73e8', hub: '#1a73e8', choice: 'shared', themes: { Dark: '#8ab4f8' } };
+
+test('Task 13: compare items of a project with themes carry the app\'s own theme values (appModes)', () => {
+  const it = itemOf(appUses(), T13_HUB(), 'role:role.color-primary', { Dark: { '--color-primary': '#8ab4f8' } });
+  assert.deepEqual([it.group, it.mode, it.appModes], ['diff', 'Dark', { Dark: '#8ab4f8' }]);
+  assert.equal('appModes' in itemOf(appUses(), T13_HUB(), 'role:role.color-primary'), false);
+});
+
+test('Task 13: theme win kept while the app\'s own Dark value is unchanged', () => {
+  const themes = { Dark: { '--color-primary': '#8ab4f8' } };
+  const { s, built } = design(appUses(), T13_HUB(), { choices: { 'role:role.color-primary': T13_REC }, themes });
+  const r = at(built.tokens, 'role.color-primary').$extensions[VD];
+  assert.deepEqual([r.src, r.themes, r.appThemes], ['shared', { Dark: '#99ccff' }, { Dark: '#8ab4f8' }]);
+  assert.deepEqual(s.themeWins, [{ path: 'role.color-primary', mode: 'Dark', from: '#8ab4f8', to: '#99ccff' }]);
+});
+
+test('Task 13: the app changes its own Dark value after a theme win: the item is open again (to decide), ds keeps the app value', () => {
+  const themes = { Dark: { '--color-primary': '#7799ff' } };
+  const choices = { 'role:role.color-primary': T13_REC };
+  const { s, built } = design(appUses(), T13_HUB(), { choices, themes });
+  const r = at(built.tokens, 'role.color-primary').$extensions[VD];
+  assert.equal(r.src, 'A2');
+  assert.equal(r.appThemes, undefined);
+  assert.deepEqual(s.themeWins, []);
+  const open = openItems(s.items, choices).find((i) => i.id === 'role:role.color-primary');
+  assert.ok(open);
+  assert.equal(open.default, undefined);
+  // design-system.html lists no HUB-THEME line for it
+  assert.doesNotMatch(renderDsReport({ tokens: built.tokens, entries: s.entries, hubThemes: s.themeWins }), /theme value/);
+  // a base win (hub base changed) is not taken either while the app's Dark differs from its record
+  const hub2 = hubOf({
+    primitive: { color: { c01: col('#1a73e8'), c02: col('#1565c0') } },
+    role: { 'color-primary': roleTok('primitive.color.c02', { var: '--color-primary', themes: { Dark: '#8ab4f8' }, src: 'shared' }) },
+    component: {},
+  });
+  const b = design(appUses(), hub2, { choices, themes });
+  assert.equal(b.s.entries.filter((e) => e.source === 'hub').length, 0);
+  assert.equal(at(b.built.tokens, 'role.color-primary').$extensions[VD].src, 'A2');
+  assert.ok(openItems(b.s.items, choices).some((i) => i.id === 'role:role.color-primary'));
+});
+
+test('Task 13: an old record without themes behaves as before (hub wins)', () => {
+  const themes = { Dark: { '--color-primary': '#7799ff' } };
+  const { themes: _drop, ...old } = T13_REC;
+  const { s, built } = design(appUses(), T13_HUB(), { choices: { 'role:role.color-primary': old }, themes });
+  const r = at(built.tokens, 'role.color-primary').$extensions[VD];
+  assert.deepEqual([r.src, r.themes, r.appThemes], ['shared', { Dark: '#99ccff' }, { Dark: '#7799ff' }]);
+  assert.deepEqual(s.themeWins, [{ path: 'role.color-primary', mode: 'Dark', from: '#7799ff', to: '#99ccff' }]);
+});
+
+test('Task 13: the theme win cycle keeps the record (with themes) and the win; a later app change of Dark opens the item', async () => {
+  const hub = T13_HUB();
+  const page = (hex) => `<style>:root { --color-primary: ${hex}; }</style>`;
+  const c = await cycle(appUses(), hub, { themes: { Dark: { '--color-primary': '#8ab4f8' } }, themePage: page('#8ab4f8') });
+  writeChoices(c.cf, { 'role:role.color-primary': T13_REC });
+  c.ds(readChoices(c.cf));
+  const sh1 = await c.step();
+  c.save(sh1.items);
+  assert.deepEqual(readChoices(c.cf).choices['role:role.color-primary'].themes, { Dark: '#8ab4f8' });
+  const r2 = c.ds(readChoices(c.cf));
+  assert.equal(r2.built.tokens.role['color-primary'].$extensions[VD].src, 'shared');
+  // the app edits its Dark theme page
+  const d = await cycle(appUses(), hub, { themes: { Dark: { '--color-primary': '#7799ff' } }, themePage: page('#7799ff') });
+  writeChoices(d.cf, readChoices(c.cf));
+  const r3 = d.ds(readChoices(d.cf));
+  assert.equal(r3.built.tokens.role['color-primary'].$extensions[VD].src, 'A2');
+  const sh3 = await d.step();
+  assert.equal(sh3.decide, 1);
+  const it3 = openItems(sh3.items, readChoices(d.cf)).find((i) => i.id === 'role:role.color-primary');
+  assert.deepEqual([it3.group, it3.mode, it3.default], ['diff', 'Dark', undefined]);
+});

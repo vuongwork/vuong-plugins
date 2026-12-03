@@ -82,7 +82,7 @@ node core/source.mjs --project <vd-project.json> [--out <ds out>] [--route bridg
 - **bridge** (default): one bridge run on `source.file` (plugin "vuong-design bridge" open in Figma Desktop): a list job, then per screen a read job and a PNG shot (scale 2). A read cut by its time budget is sent again with 8 s, 30 s, 120 s. The file's variables and styles come once, with the list job, not with every read (on the measured test file they were 94.8 KB of each ~113 KB read: the 6 reads below go from 678 KB to about 204 KB); each `read-NN.json` still holds them.
 - **courier** (`--route courier`, or `"source": { "route": "courier" }` in the project; the command line wins; no Figma Desktop): rounds, each ending with the line to run next: `--route courier` writes the scripts into `<out>/source/figma/` (`<key>.js`, `<key>.png`, `<key>.run.js`, `carrier.js`, `src-clean.js`) and prints the agent line; `--ingest` after the list (`src-list`) gives one read per screen (`src-read-<k>`, all sent in one wave, by carrier like `figma.mjs` scripts); `--ingest` after the reads checks them (a missing or cut one is named and sent again with the next budget) and prints one `get_screenshot` per screen (1x, saved as `figma/shot-<k>.png`; a Figma source's pictures are only shown); the last `--ingest` writes `read.json` as the bridge does and asks for `figma/src-clean.js` to be sent with `use_figma` (typed, 416 B measured). Results go to `<out>/source/figma/results/` as `<key>.json` (short, typed) or `<key>.png` (carrier). State is in `figma/state.json` (`step`: list, read, shots, done); `next.mjs` prints `--ingest` while a round is in progress. Agent: `vuong-design:vd-figma-courier`.
   - **What it leaves in the Figma file**: nothing visible. The runner (`crun` / `crunv`, root shared plugin data, invisible) stays installed, the same one `figma.mjs` installs, so a later read or build saves the install call. `src-clean.js` removes only this read's result frames (`vd-result src-...`, so a `figma.mjs` run half way on the same file keeps its own) and the page `_vd-carriers` when it is then empty and not the only page. No layer, variable or style is changed. Whether Figma keeps the uploaded script images (the PNGs) in the file after the frames are removed: not known (not measured).
-- **Read-only**: the jobs only read (no `create*`, no `set*`, no plugin data). Nothing is written to the Figma file.
+- **Read-only**: the read jobs only read (no `create*`, no `set*`, no plugin data). On the bridge route nothing is written to the Figma file; on the courier route only the carrier's own frames and runner, as above.
 - Output `<out>/source/`: `read-NN.json` (never read by the model), `shot-NN.png`, `images/`, `decl.json`, `read.json`. stdout is at most 15 lines.
 - **Failed screens**: `read.json` marks them `failed`, stdout names them and the cause, exit 1 and `next.mjs` stays at the source step; run `source.mjs` again (the screens read are kept); on the courier route, once the round is done, that is `--route courier` (`--ingest` exits with "nothing to ingest"). `ds` reports them as `sourceFailed` in `report.json`.
 
@@ -94,6 +94,18 @@ Mapping, in short:
 - Raster (PNG of the node, not rebuilt; R5): mask, boolean operation, a node or fill blend mode other than normal, a solid fill above a gradient / image fill, and only for a node with no text below it (its subtree is then not read). The screen itself is never one. A node with text below keeps its structure; the paint it cannot carry is noted and listed in `paint.unsupported`.
 - 2 or more solid fills (a base colour plus a tint) become one background colour, composited exactly (alpha over, bottom first: `a = as + ad(1 - as)`, `c = (cs·as + cd·ad(1 - as)) / a`).
 - One width only: the A/B size rules are skipped for these screens (`counts.oneWidthSkipped`) instead of guessing.
+
+Measured both routes on the same file (2026-12-03, 6 screens, page `T8 Screens` of the test file; Sonnet courier agent, one agent resumed per round):
+
+| | bridge | courier (carrier) |
+|---|---|---|
+| wall time, whole read | 11.4 s | 161.3 s (list round 35.9 s incl. `carrier.js`; reads round 80.6 s; `get_screenshot` + curl round 24.2 s; plus the `--ingest` runs between rounds) |
+| `use_figma` calls | 0 (13 bridge jobs) | 9: `carrier.js` 1, `src-list` 1, `src-read-NN` 6, `src-clean.js` 1; plus 6 `get_screenshot` |
+| downloaded / written | `read-NN.json` 678 KB | result carriers 208.1 KB (`src-list` 95.2 KB with the file block, reads 9.0-24.8 KB each) |
+| shots | 2x, 720 x 1600, 272.9 KB | 1x, 360 x 800, 138.7 KB |
+| `read-NN.json`, `decl.json` | | byte for byte equal to the bridge's (6/6, same hash in `read.json`) |
+| ds / cmp | 0.29 s | 0.24 s; `ir.json`, `spec-norm-*`, `tokens.json`, `questions.json`, `normalisation.json`, `coverage.json`, `components.json` equal; `report.json` differs in time and shot size only |
+| left in the file | nothing | `src-clean.js`: 7 result frames removed, `_vd-carriers` removed (it held nothing else); the runner stays |
 
 Measured round trip (2026-12-02, Figma Desktop, bridge): `templates/starter.html` (6 screens) built into a test file by the HTML path (12/12 jobs, 26.9 s in Figma, 92.4 KB sent, `figma check` 6/6 pass, 31/31 variants), then a second project with `source` on that page read it back.
 

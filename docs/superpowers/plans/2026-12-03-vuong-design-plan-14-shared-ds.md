@@ -321,6 +321,26 @@ The ledger itself shipped in 0.11.1 (`core/names-ledger.mjs`; `buildTokens(inv, 
 
 ---
 
+### Task 12: typography and shadow hub values reach spec-norm, verify and export (user 2026-12-03, spec §13)
+
+Before: a typography / shadow hub win changes only the merged `tokens.json` (and Figma through the role alias); `spec-norm`, verify and `export/design-data.json` keep the HTML value, so one design-data file has tokens from the hub and node values from the HTML.
+
+**Files:** `plugins/vuong-design/core/normalize.mjs` / apply-norm (fields for font family, size, weight, line height, letter spacing and box shadow), `core/ds.mjs` (hub entries for these kinds instead of the alias-only path), verify, `core/export.mjs` if it reads node values; tests `test/ds-shared.test.mjs`, `test/no-shared-bytes.test.mjs`.
+
+- [ ] **Step 1: failing tests:** `hub typography win: spec-norm node, verify and design-data carry the hub size / weight / family / line height`; `hub shadow win: spec-norm node and design-data carry the hub shadow`; `design-data of an app with hub wins: every node value equals the value of the token it binds`; golden unchanged.
+- [ ] **Step 2-4:** implement (apply-norm gains the missing fields; only with `shared`), run the suite with the browser, 0 fail.
+- [ ] **Step 5: Commit** `feat(vuong-design): typography and shadow hub values reach spec-norm, verify and design data`.
+
+### Task 13: re-ask when the app changes a theme value after a hub win (user 2026-12-03, spec §13)
+
+**Files:** `core/hub-choices.mjs` (record `themes` of the app side next to `value`), `core/hub-page.mjs` / `answer.mjs` (save it), `core/ds.mjs` (theme win only when the recorded app themes equal the app's current themes), `core/hub-compare.mjs` / `shared.mjs` if the item needs the app's own themes; tests `test/ds-shared.test.mjs`, `test/hub-choices.test.mjs`, `test/hub-scenarios.test.mjs`.
+
+- [ ] **Step 1: failing tests:** `theme win kept while the app's own Dark value is unchanged`; `the app changes its own Dark value after a theme win: the item is open again (to decide), ds keeps the app value`; `an old record without themes behaves as before (hub wins)`; golden unchanged.
+- [ ] **Step 2-4:** implement, suite with the browser, 0 fail; `design-system.html` HUB-THEME lines only for wins that apply.
+- [ ] **Step 5: Commit** `feat(vuong-design): a theme value the app changes after a hub win is asked again`.
+
+---
+
 ## Phase 14b: Figma, one file — 0.13.0
 
 ### Task 12: Figma names, sources and component lookup by (name, source)

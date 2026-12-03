@@ -287,6 +287,9 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 - **Trạng thái gửi Figma của phần chung (cách một file):** nằm trong kho (`ds-shared/figma-state.json`), được bảo vệ bằng cùng `hub.lock`. App nào plan cũng đọc trạng thái này, chỉ gửi phần chung còn chờ, và không bao giờ gửi một bản cũ hơn bản trong kho.
 - **Giữ lựa chọn qua các lần chạy:** mỗi app có file lựa chọn (giống file rules, do trang ghi), khóa theo mục và giá trị. Chạy lại thì chỉ hỏi mục mới hoặc mục đã đổi. App không có mục nào bị một thay đổi của kho chạm tới thì được coi là đã cập nhật.
 
+- **Typography và đổ bóng khi kho thắng (người dùng chốt 2026-12-03, chọn làm ngay trong 0.12.0):** giá trị của kho phải đi tới mọi đầu ra, không chỉ `tokens.json` và Figma. Bản màn chuẩn hoá (`spec-norm`), bước verify và `export/design-data.json` mang giá trị của kho cho các node dùng role typography / đổ bóng chung, như màu và số đã làm. Một file design-data không được có tokens theo kho mà node theo HTML.
+- **App tự sửa giá trị theme sau khi kho thắng (người dùng chốt 2026-12-03):** file lựa chọn lưu thêm giá trị theme của app lúc chọn. Nếu app tự đổi giá trị một theme (trang theme của app) thì mục đó được hỏi lại như mục đã đổi, ds giữ giá trị của app trong lúc chờ; kho chỉ thắng khi phía app không đổi.
+
 ## 14. Để lại cho người làm
 
 - Tên hàm, tên module, cấu trúc chi tiết của `names.json`, `apps.json`, `components/<tên>.json`, `figma-state.json`.

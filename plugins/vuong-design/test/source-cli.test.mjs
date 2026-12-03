@@ -569,8 +569,14 @@ test('courier: a bad result names what to do and prints the courier line for tha
   assert.match(bad.lines.join('\n'), /send src-batch-1 again/);
   assert.deepEqual(keysOf(bad), ['src-batch-1']);
   // a bridge read while the courier round is unfinished: the round is abandoned
-  await run(['--project', p, '--route', 'bridge'], { startBridge: fakeBridge({ seen: [] }) });
+  const cleanCode = readFileSync(join(F, 'src-clean.js'), 'utf8');
+  const br = await run(['--project', p, '--route', 'bridge'], { startBridge: fakeBridge({ seen: [] }) });
   assert.ok(!existsSync(join(F, 'state.json')), 'the abandoned courier state is gone');
+  // the clean step stays reachable: a copy beside the read, named on the last lines before read.json
+  assert.equal(readFileSync(join(src, 'src-clean.js'), 'utf8'), cleanCode);
+  assert.equal(br.lines.at(-2), `an unfinished courier read was abandoned: send ${join(src, 'src-clean.js')} with use_figma to remove its leftover result frames (1 use_figma call)`);
+  assert.equal(br.lines.at(-1), `read.json: ${join(src, 'read.json')}`);
+  assert.ok(br.lines.length <= 15);
   const again = await run(['--project', p, '--ingest']);
   assert.equal(again.code, 2);
   assert.match(again.lines.join('\n'), /no courier round/);

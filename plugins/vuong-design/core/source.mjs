@@ -281,9 +281,15 @@ async function runBridge(o, deps, log) {
   if (listError) return { code: 1, lines: [`figma job list failed: ${first(listError)}`, last] };
   if (!listed) return { code: !r.jobs.length && /no plugin connected/.test(r.reason || '') ? 2 : 1, lines: [`figma read stopped: ${r.reason || 'unknown reason'}`, last] };
   for (const k of listed.send) if (!results[k]) results[k] = { status: 'failed', error: `not read: ${r.reason || 'the run stopped'}` };
-  // a courier round left unfinished is abandoned: a later --ingest would overwrite this read with the old courier data
-  if (courierBusy(o.out)) rmSync(join(dir, 'figma'), { recursive: true, force: true });
-  return finish(dir, source, listed.page, listed.picked, listed.notFound, results, old);
+  // a courier round left unfinished is abandoned: a later --ingest would overwrite this read with the old courier data;
+  // its src-clean.js is kept (the round's vd-result frames stay in the Figma file until it is sent)
+  let clean = null;
+  if (courierBusy(o.out)) {
+    const F = join(dir, 'figma');
+    if (existsSync(join(F, 'src-clean.js'))) { clean = join(dir, 'src-clean.js'); writeFileSync(clean, readFileSync(join(F, 'src-clean.js'))); }
+    rmSync(F, { recursive: true, force: true });
+  }
+  return finish(dir, source, listed.page, listed.picked, listed.notFound, results, old, [], clean && `an unfinished courier read was abandoned: send ${clean} with use_figma to remove its leftover result frames (1 use_figma call)`);
 }
 
 // ---------------- route courier ----------------

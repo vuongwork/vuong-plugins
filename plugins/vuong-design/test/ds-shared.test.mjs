@@ -354,6 +354,19 @@ test('hub shadow win: spec-norm node and design-data carry the hub shadow', () =
   assert.equal(bindsAgree(I, built, s, spec), 4); // two texts, two cards
 });
 
+test('fix C1: a hub shadow with alpha 0.1 / 0.15 is written with that alpha (no 8-bit hex step); the role aliases the hub primitive', () => {
+  for (const hubCss of ['rgba(0, 0, 0, 0.1) 0px 2px 4px 0px', 'rgba(15, 23, 42, 0.15) 0px 4px 8px 0px']) {
+    const APP = t12Uses(tpv(), 'rgba(0, 0, 0, 0.3) 0px 1px 2px 0px');
+    const hub = hubBuilt(t12Uses(tpv(), hubCss));
+    const { s, built } = design(APP, hub, { choices: t12Choices(APP) });
+    assert.deepEqual(s.entries.filter((e) => e.source === 'hub').map((e) => e.to), [hubCss], hubCss);
+    const role = leaves(built.tokens.role).find(([, t]) => t.$type === 'shadow')[0];
+    assert.equal(at(built.tokens, `role.${role}`).$value, '{primitive.shadow.s01}', hubCss);
+    assert.equal(at(built.tokens, 'primitive.A2.shadow'), undefined, hubCss);
+    assert.deepEqual(parseShadow(s.entries.find((e) => e.source === 'hub').to), at(hub.tokens, 'primitive.shadow.s01').$value, hubCss);
+  }
+});
+
 test('hub typography win: a style the nodes cannot take (italic in the hub) is listed as not applied, never alias-only', () => {
   const APP = t12Uses(tpv(), SH_APP);
   const hub = hubBuilt(t12Uses(tpv({ size: 18, style: 'italic' }), SH_APP));
@@ -618,6 +631,8 @@ test('final fix M3: hubPending typography / shadow values are written readably, 
 
 // ---- Task 12: the ds run with a typography and a shadow hub win (browser) ----------------------------------------------
 
+// fix C1: an alpha that is not exact in 8 bits, read back by Chrome in verify layer 3
+const SH_HUB15 = 'rgba(0, 0, 0, 0.15) 0px 2px 4px 0px';
 const T12_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>t12</title>
 <style>
@@ -668,7 +683,7 @@ test('design-data of an app with hub wins: every node value equals the value of 
   H.primitive.font.letterSpacing['0_5'] = dim(0.5);
   H.primitive.typography['t18-700'] = { $type: 'typography', $value: { fontFamily: '{primitive.font.family.arial}', fontSize: '{primitive.font.size.18}', fontWeight: '{primitive.font.weight.700}',
     letterSpacing: '{primitive.font.letterSpacing.0_5}', lineHeight: 1.4444 }, $extensions: { [VD]: { lineHeightPx: 26, lineHeightToken: 'primitive.font.lineHeight.26' } } };
-  H.primitive.shadow.s09 = { $type: 'shadow', $value: parseShadow(SH_HUB), $extensions: { [VD]: {} } };
+  H.primitive.shadow.s09 = { $type: 'shadow', $value: parseShadow(SH_HUB15), $extensions: { [VD]: {} } };
   H.role[typeRole].$value = '{primitive.typography.t18-700}';
   H.role[shRole].$value = '{primitive.shadow.s09}';
   writeFileSync(join(hubDir, 'vd-shared.json'), JSON.stringify({ version: 1 }));
@@ -740,5 +755,5 @@ test('design-data of an app with hub wins: every node value equals the value of 
   const title = [...specs.values()][0];
   const tn = [...title.values()].find((n) => n.t === 'T');
   assert.deepEqual([tn.font.ff, parseFloat(tn.font.fs), Number(tn.font.fw), Number(tn.font.lh), parseFloat(tn.font.ls)], ['Arial', 18, 700, 26, 0.5]);
-  assert.ok([...title.values()].some((n) => n.paint && n.paint.shadow === SH_HUB));
+  assert.ok([...title.values()].some((n) => n.paint && n.paint.shadow === SH_HUB15));
 });

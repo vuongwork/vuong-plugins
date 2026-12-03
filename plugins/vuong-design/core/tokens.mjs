@@ -95,7 +95,8 @@
 //    $extensions, so the shared step compares the same app side as ds (hub-compare.mjs).
 //    Task 12: values / inject are now only the fallback of a colour / number role whose uses no entry can take; a
 //    typography / shadow win reaches the nodes through hub entries (normalize.mjs hubEntries). shadowComputedCss(dtcg)
-//    -> the box-shadow CSS in Chrome's computed form (the value those entries write).
+//    -> the box-shadow CSS in Chrome's computed form (the value those entries write; alpha taken from the DTCG
+//    `alpha` as is, so parseShadow gives the same DTCG value back).
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
 import { emptyLedger, issueNames, formatName, seedLedger } from './names-ledger.mjs';
@@ -349,12 +350,16 @@ const cssColorOf = (c) => (c && typeof c === 'object' && typeof c.hex === 'strin
 const cssDimOf = (d) => (d && typeof d === 'object' ? `${d.value}${d.unit || 'px'}` : String(d));
 const cssShadowOf = (v) => (Array.isArray(v) ? v : [v]).map((l) => `${l.inset ? 'inset ' : ''}${cssDimOf(l.offsetX)} ${cssDimOf(l.offsetY)} ${cssDimOf(l.blur)} ${cssDimOf(l.spread)} ${cssColorOf(l.color)}`).join(', ');
 // plan 14 Task 12: a DTCG shadow written as Chrome computes box-shadow ('rgba(0, 0, 0, 0.2) 0px 2px 4px 0px', 'inset' last),
-// the form capture records, so a hub shadow written into a spec reads back from the proxy DOM unchanged and parses
-// (parseShadow) into the same DTCG value
+// the form capture records. The channels come from the colour's hex, the alpha straight from its DTCG `alpha` (never
+// through an 8-bit hex, which turns 0.1 into 0.102): parseShadow of the result gives the same DTCG value back. A hub
+// shadow captured by Chrome carries Chrome's alpha already, so the proxy DOM reads the written CSS back unchanged; an
+// alpha written by hand with more digits than Chrome keeps (0.1234) would read back shortened.
 export function shadowComputedCss(v) {
   const col = (c) => {
-    const x = parseColor(cssColorOf(c)), ch = [x.r, x.g, x.b].map((k) => Math.round(k * 255)).join(', ');
-    return x.a >= 1 ? `rgb(${ch})` : `rgba(${ch}, ${Number(x.a.toFixed(4))})`;
+    const x = parseColor(c && typeof c === 'object' && typeof c.hex === 'string' ? c.hex : String(c));
+    const a = c && typeof c === 'object' && typeof c.alpha === 'number' ? c.alpha : x.a;
+    const ch = [x.r, x.g, x.b].map((k) => Math.round(k * 255)).join(', ');
+    return a >= 1 ? `rgb(${ch})` : `rgba(${ch}, ${Number(a.toFixed(4))})`;
   };
   return (Array.isArray(v) ? v : [v]).map((l) => `${col(l.color)} ${cssDimOf(l.offsetX)} ${cssDimOf(l.offsetY)} ${cssDimOf(l.blur)} ${cssDimOf(l.spread)}${l.inset ? ' inset' : ''}`).join(', ');
 }

@@ -10,7 +10,8 @@
 //    ledger from an earlier tokens.json (renames of `names` followed back to their cNN / sNN name).
 //  - Values are the values AFTER normalisation: a use covered by an entry with status 'auto' or 'answered' takes the
 //    entry's `to` (type entries: fontSize -> size, lineHeight -> lineHeight; plan 14 hub entries also fontFamily -> family,
-//    fontWeight -> weight, letterSpacing -> letterSpacing); 'ask' entries keep `from`. Uses with no
+//    fontWeight -> weight, letterSpacing -> letterSpacing, fontStyle -> style, textTransform -> transform); 'ask'
+//    entries keep `from`. Uses with no
 //    value (inventory `unparsed`, space-between gaps) and geometry noise (inventory `noise`, R67: space / size / radius
 //    under 0.5 px) get no token and no map entry.
 //  - tokens = { primitive, role, component: {} } (groups are plain objects; a token has $type, $value, $description
@@ -111,7 +112,7 @@ const VD = 'vuong-design';
 export const cssVarName = (p) => '--' + p.split('.').slice(1).join('-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
 export const PILL_PX = 9999; // R70: radius.full
 const TYPE_VAR_KEYS = ['size', 'family', 'lineHeight', 'weight', 'letterSpacing']; // inventory type use `tokens` keys
-const TYPE_HUB_PROPS = [['fontFamily', 'family'], ['fontWeight', 'weight'], ['letterSpacing', 'letterSpacing']]; // entry prop -> type value key
+const TYPE_HUB_PROPS = [['fontFamily', 'family'], ['fontWeight', 'weight'], ['letterSpacing', 'letterSpacing'], ['fontStyle', 'style'], ['textTransform', 'transform']]; // entry prop -> type value key
 
 const fmtNum = (v, d) => (d <= 2 ? String(r2(v)) : String(Number(v.toFixed(d))));
 export const numName = (v, d = 2) => fmtNum(v, d).replace('-', 'm').replace('.', '_');

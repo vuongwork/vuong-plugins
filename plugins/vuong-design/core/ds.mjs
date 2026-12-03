@@ -140,8 +140,8 @@ const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : 
 //      whose ask entries the hub took over entirely gets resolved and `hub`); Task 12 (user 2026-12-03): typography /
 //      shadow roles too (hubValueOf: the hub value resolved from the hub tokens; entries for family, size, weight, line
 //      height, letter spacing, box shadow), so spec-norm, verify and design data carry the hub value as tokens.json
-//      does. A typography win whose font style or text transform the nodes cannot take is `pending` (reason
-//      'no-field') and not applied (the role keeps the app value, as its nodes). Only a colour / number role whose uses
+//      does; font style and text transform too (review I1, user 2026-12-03). A win whose hub value does not read is
+//      `pending` (reason 'unreadable') and not applied (the role keeps the app value, as its nodes). Only a colour / number role whose uses
 //      no entry can take still gets the hub value in the merged token alone (tokOpts.shared.values / inject: the role
 //      aliases the hub primitive, copied in with the tokens it aliases). A Figma-source app gets `pending` for every
 //      such item instead (§15.3).
@@ -207,7 +207,7 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
   const he = hubEntries({ inv, entries, map: b0.map, tokens: b0.tokens, wins: baseWins, app, figma });
   const pending = [...he.pending];
   if (figma) for (const it of wins.filter((x) => x.mode)) pending.push({ item: it.id, path: rt0.get(it.id).path, from: it.app, to: it.hub, mode: it.mode, reason: 'figma-source' });
-  // a win the nodes cannot take (no-field) is not applied: the role keeps the app value, as its nodes
+  // a win whose hub value does not read (unreadable) is not applied: the role keeps the app value, as its nodes
   const notApplied = new Set(he.pending.map((p) => p.item));
   const winIds = new Set(figma ? [] : wins.filter((it) => !notApplied.has(it.id)).map((it) => it.id)), overrideIds = new Set(he.override.map((it) => it.id));
   const win0 = new Map(wins.map((it) => [it.id, it]));

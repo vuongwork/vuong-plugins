@@ -246,3 +246,15 @@ test('hub entries: font family / weight / letter spacing per run and node, box s
   assert.throws(() => applyNorm(spec(), [E('fontFamily', 'type', 'Georgia', 'Arial', [{ screen: 's1', node: '0.0.0', run: 0 }])], 's1'), /h-fontFamily node 0.0.0 run 0 prop fontFamily: expected "Georgia", found "Inter"/);
   assert.throws(() => applyNorm(spec(), [entries[3]], 's1'), /h-shadow node 0.0 prop shadow: expected/);
 });
+
+// review I1 (user 2026-12-03): hub font style and text transform; an unset field reads as 'normal' / 'none'
+test('hub entries: font style and text transform per run and node; unset reads normal / none; a wrong from throws', () => {
+  const at = (sp, id) => { let r = null; const w = (n) => { if (n.id === id) r = n; (n.kids || []).forEach(w); }; w(sp); return r; };
+  const E = (prop, from, to) => ({ id: `h-${prop}`, cat: 'type', role: 'r', prop, nodes: [{ screen: 's1', node: '0.0.0', run: 0 }], from, to, code: 'HUB', status: 'answered', source: 'hub' });
+  const { spec: out, applied } = applyNorm(spec(), [E('fontStyle', 'normal', 'italic'), E('textTransform', 'none', 'uppercase')], 's1');
+  const f = at(out, '0.0.0').font;
+  assert.deepEqual([f.fst, f.tt, f.remeasure], ['italic', 'uppercase', true]);
+  assert.deepEqual(at(out, '0.0.0').runs.map((r) => r.t), at(spec(), '0.0.0').runs.map((r) => r.t)); // the text is not rewritten
+  assert.deepEqual(applied.map((a) => a.prop), ['fontStyle', 'textTransform']);
+  assert.throws(() => applyNorm(spec(), [E('textTransform', 'lowercase', 'uppercase')], 's1'), /h-textTransform node 0.0.0 run 0 prop textTransform: expected "lowercase", found null/);
+});

@@ -185,10 +185,12 @@
 //    with to != from that no difference uses, a node added / removed and changed children are findings too.
 //  - plan 14 Task 12 (hub records of an app with a shared design system, never in a project without one): type
 //    fontFamily (spec font.ff / runs.N.s.ff, compared by first family), fontWeight (fw), letterSpacing (ls, unset /
-//    'normal' = 0) and shadow (paint.shadow, CSS with spaces folded) are audited like the fields above; layer 3 maps
-//    the expected family, run weight / family and box-shadow through them; a HUG text with a family / weight / letter
-//    spacing record takes its measured size change on HUG axes (re-measured in the new face, no arithmetic
-//    prediction); a shadow record or a text's HUB type record may explain its own node's crop.
+//    'normal' = 0), fontStyle (fst, unset = 'normal'), textTransform (tt, unset = 'none'; review I1) and shadow
+//    (paint.shadow, CSS with spaces folded) are audited like the fields above; layer 3 maps the expected family, run
+//    weight / style / transform / family and box-shadow through them (the run text check compares the written text,
+//    which a transform does not change); a HUG text with a family / weight / letter spacing / style / transform
+//    record takes its measured size change on HUG axes (re-measured in the new face, no arithmetic prediction); a
+//    shadow record or a text's HUB type record may explain its own node's crop.
 //  - layer 3 reads the norm proxy DOM. An expected value (source computed) that equals a record's `from` on that node
 //    (text / run colour, background, border colour and width, icon paint, corner radius, run font size) is replaced by
 //    the record's `to`; any other difference stays a data finding (so a wrong `to` is a finding against the record).
@@ -313,13 +315,15 @@ const hexOf = (v) => {
 };
 // plan 14 Task 12: hub typography / shadow records (only an app with a shared design system has them): a family by its
 // first name, a box-shadow by its CSS (spaces folded), a letter spacing with unset / 'normal' read as 0
-const HUB_REC = { 'type|fontFamily': 'str', 'type|letterSpacing': 'ls', 'shadow|shadow': 'css' };
+const HUB_REC = { 'type|fontFamily': 'str', 'type|letterSpacing': 'ls', 'type|fontStyle': 'kw', 'type|textTransform': 'kw', 'shadow|shadow': 'css' };
+const KW_UNSET = { fontStyle: 'normal', textTransform: 'none' }; // review I1: an unset font style / text transform
 const wsFold = (v) => String(v).replace(/\s+/g, ' ').trim();
 const recEq = (cat, a, b, prop) => {
   if (cat === 'color') { const x = hexOf(a), y = hexOf(b); return x !== null && x === y; }
   const k = HUB_REC[`${cat}|${prop}`];
   if (k === 'str') return a != null && b != null && firstFamily(String(a)) === firstFamily(String(b));
   if (k === 'css') return a != null && b != null && wsFold(a) === wsFold(b);
+  if (k === 'kw') return String(a ?? KW_UNSET[prop]) === String(b ?? KW_UNSET[prop]);
   const ls = (v) => (k === 'ls' && (v == null || v === 'normal') ? 0 : pxNum(v));
   const x = ls(a), y = ls(b);
   return x !== null && y !== null && Math.abs(x - y) <= 0.01 + EPS;
@@ -333,7 +337,7 @@ const rgbOf = (hex) => {
 };
 // a record that can move or resize a box (colour and radius never do)
 const isBoxRec = (a) => a.cat !== 'color' && a.cat !== 'radius' && a.cat !== 'shadow';
-const FACE_PROPS = new Set(['fontFamily', 'fontWeight', 'letterSpacing']);
+const FACE_PROPS = new Set(['fontFamily', 'fontWeight', 'letterSpacing', 'fontStyle', 'textTransform']);
 const recDv = (a) => Number(a.to) - Number(a.from);
 // spec field path (static audit) -> [categories, record prop]
 const AUDIT = [
@@ -343,7 +347,8 @@ const AUDIT = [
   [/^font\.fs$/, () => [['type', 'icon'], 'fontSize']], [/^runs\.\d+\.s\.fs$/, () => [['type'], 'fontSize']],
   [/^font\.lh$/, () => [['type'], 'lineHeight']],
   [/^(font|runs\.\d+\.s)\.ff$/, () => [['type'], 'fontFamily']], [/^(font|runs\.\d+\.s)\.fw$/, () => [['type'], 'fontWeight']],
-  [/^(font|runs\.\d+\.s)\.ls$/, () => [['type'], 'letterSpacing']], [/^paint\.shadow$/, () => [['shadow'], 'shadow']],
+  [/^(font|runs\.\d+\.s)\.ls$/, () => [['type'], 'letterSpacing']],
+  [/^(font|runs\.\d+\.s)\.fst$/, () => [['type'], 'fontStyle']], [/^(font|runs\.\d+\.s)\.tt$/, () => [['type'], 'textTransform']], [/^paint\.shadow$/, () => [['shadow'], 'shadow']],
   [/^font\.c$/, () => [['color'], 'color']], [/^runs\.\d+\.s\.c$/, () => [['color'], 'color']],
   [/^icon\.(color|fill|stroke)$/, (m) => [['color'], m[1]]], [/^paint\.bg$/, () => [['color'], 'bg']],
   [/^paint\.radius\.([0-3])$/, (m) => [['radius'], `radius${['TL', 'TR', 'BR', 'BL'][+m[1]]}`]],
@@ -1482,7 +1487,7 @@ export function verifyScreen(input, opts = {}) {
     if (isTextSrc(n) && n.font) {
       if (!Array.isArray(d.runs)) miss.add('font-style');
       else {
-        const src = (n.runs || []).filter((r) => !r.br).map((r) => { const f = { ...n.font, ...(r.s || {}) }; return [r.t, tgt(id, 'type', 'fontSize', f.fs), tgt(id, 'type', 'fontWeight', f.fw), f.fst, f.td, f.tt, tgt(id, 'type', 'fontFamily', f.ff), tgt(id, 'color', 'color', f.c)]; });
+        const src = (n.runs || []).filter((r) => !r.br).map((r) => { const f = { ...n.font, ...(r.s || {}) }; return [r.t, tgt(id, 'type', 'fontSize', f.fs), tgt(id, 'type', 'fontWeight', f.fw), tgt(id, 'type', 'fontStyle', f.fst), f.td, tgt(id, 'type', 'textTransform', f.tt), tgt(id, 'type', 'fontFamily', f.ff), tgt(id, 'color', 'color', f.c)]; });
         for (const f of runStyleDiff(src, d.runs, figReal)) data.push({ id, kind: 'font-style', ...f });
         // R55: every face a run uses (family, style, weight as rendered) must have loaded in the proxy
         if (!Array.isArray(faceMiss)) miss.add('font-face');

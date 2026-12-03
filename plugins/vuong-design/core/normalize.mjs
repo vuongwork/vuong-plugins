@@ -131,10 +131,11 @@
 //   appended after `entries`. Colour and number (space, size, radius, border, opacity) roles take it.hub; Task 12 (user
 //   2026-12-03): typography and shadow roles take it.hubValue (ds.mjs: the hub value resolved from the hub tokens; type
 //   { family, size, weight, style, lineHeight, letterSpacing, transform }, shadow: box-shadow CSS in Chrome's computed
-//   form): a type use gets one entry per field that differs (props fontFamily, fontSize, fontWeight, letterSpacing per
-//   run, lineHeight per node; an applied entry on that field is retargeted even when the hub value is the source one),
-//   a shadow use one entry (prop shadow). A typography win whose style or text transform differs from a use's (apply-norm
-//   has no field for them) goes to pending with reason 'no-field', as one without a readable hubValue; any other role
+//   form): a type use gets one entry per field that differs (props fontFamily, fontSize, fontWeight, letterSpacing,
+//   fontStyle, textTransform per run, lineHeight per node; an applied entry on that field is retargeted even when the
+//   hub value is the source one; review I1, user 2026-12-03 "áp luôn": font style and text transform are applied like
+//   the rest, no exception keeps the app value), a shadow use one entry (prop shadow). A typography / shadow win whose
+//   hub value does not read (no hubValue) goes to pending with reason 'unreadable' (listed, never silent); any other role
 //   whose uses cannot take the value is returned in `override` (ds.mjs writes the hub value into the merged token
 //   instead). Every item when figma (a Figma-source app: the hub value is not applied to its nodes, §15.3) goes to
 //   pending [{ item, path?, from, to, reason: 'figma-source' }].
@@ -540,7 +541,9 @@ export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
 // shared design system. See hubEntries in the header.
 const HUB_NUM = new Set(['space', 'size', 'radius', 'border', 'opacity']);
 // type entry prop, type value key, per run (else per node, as the line height entries of TYPE)
-const TYPE_FIELDS = [['fontFamily', 'family', true], ['fontSize', 'size', true], ['fontWeight', 'weight', true], ['letterSpacing', 'letterSpacing', true], ['lineHeight', 'lineHeight', false]];
+const TYPE_FIELDS = [['fontFamily', 'family', true], ['fontSize', 'size', true], ['fontWeight', 'weight', true], ['letterSpacing', 'letterSpacing', true], ['fontStyle', 'style', true],
+  ['textTransform', 'transform', true], ['lineHeight', 'lineHeight', false]];
+const TYPE_UNSET = { letterSpacing: 0, style: 'normal', transform: 'none' }; // inventory's value of an unset field
 export function hubEntries({ inv, entries = [], map = {}, tokens = {}, wins = [], app, figma = false } = {}) {
   const pathOf = new Map();
   const walk = (g, p) => {
@@ -574,11 +577,11 @@ export function hubEntries({ inv, entries = [], map = {}, tokens = {}, wins = []
     const isType = uses.length && uses.every((u) => u.cat === 'type'), isShadow = uses.length && uses.every((u) => u.cat === 'shadow');
     if (isType || isShadow) {
       const ok = isShadow ? typeof hv === 'string' && uses.every((u) => typeof u.value === 'string')
-        : !!hv && typeof hv === 'object' && uses.every((u) => u.value && typeof u.value === 'object' && (u.value.style || 'normal') === hv.style && (u.value.transform || 'none') === hv.transform);
-      if (!ok) { pending.push({ item: it.id, path, from: it.app, to: it.hub, reason: 'no-field' }); continue; }
+        : !!hv && typeof hv === 'object' && uses.every((u) => u.value && typeof u.value === 'object');
+      if (!ok) { pending.push({ item: it.id, path, from: it.app, to: it.hub, reason: 'unreadable' }); continue; }
       for (const u of uses) {
         if (isShadow) { take(u, 'shadow', undefined, u.value, hv, false); continue; }
-        for (const [prop, key, perRun] of TYPE_FIELDS) take(u, prop, perRun ? u.run : undefined, u.value[key] ?? (key === 'letterSpacing' ? 0 : undefined), hv[key], false);
+        for (const [prop, key, perRun] of TYPE_FIELDS) take(u, prop, perRun ? u.run : undefined, u.value[key] ?? TYPE_UNSET[key], hv[key], false);
       }
       continue;
     }

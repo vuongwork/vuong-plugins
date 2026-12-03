@@ -267,7 +267,7 @@ function t12Uses(type, shadow) {
 // the modelled spec of screen s1 for t12Uses (two HUG texts, two cards with a shadow)
 const t12Spec = (type, shadow) => {
   const txt = (id) => ({ id, t: 'T', sz: ['HUG', 'HUG'], w: 40, h: type.lineHeight, runs: [{ t: 'Hi' }],
-    font: { ff: type.family, fs: `${type.size}px`, fw: type.weight, fst: 'normal', lh: type.lineHeight, ...(type.letterSpacing ? { ls: `${type.letterSpacing}px` } : { ls: 'normal' }), c: 'rgb(0, 0, 0)' } });
+    font: { ff: type.family, fs: `${type.size}px`, fw: type.weight, fst: type.style, ...(type.transform !== 'none' ? { tt: type.transform } : {}), lh: type.lineHeight, ...(type.letterSpacing ? { ls: `${type.letterSpacing}px` } : { ls: 'normal' }), c: 'rgb(0, 0, 0)' } });
   return { id: '0', t: 'F', sz: ['FIXED', 'FIXED'], w: 300, h: 400, kids: [txt('0.1'), txt('0.2'), { id: '0.3', t: 'F', paint: { shadow } }, { id: '0.4', t: 'F', paint: { shadow } }] };
 };
 // the saved `shared` record of every role of the app, made when the hub still had the app's values
@@ -294,6 +294,8 @@ function bindsAgree(I, built, s, spec) {
         assert.equal(Number(n.font.fw), part(v.fontWeight), `${node} weight`);
         assert.equal(Number(n.font.lh), t.$extensions[VD].lineHeightPx, `${node} line height`);
         assert.equal(n.font.ls === 'normal' ? 0 : parseFloat(n.font.ls), part(v.letterSpacing).value, `${node} letter spacing`);
+        assert.equal(n.font.fst || 'normal', t.$extensions[VD].fontStyle || 'normal', `${node} font style`);
+        assert.equal(n.font.tt || 'none', t.$extensions[VD].textTransform || 'none', `${node} text transform`);
         checked++;
       } else if (prop === 'shadow') {
         assert.deepEqual(parseShadow(n.paint.shadow), t.$value, `${node} shadow`);
@@ -367,16 +369,34 @@ test('fix C1: a hub shadow with alpha 0.1 / 0.15 is written with that alpha (no 
   }
 });
 
-test('hub typography win: a style the nodes cannot take (italic in the hub) is listed as not applied, never alias-only', () => {
+test('hub typography win with italic / uppercase: spec-norm node, verify and design-data carry the hub font style and text transform (entries, applyNorm, tokens)', () => {
   const APP = t12Uses(tpv(), SH_APP);
-  const hub = hubBuilt(t12Uses(tpv({ size: 18, style: 'italic' }), SH_APP));
-  const { s, built } = design(APP, hub, { choices: t12Choices(APP) });
+  const hub = hubBuilt(t12Uses(tpv({ size: 18, style: 'italic', transform: 'uppercase' }), SH_APP));
+  const { I, s, built } = design(APP, hub, { choices: t12Choices(APP) });
   const role = leaves(built.tokens.role).find(([, t]) => t.$type === 'typography')[0];
-  assert.deepEqual(s.pending.map((p) => [p.item, p.reason]), [[`role:role.${role}`, 'no-field']]);
-  assert.equal(s.entries.filter((e) => e.source === 'hub').length, 0);
-  // the app keeps its own value: the token stays the app's (private), as the nodes
-  assert.equal(srcOf(built.tokens, `role.${role}`), 'A2');
+  // review I1 (user 2026-12-03 "áp luôn"): applied like family, size and weight; nothing kept back as not applied
+  assert.deepEqual(s.pending, []);
+  assert.deepEqual(s.entries.filter((e) => e.source === 'hub').map((e) => [e.prop, e.from, e.to, e.nodes.length]).sort(),
+    [['fontSize', 16, 18, 2], ['fontStyle', 'normal', 'italic', 2], ['textTransform', 'none', 'uppercase', 2]]);
+  const { spec } = applyNorm(t12Spec(tpv(), SH_APP), s.entries, 's1');
+  for (const id of ['0.1', '0.2']) {
+    const f = spec.kids.find((k) => k.id === id).font;
+    assert.deepEqual([f.fst, f.tt, f.fs, f.remeasure], ['italic', 'uppercase', '18px', true], id);
+  }
+  assert.equal(srcOf(built.tokens, `role.${role}`), 'shared');
+  assert.equal(at(built.tokens, `role.${role}`).$value, at(hub.tokens, `role.${role}`).$value);
+  const tp = deref(built.tokens, `role.${role}`).$extensions[VD];
+  assert.deepEqual([tp.fontStyle, tp.textTransform], ['italic', 'uppercase']);
+  assert.equal(compareHub({ app: 'A2', tokens: built.tokens, components: [] }, hub).items.find((i) => i.id === `role:role.${role}`).group, 'same');
   assert.equal(s.tokOpts.shared.values, undefined);
+  assert.equal(bindsAgree(I, built, s, spec), 4);
+  // the way back: an app that is italic / uppercase follows a hub that is normal / none
+  const APP2 = t12Uses(tpv({ style: 'italic', transform: 'uppercase' }), SH_APP);
+  const hub2 = hubBuilt(t12Uses(tpv({ size: 18 }), SH_APP));
+  const r2 = design(APP2, hub2, { choices: t12Choices(APP2) });
+  assert.deepEqual(r2.s.pending, []);
+  assert.deepEqual(r2.s.entries.filter((e) => e.source === 'hub').map((e) => [e.prop, e.from, e.to]).sort(),
+    [['fontSize', 16, 18], ['fontStyle', 'italic', 'normal'], ['textTransform', 'uppercase', 'none']]);
 });
 
 test('I4: hubEntries retargets entries of COLOR_NEAR and GRID4, takes nodes out of an ask entry, handles a number role', () => {
@@ -646,7 +666,9 @@ const T12_HTML = `<!doctype html>
 <div class="scr"><div class="card"><p class="title">Next week</p></div></div>
 </body></html>`;
 
-test('design-data of an app with hub wins: every node value equals the value of the token it binds (ds run, verify passes)', { skip: skipPw }, async () => {
+// the ds run of T12_HTML whose typography and shadow roles the hub won; face = extra $extensions of the hub typography
+// (fontStyle / textTransform, review I1)
+async function t12DsRun(face = {}) {
   const { main } = await import('../core/ds.mjs');
   const { designData } = await import('../core/export.mjs');
   const { runIds } = await import('../core/ids.mjs');
@@ -682,7 +704,7 @@ test('design-data of an app with hub wins: every node value equals the value of 
   H.primitive.font.lineHeight['26'] = dim(26);
   H.primitive.font.letterSpacing['0_5'] = dim(0.5);
   H.primitive.typography['t18-700'] = { $type: 'typography', $value: { fontFamily: '{primitive.font.family.arial}', fontSize: '{primitive.font.size.18}', fontWeight: '{primitive.font.weight.700}',
-    letterSpacing: '{primitive.font.letterSpacing.0_5}', lineHeight: 1.4444 }, $extensions: { [VD]: { lineHeightPx: 26, lineHeightToken: 'primitive.font.lineHeight.26' } } };
+    letterSpacing: '{primitive.font.letterSpacing.0_5}', lineHeight: 1.4444 }, $extensions: { [VD]: { lineHeightPx: 26, lineHeightToken: 'primitive.font.lineHeight.26', ...face } } };
   H.primitive.shadow.s09 = { $type: 'shadow', $value: parseShadow(SH_HUB15), $extensions: { [VD]: {} } };
   H.role[typeRole].$value = '{primitive.typography.t18-700}';
   H.role[shRole].$value = '{primitive.shadow.s09}';
@@ -702,7 +724,8 @@ test('design-data of an app with hub wins: every node value equals the value of 
   const norm = JSON.parse(readFileSync(join(out, 'normalisation.json'), 'utf8'));
   assert.equal(norm.hubPending, undefined);
   assert.deepEqual([...new Set(norm.entries.filter((e) => e.source === 'hub').map((e) => `${e.cat}.${e.prop}`))].sort(),
-    ['shadow.shadow', 'type.fontFamily', 'type.fontSize', 'type.fontWeight', 'type.letterSpacing', 'type.lineHeight']);
+    ['shadow.shadow', 'type.fontFamily', 'type.fontSize', 'type.fontWeight', 'type.letterSpacing', 'type.lineHeight',
+      ...(face.fontStyle ? ['type.fontStyle'] : []), ...(face.textTransform ? ['type.textTransform'] : [])].sort());
   const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
   assert.equal(report.screens.length, 2);
   assert.equal(report.pass, true);
@@ -755,7 +778,20 @@ test('design-data of an app with hub wins: every node value equals the value of 
   const title = [...specs.values()][0];
   const tn = [...title.values()].find((n) => n.t === 'T');
   assert.deepEqual([tn.font.ff, parseFloat(tn.font.fs), Number(tn.font.fw), Number(tn.font.lh), parseFloat(tn.font.ls)], ['Arial', 18, 700, 26, 0.5]);
+  assert.deepEqual([tn.font.fst || 'normal', tn.font.tt || 'none'], [face.fontStyle || 'normal', face.textTransform || 'none']);
+  return { report, norm, specs };
   assert.ok([...title.values()].some((n) => n.paint && n.paint.shadow === SH_HUB15));
+}
+
+test('design-data of an app with hub wins: every node value equals the value of the token it binds (ds run, verify passes)', { skip: skipPw }, async () => {
+  await t12DsRun();
+});
+
+test('hub typography win with italic / uppercase: spec-norm node, verify and design-data carry the hub font style and text transform (ds run)', { skip: skipPw }, async () => {
+  const { specs } = await t12DsRun({ fontStyle: 'italic', textTransform: 'uppercase' });
+  // the text stays as written: the transform is a style, not new text
+  const tn = [...[...specs.values()][0].values()].find((n) => n.t === 'T');
+  assert.equal(tn.runs.map((r) => r.t ?? '').join(''), 'New orders');
 });
 
 // ---- Task 13 (spec §13, user 2026-12-03): a theme value the app changes after a hub win is asked again ----------------

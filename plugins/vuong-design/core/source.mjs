@@ -407,8 +407,7 @@ function courierRead(o, st, old) {
   if (B && !st.picked) {
     const { picked, notFound } = pick(B, o.source);
     // the skip src-batch-1 was written with decides which screens the batch did not read (plan over today's page can differ)
-    const planned = plan(o.dir, old, picked, st.only);
-    const send = Array.isArray(st.skip) ? picked.filter((s) => !st.skip.includes(s.node) || !keepable(o.dir, old, s)).map((s) => s.k) : planned;
+    const send = Array.isArray(st.skip) ? picked.filter((s) => !st.skip.includes(s.node) || !keepable(o.dir, old, s)).map((s) => s.k) : plan(o.dir, old, picked, st.only);
     Object.assign(st, { page: B.page, picked, notFound, send, fileBlock: { file: B.file, notes: B.notes }, inBatch: send });
   }
   const keep = (k, r, b64) => {

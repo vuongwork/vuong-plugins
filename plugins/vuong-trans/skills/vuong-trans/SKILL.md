@@ -57,6 +57,8 @@ or to set `VTRANS_FONT_DIR`.
   `~/.vuong-trans/projects/<project>/`: `tm/<target>.json`, `glossary_<target>.md`, `keep.txt`, `runs/`). In a Claude Code
   sandbox Bash (yours and every subagent's) cannot write there: `prepare` stops and prints the fix (folder created once
   + `sandbox.filesystem.allowWrite` in `~/.claude/settings.json`, which `/sandbox` cannot add) — show it to the user.
+  The same applies to `~/.vuong-docread` (`$DOCREAD_HOME`: shared venvs and OCR cache): without it OCR results are not
+  cached (ocr.py says so) and `setup_env.py` cannot make a venv.
 - **Target** `vi` | `en` | `ja`; the source may be any of them or mixed. Always pass `--target` (without it the scripts fall back
   to Japanese-only mode and silently skip vi/en source text). pptx / xlsx / docx → A+B; txt / md / csv → A;
   .ppt / .doc / .xls → converted, then as their new format; pdf → `references/pdf.md` (ask first whether the original
@@ -65,7 +67,7 @@ or to set `VTRANS_FONT_DIR`.
 - **Glossary** before spawning translators: copy `references/glossary-logistics.md` for warehouse/HT/estimation, else write
   20–40 key terms after skimming the strings. Consistent terms across agents are the main quality lever.
 - **Proper nouns (mandatory)**: translators see strings without slide context, so `ABC金属` becomes "ABC Kim loại". Run
-  `python3 $SK/scripts/find_entities.py $W/src.json > $W/entities.txt` and resolve every candidate into a `## Proper nouns`
+  `python3 $SK/scripts/_shared/find_entities.py $W/src.json > $W/entities.txt` and resolve every candidate into a `## Proper nouns`
   table in `$W/glossary.md`: `| 原文 | Dùng trong VI/EN | Loại | Nguồn |` — company → official romanized name, people →
   romanized, site → "Nhà máy <địa danh>" / "<Place> Plant", product/model → as is. Unsure → original + romanization +
   `[chưa xác minh]` (never translate a name's meaning); show those rows to the user. A candidate can be a cut piece
@@ -143,13 +145,15 @@ or to set `VTRANS_FONT_DIR`.
    Windows OCR, macOS Vision, Tesseract (jpn/vie/eng data), else EasyOCR (sample deck, 40 pictures: Tesseract 23 s and
    all 12 pictures with text found; EasyOCR 113 s, 11 found). Force one with `--engine` / `$VTRANS_OCR_ENGINE`.
    ```bash
-   python3 $SK/scripts/ocr_engines.py ja,en   # which engine this machine has; "none" -> install Tesseract with
+   python3 $SK/scripts/_shared/ocr_engines.py ja,en   # which engine this machine has; "none" -> install Tesseract with
                                               # jpn/vie/eng, or once: python3 $SK/scripts/setup_env.py ocr (EasyOCR, ~1 GB;
                                               # hosts pypi.org, files.pythonhosted.org, download.pytorch.org, github.com)
    python3 $SK/scripts/ocr.py $W/img --langs <ja,en | vi,en | en> --target <lang> --keep $W/keep.txt --project <P>   # run_in_background
    ```
    `--project`: a picture translated before in this project (same bytes — deck versions usually repeat all of them) gets
    its overlay back as `$W/img/<lang>_<name>.json`: no OCR, no agent; overlay.py re-draws it in step 5. It prints how many.
+   OCR results are cached by picture content + engine + version in `~/.vuong-docread/cache/ocr` (shared with other
+   plugins, any project; `DOCREAD_CACHE=off` turns it off): a picture read before is not read again.
    `--langs` = language of the SOURCE images. `$W/img/todo.json` = images with ≥ 2 boxes to translate or one real label —
    ONLY these go to overlay agents (sample deck: 12 real + a few noise pictures of 40 — the gate errs on extra, a missed
    picture would stay untranslated). Boxes are reliable, recognized text is not (agents read the image).

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""List proper-noun candidates (company / site / person names) from src.json for the glossary step.
+# GENERATED from shared/docread/find_entities.py by tools/sync-shared.py. Do not edit this copy: edit shared/docread/find_entities.py, then run that script.
+"""List proper-noun candidates (company / site / person names) from a JSON list of strings (e.g. WORKDIR/src.json), for a
+glossary or a list of names to hide.
 
 Usage: find_entities.py WORKDIR/src.json [--plain]
   --plain  one candidate per line, no counts / groups (e.g. to seed a name list such as pii-words.txt).
@@ -14,7 +16,7 @@ Plain katakana names without a marker are not caught — skim the cover / signat
 import json, os, re, sys
 from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import common  # noqa: F401  (UTF-8 stdout: the output is Japanese, Windows consoles default to cp1252)
+import docread_common  # noqa: F401  (UTF-8 stdout: the output is Japanese, Windows consoles default to cp1252)
 
 J = r'一-鿿ァ-ヿー'
 # Latin words that are technology / document vocabulary, not names, when glued to Japanese (AMR搬送, MFA必須…)

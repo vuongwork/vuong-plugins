@@ -9,6 +9,7 @@ Usage: apply_xlsx.py SRC.xlsx --maps "GLOB" --out OUT.xlsx [--images IMGDIR]
 """
 import argparse, glob, json, os, re, sys, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared'))
 from runlog import track
 from langcheck import load_keep, verdict
 from lxml import etree
@@ -80,7 +81,7 @@ def main():
         tmap.update(json.load(open(f, encoding='utf-8')))
     left = []
 
-    from extract import xlsx_formula_literals
+    from xlsx_read import xlsx_formula_literals
     literals = set(xlsx_formula_literals(a.src))    # text compared inside formulas / validation lists: never translate
     kept_literals = set()
 

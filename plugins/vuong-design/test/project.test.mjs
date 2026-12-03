@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readProject, projectDefaults, ProjectError, sourceKind } from '../core/project-file.mjs';
+import { readProject, projectDefaults, ProjectError, sourceKind, courierState, courierBusy } from '../core/project-file.mjs';
 import { parseCli } from '../core/layout.mjs';
 import { main as approveMain, startApproveServer } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
@@ -911,12 +911,65 @@ test('next (Figma source): a source step replaces html: no read.json, or a faile
   assert.match(nextSteps(s.project()).steps.find((x) => x.id === 'ds').note, RE_AGAIN, 'the ds note carries the reminder before ds ran');
 });
 
-test('next (Figma source): the source step is the bridge command only, even with figma.route courier (final review I2)', () => {
+// the arguments after source.mjs, so no assertion depends on the checkout path
+const srcArgs = (cmd) => cmd.slice(cmd.indexOf('source.mjs') + 'source.mjs'.length).trim();
+const fig = (route, srcRoute) => ({ version: 1, source: { kind: 'figma', file: 'Fake file', link: 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake', ...(srcRoute ? { route: srcRoute } : {}) }, out: 'ds', figma: { out: 'fig', ...(route ? { route } : {}) } });
+
+test('next (Figma source): figma.route (the build side) does not change the source step; only source.route does', () => {
   const d = tmp();
-  const path = put(d, 'p.json', { version: 1, source: { kind: 'figma', file: 'Fake file', link: 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake' }, out: 'ds', figma: { out: 'fig', route: 'courier' } });
-  const n = nextSteps(readProject(path));
+  const n = nextSteps(readProject(put(d, 'p.json', fig('courier'))));
   assert.equal(n.next.id, 'source');
-  assert.doesNotMatch(n.next.cmd, /courier|--route|--ingest/);
+  assert.match(srcArgs(n.next.cmd), /^--project \S+$/, 'bridge command: --project only');
+});
+
+test('source.route: courier or bridge accepted, anything else refused', () => {
+  const d = tmp();
+  const p = (r) => readProject(put(d, 'r.json', fig(null, r)));
+  assert.equal(p('courier').source.route, 'courier');
+  assert.equal(p('bridge').source.route, 'bridge');
+  assert.equal(p(undefined).source.route, undefined);
+  assert.throws(() => p('x'), /"source.route" must be "bridge" or "courier"/);
+});
+
+test('next (Figma source): source.route courier: first round, then --ingest while the read is in progress, then ds', () => {
+  const d = tmp();
+  const path = put(d, 'p.json', fig(null, 'courier'));
+  let n = nextSteps(readProject(path));
+  assert.equal(n.next.id, 'source');
+  assert.match(srcArgs(n.next.cmd), /^--project \S+ --route courier$/);
+  const F = join(d, 'ds', 'source', 'figma');
+  mkdirSync(F, { recursive: true });
+  for (const step of ['list', 'read', 'shots']) {
+    put(F, 'state.json', { v: 2, step });
+    n = nextSteps(readProject(path));
+    assert.equal(n.next.id, 'source');
+    assert.match(srcArgs(n.next.cmd), /^--project \S+ --ingest$/);
+    assert.match(n.steps[0].note, /courier read in progress/);
+    assert.match(n.steps[0].note, /start again: .*source\.mjs\S* --project \S+ --route courier$/);
+  }
+  put(F, 'state.json', { v: 2, step: 'done' });
+  const rd = put(join(d, 'ds', 'source'), 'read.json', { v: 1, screens: [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'done' }] });
+  age(rd, 1000);
+  assert.equal(nextSteps(readProject(path)).next.id, 'ds');
+});
+
+test('next (Figma source): a courier round in progress wins over source.route (a --route courier run on a bridge project; a bridge route with a half-done courier round)', () => {
+  const d = tmp();
+  const F = join(d, 'ds', 'source', 'figma');
+  mkdirSync(F, { recursive: true });
+  put(F, 'state.json', { v: 2, step: 'read' });
+  for (const route of [null, 'bridge']) {
+    const n = nextSteps(readProject(put(d, 'p.json', fig(null, route))));
+    assert.equal(n.next.id, 'source');
+    assert.match(srcArgs(n.next.cmd), /^--project \S+ --ingest$/);
+  }
+  put(F, 'state.json', { v: 2, step: 'done' });
+  assert.match(srcArgs(nextSteps(readProject(put(d, 'p.json', fig(null, null)))).next.cmd), /^--project \S+$/);
+  assert.equal(courierBusy(join(d, 'ds')), false);
+  put(F, 'state.json', { v: 2, step: 'shots' });
+  assert.deepEqual(courierState(join(d, 'ds')), { step: 'shots' });
+  assert.equal(courierBusy(join(d, 'ds')), true);
+  assert.equal(courierState(join(d, 'none')), null);
 });
 
 test('next (Figma source): ds is out of date when read.json is newer than report.json; the reminder stays on a done ds', () => {

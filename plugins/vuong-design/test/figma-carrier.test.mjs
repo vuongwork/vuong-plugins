@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { carryPng, readCarried, runnerCode, sha1, writeScript, readResult, carrierInstallCode, CARRIER_VERSION, CARRIER_PAGE, INLINE } from '../core/figma-carrier.mjs';
+import { carryPng, readCarried, runnerCode, sha1, writeScript, readResult, carrierInstallCode, carriersCleanCode, CARRIER_VERSION, CARRIER_PAGE, INLINE } from '../core/figma-carrier.mjs';
 
+import { makeFakeFigma } from './fake-figma.mjs';
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 // just what X.run.js touches: images by hash, pages, frames
@@ -91,4 +92,40 @@ test('writeScript: X.js, X.png carrying it, X.run.js naming its hash; the runner
   assert.ok(runner.includes(`H='${sha1(png)}'`) && runner.includes('K="batch-07"'));
   assert.ok(Buffer.byteLength(runner) < 450, `runner ${Buffer.byteLength(runner)} B`);
   assert.ok(existsSync(join(dir, 'batch-07.run.js')));
+});
+
+// a fake file with the pages and carrier frames named (the first page stays current)
+function carrierFile(pages) {
+  const F = makeFakeFigma();
+  F.root.children[0].name = 'Screens';
+  for (const [name, frames] of pages) {
+    const p = name === 'Screens' ? F.root.children[0] : F.createPage();
+    p.name = name;
+    for (const n of frames) { const f = F.createFrame(); p.appendChild(f); f.name = n; }
+  }
+  return F;
+}
+const carrierPage = (F) => F.root.children.find((p) => p.name === CARRIER_PAGE);
+
+test("carriersCleanCode('src-'): only vd-result src-... frames go; figma.mjs result frames and the page stay", async () => {
+  const F = carrierFile([[CARRIER_PAGE, ['vd-result src-list 1', 'vd-result src-read-01 2', 'vd-result batch-01 3']]]);
+  const r = await run(carriersCleanCode('src-'), F);
+  assert.deepEqual(r, { carriers: 2, left: 1, page: 'kept' });
+  assert.deepEqual(carrierPage(F).children.map((c) => c.name), ['vd-result batch-01 3']);
+});
+
+test("carriersCleanCode('src-'): the page goes when emptied, unless it is the only page; no page -> none", async () => {
+  const F = carrierFile([[CARRIER_PAGE, ['vd-result src-list 1']]]);
+  assert.deepEqual(await run(carriersCleanCode('src-'), F), { carriers: 1, left: 0, page: 'removed' });
+  assert.equal(carrierPage(F), undefined);
+  const G = makeFakeFigma(); // one page only: it is the carrier page, not current
+  G.root.children[0].name = CARRIER_PAGE;
+  const f = G.createFrame(); G.root.children[0].appendChild(f); f.name = 'vd-result src-x 1';
+  assert.deepEqual(await run(carriersCleanCode('src-'), G), { carriers: 1, left: 0, page: 'kept' });
+  assert.deepEqual(await run(carriersCleanCode('src-'), carrierFile([])), { carriers: 0, left: 0, page: 'none' });
+});
+
+test('carriersCleanCode(): unchanged, no prefix; short enough to type with a prefix', () => {
+  assert.ok(carriersCleanCode().includes('if(figma.root.children.length>1)p.remove()'));
+  assert.ok(Buffer.byteLength(carriersCleanCode('src-')) < 512);
 });

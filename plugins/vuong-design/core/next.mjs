@@ -8,7 +8,8 @@
 //   html        the source page exists (else: write it, e.g. with the spec-to-html skill)
 //   source      (instead of html, a project with "source": { kind: 'figma' }) <out>/source/read.json exists and no screen in
 //               it failed (else: source.mjs --project, the bridge read, which reads only the missing / failed screens;
-//               never --route courier, which source.mjs refuses until the carrier read exists). The ds step then
+//               with "source.route": "courier" in the project: --route courier, then --ingest while figma/state.json
+//               says a round is in progress; figma.route is the build side and does not change this). The ds step then
 //               takes read.json as its page: ds is out of date when read.json is newer than report.json, and its note
 //               always says to read the Figma screens again when they changed. Part 1 ends after the ids step: a Figma
 //               source prints FIGMA_PART2 (project-file.mjs) as the last step and no figma.mjs command
@@ -63,7 +64,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readProject, projectDefaults, sourceKind, FIGMA_PART2 } from './project-file.mjs';
+import { readProject, projectDefaults, sourceKind, courierState, courierBusy, FIGMA_PART2 } from './project-file.mjs';
 import { costLine, costSummary, projectRuns } from './runs.mjs';
 import { cmpState, isOpenQuestion, statesDecision, rulesDsKey, allowlistSameForDs, readRebuild } from './gates.mjs';
 import { runIds, readHandFiles } from './ids.mjs';
@@ -161,8 +162,13 @@ export function nextSteps(p) {
     if (!p.out) { step('source', false, '"out" is missing in the project file', null, `add "out": "<ds output folder>" to ${p.path}`); return { steps, next }; }
     const rd = readJson(readPath);
     const failed = rd && Array.isArray(rd.screens) ? rd.screens.filter((x) => x.status === 'failed').length : 0;
-    if (!step('source', !!rd && !failed, !rd ? 'Figma screens not read yet' : failed ? `${plural(failed, 'screen', 'screens')} failed to read` : `${plural(rd.screens.length, 'screen', 'screens')} read (${readPath})`, srcCmd,
-      !rd ? 'read the Figma screens (only a read: nothing is written to the Figma file)' : 'read the failed screens again (the others are kept)')) return { steps, next };
+    // a courier round in progress (figma/state.json, whatever source.route says: the command line may have started it)
+    // continues with --ingest
+    const st = courierState(p.out);
+    const busy = courierBusy(p.out);
+    const cmd = busy ? `${srcCmd} --ingest` : p.source.route !== 'courier' ? srcCmd : `${srcCmd} --route courier`;
+    if (!step('source', !busy && !!rd && !failed, busy ? `courier read in progress (step ${st.step}); if it was abandoned, start again: ${srcCmd} --route courier` : !rd ? 'Figma screens not read yet' : failed ? `${plural(failed, 'screen', 'screens')} failed to read` : `${plural(rd.screens.length, 'screen', 'screens')} read (${readPath})`, cmd,
+      busy ? 'go on with the courier read: send what the last source.mjs run printed, then run this' : !rd ? 'read the Figma screens (only a read: nothing is written to the Figma file)' : 'read the failed screens again (the others are kept)')) return { steps, next };
   } else if (!step('html', existsSync(p.html), existsSync(p.html) ? p.html : `${p.html} does not exist`, null,
     `write the source page ${p.html} (in Claude: "use the spec-to-html skill on <spec>"), or point "html" in ${p.path} at it`)) return { steps, next };
 

@@ -90,7 +90,38 @@ export function loadIntake(dir) {
   const decisions = existsSync(join(dir, 'image_decisions.json')) ? J('image_decisions.json') : {};
   const pii = new Set(arr(existsSync(join(dir, 'pii_person.json')) ? J('pii_person.json') : []).map((x) => x.hash));
   for (const [h, d] of Object.entries(decisions)) if (d && d.pii === true) pii.add(h);
-  return { sources: arr(u.sources), units, decisions, pii, byId: new Map(units.map((x, i) => [x.id, { ...x, _i: i }])) };
+  return { sources: arr(u.sources), units, decisions, pii, byId: new Map(units.map((x, i) => [x.id, { ...x, _i: i }])),
+    byCode: new Map(arr(u.sources).map((s) => [s.code, s])) };
+}
+
+// Where a unit sits in its source file, for a person to open it: { path, file, place }.
+// path = the source file as the intake read it; place = slide / shape, sheet / cell, page, docx paragraph / table cell.
+// An OCR line points at the picture it was read from. Unknown pieces are left out, never guessed.
+export function whereOf(id, intake) {
+  const u = intake.byId.get(id);
+  if (!u) return null;
+  const s = intake.byCode.get(u.source_code) || {};
+  const path = s.source || '';
+  const file = path.split(/[\\/]/).pop();
+  const p = u.pos || {};
+  const bits = [];
+  if (u.type === 'ocr_text' && p.image) {
+    const img = whereOf(p.image, intake);
+    return { path, file, place: `${img ? img.place + ', ' : ''}chữ OCR trong ảnh ${p.image}` };
+  }
+  if (p.slide != null) bits.push(`slide ${p.slide}`);
+  else if (p.page != null) bits.push(`trang ${p.page}`);
+  else if (s.kind === 'xlsx') bits.push(`sheet "${u.part}"`);
+  else if (s.kind === 'docx') bits.push(p.part || u.part);
+  else if (u.part) bits.push(u.part);
+  if (p.shape) bits.push(`shape "${p.shape}"`);
+  if (p.cell) bits.push(`ô ${p.cell}`);
+  else if (p.from) bits.push(`ô ${p.from}`);
+  if (p.table != null) bits.push(`bảng ${p.table}`);
+  if (p.row != null && p.col != null && !p.cell) bits.push(`hàng ${p.row} cột ${p.col}`);
+  if (p.para != null) bits.push(`đoạn ${p.para + 1}`);
+  if (u.type === 'image') bits.push('ảnh');
+  return { path, file, place: bits.join(', ') };
 }
 
 const hasText = (u) => typeof u.text === 'string' && u.text.trim() !== '';

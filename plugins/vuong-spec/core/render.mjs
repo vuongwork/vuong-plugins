@@ -4,9 +4,9 @@
 // design notes, source check (every unit of the intake package), questions for the customer, glossary proposals,
 // how to approve. Reads requirements.json, W/coverage.json, W/extra.json, W/gate.json. No model.
 import { existsSync } from 'node:fs';
-import { cli, readJson, writeText, wpath, loadIntake, arr, dropped } from './lib.mjs';
+import { cli, readJson, writeText, wpath, loadIntake, whereOf, arr, dropped } from './lib.mjs';
 
-const srcs = (x, none = '') => (arr(x.sources).length ? arr(x.sources).join(', ') : x.source || none);
+const ids = (x) => (arr(x.sources).length ? arr(x.sources) : (x.source ? [x.source] : []));
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
 
 export function render(cfg) {
@@ -15,6 +15,13 @@ export function render(cfg) {
   const extra = existsSync(wpath(cfg, 'extra.json')) ? readJson(wpath(cfg, 'extra.json')) : {};
   const gate = existsSync(wpath(cfg, 'gate.json')) ? readJson(wpath(cfg, 'gate.json')) : null;
   const intake = loadIntake(cfg.intakeDir);
+  const used = new Set();
+  // a source cell: each ID with its file and place, so a person can open the spot without looking anything up
+  const srcs = (x, none = '') => {
+    const l = ids(x);
+    if (!l.length) return none;
+    return l.map((id) => { used.add(id); const w = whereOf(id, intake); return w ? `${id} (${w.file}, ${w.place})` : id; }).join('\n');
+  };
   const reqs = arr(R.reqs).filter((r) => !dropped(r));
   const nfrs = arr(R.nfrs).filter((n) => !dropped(n));
   const qs = arr(R.questions);
@@ -26,8 +33,8 @@ export function render(cfg) {
   md += `| ${reqs.filter((r) => r.priority === 'Must').length} | ${reqs.filter((r) => r.priority !== 'Must').length} | ${reqs.reduce((t, r) => t + arr(r.acs).filter((a) => !dropped(a)).length, 0)} | ${nfrs.length} | ${openQ.length} | ${qs.filter((q) => q.status === 'dropped').length} | ${arr(R.designNotes).length} | ${arr(R.reqs).length - reqs.length} |\n\n`;
 
   md += '## 1. Bối cảnh\n\nĐọc để biết REQ dưới đây sinh từ tài liệu nào. Không cần sửa.\n\n';
-  md += '| Mã file | Loại | Số đoạn | Mục |\n|---|---|---|---|\n';
-  for (const s of intake.sources) md += `| ${s.code} | ${s.kind} | ${s.units ?? '-'} | ${Object.values(s.parts || {}).join(', ')} |\n`;
+  md += '| Mã file | Loại | Đường dẫn | Số đoạn | Mục |\n|---|---|---|---|---|\n';
+  for (const s of intake.sources) md += `| ${s.code} | ${s.kind} | ${cell(s.source)} | ${s.units ?? '-'} | ${Object.values(s.parts || {}).join(', ')} |\n`;
   md += '\n';
   for (const s of arr(extra.summaries)) if (s.summary) md += `- ${s.part}: ${cell(s.summary)}\n`;
   md += '\n';
@@ -81,6 +88,12 @@ export function render(cfg) {
   if (arr(extra.notes).length) { md += '## Ghi chú của lần ghép này\n\n'; for (const n of extra.notes) md += `- ${cell(n)}\n`; md += '\n'; }
 
   md += '## 10. Duyệt\n\nĐọc hết mục 2 đến 9. Đồng ý thì tự ghi `"approvedBy": "<tên hoặc vai>, <ngày>"` vào `requirements.json`. Agent không điền field này. Ghép lại sau khi duyệt mà nội dung đổi thì `approvedBy` bị xoá và phải duyệt lại.\n';
+  md += '\n## Phụ lục: tra nguồn\n\nMọi đoạn nguồn REQ, NFR, câu hỏi và ghi chú trên trỏ tới: đường dẫn file, vị trí trong file, chữ gốc. ID có dạng `<tiền tố>-<mã file>-<S sheet | L slide | P trang | D phần docx><số>-<thứ tự>`; dòng OCR thêm `-T<n>`.\n\n';
+  md += '| Đoạn | File | Vị trí | Chữ gốc |\n|---|---|---|---|\n';
+  for (const id of [...used].sort((a, b) => (intake.byId.get(a)?._i ?? 0) - (intake.byId.get(b)?._i ?? 0))) {
+    const w = whereOf(id, intake); const u = intake.byId.get(id);
+    md += `| ${id} | ${cell(w ? w.path : '(không có trong units.json)')} | ${cell(w ? w.place : '')} | ${cell(u && u.text)} |\n`;
+  }
   const out = cfg.outPath.replace(/\.json$/, '') + '.md';
   writeText(out, md);
   return out;

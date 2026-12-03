@@ -55,6 +55,8 @@ import { isPng, render } from './sample.mjs';
 const SELF = fileURLToPath(import.meta.url);
 const USAGE = 'usage: node core/source.mjs --project <vd-project.json> [--out <dir>] [--route bridge|courier] [--only <name,…>] [--ingest]';
 export const BUDGETS = [8000, 30000, 120000];
+const BATCH_BUDGET = 90000; // readBatchPayload's default budgetMs: a screen cut in a batch goes alone above it
+const LONE_START = BUDGETS.some((b) => b > BATCH_BUDGET) ? BUDGETS.findIndex((b) => b > BATCH_BUDGET) : BUDGETS.length - 1;
 
 class UsageError extends Error {}
 class FileProblem extends Error { constructor(m, key) { super(m); this.key = key; } }
@@ -279,9 +281,15 @@ async function runBridge(o, deps, log) {
   if (listError) return { code: 1, lines: [`figma job list failed: ${first(listError)}`, last] };
   if (!listed) return { code: !r.jobs.length && /no plugin connected/.test(r.reason || '') ? 2 : 1, lines: [`figma read stopped: ${r.reason || 'unknown reason'}`, last] };
   for (const k of listed.send) if (!results[k]) results[k] = { status: 'failed', error: `not read: ${r.reason || 'the run stopped'}` };
-  // a courier round left unfinished is abandoned: a later --ingest would overwrite this read with the old courier data
-  if (courierBusy(o.out)) rmSync(join(dir, 'figma'), { recursive: true, force: true });
-  return finish(dir, source, listed.page, listed.picked, listed.notFound, results, old);
+  // a courier round left unfinished is abandoned: a later --ingest would overwrite this read with the old courier data;
+  // its src-clean.js is kept (the round's vd-result frames stay in the Figma file until it is sent)
+  let clean = null;
+  if (courierBusy(o.out)) {
+    const F = join(dir, 'figma');
+    if (existsSync(join(F, 'src-clean.js'))) { clean = join(dir, 'src-clean.js'); writeFileSync(clean, readFileSync(join(F, 'src-clean.js'))); }
+    rmSync(F, { recursive: true, force: true });
+  }
+  return finish(dir, source, listed.page, listed.picked, listed.notFound, results, old, [], clean && `an unfinished courier read was abandoned: send ${clean} with use_figma to remove its leftover result frames (1 use_figma call)`);
 }
 
 // ---------------- route courier ----------------
@@ -355,8 +363,8 @@ function courierRound1(o) {
   const skip = keptNodes(o.dir, loadOld(o.dir), o.only);
   script(F, 'src-batch-1', readBatchPayload({ page: o.source.page ?? null, names: o.source.screens || null, skip }));
   // n: the batch out (null: none); inBatch: its k (src-batch-1: the planned screens); single: k -> BUDGETS step of a
-  // screen read alone; tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); have: k read (F/read-<k>.json); noShot: k without a shot
-  writeJson(statePath(F), { v: 3, step: 'read', only: o.only, n: 1, inBatch: null, single: {}, tries: {}, have: [], noShot: [], failed: {} });
+  // screen read alone; skip: the node ids sent as skip in src-batch-1 (ingest keeps those, whatever plan says now); tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); noShot: k without a shot
+  writeJson(statePath(F), { v: 3, step: 'read', only: o.only, skip, n: 1, inBatch: null, single: {}, tries: {}, noShot: [], failed: {} });
   return { code: 0, lines: render(courierLines(F, ['src-batch-1'], o), warns, `read.json: ${join(o.dir, 'read.json')}`) };
 }
 
@@ -398,14 +406,14 @@ function courierRead(o, st, old) {
 
   if (B && !st.picked) {
     const { picked, notFound } = pick(B, o.source);
-    const send = plan(o.dir, old, picked, st.only);
+    // the skip src-batch-1 was written with decides which screens the batch did not read (plan over today's page can differ)
+    const send = Array.isArray(st.skip) ? picked.filter((s) => !st.skip.includes(s.node) || !keepable(o.dir, old, s)).map((s) => s.k) : plan(o.dir, old, picked, st.only);
     Object.assign(st, { page: B.page, picked, notFound, send, fileBlock: { file: B.file, notes: B.notes }, inBatch: send });
   }
   const keep = (k, r, b64) => {
     writeFileSync(join(F, `read-${k}.json`), JSON.stringify(r));
     const png = typeof b64 === 'string' ? Buffer.from(b64, 'base64') : null;
     if (png && isPng(png)) writeFileSync(join(F, `shot-${k}.png`), png); else st.noShot.push(k);
-    st.have.push(k);
   };
   const rerun = [];
   if (B) {
@@ -417,7 +425,7 @@ function courierRead(o, st, old) {
       const why = B.errors[s.node] !== undefined ? 'error' : B.cut === s.node || r ? 'cut' : 'missing';
       const t = st.tries[k] = st.tries[k] || { cut: 0, error: 0, missing: 0 };
       if (++t[why] < 2) rerun.push(k);
-      else if (why === 'cut') { st.single[k] = 1; readScript(F, s, 1); } // alone, with the next budget
+      else if (why === 'cut') { st.single[k] = LONE_START; readScript(F, s, LONE_START); } // alone, with the first budget above the batch's
       else st.failed[k] = why === 'error' ? `Figma error: ${B.errors[s.node]}` : 'not returned by the batch read (twice)';
     }
   }

@@ -21,6 +21,11 @@ async function setup() {
   return { d, out, ids, report: JSON.parse(readFileSync(join(out, 'ids-report.json'), 'utf8')) };
 }
 const post = (url, path, body) => fetch(new URL(path, url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+// the pages are served from 127.0.0.1 and need no proxy: with a proxy in the environment (http_proxy ...) a request now and then
+// came back as the proxy's HTML 400 page under load ("The server did not reply ... Unexpected token '<'"), so Chromium ignores it
+const LOCAL_ONLY = { args: ['--no-proxy-server'] };
+// poll until fn() is true (a debounce of the page plus a round trip has no fixed length under load)
+const until = async (fn, what, ms = 15000) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (fn()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`timed out: ${what}`); };
 const serve = (s) => startAnswerServer({ dir: s.out, rulesPath: join(s.d, 'r.json'), idsDir: s.ids, idsArgs: ['--out', s.out, '--ids', s.ids] });
 
 // the HTML of every element with class "q" in the decisions box: [{ attrs, html }]
@@ -471,7 +476,7 @@ test('only the submitted screens become official; the others stay byte-identical
 const skipBrowser = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
 test('browser: no page errors; Preview all shows counts; drop a list, answer a match, Submit one screen; the ledger follows', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup2();
   const srv = await serve(s);
   try {
@@ -505,14 +510,12 @@ test('browser: no page errors; Preview all shows counts; drop a list, answer a m
     const key = await q.getAttribute('data-key');
     await q.locator('input[value="wait"]').check();
     assert.equal(await q.locator('span.qstate').textContent(), 'Answered: Decide later: the ID waits');
-    await page.waitForTimeout(500);
+    await until(() => checks.length && checks[checks.length - 1].screens.ABC1002.matches[key] === undefined, 'a check after "wait"');
     const last = checks[checks.length - 1];
-    assert.ok(last, 'a check ran');
     assert.equal(last.screens.ABC1002.matches[key], undefined, 'wait sends no answer');
     assert.deepEqual(last.screens.ABC1002.matches, {});
     await q.locator('input[value="new"]').check();
-    await page.waitForTimeout(500);
-    assert.equal(checks[checks.length - 1].screens.ABC1002.matches[key], 'new');
+    await until(() => checks[checks.length - 1].screens.ABC1002.matches[key] === 'new', 'a check after "new"');
     await sec.locator('select.addsel').selectOption('ABC1002-PA-L02');
     assert.equal(await sec.locator('ul.marks li').count(), 1);
     const saved = page.waitForResponse((r) => r.url().endsWith('/ids/save'));
@@ -709,7 +712,7 @@ const saveAndReload = async (page, button) => {
 
 test('browser: a list switch previews what its IDs become; Submit with the lists as saved changes no byte; pick on the image; labels; 400 px', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup();
   await approveAll(s);
   const srv = await serve(s);
@@ -803,7 +806,7 @@ async function setup2b() {
 
 test('browser: Show on image; Submit one screen keeps the unsaved answers of the other across the reload', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup2b();
   const srv = await serve(s);
   try {
@@ -853,7 +856,7 @@ test('browser: Show on image; Submit one screen keeps the unsaved answers of the
 test('browser: a list turned on again retires official IDs that are in Figma: the confirmation gives the numbers; Cancel writes nothing', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
   const { writeLedger } = await import('../core/ids-ledger.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup();
   await approveAll(s);
   const srv = await serve(s);
@@ -899,7 +902,7 @@ test('browser: a list turned on again retires official IDs that are in Figma: th
 test('browser: Submit components confirms the official component IDs it retires; Cancel writes nothing; a half-typed section code asks no preview', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
   const { writeLedger } = await import('../core/ids-ledger.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup();
   const led = readLedger(s.ids);
   led.components = { v: 1, components: [
@@ -963,7 +966,7 @@ test('browser: Submit components confirms the official component IDs it retires;
 
 test('browser: Submit of one screen brings back the list switches and marks of another after the reload', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup2b();
   const srv = await serve(s);
   try {
@@ -998,7 +1001,7 @@ test('browser: on the scan\'s picture Show on image finds a copy made by hand; "
   const { launchBrowser } = await import('../core/browser.mjs');
   const { writeLedger } = await import('../core/ids-ledger.mjs');
   const { utimesSync } = await import('node:fs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup();
   const fo = join(s.d, 'fig');
   mkdirSync(join(fo, 'figma'), { recursive: true });
@@ -1120,7 +1123,7 @@ test('page: questions sit in their screen; the top box lists what is left per sc
 
 test('browser: an unanswered question stops Submit with Go to; anyway saves the answered ones; the Submit of a screen stays in view while answering its last card', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup3();
   const srv = await serve(s);
   try {
@@ -1266,7 +1269,7 @@ test('openQuestions: the keys of the cards idsPage shows, per screen and for the
 
 test('browser: after Submit the page says what is next or what is still open', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup3();
   const srv = await serve(s);
   try {
@@ -1311,7 +1314,7 @@ test('browser: after Submit the page says what is next or what is still open', {
 
 test('browser: Submit of one screen names the other screens that are still open, never "All answered."; a failed ids rerun is shown', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup3();
   const srv = await serve(s);
   try {
@@ -1362,7 +1365,7 @@ test('server: /ids/save that saved the ledger but cannot count the open question
 
 test('browser: a save whose open questions could not be counted says what was saved, never "All answered"', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup3();
   const srv = await serve(s);
   try {
@@ -1384,7 +1387,7 @@ test('browser: a save whose open questions could not be counted says what was sa
 
 test('browser: Retire all gone chooses Retire on the unanswered Gone from the HTML cards only; hidden when there is none', { skip: skipBrowser }, async () => {
   const { launchBrowser } = await import('../core/browser.mjs');
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(LOCAL_ONLY);
   const s = await setup();
   try {
     const L = readLedger(s.ids);

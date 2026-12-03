@@ -92,7 +92,7 @@ export function render(cfg) {
   md += '| Đoạn | File | Vị trí | Chữ gốc |\n|---|---|---|---|\n';
   for (const id of [...used].sort((a, b) => (intake.byId.get(a)?._i ?? 0) - (intake.byId.get(b)?._i ?? 0))) {
     const w = whereOf(id, intake); const u = intake.byId.get(id);
-    md += `| ${id} | ${cell(w ? w.path : '(không có trong units.json)')} | ${cell(w ? w.place : '')} | ${cell(u && u.text)} |\n`;
+    md += `| ${id} | ${cell(w ? w.path : '(không có trong units.json)')} | ${cell(w ? w.place + (w.shape ? `; tên shape "${w.shape}" (xem trong Selection Pane)` : '') : '')} | ${cell(u && u.text)} |\n`;
   }
   const out = cfg.outPath.replace(/\.json$/, '') + '.md';
   writeText(out, md);

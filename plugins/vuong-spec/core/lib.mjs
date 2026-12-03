@@ -94,8 +94,21 @@ export function loadIntake(dir) {
     byCode: new Map(arr(u.sources).map((s) => [s.code, s])) };
 }
 
-// Where a unit sits in its source file, for a person to open it: { path, file, place }.
-// path = the source file as the intake read it; place = slide / shape, sheet / cell, page, docx paragraph / table cell.
+// Where on a slide a box sits, in words a person finds by eye: a 3 x 3 grid on the box centre.
+// emu = [x, y, w, h] of the box, size = [w, h] of the slide. null when either is missing.
+export function slideArea(emu, size) {
+  if (!Array.isArray(emu) || emu.length < 4 || !Array.isArray(size) || !size[0] || !size[1]) return null;
+  const band = (v) => (v < 1 / 3 ? 0 : v < 2 / 3 ? 1 : 2);
+  const r = band((emu[1] + emu[3] / 2) / size[1]);
+  const c = band((emu[0] + emu[2] / 2) / size[0]);
+  if (r === 1 && c === 1) return 'chính giữa';
+  return `${['phía trên', 'giữa', 'phía dưới'][r]} ${['bên trái', 'ở giữa', 'bên phải'][c]}`;
+}
+
+// Where a unit sits in its source file, for a person to open it: { path, file, place, shape }.
+// path = the source file as the intake read it; place = slide and area on it, sheet / cell, page, docx paragraph / table cell.
+// A pptx shape name ("Text 44") is not shown on the slide, so it is not in place; it is returned as shape for the
+// appendix only (PowerPoint shows it in the Selection Pane).
 // An OCR line points at the picture it was read from. Unknown pieces are left out, never guessed.
 export function whereOf(id, intake) {
   const u = intake.byId.get(id);
@@ -114,14 +127,17 @@ export function whereOf(id, intake) {
   else if (s.kind === 'xlsx') bits.push(`sheet "${u.part}"`);
   else if (s.kind === 'docx') bits.push(p.part || u.part);
   else if (u.part) bits.push(u.part);
-  if (p.shape) bits.push(`shape "${p.shape}"`);
+  if (p.slide != null) {
+    const area = slideArea(p.emu, s.stats && s.stats.slide_size_emu);
+    if (area) bits.push(area);
+  }
   if (p.cell) bits.push(`ô ${p.cell}`);
   else if (p.from) bits.push(`ô ${p.from}`);
   if (p.table != null) bits.push(`bảng ${p.table}`);
   if (p.row != null && p.col != null && !p.cell) bits.push(`hàng ${p.row} cột ${p.col}`);
   if (p.para != null) bits.push(`đoạn ${p.para + 1}`);
   if (u.type === 'image') bits.push('ảnh');
-  return { path, file, place: bits.join(', ') };
+  return { path, file, place: bits.join(', '), shape: p.slide != null && p.shape ? p.shape : null };
 }
 
 const hasText = (u) => typeof u.text === 'string' && u.text.trim() !== '';

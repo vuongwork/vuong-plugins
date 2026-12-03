@@ -290,6 +290,9 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 - **Typography và đổ bóng khi kho thắng (người dùng chốt 2026-12-03, chọn làm ngay trong 0.12.0):** giá trị của kho phải đi tới mọi đầu ra, không chỉ `tokens.json` và Figma. Bản màn chuẩn hoá (`spec-norm`), bước verify và `export/design-data.json` mang giá trị của kho cho các node dùng role typography / đổ bóng chung, như màu và số đã làm. Một file design-data không được có tokens theo kho mà node theo HTML.
 - **App tự sửa giá trị theme sau khi kho thắng (người dùng chốt 2026-12-03):** file lựa chọn lưu thêm giá trị theme của app lúc chọn. Nếu app tự đổi giá trị một theme (trang theme của app) thì mục đó được hỏi lại như mục đã đổi, ds giữ giá trị của app trong lúc chờ; kho chỉ thắng khi phía app không đổi.
 
+- **ID component riêng khi bật kho (người dùng chốt 2026-12-03, cách a):** component riêng của app nhận tên `<app>-<tên>` và ID `C-<app>-<tên>` ngay từ lần chạy đầu sau khi bật kho, kể cả khi đã có ID chính thức trước đó; không thêm bảng đối chiếu vào design data (hiện không plugin nào đọc ID component; ID node không đổi). Trang `ids` liệt kê mọi cặp ID cũ → ID mới.
+- **Mục dùng chung khi app khác sửa kho (người dùng chốt 2026-12-03):** giá trị mới tự áp khi chạy lại ds; trang duyệt vẫn liệt kê mục đó trong "cần xác nhận" (đã chọn sẵn "Dùng phần chung") để người dùng thấy cái gì vừa đổi; không chặn bước nào.
+
 ## 14. Để lại cho người làm
 
 - Tên hàm, tên module, cấu trúc chi tiết của `names.json`, `apps.json`, `components/<tên>.json`, `figma-state.json`.

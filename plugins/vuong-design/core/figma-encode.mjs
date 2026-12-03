@@ -99,7 +99,7 @@ import { parseShadow, PILL_PX } from './tokens.mjs';
 import { isPillRadius } from './inventory.mjs';
 import { firstFamily } from './font-map.mjs';
 import { PAYLOAD_LIMIT } from './pipeline.mjs';
-import { varsPlan } from './figma-vars.mjs';
+import { varsPlan, figmaVarOf } from './figma-vars.mjs';
 import { svgImage, svgOffRatio } from './figma-svgimg.mjs';
 
 const r2 = (v) => Math.round(v * 100) / 100 + 0; // + 0: no -0
@@ -400,7 +400,9 @@ export function encodeScreen(spec, ctx = {}) {
     return true;
   };
   const varFor = (n, key, base, run, path) => {
-    const name = figmaVarName(path);
+    // R4: a token of a Figma variable binds to that variable (its exact name, in V through varNames)
+    const fx = tokens ? figmaVarOf(tokenAt(tokens, path)) : null;
+    const name = fx ? fx.name : figmaVarName(path);
     let vi = vIndex.has(name) ? name : vIndex.has(path.replace(/\./g, '/')) ? path.replace(/\./g, '/') : null;
     if (vi === null) return { reason: 'no-variable' };
     if (tokens) {

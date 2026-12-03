@@ -3,7 +3,8 @@
 //
 //   node core/cmp.mjs --ds <ds output dir> [--components <vd-components.json>] [--rules <vd-rules.json>]
 //
-// Reads from <ds>: ir.json (screens, svgDefs, fontCss), spec-norm-<id>.json, tokens.json. Declarations: --components,
+// Reads from <ds>: ir.json (screens, svgDefs, fontCss), spec-norm-<id>.json, tokens.json, and for a Figma source
+// source/decl.json (the component sets read from Figma, ruling R2) under the user's declarations (withFigmaDecl). Declarations: --components,
 // else vd-components.json in the current working directory when it exists, else none. Rules: --rules, else
 // vd-rules.json in the current working directory when it exists (the same default as ds.mjs). Both are only read.
 // Writes into <ds>:
@@ -42,7 +43,9 @@ const readJson = (p, what) => {
   try { return JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, '')); } catch (e) { throw new UsageError(`${p}: not valid JSON (${e.message})`); }
 };
 
-// the screens of a ds run: [{ screen: IR screen, spec: its normalised spec }] and the IR (R108: the chooser reads them too)
+// the screens of a ds run: [{ screen: IR screen, spec: its normalised spec }] and the IR (R108: the chooser reads them too).
+// plan 10 (ruling R2): a ds run from a Figma source (ir.source 'figma') also gives figmaDecl = <ds>/source/decl.json
+// (source.mjs: the component sets of the read screens, vd-components.json `classes` shape), else null.
 export function loadScreens(dsDir) {
   const ir = readJson(join(dsDir, 'ir.json'), 'ir.json (pass the --out folder of ds.mjs)');
   const screens = (ir.screens || []).map((s) => {
@@ -50,11 +53,22 @@ export function loadScreens(dsDir) {
     return { screen: s, spec: readJson(join(dsDir, `spec-norm-${safe(id)}.json`), `spec-norm of screen ${id}`) };
   });
   if (!screens.length) throw new UsageError(`${dsDir}/ir.json has no screens`);
-  return { ir, screens };
+  const declPath = join(dsDir, 'source', 'decl.json');
+  const figmaDecl = ir.source === 'figma' && existsSync(declPath) ? readJson(declPath, 'source/decl.json') : null;
+  return { ir, screens, figmaDecl };
+}
+
+// plan 10: the Figma declarations under the user's: a class the user declares is theirs whole (no field is merged);
+// keep / drop are the user's. decl = readComponentsFile() result or undefined; figma = loadScreens figmaDecl or null.
+export function withFigmaDecl(decl, figma) {
+  if (!figma || !figma.classes || !Object.keys(figma.classes).length) return decl;
+  const base = decl || { version: 1, classes: {}, keep: {}, drop: [] };
+  return { ...base, classes: { ...JSON.parse(JSON.stringify(figma.classes)), ...base.classes } };
 }
 
 export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), generated = '', facts = loadFacts() } = {}) {
-  const { ir, screens } = loadScreens(dsDir);
+  const { ir, screens, figmaDecl } = loadScreens(dsDir);
+  decl = withFigmaDecl(decl, figmaDecl);
   const tokens = existsSync(join(dsDir, 'tokens.json')) ? readJson(join(dsDir, 'tokens.json')) : null;
   const specs = Object.fromEntries(screens.map((s) => [String(s.screen.id ?? s.screen.name), s.spec]));
   const cmps = findComponents(screens, { decl, overridable: overridableFrom(facts && facts.cmp) });
@@ -65,7 +79,7 @@ export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), 
     cmps, states, specs, fontMap, draft, rulesDraft, generated, title: `Components: ${ir.file || dsDir}`, tokenPaths: colourTokenPaths(tokens),
     screens: Object.fromEntries(screens.map((s) => [String(s.screen.id ?? s.screen.name), { svgDefs: s.screen.svgDefs || {}, fontCss: s.screen.fontCss || {} }])),
   });
-  return { cmps, states, draft, rulesDraft, html };
+  return { cmps, states, draft, rulesDraft, html, figmaDecl };
 }
 
 export async function main(argv, deps = {}) {
@@ -122,7 +136,7 @@ export async function main(argv, deps = {}) {
     const low = states.components.flatMap((c) => c.proposed).filter((x) => x.contrast && x.contrast.ok === false).length;
     log(`instances: ${uses.length} (${uses.filter((x) => x.ov).length} with overrides), ${layers} built as layers (they do not rebuild from their component); contrast: ${low} proposed state${low === 1 ? '' : 's'} below WCAG`);
     // R109: the pages are opened through the answer server (a page opened as a file cannot save)
-    log(`declarations: ${declPath || 'none'}; rules: ${rulesPath || 'none'}; preview: ${join(ds, 'components.html')} (open it through the server: answer.mjs --components or --states; never as a file)`);
+    log(`declarations: ${[declPath, r.figmaDecl && `Figma component sets ${join(ds, 'source', 'decl.json')} (a class you declare is yours)`].filter(Boolean).join(' + ') || 'none'}; rules: ${rulesPath || 'none'}; preview: ${join(ds, 'components.html')} (open it through the server: answer.mjs --components or --states; never as a file)`);
     return 0;
   } catch (e) {
     if (e instanceof UsageError) { err(`error: ${e.message}\n${CMP_USAGE}`); return 2; }

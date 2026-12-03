@@ -1,20 +1,23 @@
 """OCR engines that run on this machine only — found at run time, never assumed. None sends anything out, none
-downloads while translating (EasyOCR's models come from setup_env.py ocr; the others need nothing extra).
+downloads while reading (EasyOCR's models come from docread_env.py ocr; the others need nothing extra).
 
   windows    Windows.Media.Ocr, built into Windows 10/11 (PowerShell + WinRT). Needs the OCR language of the
              source text installed (Settings > Time & language > Language: Japanese / Vietnamese / English).
   macos      Apple Vision, built into macOS 13+ (JavaScript for Automation, no install).
   tesseract  Tesseract 4/5 with the jpn / vie / eng language data (apt, brew, or the Windows installer).
-  easyocr    EasyOCR in the private venv of setup_env.py ocr (CPU torch, ~1 GB).
-Order: $VTRANS_OCR_ENGINE (comma list), default windows,macos,tesseract,easyocr.
+  easyocr    EasyOCR in the private venv of docread_env.py ocr (CPU torch, ~1 GB).
+Order: $DOCREAD_OCR_ENGINE (comma list; older name $VTRANS_OCR_ENGINE), default windows,macos,tesseract,easyocr.
 Sample deck, 40 pictures, 12 with text to translate: tesseract 12.8 s, all 12 found (7 extra noise pictures);
 easyocr 113 s, 11 found (2 extra). windows / macos: not measured yet (written on Linux).
 
 Every engine returns, per image, [{'box': [x0, y0, x1, y1], 'text': str, 'conf': 0..1}] in image pixels.
-Adding one = a class with `name`, `available(langs)` and `read(paths, langs)` in ENGINES.
+Adding one = an Engine subclass with `name`, `available(langs)`, `read(paths, langs)` and `version()` in ENGINES.
+read_image(path, langs) = read() of one image through the shared cache (ocr_cache.py): same picture content, engine,
+engine version and languages -> no second OCR, in any plugin.
 """
 import csv, glob, io, json, os, re, shutil, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ocr_cache
 
 WIN, MAC = os.name == 'nt', sys.platform == 'darwin'
 CJK = re.compile(r'[　-鿿＀-￯]')
@@ -31,8 +34,34 @@ def join_words(words):
     return text
 
 
-class Tesseract:
+class Engine:
+    name = None
+    _version = None
+
+    def version(self):
+        """Version of the engine, part of the cache key; looked up once per process."""
+        if self._version is None:
+            try:
+                self._version = self._find_version() or 'unknown'
+            except Exception:
+                self._version = 'unknown'
+        return self._version
+
+    def _find_version(self):
+        return None
+
+    def read_image(self, path, langs):
+        """OCR boxes of one image, through the shared cache."""
+        return ocr_cache.cached(path, self.name, self.version(), langs, lambda: self.read([path], langs)[path])
+
+
+class Tesseract(Engine):
     name = 'tesseract'
+
+    def _find_version(self):
+        out = subprocess.run([self.exe(), '--version'], capture_output=True, text=True, timeout=60)
+        m = re.search(r'tesseract\s+v?([\w.\-]+)', out.stdout + out.stderr, re.I)
+        return m and m.group(1)
 
     @staticmethod
     def exe():
@@ -118,10 +147,14 @@ foreach ($p in (Get-Content -LiteralPath $env:VT_LIST -Encoding UTF8)) {
 '''
 
 
-class WindowsOcr:
+class WindowsOcr(Engine):
     """Windows.Media.Ocr gives no confidence: every line gets 0.9 (the gate then counts lines, as for a clean read).
     One recognizer per source language; their lines are merged (overlapping boxes from both are both kept)."""
     name = 'windows'
+
+    def _find_version(self):
+        import platform
+        return platform.version()
 
     def _run(self, langs, **env):
         return subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_PS],
@@ -179,10 +212,14 @@ function run(argv) {
 '''
 
 
-class MacVision:
+class MacVision(Engine):
     """Boxes are scaled to the image's point size from NSImage; for PNGs saved at 72 dpi (extract_images.py) that is
     the pixel size."""
     name = 'macos'
+
+    def _find_version(self):
+        import platform
+        return platform.mac_ver()[0]
 
     def available(self, langs):
         if not MAC:
@@ -200,12 +237,19 @@ class MacVision:
         return {by_abs[k]: [dict(l, conf=round(float(l['conf']), 2)) for l in v] for k, v in res.items()}
 
 
-class EasyOcr:
+class EasyOcr(Engine):
     """The fast pass reads at most 1600 px; an image larger than that which the fast pass would leave out is read
-    again at full detail (shrinking can lose tiny text). `worth` = the gate, given by ocr.py."""
+    again at full detail (shrinking can lose tiny text). `worth` = the gate, given by the caller. Each pass is cached
+    on its own (version '<easyocr>-fast1600' / '<easyocr>-full'), so callers with different gates share both.
+    `models` = folder of the models (default docread_env.models_dir())."""
     name = 'easyocr'
     FAST = 1600
     worth = None
+    models = None
+
+    def _find_version(self):
+        import easyocr
+        return getattr(easyocr, '__version__', None)
 
     def available(self, langs):
         try:
@@ -217,19 +261,20 @@ class EasyOcr:
     def _reader(self, langs):
         if getattr(self, '_r', None) is None:
             import easyocr
-            from common import vt_home
-            m = os.path.join(vt_home('ocr'), 'models')      # where setup_env.py ocr downloaded them
-            try:                                           # download_enabled=False: no network while translating
+            import docread_env
+            m = self.models or docread_env.models_dir()    # where docread_env.py ocr downloaded them
+            try:                                           # download_enabled=False: no network while reading
                 self._r = easyocr.Reader(list(langs), gpu=False, model_storage_directory=m,
                                          user_network_directory=m + '/user', verbose=False, download_enabled=False)
             except FileNotFoundError as e:
-                raise SystemExit(f'ocr.py: EasyOCR models missing ({e}). Run setup_env.py ocr once; ocr.py never downloads.')
+                raise SystemExit(f'EasyOCR models missing ({e}). Run setup_env.py ocr (docread_env.py ocr) once; '
+                                 'OCR never downloads.')
         return self._r
 
     def _one(self, path, langs, **kw):
         import numpy as np
         from PIL import Image
-        from common import on_white
+        from docread_common import on_white
         img = np.array(on_white(Image.open(path)))        # transparent icons would read as black
         out = []
         for box, text, conf in self._reader(langs).readtext(img, text_threshold=0.5, low_text=0.3, **kw):
@@ -242,19 +287,25 @@ class EasyOcr:
         from PIL import Image
         out = {}
         for p in paths:
-            lines = self._one(p, langs, mag_ratio=1, canvas_size=self.FAST)
+            lines = ocr_cache.cached(p, self.name, f'{self.version()}-fast{self.FAST}', langs,
+                                     lambda: self._one(p, langs, mag_ratio=1, canvas_size=self.FAST))
             if self.worth and not self.worth(lines) and max(Image.open(p).size) > self.FAST:
-                lines = self._one(p, langs, mag_ratio=2)
+                lines = ocr_cache.cached(p, self.name, f'{self.version()}-full', langs,
+                                         lambda: self._one(p, langs, mag_ratio=2))
             out[p] = lines
         return out
+
+    def read_image(self, path, langs):
+        return self.read([path], langs)[path]          # each pass is cached in read()
 
 
 ENGINES = {'windows': WindowsOcr(), 'macos': MacVision(), 'tesseract': Tesseract(), 'easyocr': EasyOcr()}
 
 
 def find(langs, order=None):
-    """The first engine of `order` / $VTRANS_OCR_ENGINE this machine has for these source languages, or None."""
-    order = order or os.environ.get('VTRANS_OCR_ENGINE') or 'windows,macos,tesseract,easyocr'
+    """The first engine of `order` / $DOCREAD_OCR_ENGINE this machine has for these source languages, or None."""
+    order = (order or os.environ.get('DOCREAD_OCR_ENGINE') or os.environ.get('VTRANS_OCR_ENGINE')
+             or 'windows,macos,tesseract,easyocr')
     for name in [x.strip().lower() for x in order.split(',')]:
         e = ENGINES.get(name)
         try:

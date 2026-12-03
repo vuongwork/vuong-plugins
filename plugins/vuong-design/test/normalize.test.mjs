@@ -440,3 +440,14 @@ test('R87: a frame size of 2 px or less is a hairline (kept); a 1-2 px spacing s
   assert.equal(r.counts.HAIRLINE, 3);
   assert.deepEqual(r.questions.filter((q) => q.key.startsWith('grid4|')).map((q) => q.key).sort(), ['grid4|size|3', 'grid4|space|2']);
 });
+
+test('plan 10: uses of a one-width screen skip the A/B size rules (no SRC_SQUASH), counted in oneWidthSkipped; two-width output unchanged', () => {
+  const av = (o = {}) => use('size', 'width', 40, 'img.av|div.say', { img: true, sizes: [40, 40, 32, 32], ...o });
+  const two = N([av()]);
+  assert.equal(only(two, 'SRC_SQUASH').length, 1);
+  assert.equal(two.counts.oneWidthSkipped, undefined);
+  const one = N([av({ sizes: undefined, oneWidth: true }), use('icon', 'width', 24, 'svg.i|div.r', { fixed: false, oneWidth: true })]);
+  assert.deepEqual(one.entries, []);
+  assert.equal(one.counts.oneWidthSkipped, 2);
+  assert.deepEqual(one.questions, []);
+});

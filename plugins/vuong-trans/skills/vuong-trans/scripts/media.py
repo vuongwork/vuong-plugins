@@ -1,57 +1,12 @@
-"""Pictures of a .docx / .xlsx (the media folder of the zip): extract them for OCR + overlay, and swap the translated
-ones back. The image track of pptx (extract_images.py) is the same from OCR on: meta.json, ocr.py, overlay agents,
-overlay.py, the per-project image store.
+"""Swap the translated pictures back into a .docx / .xlsx. Extracting them (the media folder of the zip, meta.json
+entries {name, part, sha1, px, dup_of?}) is _shared/images_read.py media_pictures(); from OCR on, the image track is
+the one of pptx: meta.json, ocr.py, overlay agents, overlay.py, the per-project image store.
 
-meta.json entries: {name, part, sha1, px, dup_of?, missing?}; name = m_<file stem> (unique inside one media folder).
 Swapping keeps the part's name and format (a .jpeg part gets JPEG bytes), so no relationship or content type changes;
 the picture's size on the page comes from the document, not from the pixels (overlays are drawn at 2x).
 """
-import hashlib, io, json, os, zipfile
+import io, json, os
 from PIL import Image
-
-import formats
-
-VECTOR = ('.emf', '.wmf', '.svg')
-
-
-def name_of(part):
-    return 'm_' + os.path.splitext(os.path.basename(part))[0]
-
-
-def extract(src, out, min_px=64):
-    """Write out/<name>.png and out/meta.json for every picture of `src`. Returns (meta, skipped icons, unreadable)."""
-    folder = formats.MEDIA[formats.kind(src, allow=set(formats.MEDIA))]
-    os.makedirs(out, exist_ok=True)
-    z = zipfile.ZipFile(src)
-    meta, first, skipped, unread = [], {}, 0, []
-    for part in sorted(n for n in z.namelist() if n.startswith(folder) and not n.endswith('/')):
-        blob = z.read(part)
-        h = hashlib.sha1(blob).hexdigest()
-        m = {'name': name_of(part), 'part': part, 'sha1': h}
-        if h in first:
-            m['dup_of'] = first[h]
-            meta.append(m)
-            continue
-        if part.lower().endswith(VECTOR):    # no raster to paint on: listed for the user to check by eye
-            unread.append(part)
-            continue
-        try:
-            im = Image.open(io.BytesIO(blob))
-            im.load()
-        except Exception:
-            unread.append(part)
-            continue
-        if max(im.size) < min_px:
-            skipped += 1
-            continue
-        keep_alpha = im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info)
-        im.convert('RGBA' if keep_alpha else 'RGB').save(os.path.join(out, m['name'] + '.png'))
-        m['px'] = list(im.size)
-        first[h] = m['name']
-        meta.append(m)
-    with open(os.path.join(out, 'meta.json'), 'w', encoding='utf-8') as f:
-        json.dump(meta, f, indent=0)
-    return meta, skipped, unread
 
 
 def _encode(png_path, part, original):

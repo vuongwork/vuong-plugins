@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    { "id": "TC-001", "module": "order", "title": "Tạo đơn với mã khách và số lượng hợp lệ", "refs": ["AC-001", "API-ORD-CREATE", "RULE-001", "SCR-01"] },
+    { "id": "TC-002", "module": "order", "title": "Tạo đơn thiếu mã khách thì báo MSG-001", "refs": ["AC-002", "MSG-001", "SCR-01.customerCode"] },
+    { "id": "TC-003", "module": "order", "title": "Huỷ đơn đang ở trạng thái NEW", "refs": ["AC-003", "API-ORD-CANCEL"] },
+    { "id": "TC-004", "module": "order", "title": "Huỷ đơn đã huỷ thì báo MSG-002", "refs": ["AC-003", "RULE-002", "MSG-002"] }
+  ]
+}

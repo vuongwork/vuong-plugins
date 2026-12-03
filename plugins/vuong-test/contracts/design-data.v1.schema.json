@@ -1,0 +1,513 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuong-plugins/schemas/design-data.v1.schema.json",
+  "title": "vuong-design design-data v1",
+  "description": "Written by vuong-design (figma export). Only official IDs are exported, so node status is always official. A screen with source 'scan' was read back from Figma after hand edits: its nodes may omit tokens and cmp. Node kind vocabulary (not an enum): text, icon, image, frame, layout, instance, button, input, checkbox, radio, switch, chip, tab. Node tokens: the design token names (CSS variables) a node uses, grouped color (bg, color, border), text (font, line height), spacing (padding, gap), radius, effect (shadow); sizes (width, height) are not exported as tokens. Screen images: image = the whole screen with numbered labels; images = extra images per section (<screen>.<section>.png, or <screen>.<section>.<k>.png when a section is cut in tiles); imagesCrowded = the images where some labels still overlap. Each screen lists its root as a node whose id is the screen code (kind screen). Compatibility: this schema is closed so the writer validates its own output. Additive optional fields are allowed within v1 by editing the schema and the exporter together; readers must ignore unknown fields and must not validate input with this closed schema; a change in the meaning of a field bumps schemaVersion.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "project",
+    "generatedAt",
+    "screens",
+    "components"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generatedAt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/screen"
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "ds": {
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9-]*$"
+    },
+    "componentId": {
+      "type": "string",
+      "pattern": "^C-[A-Za-z0-9-]+$"
+    },
+    "nullableId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z][A-Za-z0-9-]*$"
+    },
+    "figmaId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scrId": {
+      "type": "string",
+      "pattern": "^SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$"
+    },
+    "reqId": {
+      "type": "string",
+      "pattern": "^REQ-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$"
+    },
+    "field": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SCR-[0-9A-Za-z]+(-[0-9A-Za-z]+)*\\.[A-Za-z][A-Za-z0-9_]*$"
+        },
+        "io": {
+          "enum": [
+            "in",
+            "out"
+          ]
+        },
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "date",
+            "datetime",
+            "time"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "api": {
+          "type": "object",
+          "required": [
+            "op",
+            "field"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "pattern": "^API-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$"
+            },
+            "field": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "copyIndex": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)*$"
+    },
+    "box": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      }
+    },
+    "tokenList": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/tokenList"
+        },
+        "text": {
+          "$ref": "#/$defs/tokenList"
+        },
+        "spacing": {
+          "$ref": "#/$defs/tokenList"
+        },
+        "radius": {
+          "$ref": "#/$defs/tokenList"
+        },
+        "effect": {
+          "$ref": "#/$defs/tokenList"
+        }
+      }
+    },
+    "cmp": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "id",
+        "node"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/componentId"
+        },
+        "node": {
+          "$ref": "#/$defs/nullableId"
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "parent",
+        "name",
+        "figma",
+        "box"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "official"
+          ]
+        },
+        "parent": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "figma": {
+          "$ref": "#/$defs/figmaId"
+        },
+        "box": {
+          "$ref": "#/$defs/box"
+        },
+        "cmp": {
+          "$ref": "#/$defs/cmp"
+        },
+        "tokens": {
+          "$ref": "#/$defs/tokens"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "origin": {
+          "enum": [
+            "html",
+            "figma"
+          ]
+        },
+        "loop": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "inCopy": {
+          "$ref": "#/$defs/copyIndex"
+        },
+        "text": {
+          "type": "string"
+        },
+        "field": {
+          "$ref": "#/$defs/field"
+        },
+        "copies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "i",
+              "figma"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "i": {
+                "$ref": "#/$defs/copyIndex"
+              },
+              "figma": {
+                "$ref": "#/$defs/figmaId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "loop": {
+      "type": "object",
+      "required": [
+        "tpl",
+        "parentLoop",
+        "level",
+        "copies"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tpl": {
+          "$ref": "#/$defs/id"
+        },
+        "parentLoop": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "copies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "i",
+              "figma"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "i": {
+                "$ref": "#/$defs/copyIndex"
+              },
+              "figma": {
+                "$ref": "#/$defs/figmaId"
+              },
+              "box": {
+                "$ref": "#/$defs/box"
+              }
+            }
+          }
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "code",
+        "name",
+        "root"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "screen": {
+      "type": "object",
+      "required": [
+        "code",
+        "name",
+        "source",
+        "sections",
+        "nodes",
+        "loops"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scr": {
+          "$ref": "#/$defs/scrId"
+        },
+        "req": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reqId"
+          }
+        },
+        "source": {
+          "enum": [
+            "build",
+            "scan"
+          ]
+        },
+        "image": {
+          "type": "string"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "imagesCrowded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/section"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "loops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/loop"
+          }
+        },
+        "size": {
+          "type": "object",
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "source": {
+            "const": "build"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "then": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "required": [
+                "tokens",
+                "cmp"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "id",
+        "key",
+        "nodes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/componentId"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "figma": {
+          "$ref": "#/$defs/figmaId"
+        }
+      }
+    }
+  },
+  "$comment": "Compatibility: this schema is closed so the writer validates its own output. Additive optional fields are allowed within v1 by editing the schema and the exporter together; readers must ignore unknown fields and must not validate input with this closed schema; a change in the meaning of a field bumps schemaVersion."
+}

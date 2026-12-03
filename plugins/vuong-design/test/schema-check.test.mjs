@@ -103,22 +103,22 @@ test('unsupported keywords throw', () => {
   assert.throws(() => checkSchema({ properties: { a: { format: 'date' } } }, { a: 'x' }), /format/);
   assert.throws(() => checkSchema({ additionalProperties: { type: 'string' } }, {}), /additionalProperties/);
   assert.throws(() => checkSchema({ additionalProperties: true }, {}), /additionalProperties/);
-  for (const n of ['design-data', 'spec-data']) assert.deepEqual(checkSchema(loadSchema(n), {}).length > 0, true); // both schemas use only supported keywords
+  assert.deepEqual(checkSchema(loadSchema('design-data'), {}).length > 0, true); // the schema uses only supported keywords
 });
 
 test('loadSchema', () => {
   assert.equal(loadSchema('design-data').$id.includes('design-data'), true);
-  assert.equal(loadSchema('spec-data', 1).properties.schemaVersion.const, 1);
+  assert.equal(loadSchema('design-data', 1).properties.schemaVersion.const, 1);
   assert.throws(() => loadSchema('nope', 1));
   assert.throws(() => loadSchema('design-data', 9));
 });
 
 test('plugin copy of schemas is byte-identical to the repo-root schemas', () => {
+  // The repo root also holds the contract schemas of the other plugins (docs/contracts.md); vuong-design ships only its own.
   const root = new URL('../../../schemas/', import.meta.url);
   const copy = new URL('../schemas/', import.meta.url);
-  const names = readdirSync(root).filter((f) => f.endsWith('.json'));
-  assert.deepEqual(readdirSync(copy).filter((f) => f.endsWith('.json')), names);
-  assert.ok(names.length >= 2);
+  const names = readdirSync(copy).filter((f) => f.endsWith('.json'));
+  assert.deepEqual(names, ['design-data.v1.schema.json']);
   for (const n of names) assert.ok(readFileSync(new URL(n, root)).equals(readFileSync(new URL(n, copy))), n);
 });
 
@@ -186,25 +186,18 @@ test('design-data: bad IDs, status, source, unknown field', () => {
   bad(s, d7, /tpl/);
 });
 
-// ---- spec-data ----
-test('spec-data: valid sample and rejections', () => {
-  const s = loadSchema('spec-data');
-  const d = {
-    schemaVersion: 1, project: 'demo',
-    screens: [{ code: 'ABC1002', name: 'Login', sections: [{ code: 'IN', name: 'header', items: [
-      { no: 1, name: 'User name', type: 'TextBox', id: 'ABC1002-IN-01', messageId: null },
-      { no: 2, name: 'Submit', type: 'Button', id: null, messageId: 'MSG-001' },
-    ] }] }],
-  };
+// ---- design-data: optional contract fields (docs/contracts.md) ----
+test('design-data: optional SCR ID, REQ list and field binding', () => {
+  const s = loadSchema('design-data');
+  const d = design();
+  d.screens[0].scr = 'SCR-01';
+  d.screens[0].req = ['REQ-001'];
+  d.screens[0].nodes[0].field = { id: 'SCR-01.quantity', io: 'in', type: 'integer', required: true, api: { op: 'API-ORD-CREATE', field: 'quantity' } };
   ok(s, d);
-  const dm = JSON.parse(JSON.stringify(d)); dm.screens[0].sections[0].items[1].messageId = 'E.001';
-  ok(s, dm);
-  dm.screens[0].sections[0].items[1].messageId = '';
-  bad(s, dm, /messageId/);
-  const d1 = JSON.parse(JSON.stringify(d)); delete d1.schemaVersion;
-  bad(s, d1, /schemaVersion/);
-  const d2 = JSON.parse(JSON.stringify(d)); d2.screens[0].sections[0].items[0].id = '01 x';
-  bad(s, d2, /id/);
-  const d3 = JSON.parse(JSON.stringify(d)); delete d3.screens[0].sections[0].items[0].type;
+  const d1 = design(); d1.screens[0].scr = 'ABC1002';
+  bad(s, d1, /scr/);
+  const d2 = design(); d2.screens[0].nodes[0].field = { id: 'SCR-01', type: 'integer' };
+  bad(s, d2, /field/);
+  const d3 = design(); d3.screens[0].nodes[0].field = { id: 'SCR-01.qty', type: 'int' };
   bad(s, d3, /type/);
 });

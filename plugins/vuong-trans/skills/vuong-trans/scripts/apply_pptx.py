@@ -8,23 +8,17 @@ Usage: apply_pptx.py SRC.pptx --maps "GLOB" --out OUT.pptx --target {vi,en,ja} [
 """
 import argparse, glob, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared'))
 from runlog import track
 import common  # noqa: F401  (UTF-8 stdout on Windows)
 from pptx import Presentation
 from pptx.util import Pt
-from pptx_text import para_text, set_para_text, master_layout_frames
+from pptx_text import set_para_text
+from pptx_read import para_text, master_layout_frames, walk
 
 JP = re.compile(r'[぀-ヿ㐀-鿿ｦ-ﾟ]')
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
 R_EMBED = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed'
-
-
-def walk(shapes):
-    for s in shapes:
-        if s.shape_type == 6:
-            yield from walk(s.shapes)
-        else:
-            yield s
 
 
 def em(s):

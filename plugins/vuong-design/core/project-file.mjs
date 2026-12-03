@@ -3,7 +3,12 @@
 //
 // {
 //   "version": 1,
-//   "html": "screens.html",          // the source page (spec-to-html writes it)
+//   "html": "screens.html",          // the source page (spec-to-html writes it); exactly one of "html" / "source"
+//   "source": { "kind": "figma", "file": "My design", "link": "https://www.figma.com/design/<key>/<name>",
+//               "page": "Screens", "screens": ["Login", "Home"] },
+//                                    // Figma as the input instead of "html": kind (only "figma"), file (name), link
+//                                    // (a figma.com /design/ or /file/ URL) are required; page (non-empty string) and
+//                                    // screens (array of non-empty frame names) are optional
 //   "root": ".screen",               // screens selector (omit for a vd-html v1 file: [data-vd-screen])
 //   "widen": ".phone",               // element widened for width B (omit: [data-vd-widen] when the file has one)
 //   "name": "...", "viewport": 390, "widenBy": 120, "webFonts": true,
@@ -21,10 +26,13 @@
 //
 // "rules" / "allowlist" default to vd-rules.json / vd-allowlist.json next to the project file (once they exist).
 //
-// Paths are relative to the folder of the project file. Every key but version and html is optional; an unknown key is
+// Paths are relative to the folder of the project file. Every key but version and html / source is optional; an unknown key is
 // an error (a typo would otherwise be ignored silently).
 //
-// readProject(path) -> { path, dir, html, root?, ..., figma? } with absolute paths; throws ProjectError.
+// readProject(path) -> { path, dir, html | source, root?, ..., figma? } with absolute paths; throws ProjectError.
+//   source is { kind: 'figma', file, link, page?, screens? } (no path in it, nothing resolved).
+// sourceKind(project) -> 'html' | 'figma'.
+// FIGMA_PART2: the sentence next.mjs and figma.mjs print for a Figma source (the Figma build comes with part 2).
 // projectDefaults(project, have, wanted) -> { [option]: value } for the options in `wanted` the command line left out
 //   (`have`: option name -> value given). A rules / names / allowlist / components file that does not exist yet is
 //   left out (a new project has none), except for the commands that create it (answer: rules, approve: allowlist).
@@ -34,11 +42,31 @@ import { dirname, join, resolve } from 'node:path';
 export class ProjectError extends Error {}
 
 export const PROJECT_VERSION = 1;
+const SOURCE_KEYS = ['kind', 'file', 'link', 'page', 'screens'];
+const FIGMA_LINK = /^https:\/\/(www\.)?figma\.com\/(design|file)\/[^/?#\s]+/;
 const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'allowlist', 'components'];
 const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components']);
 const NUM = ['viewport', 'widenBy'];
 const DEFAULT_FILES = { rules: 'vd-rules.json', allowlist: 'vd-allowlist.json' };
 const FIGMA = { out: 'path', file: 'string', page: 'string', route: ['bridge', 'courier'] };
+
+// one sentence, two users: next.mjs (the last step of part 1) and figma.mjs plan|serve|check (refused with exit 2)
+export const FIGMA_PART2 = "figma: building and editing in Figma comes with part 2; this project's screens are already in Figma";
+export function sourceKind(project) { return project && project.source ? project.source.kind : 'html'; }
+
+function readSource(abs, v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ProjectError(`${abs}: "source" must be an object { "kind": "figma", "file": "...", "link": "..." }`);
+  for (const k of Object.keys(v)) if (!SOURCE_KEYS.includes(k)) throw new ProjectError(`${abs}: unknown key "source.${k}" (known: ${SOURCE_KEYS.join(', ')})`);
+  if (v.kind !== 'figma') throw new ProjectError(`${abs}: "source.kind" must be "figma"`);
+  for (const k of ['file', 'link']) if (typeof v[k] !== 'string' || !v[k].trim()) throw new ProjectError(`${abs}: "source.${k}" must be a non-empty string`);
+  if (!FIGMA_LINK.test(v.link)) throw new ProjectError(`${abs}: "source.link" must be a figma.com design URL (https://www.figma.com/design/<key>/...)`);
+  if (v.page !== undefined && (typeof v.page !== 'string' || !v.page.trim())) throw new ProjectError(`${abs}: "source.page" must be a non-empty string`);
+  if (v.screens !== undefined && (!Array.isArray(v.screens) || v.screens.some((x) => typeof x !== 'string' || !x.trim()))) throw new ProjectError(`${abs}: "source.screens" must be an array of non-empty strings (frame names)`);
+  const o = { kind: 'figma', file: v.file, link: v.link };
+  if (v.page !== undefined) o.page = v.page;
+  if (v.screens !== undefined) o.screens = [...v.screens];
+  return o;
+}
 
 export function readProject(path) {
   const abs = resolve(path);
@@ -61,6 +89,8 @@ export function readProject(path) {
     } else if (k === 'webFonts') {
       if (typeof v !== 'boolean') throw new ProjectError(`${abs}: "webFonts" must be true or false`);
       out.webFonts = v;
+    } else if (k === 'source') {
+      out.source = readSource(abs, v);
     } else if (k === 'figma') {
       if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ProjectError(`${abs}: "figma" must be an object`);
       out.figma = {};
@@ -79,10 +109,11 @@ export function readProject(path) {
         out.themes[tk] = resolve(dir, tv);
       }
     } else {
-      throw new ProjectError(`${abs}: unknown key "${k}" (known: version, about, ${[...STR, ...NUM, 'webFonts', 'figma', 'themes'].join(', ')})`);
+      throw new ProjectError(`${abs}: unknown key "${k}" (known: version, about, ${[...STR, ...NUM, 'webFonts', 'source', 'figma', 'themes'].join(', ')})`);
     }
   }
-  if (!out.html) throw new ProjectError(`${abs}: "html" is required`);
+  if (out.html && out.source) throw new ProjectError(`${abs}: give "html" or "source", not both`);
+  if (!out.html && !out.source) throw new ProjectError(`${abs}: "html" or "source" is required`);
   // the files answer / approve create, when not named: next to the project file (DEFAULT_FILES). Set here only once
   // the file exists, so every reader finds what the creating step wrote; projectDefaults gives the path to the creator.
   for (const [k, f] of Object.entries(DEFAULT_FILES)) if (out[k] === undefined && existsSync(join(dir, f))) out[k] = join(dir, f);

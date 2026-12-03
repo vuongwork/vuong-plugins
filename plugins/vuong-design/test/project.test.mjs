@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { readProject, projectDefaults, ProjectError } from '../core/project-file.mjs';
+import { dirname, join } from 'node:path';
+import { readProject, projectDefaults, ProjectError, sourceKind } from '../core/project-file.mjs';
 import { parseCli } from '../core/layout.mjs';
 import { main as approveMain, startApproveServer } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
@@ -835,4 +835,121 @@ test('a project without "rules" / "allowlist": answer / approve create them next
   put(d, 'vd-rules.json', { version: 1, answers: {} });
   assert.equal(readProject(path).rules, join(d, 'vd-rules.json'));
   assert.deepEqual(projectDefaults(readProject(path), {}, ['rules']), { rules: join(d, 'vd-rules.json') });
+});
+
+test('readProject: "source" (Figma) replaces "html"; exactly one of them; shape is checked', () => {
+  const d = tmp();
+  const src = { kind: 'figma', file: 'Demo file', link: 'https://www.figma.com/design/AbC/x' };
+  const p = readProject(put(d, 'f.json', { version: 1, source: { ...src, page: 'Screens', screens: ['Login', 'Home'] }, out: 'b' }));
+  assert.equal(sourceKind(p), 'figma');
+  assert.equal(p.html, undefined);
+  assert.deepEqual(p.source, { ...src, page: 'Screens', screens: ['Login', 'Home'] });
+  const min = readProject(put(d, 'm.json', { version: 1, source: src, out: 'b' }));
+  assert.equal(sourceKind(min), 'figma');
+  assert.equal(min.source.page, undefined);
+  assert.equal(readProject(put(d, 'old.json', { version: 1, source: { ...src, link: 'https://www.figma.com/file/AbC/x' } })).source.kind, 'figma');
+  const h = readProject(put(d, 'h.json', { version: 1, html: 'a.html' }));
+  assert.equal(sourceKind(h), 'html');
+  assert.equal(h.source, undefined);
+  assert.throws(() => readProject(put(d, 'both.json', { version: 1, html: 'a.html', source: src })), /"html" or "source"/);
+  assert.throws(() => readProject(put(d, 'none.json', { version: 1, out: 'b' })), /"html" or "source"/);
+  const bad = [
+    { ...src, kind: 'sketch' }, { file: 'x', link: src.link }, { kind: 'figma', file: 'x' }, { ...src, link: 'https://example.com/design/AbC/x' },
+    { ...src, link: 'https://www.figma.com/board/AbC/x' }, { ...src, link: 42 }, { ...src, file: '' }, { ...src, page: '' }, { ...src, page: 3 },
+    { ...src, screens: 'Login' }, { ...src, screens: ['Login', ''] }, { ...src, screens: [1] }, { ...src, extra: 1 }, 'figma', [], null,
+  ];
+  for (const s of bad) assert.throws(() => readProject(put(d, 'bad.json', { version: 1, source: s })), ProjectError, JSON.stringify(s));
+  assert.throws(() => readProject(put(d, 'bad.json', { version: 1, rools: 1, html: 'a' })), /source/, 'unknown-key message lists "source"');
+});
+
+// ---------------- a Figma source project (plan 10 part 1) ----------------
+const FIGMA_SENTENCE = "figma: building and editing in Figma comes with part 2; this project's screens are already in Figma";
+function figmaStage({ screens = [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'done' }] } = {}) {
+  const d = tmp();
+  const path = put(d, 'p.json', { version: 1, source: { kind: 'figma', file: 'Fake file', link: 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake' }, out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', figma: { out: 'fig' } });
+  const out = join(d, 'ds');
+  return { d, out, path, project: () => readProject(path), read: (t, scr = screens) => { mkdirSync(join(out, 'source'), { recursive: true }); const f = put(join(out, 'source'), 'read.json', { v: 1, screens: scr }); age(f, t); return f; } };
+}
+const RE_AGAIN = /if you changed the Figma screens, read them again: node .*source\.mjs" --project|if you changed the Figma screens, read them again: node \S*source\.mjs \S*--project/;
+
+test('next (Figma source): a source step replaces html: no read.json, or a failed screen, runs source.mjs --project', () => {
+  const s = figmaStage();
+  let n = nextSteps(s.project());
+  assert.equal(n.next.id, 'source');
+  assert.match(n.next.cmd, /source\.mjs.* --project /);
+  assert.ok(!n.steps.some((x) => x.id === 'html'));
+  s.read(1000, [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'failed', error: 'x' }]);
+  n = nextSteps(s.project());
+  assert.equal(n.next.id, 'source');
+  assert.match(n.steps[0].note, /1 screen failed to read/);
+  s.read(1000);
+  assert.equal(nextSteps(s.project()).next.id, 'ds');
+  assert.match(nextSteps(s.project()).steps.find((x) => x.id === 'ds').note, RE_AGAIN, 'the ds note carries the reminder before ds ran');
+});
+
+test('next (Figma source): the source step is the bridge command only, even with figma.route courier (final review I2)', () => {
+  const d = tmp();
+  const path = put(d, 'p.json', { version: 1, source: { kind: 'figma', file: 'Fake file', link: 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake' }, out: 'ds', figma: { out: 'fig', route: 'courier' } });
+  const n = nextSteps(readProject(path));
+  assert.equal(n.next.id, 'source');
+  assert.doesNotMatch(n.next.cmd, /courier|--route|--ingest/);
+});
+
+test('next (Figma source): ds is out of date when read.json is newer than report.json; the reminder stays on a done ds', () => {
+  const s = figmaStage();
+  s.read(3000);
+  ds(s.out, [screen(true)], [], 2000);
+  let n = nextSteps(s.project());
+  assert.equal(n.next.id, 'ds');
+  assert.match(n.next.why, /the Figma read changed since the last run/);
+  assert.match(n.steps.find((x) => x.id === 'ds').note, RE_AGAIN);
+  s.read(1000);
+  n = nextSteps(s.project());
+  assert.notEqual(n.next.id, 'ds');
+  const d = n.steps.find((x) => x.id === 'ds');
+  assert.equal(d.done, true);
+  assert.match(d.note, RE_AGAIN);
+});
+
+test('next (Figma source): after ids the part-2 sentence, no figma.mjs command; HTML projects are unchanged', () => {
+  const s = figmaStage();
+  s.read(1000);
+  ds(s.out, [screen(true)], [], 2000);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const n = nextSteps(s.project());
+  assert.equal(n.next.id, 'figma');
+  assert.equal(n.next.why, FIGMA_SENTENCE);
+  assert.equal(n.next.cmd, null);
+  const logs = [];
+  assert.equal(nextMain(['--project', s.path], { log: (m) => logs.push(m) }), 0);
+  assert.ok(logs.join('\n').includes(FIGMA_SENTENCE));
+  assert.ok(!/figma\.mjs/.test(logs.join('\n')));
+  const h = stage();
+  ds(h.out, [screen(true)]);
+  age(put(h.out, 'components.json', { components: [] }), 2500);
+  assert.equal(nextSteps(h.project()).next.id, 'figma-plan');
+});
+
+test('figma.mjs plan --ds / check --out on a Figma-source ds folder: exit 2 and the part-2 sentence, whatever the flags (final review I3)', async () => {
+  const d = tmp();
+  const dsDir = join(d, 'ds'), figOut = join(d, 'fig');
+  for (const x of [join(figOut, 'figma'), dsDir, join(d, 'rep')]) mkdirSync(x, { recursive: true });
+  put(dsDir, 'ir.json', { file: 'x', source: 'figma', screens: [{ id: 'home', W: [375, 375] }] });
+  put(join(figOut, 'figma'), 'state.json', { version: 2, ds: dsDir, screens: {}, batches: [] });
+  const only = put(join(d, 'rep'), 'report.json', { args: { source: 'figma', file: 'x' }, screens: [] });
+  put(join(d, 'rep'), 'ir.json', { file: 'x', screens: [{ id: 'home', W: [375, 375] }] });
+  for (const argv of [['plan', '--ds', dsDir, '--out', join(d, 'p1')], ['plan', `--ds=${dirname(only)}`, '--out', join(d, 'p2'), '--no-components'], ['check', '--out', figOut, '--html', join(d, 'a.html'), '--root', 'body']]) {
+    const lines = [];
+    assert.equal(await figma(argv, { log: (m) => lines.push(m) }), 2, argv.join(' '));
+    assert.equal(lines.join('\n'), FIGMA_SENTENCE, argv.join(' '));
+  }
+});
+
+test('figma.mjs plan | serve | check --project with a Figma source: exit 2 and the part-2 sentence', async () => {
+  const s = figmaStage();
+  for (const cmd of ['plan', 'serve', 'check']) {
+    const lines = [];
+    assert.equal(await figma([cmd, '--project', s.path], { log: (m) => lines.push(m) }), 2, cmd);
+    assert.equal(lines.join('\n'), FIGMA_SENTENCE);
+  }
 });

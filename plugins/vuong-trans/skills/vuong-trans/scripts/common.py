@@ -1,30 +1,26 @@
-"""Cross-platform helpers shared by every script (Linux, macOS, Windows).
+"""Cross-platform helpers of the vuong-trans scripts (Linux, macOS, Windows).
 
-- Importing this module switches stdout/stderr to UTF-8, so printing Japanese/Vietnamese does not crash on a
-  Windows console (cp1252). Every file the scripts read or write is opened with encoding='utf-8'.
+- Importing this module puts _shared/ (the document-reading code, a copy of shared/docread made by
+  tools/sync-shared.py) on sys.path and switches stdout/stderr to UTF-8 (docread_common), so printing
+  Japanese/Vietnamese does not crash on a Windows console (cp1252). on_white() comes from there too.
 - find_font(role) / fonts(lang) look fonts up by file name in the OS font folders (plus $VTRANS_FONT_DIR,
   searched first), instead of hard-coded Linux paths.
-- vt_home(kind) / venv_python(base): where setup_env.py puts its private venvs and models.
+- env_python(kind) / env_folder(kind): the private venv for 'pdf' | 'ocr' (setup_env.py -> _shared/docread_env.py:
+  ~/.vuong-docread/env/<hash>, shared with the other plugins); the venvs vuong-trans made before in
+  ~/.vuong-trans/env/<kind> are still used while the shared one does not exist.
 """
 import functools, os, sys
-
-
-def utf8_stdio():
-    for s in (sys.stdout, sys.stderr):
-        try:
-            s.reconfigure(encoding='utf-8', errors='replace')
-        except Exception:
-            pass
-
-
-utf8_stdio()
+_SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared')
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
+from docread_common import utf8_stdio, on_white  # noqa: E402,F401  (UTF-8 stdout on import; on_white for callers)
+import docread_env  # noqa: E402
 
 
 # ---------- private venvs (setup_env.py) ----------
 def vt_home(kind):
-    """Base folder of the venv + models for `kind` ('ocr' | 'pdf'): $VTRANS_HOME/<kind>, else <vt_data()>/env/<kind>.
-    Not the system temp folder: a restart once wiped ~1 GB of venv + models there and setup had to download it again.
-    $VTRANS_OCR (older name) still selects the OCR folder."""
+    """Folder vuong-trans kept the venv + models for `kind` ('ocr' | 'pdf') in before the shared venvs:
+    $VTRANS_HOME/<kind>, else <vt_data()>/env/<kind> ($VTRANS_OCR, older name, selects the OCR folder)."""
     if kind == 'ocr' and os.environ.get('VTRANS_OCR'):
         return os.environ['VTRANS_OCR']
     if os.environ.get('VTRANS_HOME'):
@@ -32,11 +28,16 @@ def vt_home(kind):
     return os.path.join(vt_data(), 'env', kind)
 
 
-def venv_python(base):
-    """Python of the venv under `base`: venv/Scripts/python.exe on Windows, venv/bin/python elsewhere."""
-    if os.name == 'nt':
-        return os.path.join(base, 'venv', 'Scripts', 'python.exe')
-    return os.path.join(base, 'venv', 'bin', 'python')
+def env_folder(kind):
+    """The folder the user chose with $VTRANS_HOME / $VTRANS_OCR, else None (= the shared venv)."""
+    chosen = os.environ.get('VTRANS_HOME') or (kind == 'ocr' and os.environ.get('VTRANS_OCR'))
+    return vt_home(kind) if chosen else None
+
+
+def env_python(kind):
+    """Python of the venv for `kind`, or None when setup_env.py has not made one: the chosen folder, else the shared
+    venv, else the old ~/.vuong-trans/env/<kind> one."""
+    return docread_env.find_python(kind, base=env_folder(kind), legacy=[vt_home(kind)])
 
 
 def chunk_strings(data):
@@ -143,15 +144,3 @@ def fonts(lang, semibold=False):
     if lang == 'ja':
         return find_font('cjk'), find_font('cjk_bold')
     return find_font('regular'), find_font('semibold' if semibold else 'bold')
-
-
-def on_white(im):
-    """RGB copy of a Pillow image with transparent parts on white. Icons are often black on transparent: a plain
-    convert('RGB') turns them into a black square (OCR, thumbnails and overlays then see nothing)."""
-    from PIL import Image
-    if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
-        rgba = im.convert('RGBA')
-        bg = Image.new('RGB', rgba.size, 'white')
-        bg.paste(rgba, mask=rgba.split()[3])
-        return bg
-    return im.convert('RGB')

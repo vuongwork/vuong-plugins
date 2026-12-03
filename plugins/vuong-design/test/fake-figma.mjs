@@ -63,7 +63,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
   let seq = idStart;
   const nid = () => idPrefix + ':' + ++seq;
   const MIXED = Symbol('mixed');
-  const log = [], loads = {}, loaded = new Set();
+  const log = [], loads = {}, loaded = new Set(), IMGS = new Map();
   const avail = new Set(fonts);
   const VARS = variables.map((name, i) => ({ id: 'VariableID:' + i, name }));
   const styles = (names, p) => names.map((x, i) => (typeof x === 'string' ? { id: `S:${p}${i},`, name: x } : { id: `S:${p}${i},`, ...x }));
@@ -236,6 +236,13 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       // real Figma: a text field (VariableBindableTextField) of a TEXT node is a VariableAlias[] (one per range)
       this.boundVariables = { ...this.boundVariables, [field]: this.type === 'TEXT' && TEXT_FIELDS.has(field) ? [alias(v)] : alias(v) };
     }
+    // read-only export (figma-read.mjs): SVG_STRING -> a string (node._svg or a stub of the node's size), anything else
+    // (PNG) -> bytes (node._png or a stub); nothing is logged, nothing changes
+    async exportAsync(s) {
+      this._ok();
+      if (s && s.format === 'SVG_STRING') return this._svg || `<svg width="${this.width}" height="${this.height}" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H${this.width}V${this.height}Z"/></svg>`;
+      return this._png || Uint8Array.from([137, 80, 78, 71, this.width & 255, this.height & 255]);
+    }
     // clone(): a deep copy (new ids, plugin data copied) inserted right after the node in the same parent, as in
     // real Figma; rescale(s): the node and its whole subtree scaled by s (sizes, and the children's positions)
     clone() {
@@ -372,19 +379,22 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     _rng(k, s, e, v) { this._ok(); if (s < 0 || e > this._chars.length || s >= e) throw new Error('bad range'); this._ranges.push([k, s, e, v]); }
     getStyledTextSegments(fields) {
       const out = [];
+      // a field the per-character style does not hold (lineHeight, letterSpacing) reads the node's own value
+      const val = (i, f) => (this._st[i][f] !== undefined ? this._st[i][f] : this[f]);
       for (let i = 0; i < this._st.length; i++) {
-        const key = JSON.stringify(fields.map((f) => this._st[i][f]));
+        const key = JSON.stringify(fields.map((f) => val(i, f)));
         const last = out[out.length - 1];
         if (last && last._k === key) { last.end = i + 1; last.characters += this._chars[i]; continue; }
         const seg = { _k: key, start: i, end: i + 1, characters: this._chars[i] };
-        for (const f of fields) seg[f] = this._st[i][f];
+        for (const f of fields) seg[f] = val(i, f);
         out.push(seg);
       }
       return out.map(({ _k, ...s }) => s);
     }
   }
 
-  class Vector extends Node { constructor() { super('VECTOR'); this._born = true; } }
+  class Vector extends Node { constructor(type = 'VECTOR') { super(type); this._born = true; } }
+  class Ellipse extends Vector { constructor() { super('ELLIPSE'); for (const k of CORNERS) this[k] = 0; } }
   // a GROUP (createNodeFromSvg makes one per <g>) has no fills / strokes, as in real Figma (measured 2026-11-26: the
   // icon recolour read them on every layer and failed with "cannot read property 'map' of undefined")
   class Group extends Parent {
@@ -635,6 +645,10 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     createFrame: () => born(new Frame()),
     createSection: () => born(new Section()),
     createText: () => born(new Text()),
+    createVector: () => born(new Vector()),
+    createEllipse: () => born(new Ellipse()),
+    getImageByHash: (h) => (IMGS.has(h) ? { hash: h, getBytesAsync: async () => IMGS.get(h) } : null),
+    base64Encode: (b) => Buffer.from(b).toString('base64'),
     createNodeFromSvg(svg) {
       if (!/^<svg[\s>]/.test(svg) || /<invalid/.test(svg)) throw new Error('Failed to parse SVG');
       const f = born(new Frame());
@@ -661,7 +675,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
       for (const p of root.children) { const x = w(p); if (x) return x; }
       return null;
     },
-    createImage: (bytes) => ({ hash: 'img' + bytes.length }),
+    createImage: (bytes) => { const hash = 'img' + bytes.length; IMGS.set(hash, bytes); return { hash }; },
     base64Decode: (s) => Uint8Array.from(Buffer.from(s, 'base64')),
     async listAvailableFontsAsync() { return [...avail].map((k) => { const [family, style] = k.split('|'); return { fontName: { family, style } }; }); },
     async loadFontAsync(f) {
@@ -676,6 +690,7 @@ export function makeFakeFigma({ fonts = DEFAULT_FONTS, variables = [], textStyle
     variables: {
       async getLocalVariablesAsync() { return [...VARS]; },
       async getLocalVariableCollectionsAsync() { return [...COLLS]; },
+      async getVariableByIdAsync(id) { return VARS.find((v) => v.id === id) || null; },
       createVariableCollection(name) {
         const id = 'VariableCollectionId:' + (COLLS.length + 1);
         const c = { id, name, modes: [{ modeId: id + ':0', name: 'Mode 1' }], defaultModeId: id + ':0', variableIds: [],

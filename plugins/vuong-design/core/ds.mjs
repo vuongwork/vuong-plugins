@@ -23,6 +23,8 @@
 // screen-<id>.png (the picture of each screen at width A, for the ID review page; the screen-*.png of screens no longer
 // in the run are deleted) and design-system.html. tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
 // coverage.json are deterministic (no clock; the order of screens does not matter).
+// --project with a Figma source (plan 10): layout.mjs reads <out>/source (pipeline-figma.mjs) instead of capturing; no
+// browser, no lint; screens[i].darkMode comes from the Figma read; design-system.html has no before / after crops.
 // screens[i].darkMode (coverage, §8.4) = the page CSS has a prefers-color-scheme media query: the HTML file's text and
 // the local stylesheets it links (<link rel="stylesheet" href> relative to the file; remote ones are not read).
 // Exit codes (as layout.mjs): 0 every screen passes the plan-1 gate (an unexplained root of layer 'norm', i.e. a
@@ -95,6 +97,8 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
 
 // before / after crops for design-system.html: the first node of each applied entry, source page vs norm proxy at A
 async function changeCrops(browser, entries, res, limit = 60) {
+  // plan 10: a Figma source has no norm proxy to picture (and no browser): no crops
+  if (res.screens.some((e) => e.report.figmaSource)) return [];
   const { cutImages } = await import('./report-html.mjs');
   const byScreen = new Map(res.screens.map((e) => [String(e.screen.id ?? e.screen.name), e]));
   const jobs = [], refs = [];
@@ -129,8 +133,11 @@ export const DS_EXT = {
     return { rules, names, checklist, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath, ...(rulesPath ? { rulesKey: rulesDsKey(rulesPath) } : {}) } };
   },
   normalize(job, items, state) {
-    const dark = hasDarkMode(job.path);
-    for (const it of items) it.screen.darkMode = dark;
+    // plan 10: a Figma source carries darkMode on each screen (a variable collection with a second mode); no HTML to read
+    if (job.source !== 'figma') {
+      const dark = hasDarkMode(job.path);
+      for (const it of items) it.screen.darkMode = dark;
+    }
     const ds = designSystem(items.map((it) => ({ screen: it.screen, spec: it.modelled.spec })), state);
     state.files.set(job.path, ds);
     // m8: verify cross-checks every applied record against the entries

@@ -12,13 +12,14 @@ Why lines: a PowerPoint/CAD table is often ONE text block spanning many cells; r
 deletes the numbers in it. Lines keep exact positions; page-ordered chunks keep sentence context.
 --project P: translation memory (tm.py). Pages whose lines are ALL known are left out of pages_k.json (their lines
 go to <lang>_chunk_0_tm.json); a page with any new line is sent whole, so sentences split over lines keep context.
-Needs PyMuPDF (pip install pymupdf in a venv).
+Needs PyMuPDF (setup_env.py pdf). Reading the lines is _shared/pdf_read.py; this script picks the lines to translate.
 """
 import argparse, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared'))
 from runlog import track
 from langcheck import needs_translation, load_keep
-import pymupdf
+from pdf_read import page_lines                # needs PyMuPDF: fails here, before any output, without it
 JP = re.compile(r'[぀-ヿ一-鿿ｦ-ﾟ]')
 ap = argparse.ArgumentParser(); ap.add_argument('pdfs', nargs='+'); ap.add_argument('--out', required=True)
 ap.add_argument('--chunk-lines', type=int, default=200); ap.add_argument('--target', choices=['vi', 'en', 'ja'])
@@ -31,19 +32,13 @@ os.makedirs(a.out, exist_ok=True)
 lines, docs, pages, uniq, notext = {}, {}, [], {}, []
 for i, f in enumerate(a.pdfs, 1):
     f = os.path.abspath(f); docs[f] = f'd{i}'; L = []
-    for pi, p in enumerate(pymupdf.open(f)):
-        if not p.get_text().strip(): notext.append([f, pi]); continue
+    for pi, page in page_lines(f):              # lines with position and style: _shared/pdf_read.py
+        if page is None: notext.append([f, pi]); continue
         pl = []
-        for b in p.get_text('dict')['blocks']:
-            if b['type']: continue
-            for l in b['lines']:
-                sp = [s for s in l['spans'] if s['text'].strip()]
-                t = ''.join(s['text'] for s in l['spans']).strip()
-                if not sp or not wanted(t): continue
-                s0 = max(sp, key=lambda s: len(s['text']))
-                L.append(dict(page=pi, bbox=l['bbox'], text=t, size=s0['size'], color=s0['color'],
-                              bold=bool(s0['flags'] & 16) or 'Bold' in s0['font'], dir=l['dir']))
-                pl.append(t); uniq[t] = 1
+        for d in page:
+            t = d['text']
+            if not wanted(t): continue
+            L.append(d); pl.append(t); uniq[t] = 1
         if pl: pages.append((f'{docs[f]} page {pi + 1}', pl))
     lines[f] = L
 json.dump(lines, open(f'{a.out}/lines.json', 'w', encoding='utf-8'), ensure_ascii=False)

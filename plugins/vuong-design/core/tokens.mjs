@@ -30,6 +30,12 @@
 //      class is named <parent element>-<tag>; sides and corners collapse: padding, border-width, border-color,
 //      radius). Role keys with the same name and the same primitive share one token; other collisions get -2, -3 ...
 //      in sorted order (named first, then uses descending, then primitive path, then role key).
+//      R4 (plan 10, Figma source): a role whose variable is a Figma variable (inv.vars[name].figma = { id, collection })
+//      is one token per variable (never merged with another), path = the variable name split on '/', each segment
+//      sanitised (color/primary -> role.color.primary; a leading `role` segment dropped: role/color-bg ->
+//      role.color-bg); $extensions var = the exact Figma name, collection, id. A path
+//      that collides (same path, a token / group overlap, or the same CSS variable name) gets -2 ... on its last
+//      segment and a FIGMA_VAR_RENAMED warning; it stays that variable (figma-vars.mjs reads var / collection / id).
 //    component: empty (plan 3 fills it).
 //  - map: { [useKey]: token path } for every use with a token: the role token when the use's role has one and the
 //    use's value is the role's value, else the primitive (a use never resolves to a token of another value).
@@ -158,6 +164,12 @@ export function parseShadow(css) {
 }
 
 // ---------------- role names ----------------
+// R4: a Figma variable's role path = its name split on '/', each segment sanitised; a leading `role` segment (the Role
+// collection the HTML path builds: role/color-bg) is dropped, the path is already under role.
+function figmaRolePath(name) {
+  const seg = String(name).split('/').map(sanitize);
+  return (seg.length > 1 && seg[0].toLowerCase() === 'role' ? seg.slice(1) : seg).join('.');
+}
 
 const sanitize = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+|-+$/g, '') || 'x';
 function elemName(sig, parentSig) {
@@ -318,9 +330,11 @@ export function buildTokens(inv, entries = [], names = {}) {
     const v = [...vc].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]))[0]?.[0];
     if (!v && list.length < 2) continue;
     const primPath = majority(v ? list.filter((u) => varOf(u) === v) : list);
-    const base = v ? sanitize(v.replace(/^--/, '')) : roleBase(role);
-    const ck = `${base}|${primPath}`;
-    const c = cands.get(ck) || { base, var: v, primPath, roles: [], uses: [] };
+    // R4: a Figma variable is an official token: its own role, path = its name ('/' -> '.', segments sanitised)
+    const fv = v && inv.vars && inv.vars[v] && inv.vars[v].figma ? inv.vars[v].figma : null;
+    const base = fv ? figmaRolePath(v) : v ? sanitize(v.replace(/^--/, '')) : roleBase(role);
+    const ck = fv ? `figma:${v}|${primPath}` : `${base}|${primPath}`;
+    const c = cands.get(ck) || { base, var: v, primPath, roles: [], uses: [], ...(fv ? { figma: fv } : {}) };
     if (v && !c.var) c.var = v;
     c.roles.push(role);
     for (const u of list) if (prim.get(usePrim.get(u)).path === primPath) c.uses.push(u);
@@ -328,12 +342,17 @@ export function buildTokens(inv, entries = [], names = {}) {
   }
   const roleList = [...cands.values()].sort((a, b) => cmpStr(a.base, b.base) || (b.var ? 1 : 0) - (a.var ? 1 : 0) ||
     b.uses.length - a.uses.length || cmpStr(a.primPath, b.primPath) || cmpStr(a.roles[0], b.roles[0]));
-  const taken = new Set();
+  // a name is taken when it is used, when a token and a group would share a path (Figma names nest: color / color.x),
+  // or when the CSS variable would be the same (color.primary and color-primary are both --role-color-primary)
+  const taken = new Set(), flatTaken = new Set();
+  const flat = (n) => n.replace(/\./g, '-');
+  const clash = (n) => taken.has(n) || flatTaken.has(flat(n)) || (n.includes('.') || [...taken].some((t) => t.includes('.'))) && [...taken].some((t) => t.startsWith(`${n}.`) || n.startsWith(`${t}.`));
   for (const c of roleList) {
     let n = c.base, i = 1;
-    while (taken.has(n)) n = `${c.base}-${++i}`;
-    taken.add(n);
+    while (clash(n)) n = `${c.base}-${++i}`;
+    taken.add(n); flatTaken.add(flat(n));
     c.path = `role.${n}`;
+    if (c.figma && n !== c.base) warnings.push({ code: 'FIGMA_VAR_RENAMED', path: c.path, message: `Figma variable "${c.var}" (${c.figma.collection}) collides with another token name: its token is ${c.path}; it stays that Figma variable` });
   }
   const roleOfUse = new Map();
   for (const c of roleList) for (const u of c.uses) roleOfUse.set(u, c);
@@ -405,7 +424,8 @@ export function buildTokens(inv, entries = [], names = {}) {
     const ns = nodesScreens(c.uses);
     const ext = { uses: c.uses.length, nodes: ns.nodes, screens: ns.screens, roles: [...c.roles].sort(cmpStr) };
     if (c.var) ext.var = c.var;
-    const t = { path: c.path, named: !!c.var, ext, $description: describe(c.uses, c.var ? ` (CSS variable ${c.var})` : '') };
+    if (c.figma) Object.assign(ext, { collection: c.figma.collection, id: c.figma.id });
+    const t = { path: c.path, named: !!c.var, ext, $description: describe(c.uses, c.figma ? ` (Figma variable ${c.var})` : c.var ? ` (CSS variable ${c.var})` : '') };
     if (target.$type) t.$type = target.$type;
     t.$value = { alias: c.primPath };
     reg.push(t);

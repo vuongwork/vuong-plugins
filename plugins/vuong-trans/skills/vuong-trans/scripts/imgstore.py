@@ -1,10 +1,12 @@
 """Per-project store of image work, keyed by the picture's content (sha1 of its bytes in the deck, = meta.json 'sha1').
 
-  <project>/images/<sha1[:2]>/<sha1>/ocr_<engine>_<langs>.json   OCR boxes {box, text, conf} (flags recomputed per run)
   <project>/images/<sha1[:2]>/<sha1>/<target>.json      overlay regions the agent wrote (overlay.py input)
+  <project>/images/<sha1[:2]>/<sha1>/ocr_<engine>_<langs>.json   OCR boxes {box, text, conf} stored by vuong-trans before
+                                                        the shared cache; new OCR results go there (_shared/ocr_cache.py)
+                                                        and these are only read (get_ocr), so older projects keep them
 
-The next version of a deck usually repeats most pictures: ocr.py --project re-uses both, so a repeated picture costs
-no OCR and no agent; overlay.py re-draws it from the stored regions. Regions are saved with the translation memory
+The next version of a deck usually repeats most pictures: ocr.py --project re-uses the regions, so a repeated picture
+costs no OCR and no agent; overlay.py re-draws it from the stored regions. Regions are saved with the translation memory
 (tm.py save --work), i.e. only after the user accepted the result.
 """
 import json, os, shutil, sys
@@ -40,8 +42,8 @@ def get_ocr(project, sha1, engine, langs):
 
 
 def put_ocr(project, sha1, engine, langs, lines):
-    """Store OCR boxes without the per-run flags (they depend on the target language and keep-list); one file per
-    engine, since engines read differently."""
+    """The layout older vuong-trans versions wrote OCR boxes in (without the per-run flags; one file per engine). ocr.py
+    no longer writes it; kept so a test can build an older project folder."""
     _write(os.path.join(_dir(project, sha1), f'ocr_{engine}_{_langs(langs)}.json'),
            [{k: l[k] for k in ('box', 'text', 'conf')} for l in lines])
 

@@ -1,0 +1,18 @@
+{
+  "docread": {
+    "source": "shared/docread",
+    "plugins": ["vuong-trans"]
+  },
+  "contracts": {
+    "source": "shared/contracts",
+    "skip": ["test"],
+    "files": [
+      "schemas/ids.v1.schema.json",
+      "schemas/requirements.v1.schema.json",
+      "schemas/design-module.v1.schema.json",
+      "schemas/design-data.v1.schema.json"
+    ],
+    "pluginDest": "contracts",
+    "plugins": ["vuong-test"]
+  }
+}

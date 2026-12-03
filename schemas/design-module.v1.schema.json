@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuong-plugins/schemas/design-module.v1.schema.json",
+  "title": "vuong-plugins design-module v1",
+  "description": "The data of one module's design.md, written by vuong-spec (design part) and read by vuong-code and vuong-test. design.md is Markdown for people; the gates read the fenced JSON blocks in it and assemble this object (docs/contracts.md, section 'design.md'): the block 'json design-module' gives schemaVersion, module and req; under each of the 8 fixed headings, the block 'json <section key>' gives that section's items, or the line 'Không áp dụng: <reason>' gives notApplicable. A section is never left empty. Compatibility: open schema (unknown fields are allowed and ignored by readers); an optional field may be added within v1; a change in the meaning of a field bumps schemaVersion.",
+  "type": "object",
+  "required": ["schemaVersion", "module", "sections"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "module": { "type": "string", "minLength": 1 },
+    "req": { "type": "array", "items": { "$ref": "ids.v1.schema.json#/$defs/REQ" } },
+    "sections": {
+      "type": "object",
+      "required": ["tables", "rules", "states", "permissions", "messages", "transactions", "integrations", "jobs"],
+      "properties": {
+        "tables": { "$ref": "#/$defs/tablesSection" },
+        "rules": { "$ref": "#/$defs/rulesSection" },
+        "states": { "$ref": "#/$defs/statesSection" },
+        "permissions": { "$ref": "#/$defs/permissionsSection" },
+        "messages": { "$ref": "#/$defs/messagesSection" },
+        "transactions": { "$ref": "#/$defs/transactionsSection" },
+        "integrations": { "$ref": "#/$defs/integrationsSection" },
+        "jobs": { "$ref": "#/$defs/jobsSection" }
+      }
+    }
+  },
+  "$defs": {
+    "notApplicable": {
+      "type": "object",
+      "required": ["notApplicable"],
+      "properties": { "notApplicable": { "description": "Why the section does not apply.", "type": "string", "minLength": 1 } }
+    },
+    "reqList": { "type": "array", "items": { "$ref": "ids.v1.schema.json#/$defs/REQ" } },
+    "apiList": { "type": "array", "items": { "$ref": "ids.v1.schema.json#/$defs/API" } },
+    "ruleList": { "type": "array", "items": { "$ref": "ids.v1.schema.json#/$defs/RULE" } },
+
+    "tablesSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/table" } } } }] },
+    "table": {
+      "type": "object",
+      "required": ["id", "name", "columns"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/TBL" },
+        "name": { "description": "Physical table name.", "type": "string", "minLength": 1 },
+        "status": { "$ref": "ids.v1.schema.json#/$defs/status" },
+        "req": { "$ref": "#/$defs/reqList" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "nullable"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "description": "DB type with size, e.g. varchar(20), numeric(12,2).", "type": "string", "minLength": 1 },
+              "nullable": { "type": "boolean" },
+              "constraint": { "description": "pk, fk -> TBL-x.col, unique, check (...), default ...", "type": "string" }
+            }
+          }
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "columns"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "columns": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "unique": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+
+    "rulesSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/rule" } } } }] },
+    "rule": {
+      "type": "object",
+      "required": ["id", "kind", "text", "req"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/RULE" },
+        "kind": { "enum": ["formula", "condition", "state"] },
+        "text": { "description": "The formula or condition, written so it can be coded without asking.", "type": "string", "minLength": 1 },
+        "rounding": { "description": "Rounding of a formula result: mode and digits, e.g. 'half-up, 0 digits'.", "type": "string" },
+        "req": { "type": "array", "minItems": 1, "items": { "$ref": "ids.v1.schema.json#/$defs/REQ" } },
+        "usedBy": { "description": "API operations that apply the rule; each must list the rule in x-rule.", "$ref": "#/$defs/apiList" },
+        "status": { "$ref": "ids.v1.schema.json#/$defs/status" }
+      }
+    },
+
+    "statesSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/stateMachine" } } } }] },
+    "stateMachine": {
+      "type": "object",
+      "required": ["entity", "states", "transitions"],
+      "properties": {
+        "entity": { "description": "What has the state, e.g. 'TBL-01.status'.", "type": "string", "minLength": 1 },
+        "states": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "by": { "$ref": "ids.v1.schema.json#/$defs/API" },
+              "rule": { "$ref": "ids.v1.schema.json#/$defs/RULE" }
+            }
+          }
+        }
+      }
+    },
+
+    "permissionsSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/permission" } } } }] },
+    "permission": {
+      "type": "object",
+      "required": ["role", "apis"],
+      "properties": {
+        "role": { "type": "string", "minLength": 1 },
+        "apis": { "$ref": "#/$defs/apiList" },
+        "dataScope": { "description": "Which rows the role may see or change, e.g. 'only orders of its own branch'.", "type": "string" }
+      }
+    },
+
+    "messagesSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/message" } } } }] },
+    "message": {
+      "type": "object",
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "$ref": "ids.v1.schema.json#/$defs/MSG" },
+        "text": { "type": "string", "minLength": 1 },
+        "httpStatus": { "type": "integer", "minimum": 100 },
+        "code": { "description": "Error code returned by the API.", "type": "string" },
+        "status": { "$ref": "ids.v1.schema.json#/$defs/status" }
+      }
+    },
+
+    "transactionsSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/transaction" } } } }] },
+    "transaction": {
+      "type": "object",
+      "required": ["api", "scope", "lock"],
+      "properties": {
+        "api": { "$ref": "ids.v1.schema.json#/$defs/API" },
+        "scope": { "description": "What one transaction covers.", "type": "string", "minLength": 1 },
+        "lock": { "description": "Row lock or optimistic lock, e.g. 'SELECT ... FOR UPDATE on TBL-01 row', 'version column', or 'none: reason'.", "type": "string", "minLength": 1 },
+        "isolation": { "type": "string" }
+      }
+    },
+
+    "integrationsSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/integration" } } } }] },
+    "integration": {
+      "type": "object",
+      "required": ["system", "direction", "text"],
+      "properties": {
+        "system": { "type": "string", "minLength": 1 },
+        "direction": { "enum": ["in", "out", "both"] },
+        "text": { "description": "Protocol, data, timing, retry and idempotency.", "type": "string", "minLength": 1 },
+        "apis": { "$ref": "#/$defs/apiList" }
+      }
+    },
+
+    "jobsSection": { "oneOf": [{ "$ref": "#/$defs/notApplicable" }, { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/job" } } } }] },
+    "job": {
+      "type": "object",
+      "required": ["name", "trigger", "text"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "trigger": { "description": "Schedule (cron) or event name.", "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1 },
+        "rules": { "$ref": "#/$defs/ruleList" }
+      }
+    }
+  }
+}

@@ -48,7 +48,7 @@ class FileProblem extends Error {}
 const pad = (n) => String(n).padStart(2, '0');
 const writeJson = (p, o) => writeFileSync(p, `${JSON.stringify(o, null, 2)}\n`);
 const hostList = (hosts) => hosts.join(', ');
-const isPng = (b) => Buffer.isBuffer(b) && b.length >= 24 && b.readUInt32BE(0) === 0x89504e47;
+export const isPng = (b) => Buffer.isBuffer(b) && b.length >= 24 && b.readUInt32BE(0) === 0x89504e47;
 
 function parse(argv) {
   let v;
@@ -316,7 +316,7 @@ function warningsOf(entries) {
 }
 
 // head lines are kept, warnings are cut to fit MAX_LINES with the last line
-function render(head, warns, last) {
+export function render(head, warns, last) {
   let h = head;
   if (h.length > MAX_LINES - 1) h = [...h.slice(0, MAX_LINES - 2), `… ${h.length - (MAX_LINES - 2)} more`];
   const room = MAX_LINES - h.length - 1;

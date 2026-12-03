@@ -15,6 +15,9 @@
 //  - `kept` outcomes are not entries: counts[code] = number of use decisions kept under that code (TOKEN, FLEX,
 //    IN_SCALE, and a question code when the answer chose to keep the value). A type use makes two decisions (font
 //    size and line height). counts.NOISE = uses skipped as geometry noise (R67).
+//    counts.oneWidthSkipped = every numeric use with oneWidth (inventory: a screen measured at one width, a Figma
+//    source; no `sizes`), counted before the noise / flex / token exits: the A/B rules (R65 SRC_SQUASH, R74) judge
+//    none of them (never squashed, treated as stable, no guess); they still go through the rules that need one width.
 //  - Question = { key, cat, code, text (English, one sentence), options, default, affects (distinct nodes), roles?,
 //    answered?, resolved? }. Every question is listed, answered or not (`answered` = the saved answer for this key);
 //    resolved = true when the question has no answer of its own but every decision in it was settled by a per-role
@@ -243,6 +246,7 @@ export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
   };
 
   for (const u of numeric) {
+    if (u.oneWidth) counts.oneWidthSkipped = (counts.oneWidthSkipped || 0) + 1;
     if (u.noise) { keep('NOISE'); continue; }
     if (u.flex) { keep('FLEX'); continue; }
     if (typeof u.value !== 'number') { unparsed++; continue; }

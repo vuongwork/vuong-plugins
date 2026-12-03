@@ -44,6 +44,12 @@
 //   Figma panel says what color/c01 is.
 // Modes: only the first mode of a collection gets the token values (a mode the user added by hand, e.g. a Dark mode on
 //   Primitive, is never written); theme modes are found by name on Role, created when missing (addMode).
+// R4 (plan 10, Figma source): a role token with $extensions var + collection + id (tokens.mjs, from a Figma variable)
+//   is an EXISTING variable: varsPlan().existing [{ name (exact Figma name), id, coll, path }], not in vars; the payload
+//   (data `x`, only when there are some: an HTML token set gives the same bytes as before) looks it up by id, then by
+//   collection + name, and counts it (variables.existing) or lists it in errors; it is never created, and its value,
+//   scopes and description are never set. varNames lists them after the created ones, so the encoder binds to them.
+//   A primitive whose every use comes from such roles (its uses <= theirs) gets no variable (skipped 'figma-variable').
 // Idempotent: found by name (variables within their collection); created when missing; values, scopes, description
 //   updated when they differ (colours within 1e-4); nothing is ever deleted.
 // (no list of created names / ids: nothing reads it, and a use_figma courier retypes every result byte: 38 KB of
@@ -87,6 +93,12 @@ function* leaves(o, prefix) {
     if (isTok(v)) yield [p, v]; else if (v && typeof v === 'object' && !k.startsWith('$')) yield* leaves(v, p);
   }
 }
+// R4 (plan 10): a token built from a Figma variable (tokens.mjs: $extensions var + collection + id) -> { name, id, coll },
+// else null (an HTML token's var is a CSS name and has no id)
+export const figmaVarOf = (t) => {
+  const e = t && t.$extensions && t.$extensions['vuong-design'];
+  return e && typeof e.var === 'string' && typeof e.id === 'string' && typeof e.collection === 'string' ? { name: e.var, id: e.id, coll: e.collection } : null;
+};
 export const varNameOf = (path) => String(path).replace(/^primitive\./, '').replace(/\./g, '/');
 const groupOf = (path) => { const p = path.replace(/^primitive\./, '').split('.'); return p[0] === 'font' ? 'font.' + p[1] : p[0]; };
 
@@ -132,11 +144,23 @@ export function themeColors(html) {
 export const defaultModeName = (modes) => (modes.some((m) => m.name === 'Light') ? 'Default' : 'Light');
 
 export function varsPlan(tokens, variants = [], modes = []) {
-  const skipped = [], vars = [];
+  const skipped = [], vars = [], existing = [];
   const desc = (t) => (typeof t.$description === 'string' ? t.$description : '');
   const known = new Set();
+  // R4: role tokens of Figma variables are existing variables (never created or changed); a primitive whose every use
+  // is one of theirs gets no variable either (its value came from them)
+  const figmaUses = new Map();
+  for (const [path, t] of leaves(tokens.role, 'role')) {
+    const f = figmaVarOf(t);
+    if (!f) continue;
+    existing.push({ ...f, path });
+    const a = aliasOf(t.$value), ext = t.$extensions['vuong-design'];
+    if (a) figmaUses.set(a, (figmaUses.get(a) || 0) + (Number(ext.uses) || 0));
+  }
   for (const [path, t] of leaves(tokens.primitive, 'primitive')) {
     if (!VAR_TYPES.has(t.$type)) continue;
+    const pu = t.$extensions && t.$extensions['vuong-design'] && Number(t.$extensions['vuong-design'].uses);
+    if (figmaUses.has(path) && pu <= figmaUses.get(path)) { skipped.push({ path, reason: 'figma-variable' }); continue; }
     const sc = GROUP_SC[groupOf(path)];
     if (sc === undefined) { skipped.push({ path, reason: 'no-scope-rule' }); continue; }
     const v = valueOf(t);
@@ -145,6 +169,7 @@ export function varsPlan(tokens, variants = [], modes = []) {
     known.add(path);
   }
   for (const [path, t] of leaves(tokens.role, 'role')) {
+    if (figmaVarOf(t)) continue;
     const name = varNameOf(path), r = resolve(tokens, path);
     if (!r) { skipped.push({ path, reason: 'alias-missing' }); continue; }
     if (!VAR_TYPES.has(r.token.$type)) continue; // typography / shadow alias: a style, not a variable
@@ -235,10 +260,12 @@ export function varsPlan(tokens, variants = [], modes = []) {
     textStyles.push({ ...b, name, tc: tc === 'ORIGINAL' ? '' : tc, td: td || '', desc: [b.desc, `vuong-design variant of ${base}: ${what}`].filter(Boolean).join(' | ') });
   }
   skipped.sort((a, b) => cmp(a.path, b.path) || cmp(a.reason, b.reason));
-  return { vars, textStyles, effectStyles, skipped, themes };
+  existing.sort((a, b) => cmp(a.path, b.path));
+  return { vars, textStyles, effectStyles, skipped, themes, ...(existing.length ? { existing } : {}) };
 }
 
-export const varNames = (tokens) => varsPlan(tokens).vars.map((v) => v.name);
+// R4: the existing Figma variables come last (the encoder binds to them by their exact name)
+export const varNames = (tokens) => { const p = varsPlan(tokens); return [...p.vars.map((v) => v.name), ...(p.existing || []).map((x) => x.name)]; };
 
 // ---- the code of a use_figma call (runtime): plain JS, no ??, ?. or ||=; __DATA__ is replaced by the batch data ----
 const RUNTIME = `// vuong-design variables and styles (plan 3 Task 6). D: figma-vars.mjs header.
@@ -393,6 +420,19 @@ if (PRE && PRE.sig) {
 return R;
 `;
 
+// R4: existing Figma variables are looked up (id, then collection + name) and counted; never created or set
+const V_LOOP = 'for (const [name, ci, ty, val, si, desc, mv] of D.v) {';
+const X_CODE = `R.variables.existing = 0;
+for (const [name, cn, id] of D.x) {
+  try {
+    let v = await F.variables.getVariableByIdAsync(id);
+    if (!v || v.name !== name) { const c = CL.get(cn); v = c ? VK.get(c.id + '|' + name) : null; }
+    if (!v) throw new Error('Figma variable not in the file (' + cn + '): not created, it is the source of the token');
+    R.variables.existing++;
+  } catch (x) { err('variable', name, x); }
+}
+`;
+
 export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, variants = [], pages = ['Screens', 'Components'], modes = [] } = {}) {
   const plan = varsPlan(tokens, variants, modes);
   const dm = modes.length ? `,"dm":${JSON.stringify(defaultModeName(modes))}` : '';
@@ -401,12 +441,13 @@ export function varsPayload(tokens, { limit = PAYLOAD_LIMIT, collections = {}, v
     ...plan.vars.map((v) => ['v', JSON.stringify([v.name, v.coll, v.ty, v.val, v.sc, v.desc, ...(v.m ? [v.m] : [])])]),
     ...plan.textStyles.map((t) => ['t', JSON.stringify([t.name, t.ff, t.fw, t.it, t.fs, t.lh, t.ls, t.tc, t.desc, ...(t.td ? [t.td] : [])])]),
     ...plan.effectStyles.map((e) => ['e', JSON.stringify([e.name, e.fx, e.desc])]),
+    ...(plan.existing || []).map((x) => ['x', JSON.stringify([x.name, x.coll, x.id])]),
   ];
-  const [pre, post] = RUNTIME.split('__DATA__');
+  const [pre, post] = (plan.existing ? RUNTIME.replace(V_LOOP, () => X_CODE + V_LOOP) : RUNTIME).split('__DATA__');
   const bytes = (s) => Buffer.byteLength(s, 'utf8');
   const make = (n, group, skipped) => {
     const by = (k) => group.filter((g) => g[0] === k).map((g) => g[1]).join(',');
-    const D = `{"n":${n},"cn":${JSON.stringify(cn)}${dm},"pg":${JSON.stringify(pages)},"v":[${by('v')}],"t":[${by('t')}],"e":[${by('e')}]${skipped.length ? ',"skipped":' + JSON.stringify(skipped) : ''}}`;
+    const D = `{"n":${n},"cn":${JSON.stringify(cn)}${dm},"pg":${JSON.stringify(pages)},"v":[${by('v')}],"t":[${by('t')}],"e":[${by('e')}]${plan.existing ? `,"x":[${by('x')}]` : ''}${skipped.length ? ',"skipped":' + JSON.stringify(skipped) : ''}}`;
     return pre + wrapLong(D) + post;
   };
   const out = [];

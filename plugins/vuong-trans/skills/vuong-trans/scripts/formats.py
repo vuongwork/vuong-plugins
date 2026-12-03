@@ -14,7 +14,6 @@ import os
 KINDS = {'.pptx': 'pptx', '.xlsx': 'xlsx', '.docx': 'docx', '.txt': 'text', '.md': 'text', '.csv': 'text',
          '.pdf': 'pdf'}
 LEGACY = {'.ppt': '.pptx', '.doc': '.docx', '.xls': '.xlsx'}
-MEDIA = {'xlsx': 'xl/media/', 'docx': 'word/media/'}     # zip folders holding the pictures of these kinds
 
 
 def ext(path):

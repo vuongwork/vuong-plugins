@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "profile": "spring-boot-vue",
+  "modules": [
+    { "id": "order", "name": "Đặt hàng", "layers": ["be", "fe"] }
+  ]
+}

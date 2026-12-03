@@ -1,0 +1,60 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "order", "version": "1.0.0", "x-approved": { "by": "người duyệt thiết kế", "at": "2026-12-01" } },
+  "paths": {
+    "/orders": {
+      "post": {
+        "operationId": "API-ORD-CREATE",
+        "x-req": ["REQ-001"],
+        "x-scr": ["SCR-01"],
+        "x-rule": ["RULE-001"],
+        "x-msg": ["MSG-001"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderCreate" } } } },
+        "responses": { "201": { "description": "Đã tạo", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } } } }
+      }
+    },
+    "/orders/{id}": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+      "get": {
+        "operationId": "API-ORD-GET",
+        "x-req": ["REQ-001"],
+        "x-scr": ["SCR-01"],
+        "responses": { "200": { "description": "Đơn", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } } } }
+      }
+    },
+    "/orders/{id}/cancel": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+      "post": {
+        "operationId": "API-ORD-CANCEL",
+        "x-req": ["REQ-002"],
+        "x-rule": ["RULE-002"],
+        "x-msg": ["MSG-002"],
+        "responses": { "200": { "description": "Đã huỷ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OrderCreate": {
+        "type": "object",
+        "required": ["customerCode", "quantity"],
+        "properties": {
+          "customerCode": { "type": "string", "maxLength": 20 },
+          "quantity": { "type": "integer", "minimum": 1 },
+          "note": { "type": "string", "maxLength": 200 }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "customerCode": { "type": "string", "maxLength": 20 },
+          "quantity": { "type": "integer" },
+          "totalAmount": { "type": "number" },
+          "status": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}

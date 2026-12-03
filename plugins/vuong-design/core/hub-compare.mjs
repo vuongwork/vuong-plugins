@@ -17,9 +17,9 @@
 //   Item = { id, kind: 'primitive' | 'role' | 'component', group: 'same' | 'new' | 'diff', name, app, hub,
 //            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode?, hubModes?, appModes? }
 //   hubModes (a role the hub has with themes): { mode: hex } the hub's theme values at this compare (Task 11).
-//   appModes (Task 13; a role of both sides with a CSS variable and hub themes, in a project with theme pages): { mode: hex }
-//   the app's own value of each of the hub's theme modes its theme page sets ({} when none); the saved choice keeps it as
-//   `themes`. A mode the hub does not have is left out, so editing it never re-asks the item.
+//   appModes (Task 13; every role of both sides): { mode: hex } the app's own value of each of the hub's theme modes its
+//   theme page sets ({} when none: no theme page, no hub mode, no CSS variable); the saved choice keeps it as `themes`.
+//   A mode the hub does not have is left out, so editing it never re-asks the item.
 //   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same (a composite value is read without the app segment of its aliases, {primitive.A2.x} = {primitive.x}, Task 11).
 //   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
 //   token's var is compared with the hub token's var; a role with no var by its path (a hub role with no var renamed
@@ -208,11 +208,10 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
     const hm = Object.entries(h.themes || {}).sort((x, y) => cmp(x[0], y[0]));
     if (hm.length) it.hubModes = Object.fromEntries(hm.map(([m, v]) => [m, norm(v)]));
     // Task 13: the app's own values of the hub's theme modes of the role (its theme pages), kept by the saved choice
-    // (hub-choices.mjs); a mode the hub does not have is never part of it (fix M1)
-    if (hm.length && Object.keys(themes || {}).length && varName !== undefined) {
-      it.appModes = {};
-      for (const [m] of hm) { const av = themes[m] && themes[m][varName]; if (av !== undefined) it.appModes[m] = themeHex(av); }
-    }
+    // (hub-choices.mjs); a mode the hub does not have is never part of it (fix M1); always set, {} with no theme page or
+    // no hub mode (final review I1: a mode added later is told from the record)
+    it.appModes = {};
+    if (varName !== undefined) for (const [m] of hm) { const av = themes && themes[m] && themes[m][varName]; if (av !== undefined) it.appModes[m] = themeHex(av); }
     items.push(it);
   }
 

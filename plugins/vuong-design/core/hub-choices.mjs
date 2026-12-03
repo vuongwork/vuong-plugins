@@ -3,14 +3,16 @@
 // <app out>/vd-shared-choices.json (CHOICES_FILE) = { v: 1, choices: { [item id]: { value, hub, choice, themes? } } }, written by
 // the review page (Task 8) only. `value` = valueSig(item) (the app side of the compare Item: the token value, or a component's
 // signature plus its state difference), `hub` = item.hub (hub value / signature, null for New), `themes` (Task 13, spec §13)
-// = item.appModes, the app's own theme values of a role at the choice (modes sorted; absent when the item has none).
+// = item.appModes, the app's own values of the hub's theme modes of a role at the choice (modes sorted; {} with none;
+// every role item of both sides has it, other items have none).
 // readChoices(path) -> { v: 1, choices } ({} when the file is missing or not usable).
 // writeChoices(path, c) -> true when written, false when the bytes would not change. c = { v, choices } (or a bare map of
 //   choices); ids sorted, JSON with 2 spaces and a final newline.
 // valueSig(item) / choiceRecord(item, choice) -> what a saved choice stores.
 // CHOICE_OPTIONS(item) -> the choice ids allowed for the item's group; CHOICE_DEFAULT(item) -> the default or undefined.
-// themesKept(rec, item) -> false when the record has `themes` and the item's appModes differ (the app changed a theme value
-//   itself since the choice: asked again, the hub does not win, ds.mjs).
+// themesKept(rec, item) -> false when the record has `themes` and, for a mode the hub has now (item.hubModes), the item's
+//   appModes value differs from the record's (set, changed or gone: the app changed a theme value itself since the
+//   choice: asked again, the hub does not win, ds.mjs).
 // openItems(items, choices) -> the items still to decide: every item whose saved choice is missing, not allowed for its
 //   group, made for another value / hub, or for other app theme values (themesKept) (it asks again, no choice applied);
 //   each carries `default` (Same shared, New private, Different none).
@@ -36,9 +38,14 @@ export function valueSig(it) {
 }
 const sortedModes = (m) => Object.fromEntries(Object.keys(m).sort(cmp).map((k) => [k, m[k]]));
 export const choiceRecord = (it, choice) => ({ value: valueSig(it), hub: it.hub ?? null, choice, ...(it.appModes ? { themes: sortedModes(it.appModes) } : {}) });
-// Task 13: the app's theme values are what they were at the choice (a record without `themes`, made before 0.12.0 or for an
-// item with no theme pages, always matches)
-export const themesKept = (rec, it) => !rec || rec.themes === undefined || JSON.stringify(sortedModes(rec.themes)) === JSON.stringify(sortedModes(it.appModes || {}));
+// Task 13: the app's own values of the hub's modes of the role NOW (item.hubModes) are those of the choice: a mode set in
+// the app but not in the record, or in the record but changed / gone in the app, is a change. A mode only the app has is
+// not compared. A record without `themes` (saved before Task 13) always matches (final review I1).
+export const themesKept = (rec, it) => {
+  if (!rec || rec.themes === undefined) return true;
+  const r = rec.themes || {}, a = it.appModes || {};
+  return Object.keys(it.hubModes || {}).every((m) => (r[m] ?? null) === (a[m] ?? null));
+};
 
 export function readChoices(path) {
   const empty = { v: 1, choices: {} };

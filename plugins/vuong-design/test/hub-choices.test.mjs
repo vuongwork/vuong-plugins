@@ -79,7 +79,7 @@ test('choiceRecord keeps the app theme values (themes); writeChoices writes them
 });
 
 test('openItems: a record whose app theme values differ from the item\'s is open again; an old record without themes is not', () => {
-  const it = { ...same, appModes: { Dark: '#8ab4f8ff' } };
+  const it = { ...same, hubModes: { Dark: '#8ab4f8ff', Contrast: '#000000ff' }, appModes: { Dark: '#8ab4f8ff' } };
   const rec = { value: valueSig(it), hub: it.hub, choice: 'shared' };
   assert.deepEqual(openItems([it], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } }), []);
   const r = openItems([{ ...it, appModes: { Dark: '#7799ffff' } }], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } });
@@ -87,4 +87,8 @@ test('openItems: a record whose app theme values differ from the item\'s is open
   // a hub mode the app set since the record (appModes holds only the hub's modes) counts as a change too
   assert.equal(openItems([{ ...it, appModes: { Dark: '#8ab4f8ff', Contrast: '#000000ff' } }], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } }).length, 1);
   assert.deepEqual(openItems([it], { [it.id]: rec }), []);
+  // final review I1: a record with themes {} (no theme page then): the app sets a hub mode -> open; a mode only the app
+  // has is not compared
+  assert.equal(openItems([it], { [it.id]: { ...rec, themes: {} } }).length, 1);
+  assert.deepEqual(openItems([{ ...it, appModes: {}, hubModes: { Dark: '#8ab4f8ff' } }], { [it.id]: { ...rec, themes: { Contrast: '#000000ff' } } }), []);
 });

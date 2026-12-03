@@ -622,3 +622,25 @@ test('courier batched: ingest uses the skip src-batch-1 was written with (an old
   assert.ok(!r.lines.some((l) => l.startsWith('courier:')), r.lines.join('\n'));
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ['done', 'done']);
 });
+
+test('courier batched: the batch result is right but the lone src-read-<k> result file is missing: same handling as a missing batch result (named, asked again)', async () => {
+  const S = screensOf(2);
+  const { p, src } = project();
+  const F = join(src, 'figma'), R = join(F, 'results');
+  await run(['--project', p, '--route', 'courier']);
+  putPng(R, 'src-batch-1', batch(S, { read: ['10:1'], left: ['20:1'], cut: '20:1' }));
+  await run(['--project', p, '--ingest']);
+  putPng(R, 'src-batch-2', batch(S, { read: [], left: ['20:1'], cut: '20:1', list: false }));
+  assert.deepEqual(keysOf(await run(['--project', p, '--ingest'])), ['src-read-02']);
+  for (let i = 0; i < 2; i++) { // asked again as often as it stays missing; nothing is lost or failed
+    const miss = await run(['--project', p, '--ingest']);
+    assert.equal(miss.code, 1, miss.lines.join('\n'));
+    assert.ok(miss.lines.some((l) => l.includes(join(R, 'src-read-02'))), miss.lines.join('\n'));
+    assert.deepEqual(keysOf(miss), ['src-read-02']);
+    assert.ok(!existsSync(join(src, 'read.json')));
+  }
+  putPng(R, 'src-read-02', S.reads['20:1']);
+  const ok = await run(['--project', p, '--ingest']);
+  assert.equal(ok.code, 0, ok.lines.join('\n'));
+  assert.deepEqual(shotLinesOf(ok).length, 1);
+});

@@ -1,6 +1,6 @@
 ---
 name: vuong-intake
-description: Đọc tài liệu thô khách gửi (.xlsx, .pptx, .pdf, .docx; tiếng Nhật hoặc tiếng Anh) thành một gói intake có cấu trúc: chữ trong ô, shape, comment, slide, trang PDF, đoạn và ô bảng Word, và ảnh (kể cả ảnh WMF/EMF dán từ Visio hoặc Excel, đổi ra PNG), mỗi mục có vị trí (sheet/ô, slide, trang, đoạn) và ID ổn định để yêu cầu sau này trích dẫn ngược. Phân loại ảnh (icon, cần đọc, ảnh người), rồi kiểm bằng gate. Mọi bước là script, không gọi model. Dùng khi người dùng nói "intake tài liệu khách", "đọc tài liệu yêu cầu thô", "đánh số mục nguồn", "lập gói intake", "vuong-intake".
+description: Đọc tài liệu thô khách gửi (.xlsx, .pptx, .pdf, .docx; tiếng Nhật hoặc tiếng Anh) thành một gói intake có cấu trúc: chữ trong ô, shape, comment, slide, trang PDF, đoạn và ô bảng Word, và ảnh (kể cả ảnh WMF/EMF dán từ Visio hoặc Excel, đổi ra PNG), mỗi mục có vị trí (sheet/ô, slide, trang, đoạn) và ID ổn định để yêu cầu sau này trích dẫn ngược. Phân loại ảnh (icon, cần đọc), rồi kiểm bằng gate. Mọi bước là script, không gọi model. Dùng khi người dùng nói "intake tài liệu khách", "đọc tài liệu yêu cầu thô", "đánh số mục nguồn", "lập gói intake", "vuong-intake".
 ---
 
 # vuong-intake

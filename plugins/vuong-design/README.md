@@ -307,6 +307,9 @@ comes with phase 14b; this release covers the files, the steps and the review pa
 
 1. ds of the app reads the hub: `tokens.json` is merged (shared tokens with `src: "shared"`, the app's own with `src:
    "<app>"`; a private primitive is `primitive.<app>.color.cNN`, a private component `<app>-<name>`, ID `C-<app>-<name>`).
+   A component that had an ID before the hub was turned on gets the new ID too; the old one is retired (kept as
+   `formerId` in `ids/_components.json`), and the ids page lists every pair under "IDs renamed by the shared design
+   system" (`C-Card → C-A2-Card`). Design data carries no mapping; screen node IDs do not change.
    A value of a shared item the app chose to share wins over the HTML (the hub wins, shown in `design-system.html`
    "changes" with source shared design system); a value near a hub colour is asked with the hub value first.
 2. `shared.mjs --project <p>` compares the app with the hub and writes `<out>/shared.json` (items Same / New /

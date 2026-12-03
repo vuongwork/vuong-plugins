@@ -140,3 +140,64 @@ test('final fix M5: a shared component answered "new" on an unclear match still 
   const r0 = assignComponents({ components: [comp('Button')] }, old, ir);
   assert.equal('want' in r0.pending[0], false);
 });
+
+// plan 14 Task 14 (spec §13, choice a): a private component renamed <app>-<name> when the hub is turned on gets
+// C-<app>-<name>; the ledger keeps the old ID as formerId, the ids page lists the pair, design data has no mapping.
+const ir14 = [{ id: 's1', tree: { id: 'n', kind: 'frame', kids: [] } }];
+const comp14 = (name, extra = {}) => ({ name, kind: 'other', variants: [{ props: {}, template: { screen: 's1', node: 'n' } }], ...extra });
+const visibleText = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&rarr;/g, '→').replace(/\s+/g, ' ');
+const RENAMED = 'IDs renamed by the shared design system';
+
+test('an app with an official C-Card turns on shared, Card is private: the ledger has C-A2-Card with formerId C-Card and the ids page lists C-Card → C-A2-Card', async () => {
+  const { idsPage } = await import('../core/ids-page.mjs');
+  const { componentsText } = await import('../core/ids-ledger.mjs');
+  const before = approveComponents(assignComponents({ components: [comp14('Card')] }, null, ir14));
+  assert.equal(before.components[0].id, 'C-Card');
+  assert.equal(before.components[0].status, 'official');
+  const r = assignComponents({ components: [comp14('A2-Card', { src: 'A2' })] }, before, ir14);
+  const now = r.components.find((c) => c.key === 'A2-Card');
+  assert.equal(now.id, 'C-A2-Card');
+  assert.equal(now.formerId, 'C-Card');
+  assert.equal(now.node, 'n');
+  // the old ID is retired: never given again, not exported, no "Component gone" question
+  assert.equal(r.components.find((c) => c.id === 'C-Card').status, 'deleted');
+  assert.match(componentsText(r), /"id":"C-A2-Card","formerId":"C-Card"/);
+  // a rerun and the approval keep it, byte for byte on the rerun
+  assert.equal(componentsText(assignComponents({ components: [comp14('A2-Card', { src: 'A2' })] }, r, ir14)), componentsText(r));
+  const ok = approveComponents(r);
+  assert.equal(ok.components.find((c) => c.id === 'C-A2-Card').formerId, 'C-Card');
+  assert.equal(ok.components.find((c) => c.id === 'C-A2-Card').status, 'official');
+  const html = idsPage({ ledger: { screens: {}, components: ok }, report: null, irScreens: [], cmd: 'c' });
+  const text = visibleText(html);
+  assert.ok(text.includes(RENAMED), text);
+  assert.ok(text.includes('C-Card → C-A2-Card'), text);
+  assert.doesNotMatch(html, /data-kind="cgone"/);
+});
+
+test('a component that never had an ID: no formerId, no renamed line; without shared the 0.11.1 match is kept', async () => {
+  const { idsPage } = await import('../core/ids-page.mjs');
+  const r = approveComponents(assignComponents({ components: [comp14('A2-Chip', { src: 'A2' })] }, null, ir14));
+  assert.equal(r.components[0].id, 'C-A2-Chip');
+  assert.equal('formerId' in r.components[0], false);
+  assert.ok(!visibleText(idsPage({ ledger: { screens: {}, components: r }, report: null, irScreens: [], cmd: 'c' })).includes(RENAMED));
+  // a component of the hub's own name (src shared) is not renamed: it keeps C-Card
+  const old = approveComponents(assignComponents({ components: [comp14('Card')] }, null, ir14));
+  const sh = assignComponents({ components: [comp14('Card', { src: 'shared', hubId: 'C-Card-hub' })] }, old, ir14);
+  assert.deepEqual(sh.components.map((c) => [c.id, c.status, 'formerId' in c]), [['C-Card', 'official', false]]);
+  // no src (no shared): a class named A2-Card with the structure of the old Card keeps C-Card as in 0.11.1
+  const plain = assignComponents({ components: [comp14('A2-Card')] }, old, ir14);
+  assert.deepEqual(plain.components.map((c) => [c.id, c.key, 'formerId' in c]), [['C-Card', 'A2-Card', false]]);
+});
+
+test('design data with a renamed component: only C-A2-Card, no formerId, the schema passes and has no mapping', async () => {
+  const { designData } = await import('../core/export.mjs');
+  const { checkSchema, loadSchema } = await import('../core/schema-check.mjs');
+  const before = approveComponents(assignComponents({ components: [comp14('Card')] }, null, ir14));
+  const led = approveComponents(assignComponents({ components: [comp14('A2-Card', { src: 'A2' })] }, before, ir14));
+  const dd = designData({ ledger: { screens: {}, components: led }, components: { components: [comp14('A2-Card', { src: 'A2' })] }, ir: { screens: [] }, project: 'P1', generatedAt: '2026-12-03T00:00:00.000Z' });
+  assert.deepEqual(dd.components, [{ id: 'C-A2-Card', key: 'A2-Card', nodes: [], figma: null, src: 'A2' }]);
+  const schema = loadSchema('design-data');
+  assert.deepEqual(checkSchema(schema, dd), []);
+  assert.doesNotMatch(JSON.stringify(schema), /formerId/);
+  assert.doesNotMatch(JSON.stringify(dd), /formerId|C-Card"/);
+});

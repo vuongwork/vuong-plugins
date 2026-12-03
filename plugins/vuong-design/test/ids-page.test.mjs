@@ -1415,3 +1415,21 @@ test('browser: Retire all gone chooses Retire on the unanswered Gone from the HT
     assert.deepEqual(errors, []);
   } finally { await browser.close(); rmSync(s.d, { recursive: true, force: true }); }
 });
+
+test('plan 14 Task 14: section#renamed lists formerId pairs before the screens, only when a component has one', async () => {
+  const s = await setup();
+  try {
+    const L = readLedger(s.ids);
+    const plain = idsPage({ ledger: L, report: s.report, irScreens: IR.screens, cmd: 'c' });
+    assert.doesNotMatch(plain, /id="renamed"|IDs renamed/);
+    const comps = { v: 1, pending: [], components: [
+      { id: 'C-A2-Card', formerId: 'C-Card', key: 'A2-Card', kind: 'other', screen: null, node: null, fp: '', next: 1, status: 'official', pending: [], nodes: [] },
+      { id: 'C-Card', key: 'Card', kind: 'other', screen: null, node: null, fp: '', next: 1, status: 'deleted', pending: [], nodes: [] }] };
+    const html = idsPage({ ledger: { ...L, components: comps }, report: s.report, irScreens: IR.screens, cmd: 'c' });
+    const sec = /<section id="renamed">([\s\S]*?)<\/section>/.exec(html);
+    assert.ok(sec, 'section#renamed');
+    assert.match(sec[1], /<h2>IDs renamed by the shared design system<\/h2>/);
+    assert.match(sec[1], /<li><code>C-Card<\/code> → <code>C-A2-Card<\/code><\/li>/);
+    assert.ok(html.indexOf('id="renamed"') < html.indexOf('<section class="scr"'));
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});

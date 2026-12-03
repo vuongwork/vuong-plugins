@@ -357,8 +357,8 @@ function courierRound1(o) {
   const skip = keptNodes(o.dir, loadOld(o.dir), o.only);
   script(F, 'src-batch-1', readBatchPayload({ page: o.source.page ?? null, names: o.source.screens || null, skip }));
   // n: the batch out (null: none); inBatch: its k (src-batch-1: the planned screens); single: k -> BUDGETS step of a
-  // screen read alone; skip: the node ids sent as skip in src-batch-1 (ingest keeps those, whatever plan says now); tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); have: k read (F/read-<k>.json); noShot: k without a shot
-  writeJson(statePath(F), { v: 3, step: 'read', only: o.only, skip, n: 1, inBatch: null, single: {}, tries: {}, have: [], noShot: [], failed: {} });
+  // screen read alone; skip: the node ids sent as skip in src-batch-1 (ingest keeps those, whatever plan says now); tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); noShot: k without a shot
+  writeJson(statePath(F), { v: 3, step: 'read', only: o.only, skip, n: 1, inBatch: null, single: {}, tries: {}, noShot: [], failed: {} });
   return { code: 0, lines: render(courierLines(F, ['src-batch-1'], o), warns, `read.json: ${join(o.dir, 'read.json')}`) };
 }
 
@@ -409,7 +409,6 @@ function courierRead(o, st, old) {
     writeFileSync(join(F, `read-${k}.json`), JSON.stringify(r));
     const png = typeof b64 === 'string' ? Buffer.from(b64, 'base64') : null;
     if (png && isPng(png)) writeFileSync(join(F, `shot-${k}.png`), png); else st.noShot.push(k);
-    st.have.push(k);
   };
   const rerun = [];
   if (B) {

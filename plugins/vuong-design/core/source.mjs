@@ -55,6 +55,8 @@ import { isPng, render } from './sample.mjs';
 const SELF = fileURLToPath(import.meta.url);
 const USAGE = 'usage: node core/source.mjs --project <vd-project.json> [--out <dir>] [--route bridge|courier] [--only <name,…>] [--ingest]';
 export const BUDGETS = [8000, 30000, 120000];
+const BATCH_BUDGET = 90000; // readBatchPayload's default budgetMs: a screen cut in a batch goes alone above it
+const LONE_START = BUDGETS.some((b) => b > BATCH_BUDGET) ? BUDGETS.findIndex((b) => b > BATCH_BUDGET) : BUDGETS.length - 1;
 
 class UsageError extends Error {}
 class FileProblem extends Error { constructor(m, key) { super(m); this.key = key; } }
@@ -417,7 +419,7 @@ function courierRead(o, st, old) {
       const why = B.errors[s.node] !== undefined ? 'error' : B.cut === s.node || r ? 'cut' : 'missing';
       const t = st.tries[k] = st.tries[k] || { cut: 0, error: 0, missing: 0 };
       if (++t[why] < 2) rerun.push(k);
-      else if (why === 'cut') { st.single[k] = 1; readScript(F, s, 1); } // alone, with the next budget
+      else if (why === 'cut') { st.single[k] = LONE_START; readScript(F, s, LONE_START); } // alone, with the first budget above the batch's
       else st.failed[k] = why === 'error' ? `Figma error: ${B.errors[s.node]}` : 'not returned by the batch read (twice)';
     }
   }

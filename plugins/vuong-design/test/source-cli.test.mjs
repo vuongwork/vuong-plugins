@@ -327,7 +327,7 @@ test('courier batched: left screens go in src-batch-2 by ids; an error is sent a
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ['done', 'done', 'done', 'failed', 'done', 'done']);
 });
 
-test('courier batched: a screen cut twice falls back to src-read-<k> with the next budget; a cut one gets 120 s, its old results removed', async () => {
+test('courier batched: a screen cut twice goes alone with a budget above the batch one (120 s); a cut of that read fails it, its old results removed', async () => {
   const S = screensOf(2);
   const { p, src } = project();
   const F = join(src, 'figma'), R = join(F, 'results');
@@ -339,15 +339,8 @@ test('courier batched: a screen cut twice falls back to src-read-<k> with the ne
   assert.equal(r3.code, 0, r3.lines.join('\n'));
   assert.deepEqual(keysOf(r3), ['src-read-02']);
   const budget = () => Number(readFileSync(join(F, 'src-read-02.js'), 'utf8').match(/readNode\(root, (\d+)\)/)[1]);
-  assert.equal(budget(), BUDGETS[1]);
+  assert.equal(budget(), 120000, 'strictly above the 90000 the batch had');
   assert.ok(!FORBIDDEN.test(readFileSync(join(F, 'src-read-02.js'), 'utf8')));
-  writeFileSync(join(R, 'src-read-02.json'), JSON.stringify(withSum({ v: 1, id: '20:1', cut: true })));
-  putPng(R, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true }));
-  const r4 = await run(['--project', p, '--ingest']);
-  assert.equal(r4.code, 0, r4.lines.join('\n'));
-  assert.ok(!existsSync(join(R, 'src-read-02.json')) && !existsSync(join(R, 'src-read-02.png')), 'the cut results are removed');
-  assert.deepEqual(keysOf(r4), ['src-read-02']);
-  assert.equal(budget(), BUDGETS[2]);
   // the read alone has no shot: one get_screenshot line, for that screen only
   putPng(R, 'src-read-02', S.reads['20:1']);
   const r5 = await run(['--project', p, '--ingest']);
@@ -365,7 +358,11 @@ test('courier batched: a screen cut twice falls back to src-read-<k> with the ne
   await run(['--project', b.p, '--ingest']);
   putPng(RB, 'src-batch-2', batch(S, { read: [], left: ['20:1'], cut: '20:1', list: false }));
   await run(['--project', b.p, '--ingest']);
-  for (let i = 1; i < BUDGETS.length; i++) { putPng(RB, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true })); await run(['--project', b.p, '--ingest']); }
+  assert.equal(Number(readFileSync(join(FB, 'src-read-02.js'), 'utf8').match(/readNode\(root, (\d+)\)/)[1]), 120000);
+  writeFileSync(join(RB, 'src-read-02.json'), JSON.stringify(withSum({ v: 1, id: '20:1', cut: true })));
+  putPng(RB, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true }));
+  await run(['--project', b.p, '--ingest']);
+  assert.ok(!existsSync(join(RB, 'src-read-02.json')) && !existsSync(join(RB, 'src-read-02.png')), 'the cut results are removed');
   const fin = json(join(b.src, 'read.json')).screens;
   assert.equal(fin[1].status, 'failed');
   assert.match(fin[1].error, /time budget/);

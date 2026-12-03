@@ -64,7 +64,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readProject, projectDefaults, sourceKind, FIGMA_PART2 } from './project-file.mjs';
+import { readProject, projectDefaults, sourceKind, courierState, courierBusy, FIGMA_PART2 } from './project-file.mjs';
 import { costLine, costSummary, projectRuns } from './runs.mjs';
 import { cmpState, isOpenQuestion, statesDecision, rulesDsKey, allowlistSameForDs, readRebuild } from './gates.mjs';
 import { runIds, readHandFiles } from './ids.mjs';
@@ -162,10 +162,11 @@ export function nextSteps(p) {
     if (!p.out) { step('source', false, '"out" is missing in the project file', null, `add "out": "<ds output folder>" to ${p.path}`); return { steps, next }; }
     const rd = readJson(readPath);
     const failed = rd && Array.isArray(rd.screens) ? rd.screens.filter((x) => x.status === 'failed').length : 0;
-    // source.route "courier": a round in progress (figma/state.json step list|read|shots) continues with --ingest
-    const st = p.source.route === 'courier' ? readJson(join(p.out, 'source', 'figma', 'state.json')) : null;
-    const busy = !!st && ['list', 'read', 'shots'].includes(st.step);
-    const cmd = p.source.route !== 'courier' ? srcCmd : `${srcCmd} ${busy ? '--ingest' : '--route courier'}`;
+    // a courier round in progress (figma/state.json, whatever source.route says: the command line may have started it)
+    // continues with --ingest
+    const st = courierState(p.out);
+    const busy = courierBusy(p.out);
+    const cmd = busy ? `${srcCmd} --ingest` : p.source.route !== 'courier' ? srcCmd : `${srcCmd} --route courier`;
     if (!step('source', !busy && !!rd && !failed, busy ? `courier read in progress (step ${st.step}); if it was abandoned, start again: ${srcCmd} --route courier` : !rd ? 'Figma screens not read yet' : failed ? `${plural(failed, 'screen', 'screens')} failed to read` : `${plural(rd.screens.length, 'screen', 'screens')} read (${readPath})`, cmd,
       busy ? 'go on with the courier read: send what the last source.mjs run printed, then run this' : !rd ? 'read the Figma screens (only a read: nothing is written to the Figma file)' : 'read the failed screens again (the others are kept)')) return { steps, next };
   } else if (!step('html', existsSync(p.html), existsSync(p.html) ? p.html : `${p.html} does not exist`, null,

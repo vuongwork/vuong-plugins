@@ -28,7 +28,7 @@ Find `vd-project.json` in the project (it is usually next to `vd-rules.json`). I
   `{ "kind": "figma", "file": "<Figma file name>", "link": "<figma.com/design URL>" }` (`page`, `screens`, `route` optional).
   next.mjs then starts with `source.mjs`: run what it prints (bridge: the user runs "vuong-design bridge" in Figma
   Desktop). Without Desktop set `"route": "courier"` in `source`: source.mjs then prints rounds for the `vd-figma-courier`
-  agent (carrier; the last one sends `src-clean.js`) and next.mjs prints `--ingest` between them. It only reads Figma (the courier route leaves
+  agent (carrier; the last one sends `src-clean.js`) and next.mjs prints `--ingest` between them. Give the agent the fileKey (from `source.link`) and a sessionId (`create_session` on that fileKey), as for the build step below. It only reads Figma (the courier route leaves
   only the invisible runner in the file). Run it again when the user changed
   the Figma screens. Then ds, components and ids as below; the Figma build steps wait for part 2 (next.mjs says so).
   Never edit rules or allowlist files by hand here either.

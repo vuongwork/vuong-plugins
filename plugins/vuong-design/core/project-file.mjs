@@ -53,6 +53,12 @@ const FIGMA = { out: 'path', file: 'string', page: 'string', route: ['bridge', '
 
 // one sentence, two users: next.mjs (the last step of part 1) and figma.mjs plan|serve|check (refused with exit 2)
 export const FIGMA_PART2 = "figma: building and editing in Figma comes with part 2; this project's screens are already in Figma";
+// the courier read of a Figma source keeps its step in <out>/source/figma/state.json (written by source.mjs): one rule
+// for source.mjs and next.mjs. courierState -> { step } | null; busy = a round is unfinished (step list | read | shots)
+export function courierState(out) {
+  try { const st = JSON.parse(readFileSync(join(out, 'source', 'figma', 'state.json'), 'utf8')); return st && typeof st.step === 'string' ? { step: st.step } : null; } catch { return null; }
+}
+export function courierBusy(out) { const st = out ? courierState(out) : null; return !!st && st.step !== 'done'; }
 export function sourceKind(project) { return project && project.source ? project.source.kind : 'html'; }
 
 function readSource(abs, v) {

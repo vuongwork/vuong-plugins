@@ -444,3 +444,49 @@ test('courier: source.route courier in the project starts the courier round with
   await run(['--project', b.p, '--route', 'bridge'], { startBridge: fakeBridge({ seen }) });
   assert.ok(!existsSync(join(b.src, 'figma', 'carrier.js')));
 });
+
+test('courier: round 1 with --out: every printed --ingest line keeps --out; the printed command works exactly as printed', async () => {
+  const { p, src } = project();
+  const other = join(tmp(), 'other-out');
+  const F = join(other, 'source', 'figma'), R = join(F, 'results');
+  const printed = (r) => r.lines.find((l) => l.startsWith('then run again: ') || /then run again: node /.test(l)).replace(/^.*then run again: /, '').replace(/ \(1x.*$/, '');
+  const args = (cmd) => cmd.slice(cmd.indexOf('--project')).split(' ');
+  const r1 = await run(['--project', p, '--route', 'courier', '--out', other]);
+  assert.equal(r1.code, 0, r1.lines.join('\n'));
+  assert.ok(printed(r1).endsWith(`--out ${other} --ingest`), r1.lines.join('\n'));
+  assert.ok(!existsSync(join(src, 'figma')), 'the project out is untouched');
+  putPng(R, 'src-list', LISTF());
+  const r2 = await run(args(printed(r1)));
+  assert.equal(r2.code, 0, r2.lines.join('\n'));
+  assert.ok(printed(r2).endsWith(`--out ${other} --ingest`));
+  const lean = (id) => { const { file, sum, ...rest } = clone(READS()[id]); return withSum({ ...rest, used: [] }); };
+  putPng(R, 'src-read-01', lean('10:1'));
+  putPng(R, 'src-read-02', lean('20:1'));
+  const r3 = await run(args(printed(r2)));
+  assert.equal(r3.code, 0, r3.lines.join('\n'));
+  const shot = r3.lines.find((l) => l.startsWith('get_screenshot returns'));
+  assert.ok(shot.includes(`--out ${other} --ingest`), shot);
+  for (const k of ['01', '02']) writeFileSync(join(F, `shot-${k}.png`), PNG);
+  const r4 = await run(args(shot.replace(/^.*then run again: /, '').replace(/ \(1x.*$/, '')));
+  assert.equal(r4.code, 0, r4.lines.join('\n'));
+  assert.ok(existsSync(join(other, 'source', 'read.json')) && !existsSync(join(src, 'read.json')));
+});
+
+test('courier: a bad result names what to do and prints the courier line for that key; a bridge read abandons an unfinished courier round', async () => {
+  const { p, src } = project();
+  const { F, R } = await toReads(p, src);
+  writeFileSync(join(R, 'src-read-01.json'), JSON.stringify({ carrier: true, error: 'x' }));
+  putPng(R, 'src-read-02', { ...clone(READS()['20:1']), name: 'Changed' });
+  const bad = await run(['--project', p, '--ingest']);
+  assert.equal(bad.code, 1);
+  const l = bad.lines.join('\n');
+  assert.match(l, /send src-read-01 again/);
+  assert.match(l, /send src-read-02 again/);
+  assert.deepEqual(keysOf(bad), ['src-read-01', 'src-read-02']);
+  // a bridge read while the courier round is unfinished: the round is abandoned
+  await run(['--project', p, '--route', 'bridge'], { startBridge: fakeBridge({ seen: [] }) });
+  assert.ok(!existsSync(join(F, 'state.json')), 'the abandoned courier state is gone');
+  const again = await run(['--project', p, '--ingest']);
+  assert.equal(again.code, 2);
+  assert.match(again.lines.join('\n'), /no courier round/);
+});

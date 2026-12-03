@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readProject, projectDefaults, ProjectError, sourceKind } from '../core/project-file.mjs';
+import { readProject, projectDefaults, ProjectError, sourceKind, courierState, courierBusy } from '../core/project-file.mjs';
 import { parseCli } from '../core/layout.mjs';
 import { main as approveMain, startApproveServer } from '../core/approve.mjs';
 import { main as answerMain } from '../core/answer.mjs';
@@ -927,6 +927,25 @@ test('next (Figma source): source.route courier: first round, then --ingest whil
   const rd = put(join(d, 'ds', 'source'), 'read.json', { v: 1, screens: [{ k: 0, id: 'home', node: '1:1', name: 'Home', status: 'done' }] });
   age(rd, 1000);
   assert.equal(nextSteps(readProject(path)).next.id, 'ds');
+});
+
+test('next (Figma source): a courier round in progress wins over source.route (a --route courier run on a bridge project; a bridge route with a half-done courier round)', () => {
+  const d = tmp();
+  const F = join(d, 'ds', 'source', 'figma');
+  mkdirSync(F, { recursive: true });
+  put(F, 'state.json', { v: 2, step: 'read' });
+  for (const route of [null, 'bridge']) {
+    const n = nextSteps(readProject(put(d, 'p.json', fig(null, route))));
+    assert.equal(n.next.id, 'source');
+    assert.match(srcArgs(n.next.cmd), /^--project \S+ --ingest$/);
+  }
+  put(F, 'state.json', { v: 2, step: 'done' });
+  assert.match(srcArgs(nextSteps(readProject(put(d, 'p.json', fig(null, null)))).next.cmd), /^--project \S+$/);
+  assert.equal(courierBusy(join(d, 'ds')), false);
+  put(F, 'state.json', { v: 2, step: 'shots' });
+  assert.deepEqual(courierState(join(d, 'ds')), { step: 'shots' });
+  assert.equal(courierBusy(join(d, 'ds')), true);
+  assert.equal(courierState(join(d, 'none')), null);
 });
 
 test('next (Figma source): ds is out of date when read.json is newer than report.json; the reminder stays on a done ds', () => {

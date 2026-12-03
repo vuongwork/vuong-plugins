@@ -16,7 +16,7 @@
 //   ds          <out>/report.json and design-system.html exist and are newer than the page, the rules, names and
 //               allowlist files (else: ds.mjs --project). Plan 14, a project with "shared": also out of date when
 //               <hub>/hub.lock is newer than report.json and an item this app uses changed in the hub (sharedChanges: a
-//               used token whose value / hub theme differs from the merged tokens.json, a used component whose hub
+//               used token whose hub value / theme values differ from those of the last compare (shared.json), a used component whose hub
 //               signature or states changed since the last compare; note "the shared design system changed (by <app>)",
 //               <app> = hub.lock by), or the hub changed while this app's review had open items (the page refuses its
 //               Submit then, spec §8); or when vd-shared-choices.json is newer than report.json and a saved choice
@@ -178,9 +178,10 @@ function tokenView(tokens, app) {
 }
 
 // sharedChanges(p, sj) -> { changed: [name], by, hub } : the shared items this app uses (apps.json `uses`, and every token
-//   / component its ds or cmp marked src 'shared') that the hub now holds otherwise than this app's last ds run built them:
-//   a token whose value or hub theme differs from the merged tokens.json (or is not shared there), a component whose hub
-//   signature differs from the one of the last compare (sj = shared.json) or whose states changed since. by = hub.lock by.
+//   / component its ds or cmp marked src 'shared') that the hub now holds otherwise than at this app's last compare
+//   (sj = shared.json): a token whose hub value or hub theme values differ from the item's `hub` / `hubModes` (or that
+//   the hub did not have then), a component whose hub signature differs from the item's `hub` or whose states changed
+//   since. by = hub.lock by.
 export function sharedChanges(p, sj) {
   const hub = readHub(p.shared);
   const tokens = readJson(join(p.out, 'tokens.json')) || {};
@@ -189,10 +190,15 @@ export function sharedChanges(p, sj) {
   const H = tokenView(hub.tokens || {}, p.app), A = tokenView(tokens, p.app);
   const changed = [];
   const tpaths = new Set([...(uses.tokens || []), ...[...A].filter(([, a]) => a.src === 'shared').map(([k]) => k)]);
+  // fix round 1: judged against the hub values recorded at the last compare (shared.json items: `hub`, `hubModes`), which
+  // hold every theme of the hub, also the modes the app has itself (ds writes only the modes it takes from the hub)
+  const items = new Map(((sj && sj.items) || []).map((i) => [i.id, i]));
+  const modes = (o) => JSON.stringify(Object.entries(o || {}).map(([m, v]) => [m, lc(v)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
   for (const path of [...tpaths].sort()) {
-    const h = H.get(path), a = A.get(path);
-    if (!h || !a || a.src !== 'shared' || lc(a.value) !== lc(h.value) ||
-      Object.entries(h.themes || {}).some(([m, v]) => lc((a.themes || {})[m]) !== lc(v))) changed.push(path);
+    const h = H.get(path);
+    const it = h && items.get(h.id);
+    // a role: same id, compare the values; a primitive: its id is its value, so the hub had it at the compare or not
+    if (!h || !it || it.hub === null || it.hub === undefined || lc(it.hub) !== lc(h.value) || (path.startsWith('role.') && modes(it.hubModes) !== modes(h.themes))) changed.push(path);
   }
   const cj = p.components === false ? null : readJson(join(p.out, 'components.json'));
   const mine = new Map(((cj && cj.components) || []).map((c) => [unprefixed(c.name, p.app), c]));

@@ -14,7 +14,8 @@
 //   tokens = tokens.json; components = components.json's list (or the file object); themes = { mode: { '--var': value } };
 //   share = names the app proposes to share (default: its component names that do not start with its own prefix).
 //   Item = { id, kind: 'primitive' | 'role' | 'component', group: 'same' | 'new' | 'diff', name, app, hub,
-//            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode? }
+//            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode?, hubModes? }
+//   hubModes (a role the hub has with themes): { mode: hex } the hub's theme values at this compare (Task 11).
 //   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same (a composite value is read without the app segment of its aliases, {primitive.A2.x} = {primitive.x}, Task 11).
 //   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
 //   token's var is compared with the hub token's var. Hub role token: $extensions['vuong-design'].themes = { mode: value }
@@ -189,6 +190,9 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
     const it = { id, kind: 'role', group, name: a.path, app: appV, hub: hubV };
     if (mode) it.mode = mode;
     if (missing.length && group === 'same') it.hubThemes = missing;
+    // Task 11 fix 1: the hub's theme values at this compare (next.mjs tells a later hub change from them)
+    const hm = Object.entries(h.themes || {}).sort((x, y) => cmp(x[0], y[0]));
+    if (hm.length) it.hubModes = Object.fromEntries(hm.map(([m, v]) => [m, norm(v)]));
     items.push(it);
   }
 

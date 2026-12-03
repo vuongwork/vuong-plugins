@@ -130,7 +130,7 @@ if (!C || !C.cases.length) {
   out.push(`[${scope}] Giai đoạn: SAU KHI CHẠY — ${n0("passed")} pass · ${failed.length} fail · ${blocked.length} blocked · ${notrun.length} not run (commit ${R.meta?.commit || "?"}).`);
   let n = 0;
   if (failed.length) {
-    step(++n, `${rel("report/index.html")} › Needs attention`, `case fail: ${list(failed.map((c) => `${c.id} ${short(c.expected, 35)}`), 5)} — xem Expected / Actual, API calls`);
+    step(++n, `${rel("report/index.html")} › Cần xử lý`, `case fail: ${list(failed.map((c) => `${c.id} ${short(c.expected, 35)}`), 5)} — xem Expected / Actual, API calls`);
     step(++n, rel("cases.md"), `dòng của ${list(failed.map((c) => c.id), 6)}: Source nói gì → app sai hay case sai`);
     if (unreviewed.length) step(++n, rel("triage.md"), `chưa có kết luận: ${list(unreviewed.map((c) => c.id))} — ghi bug / app-correct / test-wrong / spec-unclear + tên + ngày`);
   } else step(++n, rel("report/index.html"), "không có case fail; xem phần Coverage và các case không chạy");

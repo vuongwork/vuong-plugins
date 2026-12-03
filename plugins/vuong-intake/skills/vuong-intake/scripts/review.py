@@ -120,9 +120,16 @@ def run_gate(out):
     missing = [s for s in sources if not os.path.exists(s)]
     if missing:
         return {'result': 'FAIL', 'lines': [f'source file moved or deleted: {os.path.basename(s)}' for s in missing]}
-    p = subprocess.run([sys.executable, os.path.join(HERE, 'gate.py'), '--out', out] + sources,
-                       capture_output=True, text=True, encoding='utf-8', errors='replace')
-    lines = [ln for ln in (p.stdout + p.stderr).splitlines() if ln.strip()]
+    run = lambda script, *args: subprocess.run([sys.executable, os.path.join(HERE, script), '--out', out, *args],
+                                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+    lines = []
+    if any(d['action'] == 'ocr' for d in load_decisions(os.path.join(out, 'image_decisions.json')).values()):
+        o = run('ocr.py')                           # pictures decided "ocr" become text units before the gate
+        lines += [ln for ln in (o.stdout + o.stderr).splitlines() if ln.strip()]
+        if o.returncode:
+            return {'result': 'FAIL', 'lines': lines}
+    p = run('gate.py', *sources)
+    lines += [ln for ln in (p.stdout + p.stderr).splitlines() if ln.strip()]
     for s in sources:                               # customer file names stay off the page's result lines
         lines = [ln.replace(s, os.path.basename(s)) for ln in lines]
     return {'result': 'PASS' if p.returncode == 0 else 'FAIL', 'lines': lines}

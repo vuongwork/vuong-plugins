@@ -14,6 +14,7 @@ Package layout under OUT (the --out folder every script takes):
     OUT/images.json            read.py: every unique image, sorted (icon / needs_reading)
     OUT/units.json             number.py
     OUT/image_decisions.json   written by the agent/human: what was done with each needs_reading image
+    OUT/ocr.json               ocr.py: text read from the pictures decided "ocr"
     OUT/gate.json              gate.py
 """
 import hashlib, json, os, sys, tempfile
@@ -38,7 +39,7 @@ def fallback_home():
 
 
 DEFAULTS = {'out': None, 'id_prefix': 'SRC', 'short_chars': 20, 'icon_px': 64, 'few_colors': 3,
-            'few_colors_max_px': 512}
+            'few_colors_max_px': 512, 'ocr_langs': 'ja,en'}
 
 
 def load_config(path=None):

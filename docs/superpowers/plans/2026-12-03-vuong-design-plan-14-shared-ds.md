@@ -37,7 +37,7 @@
 - **R14-3 item ids:** `primitive:<cat>:<value>` (value = the token's canonical value: lower-case hex with alpha for colours, the parsed CSS for shadows, the px number for dimensions), `role:<token path>`, `component:<name>`.
 - **R14-4 choices** (page labels in English like every page of the plugin; spec §7.2 names in brackets): Same `shared` (default, "Use shared" / Dùng phần chung) · `private` ("Keep for this app"); New `private` (default, "This app only" / Riêng của app) · `promote` ("Add to shared" / Đưa vào kho); Different `private` ("Keep for this app (prefixed A2)") · `edit-shared` ("Change shared: every app follows"), no default; Different only by states (§15.6) `merge-states` · `private` · `drop-states`, no default.
 - **R14-5 private names in tokens.json** (spec fixes only the Figma names): a private role keeps its path (`role.color-primary`) with `$extensions['vuong-design'].src = 'A2'`; a private primitive gets the app segment after the tier (`primitive.A2.color.c01`), so it never collides with the hub's `primitive.color.c01`. Figma names follow §9.1: `varNameOf('primitive.A2.color.c01')` is already `A2/color/c01`; a private role is `A2/` + `varNameOf(path)` = `A2/role/color-primary`. Shared tokens carry `src: 'shared'`. Private components are named `A2-<name>` in `components.json` (ID `C-A2-<name>` through `componentId`, unchanged).
-- **R14-6 the colour ledger (decision I) applies only to projects with `shared`**: a project without `shared` keeps the 0.11.0 numbering, as the "no byte change" rule requires. (Listed as an open point in the report: if the user wants it for every project, it is a separate change with its own golden update.)
+- **R14-6 (superseded 2026-12-03 by 0.11.1: the ledger `core/names-ledger.mjs`, `<out>/names.json` applies to every project; Task 3 reuses it instead of a new module) the colour ledger (decision I) applies only to projects with `shared`**: a project without `shared` keeps the 0.11.0 numbering, as the "no byte change" rule requires. (Listed as an open point in the report: if the user wants it for every project, it is a separate change with its own golden update.)
 - **R14-7 Figma plan key (§14, MCP quota):** `figma.plan` in `vd-project.json`: `"starter" | "professional" | "organization" | "enterprise"`; only `starter` warns.
 
 ## Review Focus
@@ -539,6 +539,8 @@
 ## Phase 14d: library set-up — 0.15.0
 
 ### Task 25: GATE: measure import by key on vd-lib-bench (needs the user)
+
+> Measured 2026-12-03 through `use_figma` on `vd-lib-travel` (spec §10): import by key works, parallel calls are required (sequential ~210 ms per variable). Still to do: the bridge, the remote-key reads, and Steps 3.
 
 - [ ] **Step 1:** Ask the user to publish the library `vd-lib-bench` (file exists, §10) and open an app file that can use it.
 - [ ] **Step 2:** Measure through `use_figma` (courier, carrier) and through the bridge: `importComponentByKeyAsync`, `importVariableByKeyAsync` time per call (10 calls each); `getMainComponentAsync().key` and `getVariableByIdAsync(id).key` on remote items in a read job.

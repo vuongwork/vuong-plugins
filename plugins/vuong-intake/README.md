@@ -52,6 +52,8 @@ Mã file là 8 ký tự đầu SHA-1 của nội dung file, không lấy tên fi
 
 ## Việc còn để ngỏ (TODO)
 - **Ảnh chọn `read_by_model`**: chưa có bước gửi ảnh cho model; mới chỉ ghi quyết định. Ảnh chọn `ocr` đã được đọc (`ocr.py`).
-- **Che tên riêng (tên công ty, tên người)**: chưa làm trong plugin này. Hàm tìm tên riêng `find_entities.py` đã có trong phần dùng chung `_shared/`, chưa nối vào các bước của intake.
 - **PDF scan** (trang `needs_ocr`): chỉ gắn cờ, chưa chạy OCR; gate báo WARN.
 - **Định dạng khác** (`.xls`, ảnh rời, email): chưa đọc; gate FAIL và ghi tên file.
+
+## Không làm
+- **Che tên riêng (tên công ty, tên người)**: người dùng plugin vốn đã làm việc trực tiếp với tài liệu gốc, nên che trong gói intake không bảo vệ thêm được gì. Khi cần, hàm `find_entities.py` có sẵn trong `_shared/`.

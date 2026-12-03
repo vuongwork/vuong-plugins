@@ -1,4 +1,4 @@
-// Reads one Figma screen as data (plan 10, Figma as input). Two payloads run inside Figma (the body of an async function
+// Reads one Figma screen as data (plan 10, Figma as input). The payloads run inside Figma (the body of an async function
 // taking `figma`: the local bridge or the official MCP use_figma). They only read: no create*, no set*, no plugin data.
 // documentAccess is dynamic-page: instances use getMainComponentAsync, variables and nodes use the async getters.
 //
@@ -9,6 +9,8 @@
 //    never a screen), visible, >= 320 wide (the screen filter of sample-figma.mjs pickScreens). Unknown page name: throws.
 //  - readScreenPayload(nodeId, { budgetMs = 8000, file = true }) -> string: returns FRead, or { v: 1, id, cut: true } when the
 //    budget ran out. file false: no `file` block and no not-local note, but `used` (the bound variable ids); withFile adds them.
+//  - readBatchPayload({ page, names, skip, ids, budgetMs, maxBytes, shotScale }) -> string: the courier's one call (list +
+//    every read as readScreenPayload(id, { file: false }) returns it + PNG shots); see the function.
 //  - withFile(read, list) -> FRead: a { file: false } read completed with the { file: true } list result (equal to the
 //    default read without its sum).
 //  - checkRead(obj) -> obj (a { file: false } read needs `used` instead of `file`): throws an Error naming the wrong field (FRead.root.kids[0].w ...), or when `sum` (a hash of the rest,
@@ -77,9 +79,8 @@ try { file.textStyles = (await figma.getLocalTextStylesAsync()).map((s) => ({ id
 try { file.effectStyles = (await figma.getLocalEffectStylesAsync()).map((s) => ({ id: s.id, name: s.name })); } catch (e) { fileNotes.push('effect styles: not readable'); }
 `;
 
-export function listScreensPayload(pageName, { file: WITH_FILE = false } = {}) {
-  return `${HEAD}const name = ${JSON.stringify(pageName === null || pageName === undefined ? null : String(pageName))};
-let pg = figma.currentPage;
+// the page and its screens: defines pg, screens from `name` (page name or null); one copy for the list and batch payloads
+const LIST_CODE = `let pg = figma.currentPage;
 if (name !== null) {
   pg = figma.root.children.find((p) => p.name === name);
   if (!pg) throw new Error('page not found: ' + name);
@@ -95,17 +96,20 @@ const scan = (list) => {
   }
 };
 scan(pg.children);
-${WITH_FILE ? `${FILE_CODE}return { v: 1, page: pg.name, screens, file, notes: fileNotes };` : 'return { v: 1, page: pg.name, screens };'}
+`;
+const pageName = (p) => JSON.stringify(p === null || p === undefined ? null : String(p));
+
+export function listScreensPayload(pageName_, { file: WITH_FILE = false } = {}) {
+  return `${HEAD}const name = ${pageName(pageName_)};
+${LIST_CODE}${WITH_FILE ? `${FILE_CODE}return { v: 1, page: pg.name, screens, file, notes: fileNotes };` : 'return { v: 1, page: pg.name, screens };'}
 `;
 }
 
-export function readScreenPayload(nodeId, { budgetMs = 8000, file: WITH_FILE = true } = {}) {
-  return `${HEAD}const NL = ${notLocal.toString()};
+// the read of one screen node (no file block): readNode(root, BUDGET) -> { v, id, name, w, h, root, svgs, images, notes,
+// used } or { v, id, cut: true } when the walk ran past BUDGET ms; done() adds the sum. One copy for the read and batch payloads.
+const READ_CODE = `const done = (o) => { const s = JSON.stringify(o); const r = JSON.parse(s); r.sum = H(s); return r; };
+const readNode = async (root, BUDGET) => {
 const t0 = Date.now();
-const BUDGET = ${Number(budgetMs)};
-const ID = ${JSON.stringify(String(nodeId))};
-const root = await figma.getNodeByIdAsync(ID);
-if (!root) throw new Error('node not found: ' + ID);
 const HX = (s) => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) x = Math.imul(x ^ s.charCodeAt(i), 16777619); return (x >>> 0).toString(16).padStart(8, '0'); };
 const r2 = (x) => Math.round(x * 100) / 100;
 const r4 = (x) => Math.round(x * 10000) / 10000;
@@ -301,13 +305,58 @@ const walk = async (n, parent, parentAL) => {
 };
 
 const tree = await walk(root, null, false);
-const done = (o) => { const s = JSON.stringify(o); const r = JSON.parse(s); r.sum = H(s); return r; };
-if (cut || !tree) return done({ v: 1, id: ID, cut: true });
+if (cut || !tree) return { v: 1, id: root.id, cut: true };
+return { v: 1, id: root.id, name: root.name, w: r2(root.width), h: r2(root.height), root: tree, svgs, images, notes, used: [...used] };
+};
+`;
 
-${WITH_FILE ? `${FILE_CODE}notes.push(...fileNotes);
-const outside = [...used].filter((id) => !known.has(id));
-if (outside.length) notes.push(NL(outside));
-return done({ v: 1, id: ID, name: root.name, w: r2(root.width), h: r2(root.height), file, root: tree, svgs, images, notes });` : 'return done({ v: 1, id: ID, name: root.name, w: r2(root.width), h: r2(root.height), root: tree, svgs, images, notes, used: [...used] });'}
+export function readScreenPayload(nodeId, { budgetMs = 8000, file: WITH_FILE = true } = {}) {
+  return `${HEAD}const NL = ${notLocal.toString()};
+const ID = ${JSON.stringify(String(nodeId))};
+const root = await figma.getNodeByIdAsync(ID);
+if (!root) throw new Error('node not found: ' + ID);
+${READ_CODE}const R = await readNode(root, ${Number(budgetMs)});
+if (R.cut) return done(R);
+${WITH_FILE ? `${FILE_CODE}const outside = R.used.filter((id) => !known.has(id));
+const notes = [...R.notes, ...fileNotes, ...(outside.length ? [NL(outside)] : [])];
+return done({ v: 1, id: R.id, name: R.name, w: R.w, h: R.h, file, root: R.root, svgs: R.svgs, images: R.images, notes });` : 'return done(R);'}
+`;
+}
+
+// readBatchPayload({ page, names, skip, ids, budgetMs = 90000, maxBytes = 400000, shotScale = 1 }) -> string (courier
+// route, plan 10b Task 6): one call for what took a list, a read per screen and a get_screenshot per screen. Without
+// ids: the page listed as listScreensPayload(page, { file: true }) does (screens, file, notes), then every listed screen
+// whose name is in names (all when names is null) and whose id is not in skip, in list order; with ids: those nodes only,
+// no list, no file block. Per screen: the read readScreenPayload(id, { file: false }) returns (same sum) and a PNG at
+// shotScale (base64), each screen in its own try/catch. No new screen starts once budgetMs is spent or the result
+// passed maxBytes; a screen cut by the budget is not returned (in left).
+// -> { v: 1, page?, screens?, file?, notes?, reads: { [id]: read }, shots: { [id]: base64 }, errors: { [id]: msg }, left: [id] }
+export function readBatchPayload({ page = null, names = null, skip = [], ids = null, budgetMs = 90000, maxBytes = 400000, shotScale = 1 } = {}) {
+  const head = ids ? `const out = { v: 1 };
+const todo = ${JSON.stringify(ids.map(String))};
+` : `const name = ${pageName(page)};
+${LIST_CODE}${FILE_CODE}const out = { v: 1, page: pg.name, screens, file, notes: fileNotes };
+const NAMES = ${JSON.stringify(names ? names.map(String) : null)}, SKIP = new Set(${JSON.stringify(skip.map(String))});
+const todo = screens.filter((s) => (NAMES === null || NAMES.includes(s.name)) && !SKIP.has(s.id)).map((s) => s.id);
+`;
+  return `${HEAD}const T0 = Date.now();
+${head}${READ_CODE}const reads = {}, shots = {}, errors = {}, left = [];
+let bytes = 0;
+for (let i = 0; i < todo.length; i++) {
+  const id = todo[i];
+  const rest = ${Number(budgetMs)} - (Date.now() - T0);
+  if (rest <= 0 || bytes > ${Number(maxBytes)}) { left.push(...todo.slice(i)); break; }
+  try {
+    const node = await figma.getNodeByIdAsync(id);
+    if (!node) throw new Error('node not found: ' + id);
+    const R = await readNode(node, rest);
+    if (R.cut) { left.push(...todo.slice(i)); break; }
+    reads[id] = done(R);
+    bytes += JSON.stringify(reads[id]).length;
+    try { shots[id] = figma.base64Encode(await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: ${Number(shotScale)} } })); bytes += shots[id].length; } catch (e) { /* no shot: get_screenshot */ }
+  } catch (e) { errors[id] = String(e && e.message || e).slice(0, 200); }
+}
+return { ...out, reads, shots, errors, left };
 `;
 }
 

@@ -341,6 +341,16 @@ Before: a typography / shadow hub win changes only the merged `tokens.json` (and
 
 ---
 
+### Task 14: list component IDs renamed by turning on the hub (user 2026-12-03, spec §13, choice a)
+
+**Files:** `core/ids-ledger.mjs` / `core/ids.mjs` (keep the old ID of a component that became `<app>-<name>` as `formerId` in the ledger, only with `shared`), `core/ids-page.mjs` (section "IDs renamed by the shared design system": `C-Card → C-A2-Card`), README line; tests `test/cmp-shared.test.mjs`, ids page test.
+
+- [ ] **Step 1: failing tests:** `an app with an official C-Card turns on shared, Card is private: the ledger has C-A2-Card with formerId C-Card and the ids page lists C-Card → C-A2-Card`; `a component that never had an ID: no line`; design-data and schema unchanged; golden unchanged.
+- [ ] **Step 2-4:** implement, suite with the browser, 0 fail.
+- [ ] **Step 5: Commit** `feat(vuong-design): ids page lists component IDs renamed by the shared design system`.
+
+---
+
 ## Phase 14b: Figma, one file — 0.13.0
 
 ### Task 12: Figma names, sources and component lookup by (name, source)

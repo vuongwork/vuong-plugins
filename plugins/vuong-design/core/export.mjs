@@ -46,7 +46,7 @@
 // designData({ ledger, decoded, scans, components, ir, edited, project, generatedAt, cmpFigma, ds, tol }) -> design data
 //   tol = { [screen code]: { [ID or '<ID>|<i>' of a list copy]: [dx, dy, dw, dh] } } (tolOf per screen); copies[k].tol
 //   ledger = readLedger(); decoded = { [screen code]: N } (N[IR path] = { fid, A, B }); scans = { [screen code]: hand
-//   file }; edited = Set of screen codes; cmpFigma = { [component key]: Figma id }; components (components.json) unused
+//   file }; edited = Set of screen codes; cmpFigma = { [component key]: Figma id }; components (components.json: only each entry's `src`, written as component.src when the project has a shared design system)
 //   (the ledger has the component keys).
 // screenSource({ L, hand, edited }) -> 'build' | 'scan'
 // tokensOf(tok) -> { color?, text?, spacing?, radius?, effect? }   unique token names per group, in property order
@@ -145,7 +145,7 @@ function scanIndex(hand) {
   return { byKey, byFid };
 }
 
-export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new Set(), project, generatedAt, cmpFigma = {}, ds = null, images = {}, tol = {} }) {
+export function designData({ ledger, decoded = {}, scans = {}, components: comps = null, ir, edited = new Set(), project, generatedAt, cmpFigma = {}, ds = null, images = {}, tol = {} }) {
   const screens = [];
   for (const s of ir.screens || []) {
     const raw = String(s.id ?? s.name), code = screenCode(raw);
@@ -222,9 +222,12 @@ export function designData({ ledger, decoded = {}, scans = {}, ir, edited = new 
     screens.push(scr);
   }
   const components = [];
+  // plan 14: components.json entries carry `src` (shared | the app code) only with a shared design system
+  const srcOf = new Map(((comps && comps.components) || []).filter((c) => c.src).map((c) => [c.name, c.src]));
   for (const c of (ledger.components && ledger.components.components) || []) {
     if (c.status !== 'official') continue;
-    components.push({ id: c.id, key: c.key, nodes: (c.nodes || []).filter((k) => k.status === 'official').map((k) => ({ id: k.id, name: k.name ?? '' })), figma: cmpFigma[c.key] ?? null });
+    const src = srcOf.get(c.key);
+    components.push({ id: c.id, key: c.key, nodes: (c.nodes || []).filter((k) => k.status === 'official').map((k) => ({ id: k.id, name: k.name ?? '' })), figma: cmpFigma[c.key] ?? null, ...(src ? { src } : {}) });
   }
   return { schemaVersion: 1, project: project || 'project', generatedAt: generatedAt || new Date().toISOString(), ...(ds ? { ds } : {}), screens, components };
 }
@@ -567,7 +570,7 @@ export async function main(argv, deps = {}) {
       const t = s && ledger.screens[code] ? tolOf({ allowlist, file: ir.file, screenRaw: raw, tree: s.tree, ledgerScreen: ledger.screens[code] }) : {};
       if (Object.keys(t).length) tol[code] = t;
     }
-    const base = { ledger, decoded, scans, ir, edited, project: name || 'project', generatedAt: deps.now ? deps.now() : new Date().toISOString(), cmpFigma, ds, tol };
+    const base = { ledger, decoded, scans, components: project && project.shared ? tryJson(join(dsDir, 'components.json')) : null, ir, edited, project: name || 'project', generatedAt: deps.now ? deps.now() : new Date().toISOString(), cmpFigma, ds, tol };
     let data = designData(base);
     const fallback = data.screens.reduce((n, s) => n + s.nodes.filter((x) => x.figma === null).length, 0);
     const bad = [...checkSchema(loadSchema('design-data'), data), ...checkRefs(data)];

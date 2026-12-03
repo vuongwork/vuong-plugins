@@ -65,7 +65,8 @@
 // in-parent as above, one number series, unclear ones in the component's `pending`. Every ID is issued once across the
 // components ledger: a new component ID skips every component and node ID ever issued (deleted ones too), a node number
 // skips an ID another component holds (issuedIds / nextNodeId). approveComponents resolves both
-// with { matches: { [key | template path]: id | 'new' } } and makes present IDs official.
+// with { matches: { [key | template path]: id | 'new' } } and makes present IDs official. A component with `hubId`
+// (components.json of an app with a shared design system) is issued that ID when it is free, else componentId().
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatId, sectionCode, componentId, IdError } from './ids-format.mjs';
@@ -554,8 +555,10 @@ function placeComponentNodes(c, recs, forced = {}, taken = new Set()) {
 }
 
 const setComponent = (e, p) => Object.assign(e, { key: p.key, kind: p.kind, screen: p.screen, node: p.node, fp: p.fp });
+// plan 14: a shared component takes the ID the hub file names (p.want = components.json hubId) when it is free
 const newComponent = (C, p) => {
-  const id = componentId(p.key, issuedIds(C));
+  const taken = issuedIds(C);
+  const id = p.want && /^C-[A-Za-z0-9-]+$/.test(p.want) && !taken.has(p.want) ? p.want : componentId(p.key, taken);
   const e = { id, key: p.key, kind: null, screen: null, node: null, fp: '', next: 1, status: 'proposed', pending: [], nodes: [] };
   C.components.push(e);
   return e;
@@ -574,7 +577,7 @@ export function assignComponents(components, old, irScreens = []) {
     const s = t && screens.get(String(t.screen));
     const root = s ? findIr(s.tree, t.node) : null;
     return { key: c.name, kind: c.kind && c.kind !== 'other' ? c.kind : 'instance', screen: t ? String(t.screen) : null,
-      node: root ? root.id : null, fp: root ? structFp(root) : '', nodes: root ? recordsOf(root) : [], e: null };
+      node: root ? root.id : null, fp: root ? structFp(root) : '', nodes: root ? recordsOf(root) : [], e: null, ...(c.hubId ? { want: c.hubId } : {}) };
   });
   for (const c of C.components) { c.node = null; resetComponent(c); }
   for (const p of plan) { const o = [...free].find((x) => x.key === p.key); if (o) { p.e = o; free.delete(o); } }

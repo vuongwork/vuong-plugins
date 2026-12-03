@@ -631,3 +631,18 @@ test('export without tokens.json removes the export/tokens.json of an earlier ex
   assert.ok(!('ds' in rj(h.F, 'export', 'design-data.json')));
   assert.ok(!existsSync(join(h.F, 'export', 'tokens.json')), 'the old tokens.json is gone');
 });
+
+test('export: component src written with shared; absent without; schema accepts both', () => {
+  const { ir, ledger, decoded } = fixture();
+  const base = { ledger, decoded, scans: {}, ir, project: 'XYZ01', generatedAt: NOW, cmpFigma: {} };
+  const none = designData({ ...base, components: { components: [{ name: 'card' }] } });
+  assert.deepEqual(Object.keys(none.components[0]), ['id', 'key', 'nodes', 'figma']);
+  const d = designData({ ...base, components: { components: [{ name: 'card', src: 'shared' }] } });
+  assert.deepEqual(Object.keys(d.components[0]), ['id', 'key', 'nodes', 'figma', 'src']);
+  assert.equal(d.components[0].src, 'shared');
+  assert.deepEqual(checkSchema(loadSchema('design-data'), d), []);
+  const p = designData({ ...base, components: { components: [{ name: 'card', src: 'A2' }] } });
+  assert.deepEqual(checkSchema(loadSchema('design-data'), p), []);
+  const bad = clone(d); bad.components[0].src = 'a b';
+  assert.ok(checkSchema(loadSchema('design-data'), bad).length > 0);
+});

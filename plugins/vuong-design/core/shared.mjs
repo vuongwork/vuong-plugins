@@ -28,7 +28,7 @@ import { parseArgs } from 'node:util';
 import { readProject } from './project-file.mjs';
 import { readHub, hubSig } from './hub.mjs';
 import { compareHub } from './hub-compare.mjs';
-import { readChoices, openItems, CHOICES_FILE } from './hub-choices.mjs';
+import { readChoices, openItems, CHOICES_FILE, CHOICE_DEFAULT } from './hub-choices.mjs';
 import { readLedger } from './names-ledger.mjs';
 import { ledgerFromTokens } from './tokens.mjs';
 import { themeColors } from './figma-vars.mjs';
@@ -68,6 +68,28 @@ export function enrichComponents(components, { specs = {}, map = {} } = {}) {
   });
 }
 
+// plan 14 Task 10 (spec §9.1, R14-5): which components of the app are the shared design system's and which are its own.
+// componentSources(components, { app, hub, choices }) -> { [name]: 'shared' | 'private' }. components = enriched list
+//   (enrichComponents); hub = readHub(); choices = readChoices() (vd-shared-choices.json). The compare items `component:<name>`
+//   (compareHub) and the saved choices decide as ds.mjs sharedDesign does for tokens: a saved choice that still matches the
+//   item (hub-choices.mjs openItems), else the group default (Same shared, New private, Different none = private).
+//   Shared: shared / promote / edit-shared / merge-states / drop-states; private: private (or no answer).
+// unprefixed(name, app) = name without the app prefix `<app>-` (the name a private component has in components.json).
+const SHARED_CHOICES = new Set(['shared', 'promote', 'edit-shared', 'merge-states', 'drop-states']);
+export function componentSources(components, { app, hub, choices = {} } = {}) {
+  const list = Array.isArray(components) ? components : (components && components.components) || [];
+  const items = compareHub({ app, tokens: null, components: list, themes: {} }, hub || {}).items.filter((i) => i.kind === 'component');
+  const saved = (choices && choices.choices) || choices || {};
+  const open = new Set(openItems(items, saved).map((i) => i.id));
+  const out = {};
+  for (const it of items) {
+    const c = open.has(it.id) ? CHOICE_DEFAULT(it) : saved[it.id].choice;
+    out[it.name] = SHARED_CHOICES.has(c) ? 'shared' : 'private';
+  }
+  return out;
+}
+export const unprefixed = (name, app) => (String(name).startsWith(`${app}-`) ? String(name).slice(app.length + 1) : name);
+
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
 
 export function appThemes(pages) {
@@ -101,7 +123,9 @@ export function loadApp(project) {
   }
   const themes = appThemes(project.themes);
   const rel = relative(project.shared, project.path).split(sep).join('/');
-  return { app: project.app, tokens, components: enrichComponents(cmps || [], { specs: specsById, map }), themes, ledger: readLedger(join(out, 'names.json')) || ledgerFromTokens(tokens), rel };
+  // a private component is named <app>-<name> in components.json (cmp.mjs with a shared design system): compare by its own name
+  const own = (cmps && cmps.components || []).map((c) => (c.src === project.app ? { ...c, name: unprefixed(c.name, project.app) } : c));
+  return { app: project.app, tokens, components: enrichComponents(own, { specs: specsById, map }), themes, ledger: readLedger(join(out, 'names.json')) || ledgerFromTokens(tokens), rel };
 }
 
 export async function main(argv, deps = {}) {

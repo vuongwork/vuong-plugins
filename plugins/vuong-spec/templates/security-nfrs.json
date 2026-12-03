@@ -1,0 +1,61 @@
+{
+  "_comment": "Security NFR the merge step adds when no writer wrote an NFR with the same key (the documents said nothing). Each one gets an open question so the customer confirms the target. Keyed by the language in spec.config.json; a missing language uses en.",
+  "vi": [
+    {
+      "key": "security-audit-log",
+      "title": "Ghi audit log cho thao tác thay đổi dữ liệu",
+      "question": {
+        "context": "Tài liệu chưa nói hệ thống có ghi lại ai làm gì, lúc nào (audit log) hay không, và giữ trong bao lâu.",
+        "options": ["Ghi mọi thao tác thêm, sửa, xoá dữ liệu kèm người làm và thời điểm, giữ 1 năm", "Chỉ ghi đăng nhập, đăng xuất và thao tác của quản trị, giữ 90 ngày", "Không cần audit log"],
+        "impact": "Chọn ít hơn nhu cầu thì khi có sai lệch dữ liệu không truy được ai sửa; chọn nhiều hơn thì tốn dung lượng lưu trữ và công làm màn tra cứu."
+      }
+    },
+    {
+      "key": "security-password",
+      "title": "Chính sách mật khẩu",
+      "question": {
+        "context": "Tài liệu chưa nói mật khẩu cần dài bao nhiêu, đổi định kỳ hay không, khoá tài khoản sau bao nhiêu lần nhập sai, hay đăng nhập qua hệ thống đăng nhập sẵn có (SSO).",
+        "options": ["Tối thiểu 8 ký tự gồm chữ và số, khoá 15 phút sau 5 lần sai, không bắt đổi định kỳ", "Tối thiểu 12 ký tự, đổi 90 ngày một lần, khoá sau 3 lần sai", "Không quản lý mật khẩu: đăng nhập qua SSO của khách"],
+        "impact": "Chọn sai thì phải sửa màn đăng nhập, bảng người dùng và quy trình cấp tài khoản sau khi đã làm."
+      }
+    },
+    {
+      "key": "security-session",
+      "title": "Thời gian hết hạn phiên đăng nhập (session)",
+      "question": {
+        "context": "Tài liệu chưa nói phiên đăng nhập hết hạn sau bao lâu không thao tác, và một tài khoản được đăng nhập trên mấy thiết bị cùng lúc.",
+        "options": ["Hết hạn sau 30 phút không thao tác, cho phép nhiều thiết bị", "Hết hạn sau 8 giờ, mỗi tài khoản chỉ một thiết bị", "Không hết hạn cho đến khi đăng xuất"],
+        "impact": "Hạn quá ngắn làm người dùng phải đăng nhập lại giữa ca; hạn quá dài hoặc không hạn làm máy dùng chung bị người khác thao tác dưới tên người trước."
+      }
+    }
+  ],
+  "en": [
+    {
+      "key": "security-audit-log",
+      "title": "Audit log of data changes",
+      "question": {
+        "context": "The documents do not say whether the system records who did what and when (audit log), or for how long.",
+        "options": ["Record every create, update and delete with user and time, keep 1 year", "Record only sign-in, sign-out and administrator actions, keep 90 days", "No audit log"],
+        "impact": "Less than needed: a wrong change cannot be traced to a person. More than needed: storage cost and an extra search screen."
+      }
+    },
+    {
+      "key": "security-password",
+      "title": "Password policy",
+      "question": {
+        "context": "The documents do not give the password length, whether it expires, after how many failed tries an account locks, or whether users sign in through an existing single sign-on (SSO).",
+        "options": ["At least 8 characters with letters and digits, lock 15 minutes after 5 failures, no expiry", "At least 12 characters, change every 90 days, lock after 3 failures", "No password management: sign in through the customer's SSO"],
+        "impact": "A wrong choice means reworking the sign-in screen, the user table and the account process after they are built."
+      }
+    },
+    {
+      "key": "security-session",
+      "title": "Session timeout",
+      "question": {
+        "context": "The documents do not say after how long without activity a session ends, or on how many devices one account may be signed in at once.",
+        "options": ["End after 30 minutes without activity, several devices allowed", "End after 8 hours, one device per account", "No timeout until sign-out"],
+        "impact": "Too short: users sign in again during their work. Too long or none: on a shared device the next person acts under the previous user's name."
+      }
+    }
+  ]
+}

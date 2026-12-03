@@ -1,0 +1,24 @@
+{
+  "sources": [
+    { "code": "aaaa1111", "kind": "pptx", "parts": { "L01": "slide 1" }, "units": 7 },
+    { "code": "bbbb2222", "kind": "xlsx", "parts": { "S01": "QA" }, "units": 9 }
+  ],
+  "units": [
+    { "id": "SRC-aaaa1111-L01-1", "source_code": "aaaa1111", "part": "slide 1", "type": "text", "pos": { "slide": 1, "shape": "Title" }, "text": "Order handling" },
+    { "id": "SRC-aaaa1111-L01-2", "source_code": "aaaa1111", "part": "slide 1", "type": "text", "pos": { "slide": 1, "shape": "Body" }, "text": "Sales staff must be able to cancel an order that is still NEW." },
+    { "id": "SRC-aaaa1111-L01-3", "source_code": "aaaa1111", "part": "slide 1", "type": "text", "pos": { "slide": 1, "shape": "Body" }, "text": "Today orders are cancelled by phone." },
+    { "id": "SRC-aaaa1111-L01-4", "source_code": "aaaa1111", "part": "slide 1", "type": "image", "pos": { "slide": 1, "shape": "Icon" }, "file": "images/aaaa1111/s001_001.png", "image_hash": "h1", "status": "icon" },
+    { "id": "SRC-aaaa1111-L01-5", "source_code": "aaaa1111", "part": "slide 1", "type": "image", "pos": { "slide": 1, "shape": "Photo" }, "file": "images/aaaa1111/s001_002.png", "image_hash": "h2", "status": "needs_reading" },
+    { "id": "SRC-aaaa1111-L01-5-T1", "source_code": "aaaa1111", "part": "slide 1", "type": "ocr_text", "pos": { "image": "SRC-aaaa1111-L01-5", "box": [0, 0, 10, 10] }, "text": "Private badge text", "conf": 0.9, "image_hash": "h2" },
+    { "id": "SRC-aaaa1111-L01-6", "source_code": "aaaa1111", "part": "slide 1", "type": "image", "pos": { "slide": 1, "shape": "Chart" }, "file": "images/aaaa1111/s001_003.png", "image_hash": "h3", "status": "needs_reading" },
+    { "id": "SRC-bbbb2222-S01-1", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "A1", "row": 1, "col": 1 }, "text": "No" },
+    { "id": "SRC-bbbb2222-S01-2", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "B1", "row": 1, "col": 2 }, "text": "Question" },
+    { "id": "SRC-bbbb2222-S01-3", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "C1", "row": 1, "col": 3 }, "text": "Answer" },
+    { "id": "SRC-bbbb2222-S01-4", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "A2", "row": 2, "col": 1 }, "text": "1" },
+    { "id": "SRC-bbbb2222-S01-5", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "B2", "row": 2, "col": 2 }, "text": "Is search required?" },
+    { "id": "SRC-bbbb2222-S01-6", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "C2", "row": 2, "col": 3 }, "text": "Yes. Staff must search orders by customer code. Mandatory." },
+    { "id": "SRC-bbbb2222-S01-7", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "A3", "row": 3, "col": 1 }, "text": "2" },
+    { "id": "SRC-bbbb2222-S01-8", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "B3", "row": 3, "col": 2 }, "text": "Response time?" },
+    { "id": "SRC-bbbb2222-S01-9", "source_code": "bbbb2222", "part": "QA", "type": "cell", "pos": { "cell": "C3", "row": 3, "col": 3 }, "text": "It must be fast." }
+  ]
+}

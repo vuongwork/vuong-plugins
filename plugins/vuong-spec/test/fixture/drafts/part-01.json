@@ -1,0 +1,24 @@
+{
+  "part": "part-01",
+  "summary": "Cancelling orders that are still NEW.",
+  "modules": [{ "key": "order", "name": "Orders", "text": "Create, search and cancel orders" }],
+  "reqs": [
+    {
+      "tmp": "R1", "module": "order", "title": "Cancel a NEW order",
+      "text": "Sales staff must be able to cancel an order whose status is NEW.",
+      "roles": ["Sales staff"], "priority": "Should", "source": ["SRC-aaaa1111-L01-2"],
+      "acs": [
+        { "kind": "normal", "text": "Given order O-1 with status NEW When sales staff cancel O-1 Then O-1 has status CANCELLED" },
+        { "kind": "abnormal", "text": "Given order O-2 with status SHIPPED When sales staff cancel O-2 Then O-2 keeps status SHIPPED and the message says shipped orders cannot be cancelled" }
+      ]
+    }
+  ],
+  "nfrs": [],
+  "questions": [],
+  "designNotes": [],
+  "units": [
+    { "id": "SRC-aaaa1111-L01-1", "class": "heading" },
+    { "id": "SRC-aaaa1111-L01-2", "class": "requirement", "refs": ["R1"] },
+    { "id": "SRC-aaaa1111-L01-3", "class": "current" }
+  ]
+}

@@ -13,6 +13,6 @@
       "schemas/design-data.v1.schema.json"
     ],
     "pluginDest": "contracts",
-    "plugins": ["vuong-test"]
+    "plugins": ["vuong-test", "vuong-spec"]
   }
 }

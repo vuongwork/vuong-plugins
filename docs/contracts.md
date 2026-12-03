@@ -100,7 +100,27 @@ Chỉ khoá nào ghi trong `paths` mới bị đổi. `{module}` trong đường
 
 Gate chỉ đọc màn có `scr`. Export của `vuong-design` chưa ghi các field này; thêm vào export là việc của `vuong-design`.
 
-### 3.2 Vì sao bỏ `spec-data`
+### 3.2 Field mới trong `requirements`
+
+`requirements.v1` chỉ thêm field tuỳ chọn, field cũ giữ nguyên nghĩa. `vuong-spec` (requirement) ghi:
+
+| Field | Kiểu | Nghĩa |
+|---|---|---|
+| `modules` | mảng `{ id, name, text }` | Module nghiệp vụ `vuong-spec` đề xuất. `id` chữ thường, số, gạch ngang. `vuong-arch` lấy đúng các ID này vào `code.config.json`; được thêm module kỹ thuật, không đổi tên module nghiệp vụ. Muốn gộp hay tách thì sửa ở `vuong-spec` (`moduleMap` trong `spec.config.json`) rồi ghép lại |
+| `reqs[].roles` | mảng chuỗi | Vai người dùng của REQ. Phần design dùng để dựng ma trận phân quyền |
+| `reqs[].priority` | `Must` hoặc `Should` | `Must` chỉ khi tài liệu hoặc câu trả lời của khách nói bắt buộc. REQ còn câu hỏi `open` thì không là `Must` |
+| `reqs[].sources` | mảng chuỗi, ít nhất 1 | Mọi ID đoạn nguồn (`SRC-…` của `units.json`) của REQ, theo thứ tự trong tài liệu. Bên đọc cần danh sách nguồn thì đọc field này |
+| `reqs[].source` | chuỗi (field cũ) | `vuong-spec` ghi đúng một ID: phần tử đầu của `sources`. Không bao giờ là chuỗi ghép nhiều ID. Giữ để bên đọc cũ vẫn chạy |
+| `reqs[].acs[].kind` | `normal` hoặc `abnormal` | Case bình thường, hoặc case bất thường hay biên. Gate của `vuong-spec` đòi mỗi REQ có cả hai |
+| `nfrs[].text` | chuỗi | Mô tả NFR |
+| `nfrs[].sources`, `nfrs[].source` | như của REQ | NFR bảo mật mặc định do plugin thêm thì không có hai field này |
+| `questions[].sources`, `questions[].source` | như của REQ | Đoạn nguồn của câu hỏi |
+| `questions[].status` | thêm giá trị `dropped` | Câu hỏi không còn hỏi: đoạn nguồn đã mất, hoặc writer không còn sinh câu đó. Giữ ID, không cấp lại số. `dropped` không tính là câu hỏi mở: không chặn module, không chặn REQ `Must` |
+| `questions[].droppedReason` | chuỗi | Lý do bỏ câu hỏi, script ghi khi chuyển sang `dropped` |
+| `designNotes` | mảng `{ text, source, sources }` | Giải pháp tài liệu khách mô tả sẵn (màn hình, bảng, API), không thành REQ. Phần design đọc mục này; các plugin sau không mở gói intake. `source` là phần tử đầu của `sources` |
+| `approvedBy` | chuỗi | Người duyệt tự ghi (tên hoặc vai, ngày). Agent không điền. Ghép lại mà nội dung đổi thì field này bị xoá |
+
+### 3.3 Vì sao bỏ `spec-data`
 
 Trước đây có `schemas/spec-data.v1.schema.json` cho màn hình và item đọc từ tài liệu. Schema này bị bỏ. Màn hình và field sinh ra ở bước mockup, nên `design-data` là nguồn duy nhất. Giữ hai nguồn thì hai bên sẽ lệch nhau và không ai biết bên nào đúng.
 
@@ -251,7 +271,7 @@ python3 tools/sync-shared.py           # chép
 python3 tools/sync-shared.py --check   # kiểm bản chép khớp nguồn (pre-commit hook chạy lệnh này)
 ```
 
-Hiện chỉ `vuong-test` có trong danh sách. `vuong-spec`, `vuong-arch`, `vuong-code` thêm vào khi plugin đó được tạo.
+Hiện có `vuong-test` và `vuong-spec` trong danh sách. `vuong-arch`, `vuong-code` thêm vào khi plugin đó được tạo.
 
 ## 10. Phiên bản
 

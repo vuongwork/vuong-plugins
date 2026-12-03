@@ -44,6 +44,36 @@ test('sample files follow their schemas', () => {
   for (const bad of ['REQ001', 'XYZ-1', 'SCR-01.', 'api-ORD']) assert.ok(checkSchema(ids, bad).length > 0, bad);
 });
 
+const bad0 = (s, base, edit) => { const d = structuredClone(base); edit(d); return checkSchema(s, d).length > 0; };
+
+test('requirements.v1: field tuỳ chọn của vuong-spec (modules, roles, priority, kind, sources, designNotes, approvedBy, câu hỏi dropped) đạt; giá trị sai bị bắt', () => {
+  const s = loadSchema('requirements.v1.schema.json');
+  const full = JSON.parse(readFileSync(join(SAMPLE, 'spec/requirements.json'), 'utf8'));
+  full.modules = [{ id: 'order', name: 'Đặt hàng', text: 'Tạo và huỷ đơn' }];
+  full.reqs[0].roles = ['Nhân viên bán hàng'];
+  full.reqs[0].priority = 'Must';
+  full.reqs[0].acs[0].kind = 'normal';
+  full.reqs[0].source = 'SRC-a1b2c3d4-S01-4';
+  full.reqs[0].sources = ['SRC-a1b2c3d4-S01-4', 'SRC-a1b2c3d4-S01-5-T1'];
+  full.nfrs[0].source = 'SRC-a1b2c3d4-S01-1';
+  full.nfrs[0].sources = ['SRC-a1b2c3d4-S01-1'];
+  full.questions[0].source = 'SRC-a1b2c3d4-S01-2';
+  full.questions[0].sources = ['SRC-a1b2c3d4-S01-2'];
+  full.questions.push({ id: 'Q-002', text: 'Câu hỏi đã bỏ', status: 'dropped', droppedReason: 'đoạn nguồn không còn' });
+  full.designNotes = [{ text: 'Màn hình nhập đơn có 3 ô', source: 'SRC-a1b2c3d4-S01-3', sources: ['SRC-a1b2c3d4-S01-3'] }];
+  full.approvedBy = 'BA, 2026-12-03';
+  assert.deepEqual(checkSchema(s, full), []);
+  assert.ok(bad0(s, full, (d) => { d.reqs[0].sources = []; }), 'sources rỗng');
+  assert.ok(bad0(s, full, (d) => { d.reqs[0].sources = ['SRC-a, SRC-b']; }), 'sources có chuỗi ghép');
+  assert.ok(bad0(s, full, (d) => { d.questions[1].status = 'removed'; }), 'status câu hỏi ngoài danh sách');
+  const bad = (edit) => { const d = structuredClone(full); edit(d); return checkSchema(s, d).length > 0; };
+  assert.ok(bad((d) => { d.reqs[0].priority = 'Could'; }), 'priority ngoài Must/Should');
+  assert.ok(bad((d) => { d.reqs[0].acs[0].kind = 'edge'; }), 'kind ngoài normal/abnormal');
+  assert.ok(bad((d) => { d.modules[0].id = 'Order Entry'; }), 'module id có chữ hoa và khoảng trắng');
+  assert.ok(bad((d) => { delete d.designNotes[0].source; }), 'designNote thiếu source');
+  assert.ok(bad((d) => { d.approvedBy = ''; }), 'approvedBy rỗng');
+});
+
 test('Bộ mẫu đủ: ready và trace đều đạt', () => {
   const dir = copy();
   const r = ready(dir), t = trace(dir);

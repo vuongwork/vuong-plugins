@@ -1,0 +1,5 @@
+{
+  "vi": ["hợp lệ", "không hợp lệ", "đúng", "phù hợp", "valid", "invalid", "correct", "appropriate", "proper"],
+  "en": ["valid", "invalid", "correct", "correctly", "appropriate", "appropriately", "proper", "properly", "suitable"],
+  "ja": ["正しい", "正しく", "適切", "妥当", "有効な", "無効な", "valid", "invalid", "correct", "appropriate"]
+}

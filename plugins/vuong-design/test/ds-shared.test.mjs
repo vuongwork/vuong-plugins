@@ -11,10 +11,12 @@ import { buildTokens, tokenMap } from '../core/tokens.mjs';
 import { sharedDesign } from '../core/ds.mjs';
 import { renderDsReport } from '../core/ds-report.mjs';
 import { emptyLedger, issueNames } from '../core/names-ledger.mjs';
-import { CHOICES_FILE, openItems, valueSig } from '../core/hub-choices.mjs';
+import { CHOICES_FILE, openItems, valueSig, choiceRecord, writeChoices, readChoices } from '../core/hub-choices.mjs';
+import { main as sharedMain } from '../core/shared.mjs';
 import { compareHub } from '../core/hub-compare.mjs';
 
 const VD = 'vuong-design';
+const tmps = [];
 let seq = 0;
 const use = (cat, prop, value, role, o = {}) => ({
   screen: o.screen ?? 's1', node: o.node ?? `0.${seq++}`, cat, prop, value, raw: typeof value === 'number' ? `${value}px` : String(value),
@@ -310,11 +312,88 @@ test('I4: hubEntries retargets entries of COLOR_NEAR and GRID4, takes nodes out 
   assert.equal(Object.values(m2.s1).filter((n) => n.bg === `role.${xRole}`).length, 3);
 });
 
+// ---- fix round 2: the hub win survives the shared step and a save of its record -------------------------------------
+
+// ds (pure parts) -> files the shared step reads -> shared.mjs -> the page's record of every open item at its default
+// (writeChoices, as the page saves) -> ds again
+async function cycle(uses, hub, { themes = {}, themePage = null } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'vd-ds-cycle-'));
+  tmps.push(root);
+  const dir = join(root, 'app'), out = join(dir, 'ds'), hubDir = join(root, 'hub');
+  mkdirSync(out, { recursive: true });
+  mkdirSync(hubDir, { recursive: true });
+  writeFileSync(join(hubDir, 'tokens.json'), JSON.stringify(hub.tokens));
+  if (themePage) writeFileSync(join(dir, 'dark.html'), themePage);
+  writeFileSync(join(dir, 'vd-project.json'), JSON.stringify({ version: 1, html: 'app.html', out: 'ds', components: false, shared: '../hub', app: 'A2', ...(themePage ? { themes: { Dark: 'dark.html' } } : {}) }));
+  const cf = join(dir, CHOICES_FILE);
+  const ds = (choices) => {
+    const r = design(uses, hub, { choices, themes });
+    writeFileSync(join(out, 'tokens.json'), JSON.stringify(r.built.tokens));
+    writeFileSync(join(out, 'token-map.json'), JSON.stringify(tokenMap(r.I, r.built.tokens, r.s.entries, {}, r.s.tokOpts)));
+    return r;
+  };
+  const step = async () => {
+    const lines = [];
+    assert.equal(await sharedMain(['--project', join(dir, 'vd-project.json')], { log: (x) => lines.push(x), err: (x) => lines.push(x) }), 0, lines.join('\n'));
+    return JSON.parse(readFileSync(join(out, 'shared.json'), 'utf8'));
+  };
+  const save = (items) => {
+    const c = readChoices(cf).choices;
+    for (const it of openItems(items, c)) if (it.default !== undefined) c[it.id] = choiceRecord(it, it.default);
+    writeChoices(cf, c);
+  };
+  return { ds, step, save, cf };
+}
+
+test('round 2: ds (hub wins) -> shared step -> page record saved -> ds again: the role stays shared at the hub value, not open', async () => {
+  seq = 0;
+  const ink = [use('color', 'color', '#222222', 'p.t|div.p', { token: '--ink' }), use('color', 'color', '#222222', 'p.t|div.p', { token: '--ink' })];
+  const hub = hubOf({ primitive: { color: { c01: col('#111111') } }, role: { ink: roleTok('primitive.color.c01', { var: '--ink', src: 'shared' }) }, component: {} });
+  const c = await cycle(ink, hub);
+  writeChoices(c.cf, { 'role:role.ink': { value: '#222222', hub: '#222222', choice: 'shared' } });
+  const r1 = c.ds(readChoices(c.cf));
+  assert.equal(srcOf(r1.built.tokens, 'role.ink'), 'shared');
+  assert.equal(r1.built.tokens.role.ink.$extensions[VD].appValue, '#222222');
+  const sh1 = await c.step();
+  const it1 = sh1.items.find((i) => i.id === 'role:role.ink');
+  assert.deepEqual([it1.group, it1.app, it1.hub], ['same', '#222222', '#111111']);
+  c.save(sh1.items);
+  assert.deepEqual(readChoices(c.cf).choices['role:role.ink'], { value: '#222222', hub: '#111111', choice: 'shared' });
+  const r2 = c.ds(readChoices(c.cf));
+  assert.equal(srcOf(r2.built.tokens, 'role.ink'), 'shared');
+  assert.equal(r2.built.tokens.role.ink.$value, '{primitive.color.c01}');
+  const sh2 = await c.step();
+  assert.equal(sh2.open, 0);
+  assert.ok(!openItems(sh2.items, readChoices(c.cf)).some((i) => i.id === 'role:role.ink'));
+});
+
+test('round 2: the theme-only win survives the same cycle and is not open on the review page', async () => {
+  const themes = { Dark: { '--color-primary': '#8ab4f8' } };
+  const hub = hubOf({
+    primitive: { color: { c01: col('#1a73e8') } },
+    role: { 'color-primary': roleTok('primitive.color.c01', { var: '--color-primary', themes: { Dark: '#99ccff' }, src: 'shared' }) },
+    component: {},
+  });
+  const c = await cycle(appUses(), hub, { themes, themePage: '<style>:root { --color-primary: #8ab4f8; }</style>' });
+  writeChoices(c.cf, { 'role:role.color-primary': { value: '#1a73e8', hub: '#1a73e8', choice: 'shared' } });
+  const r1 = c.ds(readChoices(c.cf));
+  const t1 = r1.built.tokens.role['color-primary'].$extensions[VD];
+  assert.deepEqual([t1.src, t1.themes, t1.appThemes], ['shared', { Dark: '#99ccff' }, { Dark: '#8ab4f8' }]);
+  const sh1 = await c.step();
+  const it1 = sh1.items.find((i) => i.id === 'role:role.color-primary');
+  assert.equal(it1.group, 'same');
+  c.save(sh1.items);
+  const r2 = c.ds(readChoices(c.cf));
+  const t2 = r2.built.tokens.role['color-primary'].$extensions[VD];
+  assert.deepEqual([t2.src, t2.themes], ['shared', { Dark: '#99ccff' }]);
+  const sh2 = await c.step();
+  assert.ok(!openItems(sh2.items, readChoices(c.cf)).some((i) => i.id === 'role:role.color-primary'));
+});
+
 // ---- the ds run (browser) --------------------------------------------------------------------------------------------
 
 const skipPw = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
 let browser = null;
-const tmps = [];
 before(async () => { if (!skipPw) { const { launchBrowser } = await import('../core/browser.mjs'); browser = await launchBrowser(); } });
 after(async () => { if (browser) await browser.close(); for (const d of tmps) rmSync(d, { recursive: true, force: true }); });
 

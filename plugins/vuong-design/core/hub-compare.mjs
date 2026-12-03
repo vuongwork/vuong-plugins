@@ -19,7 +19,9 @@
 //   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
 //   token's var is compared with the hub token's var. Hub role token: $extensions['vuong-design'].themes = { mode: value }
 //   (hex). Same = the base value and every theme both sides have are equal; a hub theme the app lacks is listed in
-//   hubThemes (the app takes the hub's value). Components are matched by name: same signature and states = same;
+//   hubThemes (the app takes the hub's value). Plan 14 Task 9: an app role token whose hub value won in ds carries
+//   $extensions appValue (its own value: the item's `app` when Same) and, for themes, appThemes (then its `themes`, the
+//   hub's, stand for the app's theme values), so the shared step and ds compare the same app side. Components are matched by name: same signature and states = same;
 //   same signature, other state set = diff with `states`; other signature = diff.
 //   errors: decision C (a shared name starts with '<code>-' or '<code>/' of an app of the hub) and one app code
 //   used by two projects.
@@ -167,15 +169,18 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
     const h = hr.get(key);
     if (!h) { items.push({ id, kind: 'role', group: 'new', name: a.path, app: norm(a.value), hub: null }); continue; }
     let group = 'same', appV = norm(a.value), hubV = norm(h.value), mode;
-    const varName = extOf(a.token).var;
+    const ae = extOf(a.token), varName = ae.var;
     const missing = [];
     if (appV !== hubV) group = 'diff';
     else for (const [m, hv] of Object.entries(h.themes).sort((x, y) => cmp(x[0], y[0]))) {
-      const av = themes[m] && varName !== undefined ? themes[m][varName] : undefined;
+      // plan 14 Task 9: a role the hub won carries the hub themes it follows (appThemes = its own, before the win)
+      const av = ae.appThemes && ae.themes && ae.themes[m] !== undefined ? ae.themes[m] : themes[m] && varName !== undefined ? themes[m][varName] : undefined;
       if (av === undefined) { missing.push(m); continue; }
       const an = Array.isArray(av) ? toHex({ r: av[0], g: av[1], b: av[2], a: av[3] ?? 1 }) : norm(av);
       if (an !== norm(hv)) { group = 'diff'; appV = an; hubV = norm(hv); mode = m; break; }
     }
+    // plan 14 Task 9: the app side of a role the hub won is the app's own value (ds wrote it as appValue)
+    if (group === 'same' && ae.appValue !== undefined) appV = norm(String(ae.appValue));
     const it = { id, kind: 'role', group, name: a.path, app: appV, hub: hubV };
     if (mode) it.mode = mode;
     if (missing.length && group === 'same') it.hubThemes = missing;

@@ -89,7 +89,9 @@
 //    on one path, or a token and a group on one path, throw. tokenMap takes the same option.
 //    values?: { [hub role path]: hub primitive path }: that role aliases the hub primitive instead of the app's (the hub
 //    value wins where no normalisation entry can apply it: typography, shadow); inject?: { [path]: hub token }: hub tokens
-//    added (src 'shared', css line with primitiveCss) unless a token of that path is already there.
+//    added (src 'shared', css line with primitiveCss) unless a token of that path is already there. own?: { [hub role
+//    path]: { appValue?, appThemes? } }: a role the hub won keeps the app's own value (and own theme values) in its
+//    $extensions, so the shared step compares the same app side as ds (hub-compare.mjs).
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
 import { emptyLedger, issueNames, formatName, seedLedger } from './names-ledger.mjs';
@@ -624,9 +626,11 @@ export function buildTokens(inv, entries = [], names = {}, { ledger = null, shar
     o.$value = resolveAliases(t.$value);
     o.$description = t.$description;
     if (shared) {
-      const q = fin(t.path), th = shared.themes && shared.themes[q];
+      const q = fin(t.path), th = shared.themes && shared.themes[q], own = (shared.own && shared.own[q]) || {};
       if (shared.values && shared.values[q]) o.$value = `{${shared.values[q]}}`;
-      o.$extensions = { [VD]: { ...t.ext, ...(th && Object.keys(th).length ? { themes: { ...th } } : {}), src: sharedSet.has(q) ? 'shared' : shared.app } };
+      o.$extensions = { [VD]: { ...t.ext, ...(th && Object.keys(th).length ? { themes: { ...th } } : {}),
+        ...(own.appValue !== undefined ? { appValue: own.appValue } : {}), ...(own.appThemes ? { appThemes: { ...own.appThemes } } : {}),
+        src: sharedSet.has(q) ? 'shared' : shared.app } };
     } else o.$extensions = { [VD]: t.ext };
     g[segs[segs.length - 1]] = o;
   }

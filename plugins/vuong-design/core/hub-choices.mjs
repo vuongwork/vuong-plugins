@@ -11,6 +11,7 @@
 // openItems(items, choices) -> the items still to decide: every item whose saved choice is missing, not allowed for its
 //   group or made for another value / hub (it asks again, no choice applied); each carries `default` (Same shared, New
 //   private, Different none).
+// openCounts(items, choices) -> { decide, confirm } (final review I6): open items with no default / with a default.
 // withDependencies(items, picks, components) -> { picks, added }: picks = { [item id]: choice }; components = { [name]:
 //   enriched component } (template node tree { tag|t, kids, bind: { slot: token path } }, variants[].bind, bind). A component
 //   picked `promote` or `edit-shared` forces `promote` on every New role / primitive token it binds (added = their ids, sorted); a token
@@ -61,6 +62,15 @@ export function openItems(items, choices) {
     out.push(d === undefined ? { ...it } : { ...it, default: d });
   }
   return out;
+}
+
+// final review I6: the two numbers shared.json, shared.mjs and next.mjs report, as the review page counts them.
+// openCounts(items, choices) -> { decide, confirm }: decide = open items with no default (Different, no valid saved
+// answer: the page's "Needs your decision"); confirm = open items with a default (Same / New never saved for this value).
+export function openCounts(items, choices) {
+  const open = openItems(items, choices);
+  const decide = open.filter((i) => i.default === undefined).length;
+  return { decide, confirm: open.length - decide };
 }
 
 function bindsOf(c) {

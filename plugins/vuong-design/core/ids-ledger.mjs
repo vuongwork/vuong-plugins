@@ -59,7 +59,7 @@
 //   screen, node: <template root path> | null, fp: <structure hash>, next, status,
 //   pending: [{ node, parent, kind, fp, name, candidates }],
 //   nodes: [{ id: 'C-x-NN', kind, status, parent, fp, node: <template path> | null, name }] }],
-//   pending: [{ key, kind, screen, node, fp, nodes: [{ node, parent, kind, fp, name }], candidates }] }
+//   pending: [{ key, kind, screen, node, fp, nodes: [{ node, parent, kind, fp, name }], candidates, want? }] }
 // assignComponents matches components by key, then by structure hash (one old and one new with the same hash: a
 // rename keeps the ID, key updated; several -> top `pending`, no ID); template nodes (variants[0].template) match
 // in-parent as above, one number series, unclear ones in the component's `pending`. Every ID is issued once across the
@@ -588,7 +588,8 @@ export function assignComponents(components, old, irScreens = []) {
     else if (os.length) p.ask = os.map((o) => o.id).sort(natCmp);
   }
   for (const p of plan) {
-    if (p.ask) { C.pending.push({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes']), candidates: p.ask }); continue; }
+    // final review M5: a shared component keeps the hub's ID (want) through the open question
+    if (p.ask) { C.pending.push({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes']), candidates: p.ask, ...(p.want ? { want: p.want } : {}) }); continue; }
     p.e ??= newComponent(C, p);
     setComponent(p.e, p);
     if (p.node != null) placeComponentNodes(p.e, p.nodes, {}, issuedIds(C));
@@ -639,7 +640,7 @@ export function approveComponents(ledger, answers = {}) {
 function normalizeComponents(C) {
   return { v: 1, components: C.components.map((c) => pick({ ...c, pending: (c.pending || []).map((p) => pick(p, [...CREC, 'candidates'])),
     nodes: c.nodes.map((k) => ({ ...pick(k, CNODE), ...(k.origin === 'figma' ? { origin: 'figma', figma: k.figma ?? null } : {}) })).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)),
-  pending: (C.pending || []).map((p) => pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes', 'candidates'])) };
+  pending: (C.pending || []).map((p) => ({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes', 'candidates']), ...(p.want ? { want: p.want } : {}) })) };
 }
 
 // ---- files ----

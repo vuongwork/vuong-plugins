@@ -120,7 +120,7 @@ async function firstApp(root, code = 'A1', opts) {
   await review(a, promoteAll);
   fakeDs(a);
   const again = await compare(a);
-  assert.equal(again.open, 0);
+  assert.deepEqual([again.decide, again.confirm], [0, 0]);
   return a;
 }
 const hubFiles = (hub) => {
@@ -218,7 +218,7 @@ test('case e: A2 edits a shared colour', async () => {
   const a3 = makeApp(root, 'A3', { colors: { surface: '#ffffff', ink: '#222222' }, comps: [{ name: 'Card', role: 'surface', kids: 2 }] });
   await review(a3);
   fakeDs(a3);
-  assert.equal((await compare(a3)).open, 0);
+  { const c3 = await compare(a3); assert.deepEqual([c3.decide, c3.confirm], [0, 0]); }
   for (const a of [a1, a3]) settled(a);
   // A2 changes the shared primary colour: every app follows
   const a2 = makeApp(root, 'A2', { colors: { primary: '#1565c0', surface: '#ffffff' } });
@@ -244,11 +244,12 @@ test('case e: A2 edits a shared colour', async () => {
   const again = await compare(a1);
   const asked = again.items.filter((i) => ['role:role.color-primary', 'primitive:color:#1565c0'].includes(i.id));
   assert.deepEqual(asked.map((i) => i.group), ['same', 'same']);
-  assert.equal(again.open, 2);
-  assert.match(nextSteps(readProject(a1.project)).next.cmd, /--shared$/);
+  // final fix I6: both have a default (Same: use it) and A1 submitted once: to confirm, nothing to decide, next goes on
+  assert.deepEqual([again.decide, again.confirm], [0, 2]);
+  assert.match(step(nextSteps(readProject(a1.project)), 'shared').note, /0 items to decide, 2 to confirm/);
   await review(a1);
   fakeDs(a1);
-  assert.equal((await compare(a1)).open, 0);
+  { const c1 = await compare(a1); assert.deepEqual([c1.decide, c1.confirm], [0, 0]); }
   settled(a1);
 });
 
@@ -268,7 +269,7 @@ test('case f: A1 and A2 in parallel, no first app', async () => {
     assert.deepEqual(readHub(a1.hub).apps.map((x) => x.app), ['A1']);
     const late = await submit(s2, a2, {}, r2.hub);
     assert.equal(late.status, 409);
-    assert.match(late.body.error, /changed since this page opened \(last change by A1\)/);
+    assert.match(late.body.error, /^the shared design system changed \(last change by A1\): run ds of this app again, then node core\/next\.mjs$/);
   } finally { await s2.close(); }
   assert.deepEqual(readHub(a1.hub).apps.map((x) => x.app), ['A1']);
   // next of A2: ds again (its review was not finished when the hub changed); then it compares with the new hub
@@ -342,7 +343,7 @@ test('cases b and e on the HTML fixtures: real ds, shared step, review page, nex
     await pageSave(a, picks);
     await ds(a);
     const again = await timed(a);
-    { const { openItems } = await import("../core/hub-choices.mjs"); const ch = readChoices(path.join(a.dir, CHOICES_FILE)).choices; assert.equal(again.open, 0, JSON.stringify(openItems(again.items, ch).map((i) => [i, ch[i.id]]))); }
+    { const { openItems } = await import("../core/hub-choices.mjs"); const ch = readChoices(path.join(a.dir, CHOICES_FILE)).choices; assert.equal(again.decide + again.confirm, 0, JSON.stringify(openItems(again.items, ch).map((i) => [i, ch[i.id]]))); }
     return first;
   };
 

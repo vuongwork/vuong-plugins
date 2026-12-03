@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readHub, hubSig, writeHub, projectOf, HubLockError } from '../core/hub.mjs';
+import { readHub, hubSig, writeHub, projectOf, HubLockError, hubChangedMessage } from '../core/hub.mjs';
 import { checkAppCode, registerApp } from '../core/hub-apps.mjs';
 import { contractPrefixes } from '../core/ids-format.mjs';
 import { loadSchema } from '../core/schema-check.mjs';
@@ -42,7 +42,8 @@ test('writeHub: refuses when the hub changed since the page opened', () => {
   const d = path.join(tmp(), 'ds-shared');
   const old = writeHub(d, { 'tokens.json': '{"a":1}\n' }, { expectSig: 'empty', by: 'A1' }).sig;
   writeHub(d, { 'tokens.json': '{"a":2}\n' }, { expectSig: old, by: 'A1' });
-  assert.throws(() => writeHub(d, { 'tokens.json': '{"a":3}\n' }, { expectSig: old, by: 'A2' }), (e) => e instanceof HubLockError && /last change by A1/.test(e.message) && /run ds of this app again/.test(e.message));
+  assert.throws(() => writeHub(d, { 'tokens.json': '{"a":3}\n' }, { expectSig: old, by: 'A2' }), (e) => e instanceof HubLockError && /last change by A1/.test(e.message) && e.message === hubChangedMessage('A1'));
+  assert.equal(hubChangedMessage('A1'), 'the shared design system changed (last change by A1): run ds of this app again, then node core/next.mjs');
   assert.equal(fs.readFileSync(path.join(d, 'tokens.json'), 'utf8'), '{"a":2}\n');
 });
 

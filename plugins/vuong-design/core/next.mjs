@@ -18,8 +18,8 @@
 //               <hub>/hub.lock is newer than report.json and an item this app uses changed in the hub (sharedChanges: a
 //               used token whose hub value / theme values differ from those of the last compare (shared.json), a used component whose hub
 //               signature or states changed since the last compare; note "the shared design system changed (by <app>)",
-//               <app> = hub.lock by), or the hub changed while this app's review had open items (the page refuses its
-//               Submit then, spec §8); or when vd-shared-choices.json is newer than report.json and a saved choice
+//               <app> = hub.lock by), or the hub changed while this app's review was not finished (never submitted,
+//               or an item left to decide: the page refuses its Submit then, spec §8); or when vd-shared-choices.json is newer than report.json and a saved choice
 //               disagrees with the src ds / cmp wrote (shared vs this app). An app none of whose items changed is up to
 //               date (spec §13).
 //   questions   no open question in <out>/questions.json (else: answer.mjs --project, then ds again)
@@ -28,8 +28,11 @@
 //               node) cannot be approved: the HTML or the plugin must change; next.mjs stops there.
 //   shared      (plan 14, only with "shared" in the project) <out>/shared.json newer than report.json and than
 //               vd-shared-choices.json (else: shared.mjs --project; the review page saves the choices and the hub but not
-//               shared.json), no item still to decide (else: answer.mjs --project --shared; a hub changed since the
-//               compare: shared.mjs first, the page would refuse the Submit), and no item this app uses changed in the
+//               shared.json), the review page submitted once (vd-shared-choices.json exists: Submit registers the app
+//               in apps.json) and no item left to decide (final review I6; else: answer.mjs --project --shared; the note
+//               and shared.mjs say "<d> to decide, <c> to confirm": d = Different items with no answer, c = items with
+//               a default never saved, which do not hold the step; a hub changed since the compare: ds.mjs first with
+//               hub.mjs hubChangedMessage, the page would refuse the Submit), and no item this app uses changed in the
 //               hub since (else: ds.mjs --project). A project without "shared" has no such step (same steps as 0.11.1)
 //   states      (R101) proposed states (states.json) with no decision in the rules file: answer.mjs --states opens
 //               the preview's form (approve or do not draw); then cmp again (components.json older than the rules)
@@ -87,8 +90,8 @@ import { idsJobs } from './figma.mjs';
 import { exportContext, idsWaiting, handWaiting, scanState, blocker } from './export.mjs';
 import { planIdsBatches } from './figma-ids.mjs';
 import { findPlaywright } from './browser.mjs';
-import { readHub, hubSig } from './hub.mjs';
-import { CHOICES_FILE, readChoices, openItems } from './hub-choices.mjs';
+import { readHub, hubSig, hubChangedMessage } from './hub.mjs';
+import { CHOICES_FILE, readChoices, openCounts } from './hub-choices.mjs';
 import { primitives, roles } from './hub-compare.mjs';
 import { stateIds } from './hub-apply.mjs';
 import { SHARED_CHOICES, unprefixed } from './shared.mjs';
@@ -242,7 +245,7 @@ function sharedDsWhy(p, repPath) {
       const sj = readJson(join(p.out, 'shared.json'));
       const { changed, by } = sharedChanges(p, sj);
       if (changed.length) why.push(`the shared design system changed (by ${by}): ${listed(changed)}`);
-      else if (!sj || (sj.hub !== hubSig(p.shared) && openItems(sj.items || [], readChoices(join(p.dir, CHOICES_FILE)).choices).length)) {
+      else if (!sj || (sj.hub !== hubSig(p.shared) && (!existsSync(join(p.dir, CHOICES_FILE)) || openCounts(sj.items || [], readChoices(join(p.dir, CHOICES_FILE)).choices).decide))) {
         why.push(`the shared design system changed (by ${by}) while this app's review was not finished`);
       }
     }
@@ -328,18 +331,23 @@ export function nextSteps(p) {
       return { steps, next };
     }
     if (mtime(chPath) > mtime(sp)) { step('shared', false, 'choices saved on the review page since the last compare', shCmd, 'compare again: the choices saved on the review page are applied by the compare'); return { steps, next }; }
-    let open, sig, ch = { changed: [], by: 'unknown' };
+    // final review I6: the page must be submitted once (the app is registered in apps.json then) and nothing left to
+    // decide (a Different item with no answer); items with a default (to confirm) do not hold the step
+    let cnt, saved, sig, ch = { changed: [], by: 'unknown' };
     try {
-      open = openItems(sj.items || [], readChoices(chPath).choices).length;
+      saved = existsSync(chPath);
+      cnt = openCounts(sj.items || [], readChoices(chPath).choices);
       sig = hubSig(p.shared);
       if (sig !== sj.hub) ch = sharedChanges(p, sj);
     } catch (e) { step('shared', false, `cannot read the shared design system: ${e.message}`, shCmd, `the shared design system or shared.json cannot be read (${e.message}): compare again`); return { steps, next }; }
+    const pend = !saved || cnt.decide > 0;
     if (ch.changed.length) { step('shared', false, `the shared design system changed (by ${ch.by}): ${listed(ch.changed)}`, dsCmd, `run ds again: the shared design system changed (by ${ch.by}): ${listed(ch.changed)}`); return { steps, next }; }
-    if (sig !== sj.hub && open) { step('shared', false, `the shared design system changed since the last compare (by ${ch.by})`, shCmd, `compare again: the shared design system changed (by ${ch.by}), the review page would refuse the Submit`); return { steps, next }; }
+    if (sig !== sj.hub && pend) { step('shared', false, `the shared design system changed since the last compare (by ${ch.by})`, dsCmd, `${hubChangedMessage(ch.by)} (the review page would refuse the Submit)`); return { steps, next }; }
     const n = (g) => (sj.items || []).filter((i) => i.group === g).length;
     const counts = `${n('same')} same, ${n('new')} new, ${n('diff')} different`;
-    if (!step('shared', !open, open ? `${plural(open, 'item', 'items')} to decide (${counts})` : `${counts}: all decided${sig !== sj.hub ? `; the shared design system changed since (by ${ch.by}): nothing this app uses` : ''}`,
-      tool('answer.mjs', `${proj} --shared`), `${plural(open, 'item', 'items')} to decide (${counts}): choose on the review page, Submit, then compare again (shared.mjs)`)) return { steps, next };
+    const left = `${plural(cnt.decide, 'item', 'items')} to decide, ${cnt.confirm} to confirm`;
+    if (!step('shared', !pend, pend ? `${left} (${counts})${saved ? '' : ', not submitted yet'}` : `${counts}: ${cnt.decide || cnt.confirm ? left : 'all decided'}${sig !== sj.hub ? `; the shared design system changed since (by ${ch.by}): nothing this app uses` : ''}`,
+      tool('answer.mjs', `${proj} --shared`), `${left} (${counts}): choose on the review page and Submit${saved ? '' : ' once (Submit registers this app in the shared design system; the defaults are enough)'}, then run what next.mjs prints`)) return { steps, next };
   }
 
   if (p.components === false) step('components', true, 'off ("components": false in the project): the screens go to Figma as plain layers');

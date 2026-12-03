@@ -7,7 +7,7 @@ import { hubPage } from '../core/hub-page.mjs';
 import { startAnswerServer, main as answerMain } from '../core/answer.mjs';
 import { main as sharedMain } from '../core/shared.mjs';
 import { readProject } from '../core/project-file.mjs';
-import { readHub, hubSig } from '../core/hub.mjs';
+import { readHub, hubSig, hubChangedMessage } from '../core/hub.mjs';
 import { readChoices, CHOICES_FILE } from '../core/hub-choices.mjs';
 
 const VD = 'vuong-design';
@@ -150,10 +150,11 @@ test('server: two pages open for two apps: the second Submit gets 409 naming the
     const ans = (r) => Object.fromEntries(r.items.map((i) => [i.id, i.group === 'diff' ? 'private' : i.group === 'new' ? 'promote' : 'shared']));
     const ok = await post(s2, '/shared/save', { sig: r2.hub, picks: ans(r2) });
     assert.equal(ok.status, 200, JSON.stringify(ok.j));
+    const before = hubSig(a3.hub);
     const bad = await post(s3, '/shared/save', { sig: r3.hub, picks: ans(r3) });
     assert.equal(bad.status, 409, JSON.stringify(bad.j));
-    assert.match(bad.j.error, /changed since this page opened/);
-    assert.match(bad.j.error, /A2/);
+    assert.equal(bad.j.error, hubChangedMessage('A2'));
+    assert.equal(hubSig(a3.hub), before, 'a refused Submit writes nothing to the hub');
     assert.equal(fs.existsSync(path.join(a3.dir, CHOICES_FILE)), false);
   } finally { await s2.close(); await s3.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -205,7 +206,8 @@ test('browser: pick, check, submit', { skip: skipBrowser }, async () => {
     await page.goto(srv.url + 'shared');
     const q = page.locator(`div.q[data-id="${ROLE}"]`);
     assert.equal(await q.locator('span.qstate').textContent(), 'Not answered');
-    const chk = page.waitForResponse((r) => r.url().endsWith('/shared/check'));
+    // final fix I5: the check sent for this pick, not the one the page sends on load
+    const chk = page.waitForResponse((r) => r.url().endsWith('/shared/check') && (r.request().postData() || '').includes('"edit-shared"'));
     await q.locator('input[value="edit-shared"]').check();
     const cj = await (await chk).json();
     assert.ok(cj.impact.items.length >= 1);
@@ -217,6 +219,11 @@ test('browser: pick, check, submit', { skip: skipBrowser }, async () => {
     const resp = await saved;
     assert.equal(resp.status(), 200, JSON.stringify(await resp.json()));
     assert.equal(readHub(a2.hub).lock.by, 'A2');
+    assert.match(await page.textContent('#msg'), /Next: run ds of this app again, then node core\/next\.mjs/);
+    // reloaded after the Submit: the banner and no Submit (no unexplained 409)
+    await page.reload();
+    assert.match(await page.textContent('#stale'), /last change by A2\): run ds of this app again/);
+    assert.equal(await page.isDisabled('#save'), true);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -233,4 +240,118 @@ test('answer.mjs --shared opens <url>shared', async () => {
     assert.equal(opened, `${r.url}`);
     assert.match(r.url, /\/shared$/);
   } finally { await r.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---- final review fixes ----------------------------------------------------------------------------------------------
+
+test('final fix I2: an empty hub offers "Create the shared design system from this one"; a hub with tokens does not', async () => {
+  const items = [{ id: 'role:role.new', kind: 'role', group: 'new', name: 'role.new', app: '#222222', hub: null }];
+  const html = hubPage({ report: report(items), first: true, sig: 'empty', decl: null });
+  assert.match(html, /<button type="button" id="all-promote"[^>]*>Create the shared design system from this one<\/button>/);
+  assert.doesNotMatch(hubPage({ report: report(items), sig: 's', decl: null }), /id="all-promote"/);
+  // the server: the first app (no hub folder) gets it, the next one (a hub with tokens) does not
+  const root = tmp();
+  try {
+    const a1 = appFolder(root, 'A1', '#1a73e8');
+    await compare(a1);
+    let srv = await serve(a1);
+    try { assert.match(await (await fetch(srv.url + 'shared')).text(), /id="all-promote"/); } finally { await srv.close(); }
+    // a hub folder with no tokens yet counts as empty
+    fs.mkdirSync(a1.hub, { recursive: true });
+    fs.writeFileSync(path.join(a1.hub, 'vd-shared.json'), '{ "version": 1 }\n');
+    await compare(a1);
+    srv = await serve(a1);
+    try { assert.match(await (await fetch(srv.url + 'shared')).text(), /id="all-promote"/); } finally { await srv.close(); }
+    fs.rmSync(a1.hub, { recursive: true, force: true });
+    await seedHub(root);
+    const a2 = appFolder(root, 'A2', '#1565c0');
+    await compare(a2);
+    srv = await serve(a2);
+    try { assert.doesNotMatch(await (await fetch(srv.url + 'shared')).text(), /id="all-promote"/); } finally { await srv.close(); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('final fix I4: a page opened on a hub changed since the compare shows the message and no enabled Submit; Submit reloaded after a save too', async () => {
+  const html = hubPage({ report: report([item()]), sig: 's', decl: null, stale: hubChangedMessage('A1') });
+  assert.match(html, /<p id="stale"[^>]*>the shared design system changed \(last change by A1\): run ds of this app again, then node core\/next\.mjs<\/p>/);
+  assert.match(html, /<button type="button" id="save" class="primary" disabled>/);
+  assert.doesNotMatch(hubPage({ report: report([item()]), sig: 's', decl: null }), /id="stale"|id="save"[^>]*disabled/);
+  const root = tmp();
+  await seedHub(root);
+  const a2 = appFolder(root, 'A2', '#1565c0'), a3 = appFolder(root, 'A3', '#0d47a1');
+  await compare(a2); await compare(a3);
+  const s2 = await serve(a2), s3 = await serve(a3);
+  try {
+    const r2 = JSON.parse(fs.readFileSync(path.join(a2.out, 'shared.json'), 'utf8'));
+    const ans = Object.fromEntries(r2.items.map((i) => [i.id, i.group === 'same' ? 'shared' : 'private']));
+    assert.doesNotMatch(await (await fetch(s3.url + 'shared')).text(), /id="stale"/);
+    assert.equal((await post(s2, '/shared/save', { sig: r2.hub, picks: ans })).status, 200);
+    // A3's page opened (or reloaded) after A2's Submit
+    const p3 = await (await fetch(s3.url + 'shared')).text();
+    assert.ok(p3.includes(`<p id="stale" class="err">${hubChangedMessage('A2')}</p>`), p3.slice(0, 2000));
+    assert.match(p3, /id="save" class="primary" disabled/);
+    // A2's own page reloaded after its Submit says the same next step
+    assert.ok((await (await fetch(s2.url + 'shared')).text()).includes(hubChangedMessage('A2')));
+  } finally { await s2.close(); await s3.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('final fix M7: ds ran again while the page was open (tokens.json newer than shared.json): Submit refused 409, nothing written', async () => {
+  const root = tmp();
+  await seedHub(root);
+  const a2 = appFolder(root, 'A2', '#1565c0');
+  await compare(a2);
+  const srv = await serve(a2);
+  try {
+    const rep = JSON.parse(fs.readFileSync(path.join(a2.out, 'shared.json'), 'utf8'));
+    const later = new Date(fs.statSync(path.join(a2.out, 'shared.json')).mtimeMs + 2000);
+    fs.utimesSync(path.join(a2.out, 'tokens.json'), later, later);
+    const before = hubSig(a2.hub);
+    const r = await post(srv, '/shared/save', { sig: rep.hub, picks: Object.fromEntries(rep.items.map((i) => [i.id, i.group === 'same' ? 'shared' : 'private'])) });
+    assert.equal(r.status, 409, JSON.stringify(r.j));
+    assert.equal(r.j.error, hubChangedMessage('A1'));
+    assert.equal(hubSig(a2.hub), before);
+    assert.equal(fs.existsSync(path.join(a2.dir, CHOICES_FILE)), false);
+    assert.match(await (await fetch(srv.url + 'shared')).text(), /id="stale"/);
+  } finally { await srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('final fix M4: a Same role shows the hub value, and the app\'s own value apart when the hub won', () => {
+  const items = [
+    { id: 'role:role.won', kind: 'role', group: 'same', name: 'role.won', app: '#111111', hub: '#222222' },
+    { id: 'role:role.eq', kind: 'role', group: 'same', name: 'role.eq', app: '#333333', hub: '#333333' },
+  ];
+  const html = hubPage({ report: report(items), sig: 's', decl: { version: 1, figma: { mode: 'file' } } });
+  const card = (id) => new RegExp(`data-id="${id}"[\\s\\S]*?<p class="vals">([\\s\\S]*?)</p>`).exec(html)[1];
+  assert.match(card('role:role.won'), /^Shared: <code>#222222<\/code>/);
+  assert.match(card('role:role.won'), /this app's own value: <code>#111111<\/code>/);
+  assert.equal(card('role:role.eq'), 'Shared: <code>#333333</code>');
+});
+
+test('browser: final fix I2 / M2: the first app sets every New item to promote in one click; a server that does not answer shows an error', { skip: skipBrowser }, async () => {
+  const { launchBrowser } = await import('../core/browser.mjs');
+  const root = tmp();
+  const a1 = appFolder(root, 'A1', '#1a73e8');
+  await compare(a1);
+  const srv = await serve(a1);
+  const browser = await launchBrowser(LOCAL_ONLY);
+  try {
+    const errors = [];
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url + 'shared');
+    await page.click('#all-promote');
+    const groups = await page.$$eval('div.q[data-group="new"]', (qs) => qs.map((q) => (q.querySelector('input:checked') || {}).value));
+    assert.ok(groups.length >= 3 && groups.every((v) => v === 'promote'), JSON.stringify(groups));
+    // one item changed back afterwards
+    const first = page.locator('div.q[data-group="new"]').first();
+    await first.locator('input[value="private"]').check();
+    assert.equal(await first.locator('input:checked').getAttribute('value'), 'private');
+    // the server is gone: Submit says so instead of "Saving..." for ever
+    await page.route('**/shared/save', (r) => r.abort());
+    await page.locator('div.q[data-kind="figma"] input[value="file"]').check();
+    await page.click('#save');
+    await page.waitForFunction(() => /does not answer/.test(document.getElementById('msg').textContent));
+    assert.equal(await page.getAttribute('#msg', 'class'), 'err');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); await srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

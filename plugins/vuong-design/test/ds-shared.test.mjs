@@ -363,7 +363,7 @@ test('round 2: ds (hub wins) -> shared step -> page record saved -> ds again: th
   assert.equal(srcOf(r2.built.tokens, 'role.ink'), 'shared');
   assert.equal(r2.built.tokens.role.ink.$value, '{primitive.color.c01}');
   const sh2 = await c.step();
-  assert.equal(sh2.open, 0);
+  assert.deepEqual([sh2.decide, sh2.confirm], [0, 0]);
   assert.ok(!openItems(sh2.items, readChoices(c.cf)).some((i) => i.id === 'role:role.ink'));
 });
 
@@ -436,4 +436,36 @@ test('ds run with --shared on app1.html: tokens.json has src on every token; a s
   assert.match(readFileSync(join(dir, 'ds', 'design-system.html'), 'utf8'), /shared design system/);
   const b = await runOnce();
   for (const f of files) assert.equal(b[f], a[f], f);
+});
+
+// ---- final review fixes ----------------------------------------------------------------------------------------------
+
+test('final fix M8: a theme-only hub win is listed in design-system.html changes (mode, the app\'s own value -> the hub value)', () => {
+  const themes = { Dark: { '--color-primary': '#8ab4f8' } };
+  const choices = { 'role:role.color-primary': { value: '#1a73e8', hub: '#1a73e8', choice: 'shared' } };
+  const hub = hubOf({
+    primitive: { color: { c01: col('#1a73e8') } },
+    role: { 'color-primary': roleTok('primitive.color.c01', { var: '--color-primary', themes: { Dark: '#99ccff' }, src: 'shared' }) },
+    component: {},
+  });
+  const { s, built } = design(appUses(), hub, { choices, themes });
+  assert.deepEqual(s.themeWins, [{ path: 'role.color-primary', mode: 'Dark', from: '#8ab4f8', to: '#99ccff' }]);
+  const html = renderDsReport({ tokens: built.tokens, entries: s.entries, hubThemes: s.themeWins });
+  assert.match(html, /theme value.* of the shared design system applied/);
+  assert.match(html, /<code>role\.color-primary<\/code>[\s\S]*?Dark[\s\S]*?#8ab4f8 → #99ccff/);
+  assert.match(html, /Source: shared design system/);
+  // no hub win: nothing listed, the page as before
+  const none = design(appUses(), hub, { choices: {}, themes });
+  assert.deepEqual(none.s.themeWins, []);
+  assert.doesNotMatch(renderDsReport({ tokens: none.built.tokens, entries: none.s.entries, hubThemes: none.s.themeWins }), /theme value/);
+});
+
+test('final fix M3: hubPending typography / shadow values are written readably, never [object Object]', () => {
+  const html = renderDsReport({ tokens: {}, entries: [], hubPending: [
+    { item: 'role:role.text-body', path: 'role.text-body', from: { fontFamily: 'Inter', fontSize: '14px', fontWeight: 400 }, to: '{"fontFamily":"Roboto","fontSize":"16px","fontWeight":500}', reason: 'figma-source' },
+    { item: 'role:role.shadow-card', path: 'role.shadow-card', from: [{ offsetX: '0px', offsetY: '1px', blur: '2px', color: '#0000001a' }], to: '0 2px 4px #00000033', reason: 'figma-source' },
+  ] });
+  assert.doesNotMatch(html, /\[object Object\]/);
+  assert.match(html, /fontFamily: Inter, fontSize: 14px, fontWeight: 400 → fontFamily: Roboto, fontSize: 16px, fontWeight: 500/);
+  assert.match(html, /offsetX: 0px, offsetY: 1px, blur: 2px, color: #0000001a → 0 2px 4px #00000033/);
 });

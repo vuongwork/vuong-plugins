@@ -2,12 +2,17 @@
 // compare (shared.mjs shared.json), what happens to it, sees what the change touches, and presses Submit. answer.mjs
 // --shared serves it at /shared; the same server answers POST /shared/check and POST /shared/save.
 //
-// hubPage({ report, choices, impact, sig, decl, cmd, title }) -> HTML
+// hubPage({ report, choices, impact, sig, decl, cmd, title, first, stale }) -> HTML
 //   report = shared.json { v, app, hub, items, open }; choices = the saved choices { [item id]: { value, hub, choice } }
 //   (hub-choices.mjs readChoices(...).choices: a saved choice still valid for the item's value / hub is checked, else the
 //   group's default, a Different item none); impact = reviewState(...).impact; sig = shared.json.hub, the hub signature at
 //   compare (page attribute data-sig, sent back by Submit: a hub changed since is refused, 409); decl = hub vd-shared.json
 //   (a hub without decl.figma.mode adds the question "Figma set-up: one file | library", values file | library, no default).
+//   first (final review I2) = the hub has no token yet (the first app): section#first with button#all-promote "Create the
+//   shared design system from this one" checks "Add it to the shared design system" on every New item (each one can be
+//   changed afterwards). stale (final review I4 / M7) = the reason a Submit would be refused now (hub.mjs
+//   hubChangedMessage): p#stale.err under the bar says it and button#save is disabled. A Submit saved says the next step
+//   (run ds of this app again, then node core/next.mjs); a server that does not answer gives an error in #msg (M2).
 //   Structure the page script relies on: div#bar (button#save, #msg), section#todo with span#todo-n (questions not
 //   answered), section#impact (the live result of /shared/check: div.imp[data-id] with p.chg "Change shared: <label>",
 //   p.aff "Affected: A1 — 2 screens (AUTH-01-M, AUTH-02-M)", button.showlist "Show the list" and ul.full; p.unused; p#added),
@@ -82,6 +87,8 @@ function valueBlock(it) {
   }
   if (it.group === 'diff' && it.kind !== 'component') return `<p class="vals">This app: <code>${esc(it.app)}</code> · Shared: <code>${esc(it.hub)}</code></p>`;
   if (it.group === 'diff') return '<p class="vals">The structure differs from the shared component (same name).</p>';
+  // final review M4: a Same item shows the shared value; a role the hub won (ds kept the app's own value apart) shows that too
+  if (it.group === 'same' && it.kind !== 'component') return `<p class="vals">Shared: <code>${esc(it.hub ?? it.app)}</code>${it.hub != null && String(it.hub) !== String(it.app) ? ` · this app's own value: <code>${esc(it.app)}</code>` : ''}</p>`;
   if (it.kind !== 'component') return `<p class="vals"><code>${esc(it.app)}</code></p>`;
   return '';
 }
@@ -98,7 +105,7 @@ const impactHtml = (impact) => {
   return `${rows.join('\n') || '<p class="none">No shared item changes.</p>'}${unused.join('')}${added}`;
 };
 
-export function hubPage({ report, choices = {}, impact = { items: [], unused: [], added: [] }, sig = '', decl = null, cmd = '', title = 'Shared design system' } = {}) {
+export function hubPage({ report, choices = {}, impact = { items: [], unused: [], added: [] }, sig = '', decl = null, cmd = '', title = 'Shared design system', first = false, stale = null } = {}) {
   const items = report.items || [];
   const open = new Set(openItems(items, choices).map((i) => i.id));
   let n = 0;
@@ -124,8 +131,9 @@ export function hubPage({ report, choices = {}, impact = { items: [], unused: []
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${BRAND_HEAD}<title>${esc(title)}</title>
 <style>${CSS}</style></head><body data-cmd="${esc(cmd)}" data-sig="${esc(sig)}" data-app="${esc(report.app)}">
-<header id="bar">${brandTitle(esc(`${title} · ${report.app || ''}`))}<span class="acts"><button type="button" id="save" class="primary">Submit</button></span><span id="msg" role="status"></span></header>
-<p class="small">Answer what the shared design system should do with each item of <b>${esc(report.app || 'this app')}</b>, check what a change touches, then <b>Submit</b>: the shared design system is written and your answers are kept for the next run. If another app changed the shared design system since this page opened, Submit is refused: run shared.mjs again.</p>
+<header id="bar">${brandTitle(esc(`${title} · ${report.app || ''}`))}<span class="acts"><button type="button" id="save" class="primary"${stale ? ' disabled' : ''}>Submit</button></span><span id="msg" role="status"></span></header>
+${stale ? `<p id="stale" class="err">${esc(stale)}</p>\n` : ''}<p class="small">Answer what the shared design system should do with each item of <b>${esc(report.app || 'this app')}</b>, check what a change touches, then <b>Submit</b>: the shared design system is written and your answers are kept for the next run. If the shared design system changed since the compare, Submit is refused: run ds of this app again, then node core/next.mjs.</p>
+${first ? '<section id="first"><h2>No shared design system yet</h2><p class="small">This app is the first one. Start the shared design system with all of its items, then change any item below before you Submit.</p><button type="button" id="all-promote">Create the shared design system from this one</button></section>\n' : ''}
 <section id="todo"><h2>Needs your decision (<span id="todo-n">${left}</span>)</h2><p class="small">Items with no default (the Different ones) must be answered first.</p></section>
 <section id="impact"><h2>Before you submit</h2>${impactHtml(impact)}</section>
 ${figma}
@@ -145,6 +153,8 @@ h1{font-size:20px;font-weight:700;margin:0}h2{font-size:17px;font-weight:650;mar
 #bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);margin:0 -24px;padding:12px 24px 10px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;z-index:5}#msg{flex-basis:100%;min-height:1.4em}#msg.err{color:var(--fail)}#msg.ok{color:var(--pass)}
 button{font:inherit;font-size:13px;font-weight:600;padding:6px 14px;border:1px solid var(--line2);background:var(--card);color:var(--fg);cursor:pointer;border-radius:0}button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
 code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 4px;overflow-wrap:anywhere}
+#stale{border:1px solid var(--fail);border-left:4px solid var(--fail);background:var(--card);color:var(--fail);padding:8px 12px;margin:12px 0;font-weight:600}button:disabled{opacity:.5;cursor:not-allowed}
+#first{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--accent);padding:6px 18px 12px;margin:16px 0}#first h2{border:0;margin:8px 0;padding:0}
 #todo,#impact{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--warn);padding:6px 18px 12px;margin:16px 0}#todo h2,#impact h2{border:0;margin:8px 0;padding:0}#impact{border-top-color:var(--line2)}
 .imp{border-left:3px solid var(--warn);padding:2px 10px;margin:8px 0}.imp p{margin:2px 0}.imp ul{margin:4px 0 4px 18px;padding:0}.chg{font-weight:600}.unused{color:var(--muted)}.none{color:var(--pass)}
 .q{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line2);padding:8px 12px;margin:0 0 8px;scroll-margin-top:90px}.q.open{border-left-color:var(--warn)}.q.answered{border-left-color:var(--pass)}
@@ -174,14 +184,18 @@ function renderImpact(r){var box=document.getElementById('impact');[].slice.call
  (imp.unused||[]).forEach(function(n){box.appendChild(el('p','unused',n+' is not used by any app any more (it stays in the shared design system).'));});
  var a=el('p','small');a.id='added';if((imp.added||[]).length)a.textContent='Also added to the shared design system because a component you add needs them: '+imp.added.join(', ')+'.';else a.hidden=true;box.appendChild(a);
  document.getElementById('todo-n').textContent=r.open;}
-function check(){return post('/shared/check',body_()).then(function(r){if(r.ok)renderImpact(r.j);else show(r.j.error||'check failed','err');});}
+function down(e){show('The page server does not answer ('+(e&&e.message||e)+'): start answer.mjs --shared again.','err');}
+function check(){return post('/shared/check',body_()).then(function(r){if(r.ok)renderImpact(r.j);else show(r.j.error||'check failed','err');}).catch(down);}
 function later(){clearTimeout(timer);timer=setTimeout(check,250);}
-qs.forEach(function(q){[].forEach.call(q.querySelectorAll('input[type=radio]'),function(r){r.addEventListener('change',function(){q.className='q answered';q.querySelector('.qstate').textContent='Answered: '+labelOf(q);later();});});});
+function mark(q){q.className='q answered';q.querySelector('.qstate').textContent='Answered: '+labelOf(q);}
+qs.forEach(function(q){[].forEach.call(q.querySelectorAll('input[type=radio]'),function(r){r.addEventListener('change',function(){mark(q);later();});});});
+var all=document.getElementById('all-promote');
+if(all)all.addEventListener('click',function(){qs.forEach(function(q){if(q.getAttribute('data-group')!=='new')return;var r=q.querySelector('input[value="promote"]');if(r){r.checked=true;mark(q);}});later();show('Every New item is set to "Add it to the shared design system". Change any item below, then Submit.','ok');});
 document.getElementById('impact').addEventListener('click',function(e){var b=e.target;if(b.className!=='showlist')return;var u=b.parentNode.querySelector('ul.full');u.hidden=!u.hidden;b.setAttribute('aria-expanded',String(!u.hidden));b.textContent=u.hidden?'Show the list':'Hide the list';});
 document.getElementById('save').addEventListener('click',function(){clearTimeout(timer);show('Saving\\u2026');post('/shared/save',body_()).then(function(r){
- if(r.ok){show('Saved to the shared design system ('+r.j.written+' files). Next: node core/next.mjs shows the next step.','ok');document.getElementById('save').disabled=true;return;}
+ if(r.ok){show('Saved to the shared design system ('+r.j.written+' files). Next: run ds of this app again, then node core/next.mjs.','ok');document.getElementById('save').disabled=true;return;}
  var t=r.j.error||'not saved';if(r.j.unanswered&&r.j.unanswered.length)t+=': '+r.j.unanswered.join(', ');show(t,'err');
  if(r.j.unanswered&&r.j.unanswered.length){var f=document.querySelector('div.q[data-id="'+r.j.unanswered[0]+'"]');if(f&&f.scrollIntoView)f.scrollIntoView();}
- });});
+ }).catch(down);});
 check();
 })();`;

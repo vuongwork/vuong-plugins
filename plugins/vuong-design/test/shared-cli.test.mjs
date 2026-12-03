@@ -7,6 +7,7 @@ import { main, enrichComponents } from '../core/shared.mjs';
 import { applyChoices } from '../core/hub-apply.mjs';
 import { compareHub, cmpSignature } from '../core/hub-compare.mjs';
 import { checkLedger, emptyLedger, issueNames } from '../core/names-ledger.mjs';
+import { componentId } from '../core/ids-format.mjs';
 
 const VD = 'vuong-design';
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vd-shared-'));
@@ -61,9 +62,11 @@ test('shared.mjs on a project whose hub folder is missing: every item New, nothi
   const j = JSON.parse(fs.readFileSync(path.join(a.out, 'shared.json'), 'utf8'));
   assert.equal(j.v, 1); assert.equal(j.app, 'A2'); assert.equal(j.hub, 'empty');
   assert.ok(j.items.length >= 4 && j.items.every((i) => i.group === 'new'), JSON.stringify(j.items));
-  assert.equal(j.open, j.items.length);
+  assert.equal(j.decide, 0);
+  assert.equal(j.confirm, j.items.length);
+  assert.equal('open' in j, false);
   assert.equal(fs.existsSync(a.hub), false);
-  assert.equal(r.lines.at(-1), `shared: 0 same, ${j.items.length} new, 0 different (${j.items.length} to decide): answer.mjs --project ${a.project} --shared`);
+  assert.equal(r.lines.at(-1), `shared: 0 same, ${j.items.length} new, 0 different (0 to decide, ${j.items.length} to confirm): answer.mjs --project ${a.project} --shared`);
 });
 
 test('shared.mjs: a shared name with another app prefix stops with exit 1 and writes no shared.json', async () => {
@@ -321,4 +324,61 @@ test('fix 3: font.size.14 and font.lineHeight.14 are two items, also for an app-
   assert.deepEqual([...primitives(priv, 'A2').keys()].sort(), ['primitive:font.lineHeight:14', 'primitive:font.size:14']);
   const cmp = compareHub({ app: 'A2', tokens: priv, components: [], themes: {} }, { exists: false, components: {}, apps: [] });
   assert.equal(cmp.items.filter((i) => i.kind === 'primitive').length, 2);
+});
+
+// ---- final review fixes ----------------------------------------------------------------------------------------------
+
+test('final fix C1: a New role whose path the hub holds for another app takes the next free name; A1 keeps its role', () => {
+  const A1 = side('A1', { prims: { c01: '#ff0000' }, roles: { 'button-bg': role('primitive.color.c01', { var: '--button-bg' }) } });
+  const f = run('A1', EMPTY, A1);
+  const hub = asHub(applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' }).files);
+  // A2: role.button-bg without a CSS variable, blue, bound by its Button
+  const A2 = side('A2', { prims: { c01: '#0000ff' }, priv: true, roles: { 'button-bg': role('primitive.A2.color.c01') },
+    comps: [btn({ name: 'Chip', template: node('button', [], { bind: { bg: 'role.button-bg' } }) })] });
+  const cmp = compareHub({ app: 'A2', tokens: A2.tokens, components: A2.components, themes: {} }, hub);
+  const it = cmp.items.find((i) => i.id === 'role:role.button-bg');
+  assert.equal(it.group, 'new');
+  const r = applyChoices({ hub, app: 'A2', project: A2, items: cmp.items, picks: { [it.id]: 'promote', 'component:Chip': 'promote' }, today: '2026-12-03' });
+  const t = JSON.parse(r.files['tokens.json']);
+  assert.equal(t.role['button-bg'].$value, '{primitive.color.c01}', 'A1 keeps its shared role');
+  assert.equal(t.role['button-bg'].$extensions[VD].var, '--button-bg');
+  assert.equal(t.primitive.color.c01.$value.hex, '#ff0000');
+  assert.equal(t.role['button-bg-2'].$value, '{primitive.color.c02}');
+  assert.equal(t.primitive.color.c02.$value.hex, '#0000ff');
+  // uses, the component bind and the saved choice follow the new name
+  assert.ok(JSON.parse(r.files['apps.json']).apps.find((a) => a.app === 'A2').uses.tokens.includes('role.button-bg-2'));
+  assert.equal(JSON.parse(r.files['components/Chip.json']).spec.template.bind.bg, 'role.button-bg-2');
+  assert.equal(r.app.choices[it.id].choice, 'shared');
+  // the next compare of A2 (and of A1) with the new hub: Same, nothing asked again
+  const after = asHub(r.files);
+  const again = compareHub({ app: 'A2', tokens: A2.tokens, components: [], themes: {} }, after);
+  assert.equal(again.items.find((i) => i.id === 'role:role.button-bg').group, 'same');
+  assert.equal(compareHub({ app: 'A1', tokens: A1.tokens, components: [], themes: {} }, after).items.find((i) => i.id === 'role:role.button-bg').group, 'same');
+  // with a CSS variable of its own, A2's role at the same path also takes -2 and is matched by its variable
+  const B2 = side('A2', { prims: { c01: '#0000ff' }, priv: true, roles: { 'button-bg': role('primitive.A2.color.c01', { var: '--btn-bg' }) } });
+  const c2 = compareHub({ app: 'A2', tokens: B2.tokens, components: [], themes: {} }, hub);
+  const r2 = applyChoices({ hub, app: 'A2', project: B2, items: c2.items, picks: { 'role:role.button-bg': 'promote' }, today: '2026-12-03' });
+  const t2 = JSON.parse(r2.files['tokens.json']);
+  assert.equal(t2.role['button-bg'].$extensions[VD].var, '--button-bg');
+  assert.equal(t2.role['button-bg-2'].$extensions[VD].var, '--btn-bg');
+  assert.equal(compareHub({ app: 'A2', tokens: B2.tokens, components: [], themes: {} }, asHub(r2.files)).items.find((i) => i.id === 'role:role.button-bg').group, 'same');
+});
+
+test('final fix C1: a ledger primitive whose hub path is already taken (names.json out of step with tokens.json) throws', () => {
+  const A1 = side('A1', { prims: { c01: '#ff0000' } });
+  const f = run('A1', EMPTY, A1);
+  const files = applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' }).files;
+  const hub = { ...asHub(files), names: emptyLedger() };
+  const A2 = side('A2', { prims: { c01: '#0000ff' }, priv: true });
+  const cmp = compareHub({ app: 'A2', tokens: A2.tokens, components: [], themes: {} }, hub);
+  assert.throws(() => applyChoices({ hub, app: 'A2', project: A2, items: cmp.items, picks: allPromote(cmp.items), today: '2026-12-03' }), /primitive\.color\.c01.*already.*ledger/);
+});
+
+test('final fix M6: the hub ID of a component is componentId(name): valid for any name, the same in every app', () => {
+  const A1 = side('A1', { comps: [btn({ name: 'Icon_btn.small', template: node('button', []) })] });
+  const f = run('A1', EMPTY, A1);
+  const r = applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' });
+  const id = JSON.parse(r.files['components/Icon_btn.small.json']).id;
+  assert.match(id, /^C-[A-Za-z0-9-]+$/);
+  assert.equal(id, componentId('Icon_btn.small', new Set()));
 });

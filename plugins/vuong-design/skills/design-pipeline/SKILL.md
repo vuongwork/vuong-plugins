@@ -68,8 +68,9 @@ What each step needs from you:
   private to this app" by default or "Add it to the shared design system"; Different: no default, keep it private (name
   with the app prefix) or "Change the shared one", with the screens of every app it touches listed before Submit). Start it in the background, give the user the URL, wait.
   Submit writes the hub and the choices; it does not rewrite `shared.json`, so next.mjs then asks for ds and / or
-  shared.mjs again. A Submit refused with "changed since this page opened" (another app changed the hub): stop the
-  server and run what next.mjs prints (ds, then shared.mjs). When another app changed something this app uses,
+  shared.mjs again. The step waits for one Submit (the defaults are enough when nothing is to decide). A page or Submit
+  that says "the shared design system changed (last change by <app>): run ds of this app again, then node
+  core/next.mjs": stop the server and do exactly that. When another app changed something this app uses,
   next.mjs asks for ds again ("the shared design system changed (by A2)"); an app none of whose items changed goes on.
   Never decide an item for the user.
 - **components** (`cmp.mjs --project`): no browser, quick. It must come before the first Figma send (next.mjs and

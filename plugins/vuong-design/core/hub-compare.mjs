@@ -1,12 +1,13 @@
 // Compare one app's design system with the shared one (plan 14 Task 5, spec §7.1, §9.1, §13, §15.6). Pure: no file
 // reads, no clock; the hub comes from hub.mjs readHub (or built in memory).
 //
-// cmpSignature(component) -> sha1 hex. A component is a components.json entry plus its template structure:
+// cmpSignature(component, app?) -> sha1 hex. A component is a components.json entry plus its template structure:
 //   { kind, axes, props: [{ name, type }], variants: [{ props, bind? }], template?: node, bind? }
 //   node = { tag | t, kind?, kids?: [node], bind?: { <slot>: <token path> }, text?, icon? }.
 //   Hashed: kind, axes and variant prop sets without the `state` axis (states are compared apart, §15.6), props
 //   (name, type), the template structure (tag / kind / kids, recursively) and every bind by role token path (a
-//   primitive binding by its category only: primitive.color.c01 -> primitive:color). A bind value that is not a
+//   primitive binding by its category only, primCat: primitive.color.c01 and the app's private primitive.<app>.color.c01
+//   -> primitive:color, primitive.font.size.14 -> primitive:font.size). A bind value that is not a
 //   token path (a node path of a property bind) is left out. Text and icon refs are left out (§13). Keys sorted.
 // stripAppPrefix(name, app) -> name without the app segment: 'A2/role/color-primary' -> 'role/color-primary',
 //   'role.A2.role.color-primary' (Figma-source R4 path) -> 'role.color-primary'.
@@ -18,7 +19,8 @@
 //   hubModes (a role the hub has with themes): { mode: hex } the hub's theme values at this compare (Task 11).
 //   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same (a composite value is read without the app segment of its aliases, {primitive.A2.x} = {primitive.x}, Task 11).
 //   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
-//   token's var is compared with the hub token's var. Hub role token: $extensions['vuong-design'].themes = { mode: value }
+//   token's var is compared with the hub token's var; a role with no var by its path (a hub role with no var renamed
+//   <path>-2 by hub-apply.mjs also by its $extensions appPath, final review C1). Hub role token: $extensions['vuong-design'].themes = { mode: value }
 //   (hex). Same = the base value and every theme both sides have are equal; a hub theme the app lacks is listed in
 //   hubThemes (the app takes the hub's value). Plan 14 Task 9: an app role token whose hub value won in ds carries
 //   $extensions appValue (its own value: the item's `app` when Same) and, for themes, appThemes (then its `themes`, the
@@ -54,30 +56,30 @@ export function stripAppPrefix(name, app) {
 
 // ---- component signature -------------------------------------------------------------------------------------------
 
-const bindKey = (p) => {
+// final review I3: a primitive by its category without the app segment (primCat): primitive.A2.color.c01 = primitive.color.c05
+const bindKey = (p, app) => {
   const s = String(p);
-  const m = /^primitive\.([^.]+)\./.exec(s);
-  if (m) return `primitive:${m[1]}`;
+  if (/^primitive\.[^.]+\./.test(s)) return `primitive:${primCat(s, app)}`;
   return /^(role|component)\./.test(s) ? s : null;
 };
-const bindsOf = (b) => Object.entries(b || {}).map(([k, v]) => [k, bindKey(v)]).filter(([, v]) => v !== null).sort((a, c) => cmp(a[0], c[0]));
-const shape = (n) => {
+const bindsOf = (b, app) => Object.entries(b || {}).map(([k, v]) => [k, bindKey(v, app)]).filter(([, v]) => v !== null).sort((a, c) => cmp(a[0], c[0]));
+const shape = (n, app) => {
   if (!n || typeof n !== 'object') return null;
-  return { t: n.tag ?? n.t ?? null, k: n.kind ?? null, b: bindsOf(n.bind), c: (n.kids || []).map(shape) };
+  return { t: n.tag ?? n.t ?? null, k: n.kind ?? null, b: bindsOf(n.bind, app), c: (n.kids || []).map((k) => shape(k, app)) };
 };
 const propSets = (c) => (c.variants || [])
   .map((v) => JSON.stringify(Object.entries(v.props || {}).filter(([k]) => k !== 'state').sort((a, b) => cmp(a[0], b[0]))))
   .sort().filter((x, i, a) => a.indexOf(x) === i);
 
-export function cmpSignature(c) {
+export function cmpSignature(c, app) {
   const tpl = c.template && (c.template.tag !== undefined || c.template.t !== undefined || c.template.kids) ? c.template : null;
   const o = {
     kind: c.kind ?? null,
     axes: [...(c.axes || [])].filter((a) => a !== 'state').sort(),
     sets: propSets(c),
     props: (c.props || []).map((p) => [p.name, p.type]).sort((a, b) => cmp(a[0], b[0])),
-    tpl: shape(tpl),
-    bind: [...bindsOf(c.bind), ...(c.variants || []).flatMap((v) => bindsOf(v.bind))].sort((a, b) => cmp(JSON.stringify(a), JSON.stringify(b))),
+    tpl: shape(tpl, app),
+    bind: [...bindsOf(c.bind, app), ...(c.variants || []).flatMap((v) => bindsOf(v.bind, app))].sort((a, b) => cmp(JSON.stringify(a), JSON.stringify(b))),
   };
   return sha1(JSON.stringify(o));
 }
@@ -151,6 +153,14 @@ export function roles(tokens, app, hubSide) {
     if (out.has(key)) continue;
     out.set(key, { path, token: t, value: appFree(resolve(t), app), themes: hubSide ? e.themes || {} : {} });
   }
+  // final review C1: a hub role with no CSS variable that took the next free name (<path>-2: its path held another app's
+  // role) is found also by the path the app gave it ($extensions appPath)
+  if (hubSide) {
+    for (const r of [...out.values()]) {
+      const e = extOf(r.token);
+      if (e.var === undefined && typeof e.appPath === 'string' && !out.has(e.appPath)) out.set(e.appPath, r);
+    }
+  }
   return out;
 }
 
@@ -200,7 +210,7 @@ export function compareHub({ app, tokens, components, themes = {}, share } = {},
   const list = Array.isArray(components) ? components : (components && components.components) || [];
   for (const c of list) {
     const id = `component:${c.name}`;
-    const sig = cmpSignature(c);
+    const sig = cmpSignature(c, app);
     const h = (H.components || {})[c.name];
     if (!h) { items.push({ id, kind: 'component', group: 'new', name: c.name, app: sig, hub: null }); continue; }
     const as = statesOf(c), hs = statesOf(h);

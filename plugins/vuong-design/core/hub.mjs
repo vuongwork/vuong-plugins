@@ -7,16 +7,23 @@
 // hubSig(dir) -> sha1 hex over every file under the hub but hub.lock and leftover *.tmp (relative path with '/', sorted,
 //   name and bytes); a missing folder: 'empty'.
 // writeHub(dir, files, { expectSig, by }) -> { sig }. files: { [path relative to the hub]: text | null (delete) }.
-//   Throws HubLockError when hubSig(dir) !== expectSig (the hub changed since the page opened). Each file is written to
+//   Throws HubLockError (message hubChangedMessage(hub.lock by)) when hubSig(dir) !== expectSig (the hub changed since
+//   the page opened). Each file is written to
 //   <f>.tmp and renamed; then hub.lock { v, sig, by, at }. Creates the folder.
+// hubChangedMessage(by) -> 'the shared design system changed (last change by <by>): run ds of this app again, then node
+//   core/next.mjs' (final review I4: the one wording of spec §8 everywhere).
 // projectOf(hubDir, entry) -> absolute path of the app's project file (entry.project is relative to the hub).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { readLedger } from './names-ledger.mjs';
 
+// final review I4: the one message for a hub that changed under an open review page (spec §8): the 409 of the page server,
+// the banner of the page, next.mjs and the skill all say this
+export const hubChangedMessage = (by) => `the shared design system changed (last change by ${by ?? 'unknown'}): run ds of this app again, then node core/next.mjs`;
+
 export class HubLockError extends Error {
-  constructor(message) { super(message); this.name = 'HubLockError'; }
+  constructor(by) { super(hubChangedMessage(by)); this.name = 'HubLockError'; this.by = by ?? 'unknown'; }
 }
 
 const LOCK = 'hub.lock';
@@ -64,7 +71,7 @@ export function readHub(dir) {
 export function writeHub(dir, files, { expectSig, by } = {}) {
   if (hubSig(dir) !== expectSig) {
     const lock = isDir(dir) ? readJson(path.join(dir, LOCK)) : null;
-    throw new HubLockError(`the shared design system changed since this page opened (last change by ${lock?.by ?? 'unknown'}): run ds of this app again`);
+    throw new HubLockError(lock?.by);
   }
   fs.mkdirSync(dir, { recursive: true });
   for (const [rel, text] of Object.entries(files)) {

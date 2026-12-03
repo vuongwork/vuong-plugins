@@ -13,6 +13,10 @@
 //            the group (Same shared, New private); a Different item without a pick, or a choice the group does not allow,
 //            throws. withDependencies is applied first: a component picked `promote` forces `promote` on the New tokens it
 //            binds. A promoted / edited role also takes the primitive it reaches into the hub (the role aliases a hub primitive).
+//            Final review C1: the apply never writes into a path that holds a token of another value or var: a promoted
+//            role takes the next free name (<path>-2, -3 ...; with no var it keeps the app's path in $extensions appPath,
+//            hub-compare.mjs roles matches by it), and `uses`, component binds and the choices follow that name; a ledger
+//            primitive (cNN / sNN) whose path is taken throws (names.json out of step with tokens.json).
 //   today    the date text written into names.json meta (the caller's date; never read from a clock here).
 //   Decision C: compareHub is called with share = the component names picked promote / edit-shared; any error it reports
 //   (a shared name with an app prefix, an app code of two projects) throws, nothing is returned.
@@ -20,7 +24,8 @@
 //   ledger: a promoted colour / shadow takes the hub's next number through issueNames(..., { by: app, at: today }); numbers
 //   already issued never change), tokens.json and tokens.css (shared tokens only, src 'shared'; a hub role keeps only its CSS
 //   variable `var`, never the app's `vars` / `aliases`; its themes are in $extensions['vuong-design'].themes = { mode: hex }),
-//   components/<name>.json (promote / edit-shared: the app's enriched component as `spec`, `sig` = cmpSignature(spec), `states`;
+//   components/<name>.json (promote / edit-shared: the app's enriched component as `spec`, `sig` = cmpSignature(spec), `states`,
+//   id = componentId(name) of ids-format.mjs, so every app derives the same valid ID;
 //   merge-states: the hub entry plus the app's states and their variants), apps.json (this app's entry with `uses`).
 //   edit-shared replaces the hub value of the item (base value and every theme the app has); `private` / `drop-states` write
 //   nothing to the hub.
@@ -34,6 +39,7 @@ import { emptyLedger, issueNames, formatName, ledgerJson } from './names-ledger.
 import { registerApp } from './hub-apps.mjs';
 import { cssVarName, primitiveCss, aliasPath } from './tokens.mjs';
 import { parseColor, toHex } from './color.mjs';
+import { componentId } from './ids-format.mjs';
 
 const VD = 'vuong-design';
 const cmp = (a, b) => a.localeCompare(b, 'en', { numeric: true });
@@ -165,6 +171,8 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
       const name = numbered.get(`${cat}|${key}`);
       if (!name) throw new Error(`primitive ${appPath} is not in the shared design system and has no hub name`);
       const path = `primitive.${cat}.${name}`;
+      // final review C1: never written over a token the hub has (its ledger would be out of step with its tokens.json)
+      if (getAt(T, path)) throw new Error(`primitive ${path} is already in the shared design system with another value: its names.json ledger is out of step with its tokens.json`);
       setAt(T, path, sharedTok(t));
       return path;
     }
@@ -221,12 +229,23 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
       const f = finalPrim(e.path);
       const val = f ? `{${ensure(f)}}` : clone(e.token.$value);
       const v = ext(e.token).var, themes = themesOf(v);
-      const path = c === 'edit-shared' && hubE ? hubE[1].path : it.name;
+      let path = c === 'edit-shared' && hubE ? hubE[1].path : it.name;
       const prev = c === 'edit-shared' && hubE ? ext(hubE[1].token) : {};
       const merged = { ...prev.themes, ...themes };
-      const o = { $type: e.token.$type, $value: val, $extensions: { [VD]: { ...(v !== undefined ? { var: v } : {}), ...(Object.keys(merged).length ? { themes: merged } : {}), src: 'shared' } } };
-      if (e.token.$type === undefined) delete o.$type;
-      setAt(T, path, o);
+      const mk = (p) => {
+        // a role with no CSS variable stored under another path keeps the app's path to be matched by (hub-compare roles)
+        const ap = v === undefined ? prev.appPath ?? (p !== it.name ? it.name : undefined) : undefined;
+        const o = { $type: e.token.$type, $value: val, $extensions: { [VD]: { ...(v !== undefined ? { var: v } : {}), ...(Object.keys(merged).length ? { themes: merged } : {}), ...(ap !== undefined ? { appPath: ap } : {}), src: 'shared' } } };
+        if (e.token.$type === undefined) delete o.$type;
+        return o;
+      };
+      // final review C1: a promoted role never replaces another role of the hub at its path (another app's: roles are
+      // matched by var): it takes the next free name, <path>-2, -3 ... (as a non-ledger primitive)
+      if (c === 'promote' && getAt(T, path) && JSON.stringify(getAt(T, path)) !== JSON.stringify(mk(path))) {
+        const seg = it.name.split('.'), last = seg.pop(), m = /^(.*)-(\d+)$/.exec(last), stem = m ? m[1] : last;
+        for (let i = 2; getAt(T, path); i++) path = [...seg, `${stem}-${i}`].join('.');
+      }
+      setAt(T, path, mk(path));
       hubRolePath.set(it.id, path);
     } else if (hubE) hubRolePath.set(it.id, hubE[1].path);
   }
@@ -240,6 +259,7 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
     }
     if (p.startsWith('role.')) {
       const path = stripAppPrefix(p, app);
+      if (hubRolePath.has(`role:${path}`)) return hubRolePath.get(`role:${path}`);
       const e = [...roles(appTokens, app, false).values()].find((x) => x.path === path);
       const h = e && roles(T, app, true).get(roleKey(e));
       return h ? h.path : path;
@@ -270,7 +290,7 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
       const spec = specOf(mine);
       bound.clear(); collect(spec.template);
       for (const b of [...bound].sort(cmp)) if (!getAt(T, b)) throw new Error(`component ${it.name} binds ${b}, which the shared design system will not contain after this apply`);
-      const e = { v: 1, name: it.name, id: `C-${it.name}`, decl: { kind: mine.kind ?? null, axes: [...(mine.axes || [])] }, sig: cmpSignature(spec), spec, by: app, states: stateIds(mine) };
+      const e = { v: 1, name: it.name, id: componentId(it.name, new Set()), decl: { kind: mine.kind ?? null, axes: [...(mine.axes || [])] }, sig: cmpSignature(spec), spec, by: app, states: stateIds(mine) };
       hubComps[it.name] = e; compFile(it.name, e);
     } else if (c === 'merge-states' && mine && hubComps[it.name]) {
       const prev = hubComps[it.name], states = [...new Set([...(prev.states || []), ...stateIds(mine)])].sort();

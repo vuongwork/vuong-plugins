@@ -122,3 +122,14 @@ test('plan 14 Task 11: a private typography primitive (aliases under primitive.<
   assert.deepEqual(ids(before), ids(afterShare));
   assert.ok(afterShare.every((i) => i.group === 'same'));
 });
+
+test('final fix I3: a private primitive bind (primitive.A2.color.c01) signs like a shared one; the app code does not count', () => {
+  const t = (p) => btn({ template: node('button', [], { bind: { bg: p } }) });
+  assert.equal(cmpSignature(t('primitive.A2.color.c01'), 'A2'), cmpSignature(t('primitive.color.c05')));
+  assert.equal(cmpSignature(t('primitive.A2.color.c01'), 'A2'), cmpSignature(t('primitive.A3.color.c01'), 'A3'));
+  assert.equal(cmpSignature(t('primitive.A2.font.size.14'), 'A2'), cmpSignature(t('primitive.font.size.16')));
+  // compareHub: the same structure bound to a private primitive is Same, not "the structure differs"
+  const hub = hubOf(tk({}), { Button: { name: 'Button', sig: cmpSignature(t('primitive.color.c05')), states: ['default', 'hover'] } });
+  const r = compareHub({ app: 'A2', tokens: tk({}), components: [t('primitive.A2.color.c01')] }, hub);
+  assert.equal(one(r, 'component:Button').group, 'same');
+});

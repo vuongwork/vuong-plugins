@@ -6,11 +6,13 @@
 // The project needs "shared" (the hub folder) and "app" (its code). Reads <out>/tokens.json, components.json,
 // token-map.json, spec-norm-<screen>.json, names.json and the hub (a missing hub folder is an empty hub: every item New, the
 // case of the first app). Writes ONLY <out>/shared.json (R14-2):
-//   { "v": 1, "app", "hub": <hubSig of the hub folder at compare ('empty' when missing)>, "items": [Item], "open": <n> }
-//   Item = compareHub item (hub-compare.mjs); open = how many items still ask for an answer (openItems with the saved
-//   vd-shared-choices.json next to the project file). The hub is never written here (the review page writes it, Task 8).
+//   { "v": 1, "app", "hub": <hubSig of the hub folder at compare ('empty' when missing)>, "items": [Item], "decide": <d>,
+//     "confirm": <c> }
+//   Item = compareHub item (hub-compare.mjs); with the saved vd-shared-choices.json next to the project file
+//   (hub-choices.mjs openCounts, final review I6): decide = items with no default and no answer (Different), confirm =
+//   items with a default never saved for this value (Same / New). The hub is never written here (the review page, Task 8).
 // Exit codes: 0 done; 1 compareHub reported errors (listed, no shared.json written); 2 usage / setup error.
-// Last line: shared: <s> same, <n> new, <d> different (<o> to decide): answer.mjs --project <p> --shared
+// Last line: shared: <s> same, <n> new, <x> different (<d> to decide, <c> to confirm): answer.mjs --project <p> --shared
 //
 // enrichComponents(components, { specs, map }) -> [component with `template`]: compareHub and the hub work on components with a
 //   structure tree, components.json has only the template position. template = { t, kind?, bind?, kids } of the subtree of
@@ -28,7 +30,7 @@ import { parseArgs } from 'node:util';
 import { readProject } from './project-file.mjs';
 import { readHub, hubSig } from './hub.mjs';
 import { compareHub } from './hub-compare.mjs';
-import { readChoices, openItems, CHOICES_FILE, CHOICE_DEFAULT } from './hub-choices.mjs';
+import { readChoices, openItems, openCounts, CHOICES_FILE, CHOICE_DEFAULT } from './hub-choices.mjs';
 import { readLedger } from './names-ledger.mjs';
 import { ledgerFromTokens } from './tokens.mjs';
 import { themeColors } from './figma-vars.mjs';
@@ -145,10 +147,10 @@ export async function main(argv, deps = {}) {
       for (const e of r.errors) err(`error: ${e}`);
       return 1;
     }
-    const open = openItems(r.items, readChoices(join(project.dir, CHOICES_FILE))).length;
-    writeFileSync(join(project.out, 'shared.json'), json({ v: 1, app: a.app, hub: hubSig(project.shared), items: r.items, open }));
+    const { decide, confirm } = openCounts(r.items, readChoices(join(project.dir, CHOICES_FILE)));
+    writeFileSync(join(project.out, 'shared.json'), json({ v: 1, app: a.app, hub: hubSig(project.shared), items: r.items, decide, confirm }));
     const n = (g) => r.items.filter((i) => i.group === g).length;
-    log(`shared: ${n('same')} same, ${n('new')} new, ${n('diff')} different (${open} to decide): answer.mjs --project ${o.project} --shared`);
+    log(`shared: ${n('same')} same, ${n('new')} new, ${n('diff')} different (${decide} to decide, ${confirm} to confirm): answer.mjs --project ${o.project} --shared`);
     return 0;
   } catch (e) {
     if (e instanceof UsageError) { err(`error: ${e.message}\n${SHARED_USAGE}`); return 2; }

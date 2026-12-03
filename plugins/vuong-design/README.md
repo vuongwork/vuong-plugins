@@ -310,8 +310,11 @@ comes with phase 14b; this release covers the files, the steps and the review pa
    A value of a shared item the app chose to share wins over the HTML (the hub wins, shown in `design-system.html`
    "changes" with source shared design system); a value near a hub colour is asked with the hub value first.
 2. `shared.mjs --project <p>` compares the app with the hub and writes `<out>/shared.json` (items Same / New /
-   Different: primitives by value, roles by CSS variable, components by structure signature and states). Nothing is
-   written to the hub. A missing hub is empty: every item New (the first app).
+   Different: primitives by value, roles by CSS variable, components by structure signature and states) with two
+   numbers, `<d> to decide` (Different items with no answer) and `<c> to confirm` (items with a default never saved).
+   Nothing is written to the hub. A missing hub is empty: every item New (the first app); its review page then offers
+   "Create the shared design system from this one" (every New item set to "Add it to the shared design system", each one
+   can still be changed).
 3. `answer.mjs --project <p> --shared` serves the review page (square corners, radios, "Not answered"; Submit lists
    what is not answered). Same: "Use the shared one" (default) or "Keep it private to this app"; New: "Keep it private to
    this app" (default) or "Add it to the shared design system"; Different: no default, "Keep it private to this app (name
@@ -321,14 +324,20 @@ comes with phase 14b; this release covers the files, the steps and the review pa
    binds with it. Submit writes the hub and `vd-shared-choices.json` next to the project file (the choices are kept per
    item and value: a later run asks only for new or changed items).
 4. next.mjs then asks for ds again when the choices change what ds merged, and for `shared.mjs` again (the page does
-   not rewrite `shared.json`). The step is done when `shared.json` is newer than `report.json` and the choices, and
-   nothing is left to decide.
+   not rewrite `shared.json`). The step is done when `shared.json` is newer than `report.json` and the choices, the page
+   was submitted once (`vd-shared-choices.json` exists: Submit registers the app in `apps.json`) and nothing is left to
+   decide; items to confirm keep their defaults and do not hold the step.
 
-**Rules.** Hub writes are guarded by `hub.lock`: a page opened before another app's Submit is refused (409, naming that
-app); next.mjs then asks for ds of this app again, then the compare (§8). After a shared change, another app's ds is out
-of date only when an item it uses changed (`next.mjs` `sharedChanges`: a used token whose value or hub theme differs
-from its merged `tokens.json`, a used component whose hub signature or states changed): next.mjs prints "the shared
-design system changed (by A2)"; an app none of whose items changed stays up to date. Decision C: a shared name may not
+**Rules.** A hub change under an open page is detected through `hub.lock`, not prevented: the Submit of a page opened
+before another app's Submit (or before ds of this app ran again) is refused (409) with "the shared design system changed
+(last change by A2): run ds of this app again, then node core/next.mjs"; a page opened or reloaded then shows the same
+line and no Submit (§8). The hub never overwrites a token of another app: a promoted role whose path is taken gets the
+next free name (`-2`, `-3` ...). After a shared change, another app's ds is out
+of date only when an item it uses changed (`next.mjs` `sharedChanges`: a used token whose hub value or hub theme values
+differ from those recorded at its last compare in `shared.json`, a used component whose hub signature or states
+changed): next.mjs prints "the shared design system changed (by A2)"; an app none of whose items changed stays up to
+date. A theme value the hub changed in a role the app shares replaces the app's own and is listed in
+`design-system.html` (HUB-THEME). Decision C: a shared name may not
 start with `<code>-` or `<code>/` of an app of the hub (refused by the compare). Decision H: `apps.json` refuses an app
 code that is a contract ID prefix (`REQ`, `AC`, `NFR`, `ADR`, `SCR`, `API`, `TBL`, `RULE`, `MSG`, `TC`, `Q`, any case) or
 that another project already uses. Decision I: colour and shadow names come from ledgers (the hub's for shared
@@ -346,7 +355,7 @@ that); deleting a shared item or making it private again (an item no app uses an
 |---|---|
 | `shared.mjs` per app (its `main()` in the test process, Node start not included; reads the ds output and the hub, compares, writes `shared.json`) | 3.1-5.6 ms per call, 21 calls (7 per run) |
 | `affectedScreens` for one shared colour (`role:role.color-primary`), 4 apps in `apps.json` | 2.6-3.6 ms |
-| screens to run ds again after A2 changed the shared primary colour | 3 (A1: A1-01, A1-02, A1-03); A3 (does not use it) and A4 (kept its own primary colour) 0, next.mjs says they are up to date |
+| apps to run ds again after A2 changed the shared primary colour (ds re-runs the whole app) | A1 (the colour is on 3 of its screens: A1-01, A1-02, A1-03, `affectedScreens`); A3 (does not use it) and A4 (kept its own primary colour) not, next.mjs says they are up to date |
 | the same on a real project with many screens, and `shared.mjs` as a CLI (with Node start) | Chưa có thông tin |
 
 ## Acceptance

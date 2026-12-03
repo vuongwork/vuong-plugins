@@ -1124,7 +1124,9 @@ test('next: shared: compare not run -> shared.mjs; open Different -> answer.mjs 
   r = nextSteps(s.project());
   assert.equal(r.next.id, 'shared');
   assert.match(r.next.cmd, /answer\.mjs"? --project .* --shared$/);
-  assert.match(r.next.why, /2 items to decide/);
+  // final fix I6: as the page counts: the Different item is to decide, the Same one (a default, never saved) to confirm
+  assert.match(r.next.why, /1 item to decide, 1 to confirm/);
+  assert.match(r.steps.at(-1).note, /1 item to decide, 1 to confirm/);
   // an older compare than the ds run: compare again
   age(join(s.out, 'shared.json'), 1900);
   assert.match(nextSteps(s.project()).next.cmd, /shared\.mjs"? --project/);
@@ -1249,4 +1251,24 @@ test('fix round 1: the hub changed an item this app uses (themes): judged agains
   r = nextSteps(s.project());
   assert.equal(step(r, 'ds').done, true, JSON.stringify(r.next));
   assert.equal(step(r, 'shared').done, true, JSON.stringify(r.next));
+});
+
+test('final fix I6: the shared step waits for one Submit (the choices file) even with nothing to decide; then defaults are enough', async () => {
+  const { hubSig } = await import('../core/hub.mjs');
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  const s = await sharedStage();
+  const same = { id: 'role:role.color-surface', kind: 'role', group: 'same', name: 'role.color-surface', app: '#ffffff', hub: '#ffffff' };
+  const neu = { id: 'role:role.ink', kind: 'role', group: 'new', name: 'role.ink', app: '#222222', hub: null };
+  age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: hubSig(s.hubDir), items: [same, neu], decide: 0, confirm: 2 }), 2500);
+  let r = nextSteps(s.project());
+  assert.equal(r.next.id, 'shared');
+  assert.match(r.next.cmd, /answer\.mjs"? --project .* --shared$/);
+  assert.match(r.next.why, /0 items to decide, 2 to confirm/);
+  assert.match(r.next.why, /Submit once/);
+  // saved once (only the Same item recorded): the New item keeps its default, the step is done
+  writeChoices(join(s.d, CHOICES_FILE), { choices: { [same.id]: choiceRecord(same, 'shared') } });
+  age(join(s.d, CHOICES_FILE), 2400);
+  r = nextSteps(s.project());
+  assert.equal(r.steps.find((x) => x.id === 'shared').done, true, JSON.stringify(r.next));
+  assert.match(r.steps.find((x) => x.id === 'shared').note, /1 to confirm/);
 });

@@ -4,7 +4,10 @@
 //
 // renderDsReport({ tokens, entries, questions, coverage, counts?, samples?, crops?, title, generated }) -> HTML string
 //  - tokens: buildTokens().tokens (DTCG, $extensions['vuong-design'] = { uses, nodes, screens, merged?, var?, ... }).
-//  - hubPending (plan 14): hub values not applied yet (sharedDesign pending), listed under Changes applied.
+//  - hubPending (plan 14): hub values not applied yet (sharedDesign pending), listed under Changes applied; a typography /
+//    shadow value written 'key: value, ...' (final review M3).
+//  - hubThemes (final review M8): theme values of the app a theme-only hub win replaced (sharedDesign themeWins), listed
+//    under Changes applied (HUB-THEME: token, mode, this app → shared).
 //  - entries / counts: normalize() entries and counts (counts = kept decisions per code, optional).
 //  - questions: normalize() questions, plus coverage projectQuestions() (code PROJECT, the §8.4 confirmations).
 //  - coverage: coverage() result { items, contrast, touch, summary, vars } (R79: vars gives one line on CSS variable
@@ -419,7 +422,15 @@ const imgSrc = (s) => {
   return `data:${mime};base64,${readFileSync(s).toString('base64')}`;
 };
 
-function renderChanges(entries, counts, crops, hubPending = []) {
+// final review M3: a typography / shadow value (an object, a list, or its JSON text) as 'key: value, ...'
+function hubValue(v) {
+  if (typeof v === 'string' && /^[[{]/.test(v.trim())) { try { return hubValue(JSON.parse(v)); } catch { return v; } }
+  if (Array.isArray(v)) return v.map(hubValue).join('; ');
+  if (v && typeof v === 'object') return Object.entries(v).map(([k, x]) => `${k}: ${hubValue(x)}`).join(', ');
+  return String(v ?? '');
+}
+
+function renderChanges(entries, counts, crops, hubPending = [], hubThemes = []) {
   const applied = entries.filter((e) => e.status === 'auto' || e.status === 'answered');
   const cropOf = new Map();
   for (const c of crops || []) if (c && c.entry) cropOf.set(c.entry, c);
@@ -441,7 +452,12 @@ function renderChanges(entries, counts, crops, hubPending = []) {
   if (hubPending && hubPending.length) {
     parts.push(`<details class="code-group" open><summary><h3><span class="code">HUB</span> ${plural(hubPending.length, 'value')} of the shared design system not applied yet</h3></summary>` +
       `<p>Source: shared design system. ${hubPending.some((x) => x.reason === 'figma-source') ? 'The screens of this app are in Figma: the shared value is applied by editing their nodes (a later part of the plugin), not by this run.' : 'This kind of value is not applied by this run.'}</p>` +
-      `<div class="wrap"><table><tr><th>token</th><th>this app → shared</th></tr>${hubPending.map((x) => `<tr><td><code>${esc(x.path || x.item)}</code></td><td class="v">${esc(x.from)} → ${esc(x.to)}</td></tr>`).join('')}</table></div></details>`);
+      `<div class="wrap"><table><tr><th>token</th><th>this app → shared</th></tr>${hubPending.map((x) => `<tr><td><code>${esc(x.path || x.item)}</code></td><td class="v">${esc(hubValue(x.from))} → ${esc(hubValue(x.to))}</td></tr>`).join('')}</table></div></details>`);
+  }
+  if (hubThemes && hubThemes.length) {
+    parts.push(`<details class="code-group" open><summary><h3><span class="code">HUB-THEME</span> ${plural(hubThemes.length, 'theme value')} of the shared design system applied</h3></summary>` +
+      '<p>Source: shared design system. This app chose to share these roles; the shared design system changed only their theme values, so they replace this app\'s own.</p>' +
+      `<div class="wrap"><table><tr><th>token</th><th>mode</th><th>this app → shared</th></tr>${hubThemes.map((x) => `<tr><td><code>${esc(x.path)}</code></td><td>${esc(x.mode)}</td><td class="v">${esc(x.from)} → ${esc(x.to)}</td></tr>`).join('')}</table></div></details>`);
   }
   const kept = Object.entries(counts || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]));
   if (kept.length) {
@@ -670,7 +686,7 @@ ${NAV_JS}</script>` +
     fileLock('node core/answer.mjs --project <vd-project.json>', '#answerbar button,#questions input');
 }
 
-export function renderDsReport({ tokens = {}, entries = [], questions = [], coverage = null, counts = null, samples = {}, crops = [], title = 'Design system proposal', generated = '', answer = null, hubPending = [] } = {}) {
+export function renderDsReport({ tokens = {}, entries = [], questions = [], coverage = null, counts = null, samples = {}, crops = [], title = 'Design system proposal', generated = '', answer = null, hubPending = [], hubThemes = [] } = {}) {
   const ix = { ...indexTokens(tokens), open: openSet(entries) };
   const toc = [['questions', 'Questions'], ['colours', 'Colours'], ['spacing', 'Spacing'], ['radius', 'Radius'], ['type', 'Type'], ['shadows', 'Shadows'], ['changes', 'Changes'], ['coverage', 'Coverage']]
     .map(([id, l]) => `<a href="#${id}">${l}</a>`).join('');
@@ -693,7 +709,7 @@ ${renderSpacing(ix)}
 ${renderRadius(ix)}
 ${renderType(ix, samples || {})}
 ${renderShadows(ix)}
-${renderChanges(entries, counts, crops, hubPending)}
+${renderChanges(entries, counts, crops, hubPending, hubThemes)}
 ${renderCoverage(coverage)}
 ${BRAND_FOOT}
 ${answerBar(questions, answer) || `<script>${NAV_JS}</script>`}

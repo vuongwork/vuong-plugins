@@ -100,12 +100,13 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
   const pairs = items.map(({ screen, spec }) => ({ screen, spec }));
   const inv = inventory(pairs);
   let norm = shared ? normalize(inv, rules, { hub: { colors: hubColors(shared.hub, shared.app) } }) : normalize(inv, rules);
-  let tokOpts = { ledger }, hubPending = null;
+  let tokOpts = { ledger }, hubPending = null, hubThemes = null;
   if (shared) {
     const sd = sharedDesign(inv, norm.entries, { names, ledger, ...shared, questions: norm.questions });
     norm = { ...norm, entries: sd.entries, questions: sd.questions };
     tokOpts = sd.tokOpts;
     hubPending = sd.pending;
+    hubThemes = sd.themeWins;
   }
   const targets = {};
   for (const { screen, spec } of pairs) targets[String(screen.id ?? screen.name)] = applyNorm(spec, norm.entries, String(screen.id ?? screen.name));
@@ -117,7 +118,7 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
   const draft = rulesTemplate(questions);
   // answers to the §8.4 confirmations are no normalize question: not stale
   const stale = norm.stale.filter((k) => !pq.some((q) => q.key === k));
-  return { inv, norm, targets, built, cov, questions, draft, stale, ledger, tokOpts, hubPending };
+  return { inv, norm, targets, built, cov, questions, draft, stale, ledger, tokOpts, hubPending, hubThemes };
 }
 
 // plan 14: the colour values of the shared design system (HUB_NEAR questions)
@@ -125,7 +126,7 @@ const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : 
 
 // plan 14 (spec §13, decisions G and I, R14-5): the design system of an app with a shared design system. Pure.
 // sharedDesign(inv, entries, { names, ledger, app, hub, choices, themes, figma, questions })
-//   -> { entries, pending, tokOpts, items, questions }
+//   -> { entries, pending, tokOpts, items, questions, themeWins }
 //   entries / questions = normalize() output; hub = readHub(); choices = readChoices() (vd-shared-choices.json); themes =
 //   { mode: { '--var': value } } of the project's theme pages; figma = a Figma-source app.
 //   1. The app tokens are built and compared with the hub (compareHub). The hub wins for a role item that is Different
@@ -148,6 +149,8 @@ const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : 
 //      is the old hub value, or the hub value the review page saved after an earlier win (the shared step compares the
 //      app's own values, so the page saves { value: own, hub: hub value, choice: 'shared' }).
 //   items = the compare of step 2. A saved choice is looked up by the item id, for a role also by role:<hub path>.
+//   themeWins (final review M8) = [{ path, mode, from, to }]: every theme value of the app a theme-only hub win replaced
+//   (from = the app's own value, to = the hub's); design-system.html lists them under Changes applied (HUB-THEME).
 export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub, choices = {}, themes = {}, figma = false, questions = null } = {}) {
   const H = hub && hub.exists ? hub : { exists: false, tokens: null, components: {}, apps: [] };
   const saved = (choices && choices.choices) || choices || {};
@@ -202,7 +205,7 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
   const choice = (it) => (open.has(it.id) ? CHOICE_DEFAULT(it) : resolved[it.id].choice);
   const hubPrims = primitives(H.tokens, app), appPrims = primitives(b1.tokens, app);
   const hubAt = (p) => { const t = String(p).split('.').reduce((g, k) => (g && typeof g === 'object' ? g[k] : undefined), H.tokens); return t && typeof t === 'object' && '$value' in t ? t : null; };
-  const paths = {}, themeOf = {}, values = {}, inject = {}, own = {};
+  const paths = {}, themeOf = {}, values = {}, inject = {}, own = {}, themeWins = [];
   // a hub token and every token it aliases (typography parts, its line height token)
   const take = (p) => {
     const t = hubAt(p);
@@ -233,6 +236,8 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
           if (x !== undefined) appThemes[m] = Array.isArray(x) ? toHex({ r: x[0], g: x[1], b: x[2], a: x[3] ?? 1 }) : hexish(x);
         }
         own[h.path] = { appValue: w.mode ? hexish(a0.value) : w.app, ...(Object.keys(appThemes).length ? { appThemes } : {}) };
+        // final review M8: a theme-only win replaces the app's own theme values: listed in design-system.html, never silent
+        if (w.mode) for (const m of Object.keys(appThemes)) if (hexish(String(h.themes[m])) !== appThemes[m]) themeWins.push({ path: h.path, mode: m, from: appThemes[m], to: hexish(String(h.themes[m])) });
       }
       if (overrideIds.has(it.id)) {
         const target = aliasPath(h.token.$value);
@@ -251,7 +256,7 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
     });
   }
   const shared = { app, paths, themes: themeOf, ...(Object.keys(values).length ? { values, inject } : {}), ...(Object.keys(own).length ? { own } : {}) };
-  return { entries: he.entries, pending, tokOpts: { ledger, shared }, items, questions: qs };
+  return { entries: he.entries, pending, tokOpts: { ledger, shared }, items, questions: qs, themeWins };
 }
 
 // 0.11.1: the name ledger of a ds output folder: <dir>/names.json; without it, seeded from the tokens.json an earlier
@@ -373,6 +378,7 @@ export const DS_EXT = {
       title: `Design system proposal: ${job.file}`, generated: new Date().toISOString(),
       answer: { rulesPath: state.rulesPath, rules: state.rules },
       ...(ds.hubPending && ds.hubPending.length ? { hubPending: ds.hubPending } : {}),
+      ...(ds.hubThemes && ds.hubThemes.length ? { hubThemes: ds.hubThemes } : {}),
     }));
     // R106: one count everywhere: the questions of questions.json the answer page shows (normalize questions and the
     // PROJECT confirmations), as next.mjs counts them; changes are counted apart (an answer may change many elements,

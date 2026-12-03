@@ -8,7 +8,7 @@ import { main } from '../core/cmp.mjs';
 import { readProject } from '../core/project-file.mjs';
 import { enrichComponents, componentSources, loadApp } from '../core/shared.mjs';
 import { cmpSignature } from '../core/hub-compare.mjs';
-import { assignComponents } from '../core/ids-ledger.mjs';
+import { assignComponents, approveComponents } from '../core/ids-ledger.mjs';
 
 // hand-built IR + modelled spec (as components-report.test.mjs): two classes, btn (Button) and card
 const BG = 'rgb(255, 255, 255)';
@@ -124,4 +124,19 @@ test('the shared step reads a private component by its own name (A2-Card -> Card
   assert.equal((await cli(['--project', a.project])).code, 0);
   assert.deepEqual(readC(a.out).components.map((c) => c.name), ['A2-Card', 'Button']);
   assert.deepEqual(loadApp(readProject(a.project)).components.map((c) => c.name), ['Card', 'Button']);
+});
+
+test('final fix M5: a shared component answered "new" on an unclear match still takes the hub\'s ID', () => {
+  const ir = [{ id: 's1', tree: { id: 'n', kind: 'frame', kids: [] } }];
+  const comp = (name, extra = {}) => ({ name, kind: 'button', variants: [{ props: {}, template: { screen: 's1', node: 'n' } }], ...extra });
+  // two old components with the structure of the new one: the match is asked
+  const old = assignComponents({ components: [comp('X'), comp('Y')] }, null, ir);
+  const r = assignComponents({ components: [comp('Button', { src: 'shared', hubId: 'C-Button-hub' })] }, old, ir);
+  assert.equal(r.pending.length, 1);
+  assert.equal(r.pending[0].want, 'C-Button-hub');
+  const a = approveComponents(r, { matches: { Button: 'new' } });
+  assert.equal(a.components.find((c) => c.key === 'Button').id, 'C-Button-hub');
+  // without hubId the pending record is as in 0.11.1 (no want key)
+  const r0 = assignComponents({ components: [comp('Button')] }, old, ir);
+  assert.equal('want' in r0.pending[0], false);
 });

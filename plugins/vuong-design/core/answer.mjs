@@ -54,12 +54,15 @@
 // "shared" and "app" and <out>/shared.json (shared.mjs). GET /shared -> the page (the hub signature at compare, shared.json.hub,
 // is recorded in it). POST /shared/check -> body { picks: { [item id]: choice }, figmaMode? } -> { open, impact, added }, nothing
 // written. POST /shared/save -> body { sig, picks, figmaMode? }: refused 409 when sig is not shared.json.hub, or when the hub
-// folder changed since (HubLockError message: names the app that changed it); 400 { error, unanswered: [item id] } when an item
+// folder changed since the compare, or ds ran again since (report.json or tokens.json newer than shared.json): the one
+// message hub.mjs hubChangedMessage (names the app that changed the hub last: hub.lock by), the same the page shows as a
+// banner (with Submit disabled) when it is opened or reloaded then; the page offers "Create the shared design system from
+// this one" when the hub has no token yet (the first app); 400 { error, unanswered: [item id] } when an item
 // with no default (Different) has no pick, or the hub has no figma.mode and figmaMode (file | library) is missing, or the choices
 // are not allowed; nothing is written then. Otherwise hub.mjs writeHub(files, { expectSig, by: app }) (a missing figma.mode is
 // merged into vd-shared.json, other keys kept), the choices file next to the project (writeChoices), and the app ledger to
 // <out>/names.json only when that file exists and its content differs. Reply { saved: true, written: <hub files>, sig }.
-import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -214,6 +217,18 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
       const a = loadApp(sharedProject);
       return { hub, components: Object.fromEntries((a.components || []).map((c) => [c.name, c])), app: a };
     };
+    // final review I4 / M7: why a Submit would be refused now (null: it would not): the hub changed since the compare, or
+    // ds ran again since (report.json / tokens.json newer than shared.json); one message, hub.mjs hubChangedMessage
+    const staleWhy = async (report, hub) => {
+      const { hubSig, hubChangedMessage } = await import('./hub.mjs');
+      const mt = (f) => { try { return statSync(join(dir, f)).mtimeMs; } catch { return 0; } };
+      const by = hub.lock && hub.lock.by;
+      if (hubSig(sharedProject.shared) !== report.hub) return hubChangedMessage(by);
+      const sj = mt('shared.json');
+      if (mt('report.json') > sj || mt('tokens.json') > sj) return hubChangedMessage(by);
+      return null;
+    };
+    const emptyHub = (hub) => !hub.exists || !hub.tokens || !Object.values(hub.tokens).some((g) => g && typeof g === 'object' && Object.keys(g).some((k) => !k.startsWith('$')));
     const cleanPicks = (items, picks) => {
       const ok = {};
       const byId = new Map(items.map((i) => [i.id, i]));
@@ -230,7 +245,7 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
         const still = new Set(openItems(report.items, choices).map((i) => i.id));
         const picks = Object.fromEntries(Object.entries(choices).filter(([id]) => !still.has(id)).map(([id, c]) => [id, c.choice]));
         const st = reviewState({ items: report.items, picks, hub, app: report.app, components });
-        return hubPage({ report, choices, impact: st.impact, sig: report.hub, decl: hub.decl, cmd: sharedCmd || '' });
+        return hubPage({ report, choices, impact: st.impact, sig: report.hub, decl: hub.decl, cmd: sharedCmd || '', first: emptyHub(hub), stale: await staleWhy(report, hub) });
       },
       async check(body) {
         const { reviewState, FIGMA_MODES } = await import('./hub-page.mjs');
@@ -242,15 +257,15 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
       },
       async save(body) {
         const { FIGMA_MODES } = await import('./hub-page.mjs');
-        const { hubSig, writeHub, HubLockError } = await import('./hub.mjs');
+        const { writeHub, HubLockError } = await import('./hub.mjs');
         const { applyChoices } = await import('./hub-apply.mjs');
         const { CHOICE_DEFAULT, writeChoices, CHOICES_FILE } = await import('./hub-choices.mjs');
         const { ledgerJson } = await import('./names-ledger.mjs');
         const report = readReport();
         const { hub, app } = await ctx();
-        const stale = (by) => ({ status: 409, body: { error: `the shared design system changed since this page opened (last change by ${by ?? 'unknown'}): run shared.mjs of this app again` } });
         if (typeof body.sig === 'string' && body.sig !== report.hub) return { status: 409, body: { error: 'shared.json changed since this page opened: reload the page' } };
-        if (hubSig(sharedProject.shared) !== report.hub) return stale(hub.lock && hub.lock.by);
+        const why = await staleWhy(report, hub);
+        if (why) return { status: 409, body: { error: why } };
         const picks = cleanPicks(report.items, body.picks);
         const unanswered = report.items.filter((i) => picks[i.id] === undefined && CHOICE_DEFAULT(i) === undefined).map((i) => i.id);
         const modeSet = hub.decl && hub.decl.figma && FIGMA_MODES.includes(hub.decl.figma.mode);

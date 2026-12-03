@@ -378,6 +378,40 @@ test('R99: a variable value change sent by vars is not a hand edit: every unedit
   assert.deepEqual(ok.cmpEdited, []);
 });
 
+test('R99: screens inside the layout sections and components inside a section are signed again too: nothing reads as edited after the value change', async () => {
+  const { layoutCode } = await import('../core/figma-layout.mjs');
+  const dim = (value) => ({ $type: 'dimension', $value: { value, unit: 'px' } });
+  const toks = (v) => ({ primitive: { space: { gap: dim(v) } } });
+  const sendVars = async (fig, v) => { const out = []; for (const c of varsPayload(toks(v))) out.push(await run(c, fig)); return out; };
+  const walkAll = (p) => p.children.flatMap((c) => c.type === 'SECTION' ? walkAll(c) : [c]);
+  const reflow = (fig) => {
+    for (const p of fig.root.children) for (const c of walkAll(p)) for (const n of c.type === 'COMPONENT_SET' ? c.children : [c]) {
+      const k = n.getSharedPluginData('vuongdesign', 'sig') && (n.children || [])[0];
+      if (k) k.x += 3;
+    }
+  };
+  const s = setup(), fig = makeFakeFigma();
+  await sendVars(fig, 8);
+  await build(s, fig);
+  await run(layoutCode(s.screens.map((x) => ({ screen: x.id, W: x.W })), { page: 'Screens', file: 'f.html' }), fig);
+  const cp = page(fig, 'Components'), sec = fig.createSection(); // a component the user put in a section
+  sec.name = 'Mine'; cp.appendChild(sec);
+  const inSec = cp.children.find((n) => n.type !== 'SECTION' && n.getSharedPluginData('vuongdesign', 'sig'));
+  sec.appendChild(inSec);
+  const inSections = walkAll(page(fig, 'Screens')).filter((n) => n.parent.type === 'SECTION').length;
+  assert.equal(inSections, 2, 'the layout put both screens in sections');
+  const v = (await fig.variables.getLocalVariablesAsync())[0], set = v.setValueForMode;
+  v.setValueForMode = function (...a) { reflow(fig); return set.apply(this, a); };
+  const vr = await sendVars(fig, 12);
+  assert.deepEqual(vr[0].errors, []);
+  assert.equal(vr[0].signed.edited, 0, JSON.stringify(vr[0].signed));
+  assert.ok(vr[0].signed.again >= 3, JSON.stringify(vr[0].signed)); // 2 screens + the component in the section
+  const cm = []; for (const b of s.cmpBatches) cm.push(await run(b.code, fig));
+  const sc = []; for (const b of s.batches) sc.push(await run(b.code, fig));
+  assert.deepEqual(sc.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), []);
+  assert.deepEqual(cm.flatMap((r) => r.screens.filter((x) => x.edited).map((x) => x.screen)), []);
+});
+
 test('R99: only the screen and component pages are loaded; a signature pass that fails is a warning, the values still change', async () => {
   const tok = (v) => ({ primitive: { space: { gap: { $type: 'dimension', $value: { value: v, unit: 'px' } } } } });
   const s = setup(), fig = makeFakeFigma();

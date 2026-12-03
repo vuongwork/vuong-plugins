@@ -13,7 +13,7 @@
 //   private, Different none).
 // withDependencies(items, picks, components) -> { picks, added }: picks = { [item id]: choice }; components = { [name]:
 //   enriched component } (template node tree { tag|t, kids, bind: { slot: token path } }, variants[].bind, bind). A component
-//   picked `promote` forces `promote` on every New role / primitive token it binds (added = their ids, sorted); a token
+//   picked `promote` or `edit-shared` forces `promote` on every New role / primitive token it binds (added = their ids, sorted); a token
 //   already `promote` is not added again. Tokens bound by those tokens (role -> primitive) are not followed here.
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -78,7 +78,7 @@ export function withDependencies(items, picks, components = {}) {
   const added = [];
   const byId = new Map(items.map((i) => [i.id, i]));
   for (const [id, choice] of Object.entries(picks).sort((a, b) => cmp(a[0], b[0]))) {
-    if (choice !== 'promote' || !id.startsWith('component:')) continue;
+    if ((choice !== 'promote' && choice !== 'edit-shared') || !id.startsWith('component:')) continue;
     const c = components[id.slice('component:'.length)];
     if (!c) continue;
     for (const p of bindsOf(c)) {

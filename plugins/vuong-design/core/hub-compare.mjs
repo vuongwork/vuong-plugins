@@ -113,11 +113,18 @@ function flat(tokens) {
   return { all, resolve };
 }
 
+// the category of a primitive path as tokens.mjs lists it ('color', 'space', 'font.size', ...); the app segment of a private
+// primitive (primitive.A2.font.size.14) is skipped
+export function primCat(path, app) {
+  const seg = String(path).split('.');
+  const s = seg[1] === app && seg.length > 3 ? [seg[0], ...seg.slice(2)] : seg;
+  return s[1] === 'font' && s.length > 3 ? `font.${s[2]}` : s[1];
+}
+
 export function primitives(tokens, app) {
   const out = new Map();
   for (const [p, t] of leaves((tokens || {}).primitive, ['primitive'])) {
-    const seg = p.split('.');
-    const cat = seg[1] === app ? seg[2] : seg[1];
+    const cat = primCat(p, app);
     if (!cat) continue;
     const val = valueOf({ ...t, __path: p });
     out.set(`primitive:${cat}:${val}`, { name: p, value: val });

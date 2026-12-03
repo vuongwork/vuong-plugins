@@ -28,7 +28,7 @@
 //   compare of the app with the hub AFTER this apply (an item now Same is recorded `shared`, so the next run does not ask again).
 // app.primLedger = the app's primitive ledger, unchanged: its names (a promoted value too) stay, so a later run keeps the
 //   names of the app's own primitives (§13).
-import { compareHub, cmpSignature, primitives, roles, valueOf, stripAppPrefix } from './hub-compare.mjs';
+import { compareHub, cmpSignature, primitives, primCat, roles, valueOf, stripAppPrefix } from './hub-compare.mjs';
 import { CHOICE_DEFAULT, CHOICE_OPTIONS, withDependencies, choiceRecord } from './hub-choices.mjs';
 import { emptyLedger, issueNames, formatName, ledgerJson } from './names-ledger.mjs';
 import { registerApp } from './hub-apps.mjs';
@@ -59,7 +59,7 @@ function setAt(tokens, path, tok) {
 const sortDeep = (o) => (isTok(o) || !o || typeof o !== 'object' ? o
   : Object.fromEntries(Object.keys(o).sort(cmp).map((k) => [k, k.startsWith('$') ? o[k] : sortDeep(o[k])])));
 const stripApp = (p, app) => { const s = p.split('.'); return (s[1] === app && s.length > 2 ? [s[0], ...s.slice(2)] : s).join('.'); };
-const catOf = (path, app) => stripApp(path, app).split('.')[1];
+const catOf = primCat;
 
 export function stateIds(c) {
   if (Array.isArray(c.states)) return c.states.map((s) => (typeof s === 'string' ? s : s.state)).sort();
@@ -190,8 +190,18 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
       setAt(T, path, sharedTok(t));
       return path;
     }
-    const path = stripApp(appPath, app);
-    if (!getAt(T, path)) setAt(T, path, sharedTok(t));
+    // not a ledger category: the same value already in the hub wins (any path); else the stripped path, or the next free
+    // name of that path when another value holds it (tokens.mjs: <name>-2, -3 ...). Never overwrites, never drops.
+    const cand = sharedTok(t);
+    const base = stripApp(appPath, app);
+    const have = hubIdx().get(`primitive:${cat}:${valueOf({ ...cand, __path: base })}`);
+    if (have) return have.name;
+    let path = base;
+    if (getAt(T, path)) {
+      const seg = base.split('.'), last = seg.pop(), m = /^(.*)-(\d+)$/.exec(last), stem = m ? m[1] : last;
+      for (let i = 2; getAt(T, path); i++) path = [...seg, `${stem}-${i}`].join('.');
+    }
+    setAt(T, path, cand);
     return path;
   };
   const sharedTok = (t) => {
@@ -247,12 +257,19 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
   const hubNameOf = (p) => {
     if (p.startsWith('primitive.')) {
       const t = getAt(appTokens, p);
-      const have = t && LEDGER[catOf(p, app)] ? hubIdx().get(valueId(p, appTokens, app)) : null;
+      const have = t ? hubIdx().get(valueId(p, appTokens, app)) : null;
       return have ? have.name : stripApp(p, app);
     }
-    return /^(role|component)\./.test(p) ? stripAppPrefix(p, app) : p;
+    if (p.startsWith('role.')) {
+      const path = stripAppPrefix(p, app);
+      const e = [...roles(appTokens, app, false).values()].find((x) => x.path === path);
+      const h = e && roles(T, app, true).get(roleKey(e));
+      return h ? h.path : path;
+    }
+    return /^component\./.test(p) ? stripAppPrefix(p, app) : p;
   };
-  const remapBind = (b) => (b ? Object.fromEntries(Object.entries(b).map(([k, v]) => [k, typeof v === 'string' ? hubNameOf(v) : v])) : b);
+  const bound = new Set();
+  const collect = (n) => { for (const v of Object.values((n && n.bind) || {})) if (typeof v === 'string' && /^(role|primitive)\./.test(v)) bound.add(v); for (const k of (n && n.kids) || []) collect(k); };  const remapBind = (b) => (b ? Object.fromEntries(Object.entries(b).map(([k, v]) => [k, typeof v === 'string' ? hubNameOf(v) : v])) : b);
   const remapNode = (n) => {
     if (!n || typeof n !== 'object') return n;
     const o = { ...n };
@@ -273,6 +290,8 @@ export function applyChoices({ hub, app, project, items, picks = {}, today } = {
     const c = chosen[it.id], mine = compByName[it.name];
     if ((c === 'promote' || c === 'edit-shared') && mine) {
       const spec = specOf(mine);
+      bound.clear(); collect(spec.template);
+      for (const b of [...bound].sort(cmp)) if (!getAt(T, b)) throw new Error(`component ${it.name} binds ${b}, which the shared design system will not contain after this apply`);
       const e = { v: 1, name: it.name, id: `C-${it.name}`, decl: { kind: mine.kind ?? null, axes: [...(mine.axes || [])] }, sig: cmpSignature(spec), spec, by: app, states: stateIds(mine) };
       hubComps[it.name] = e; compFile(it.name, e);
     } else if (c === 'merge-states' && mine && hubComps[it.name]) {

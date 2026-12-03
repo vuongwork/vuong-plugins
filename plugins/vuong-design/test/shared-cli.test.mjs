@@ -189,7 +189,7 @@ test('applyChoices: a promoted role brings its primitive and its theme values', 
 });
 
 test('applyChoices: merge-states adds the state to components/<name>.json', () => {
-  const A1 = side('A1', { prims: {}, roles: {}, comps: [btn()] });
+  const A1 = side('A1', { prims: { c01: '#1a73e8' }, roles: { 'color-primary': role('primitive.color.c01', { var: '--color-primary' }) }, comps: [btn()] });
   const f = run('A1', EMPTY, A1);
   const hub = asHub(applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' }).files);
   const more = btn({ variants: [{ props: { state: 'default' } }, { props: { state: 'hover' } }, { props: { state: 'focus' } }] });
@@ -239,4 +239,86 @@ test('applyChoices: decision C: a shared name with an app prefix is refused, not
   const hub = { ...EMPTY, exists: true, apps: [{ app: 'A1', project: '../a1/vd-project.json', uses: {} }] };
   const cmp = compareHub({ app: 'A2', tokens: A2.tokens, components: A2.components, themes: {}, share: [] }, hub);
   assert.throws(() => applyChoices({ hub, app: 'A2', project: A2, items: cmp.items, picks: { 'component:A1-Card': 'promote' }, today: '2026-12-03' }), /A1-Card.*prefix/);
+});
+
+// ---- fix round 1 ---------------------------------------------------------------------------------------------------
+
+const fam = (v) => ({ $type: 'fontFamily', $value: v });
+const withGroups = (tokens, groups) => { for (const [g, o] of Object.entries(groups)) { const [a, b] = g.split('.'); (tokens.primitive[a] ||= {}); if (b) tokens.primitive[a][b] = o; else tokens.primitive[a] = o; } return tokens; };
+
+test('fix 1: a promoted primitive whose path is taken by another value gets the next free name, never overwrites', () => {
+  const A1 = side('A1', {}); withGroups(A1.tokens, { 'font.family': { 'roboto-2': fam('Roboto Mono') } });
+  const f = run('A1', EMPTY, A1);
+  const hub = asHub(applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' }).files);
+  const A2 = side('A2', { priv: true }); A2.tokens.primitive.A2.font = { family: { 'roboto-2': fam('Roboto Slab') } };
+  const cmp = compareHub({ app: 'A2', tokens: A2.tokens, components: [], themes: {} }, hub);
+  const it = cmp.items.find((i) => i.kind === 'primitive');
+  assert.equal(it.group, 'new');
+  const r = applyChoices({ hub, app: 'A2', project: A2, items: cmp.items, picks: { [it.id]: 'promote' }, today: '2026-12-03' });
+  const t = JSON.parse(r.files['tokens.json']);
+  assert.equal(t.primitive.font.family['roboto-2'].$value, 'Roboto Mono');
+  assert.equal(t.primitive.font.family['roboto-3'].$value, 'Roboto Slab');
+  assert.deepEqual(JSON.parse(r.files['apps.json']).apps.find((a) => a.app === 'A2').uses.tokens, ['primitive.font.family.roboto-3']);
+  assert.equal(r.app.choices[it.id].choice, 'shared');
+});
+
+test('fix 1: a typography primitive promoted with its aliases: the aliases point at the promoted primitives', () => {
+  const A1 = side('A1', {}); withGroups(A1.tokens, { 'font.family': { 'roboto-2': fam('Roboto Mono') } });
+  const f = run('A1', EMPTY, A1);
+  const hub = asHub(applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' }).files);
+  const A2 = side('A2', { priv: true });
+  A2.tokens.primitive.A2.font = { family: { 'roboto-2': fam('Roboto Slab') }, size: { 14: { $type: 'dimension', $value: { value: 14, unit: 'px' } } }, weight: { 400: { $type: 'fontWeight', $value: 400 } }, lineHeight: { 20: { $type: 'dimension', $value: { value: 20, unit: 'px' } } } };
+  A2.tokens.primitive.A2.typography = { 't14-400': { $type: 'typography', $value: { fontFamily: '{primitive.A2.font.family.roboto-2}', fontSize: '{primitive.A2.font.size.14}', fontWeight: '{primitive.A2.font.weight.400}', letterSpacing: '{primitive.A2.font.size.14}', lineHeight: 1.4 }, $extensions: { [VD]: { lineHeightToken: 'primitive.A2.font.lineHeight.20' } } } };
+  const cmp = compareHub({ app: 'A2', tokens: A2.tokens, components: [], themes: {} }, hub);
+  const ty = cmp.items.find((i) => i.name === 'primitive.A2.typography.t14-400');
+  const r = applyChoices({ hub, app: 'A2', project: A2, items: cmp.items, picks: { [ty.id]: 'promote' }, today: '2026-12-03' });
+  const t = JSON.parse(r.files['tokens.json']);
+  const tt = t.primitive.typography['t14-400'];
+  assert.equal(tt.$value.fontFamily, '{primitive.font.family.roboto-3}');
+  assert.equal(t.primitive.font.family['roboto-3'].$value, 'Roboto Slab');
+  assert.equal(tt.$value.fontSize, '{primitive.font.size.14}');
+  assert.equal(tt.$extensions[VD].lineHeightToken, 'primitive.font.lineHeight.20');
+  assert.match(r.files['tokens.css'], /--typography-t14-400: var\(--font-weight-400\) var\(--font-size-14\)\/var\(--font-line-height-20\) var\(--font-family-roboto-3\);/);
+});
+
+test('fix 2: edit-shared on a component forces the New tokens it binds to the hub; the bind names the right hub token', () => {
+  const rp = (a) => ({ 'color-primary': role(a, { var: '--color-primary' }) });
+  const A1 = side('A1', { prims: { c01: '#1a73e8' }, roles: rp('primitive.color.c01'), comps: [btn({ template: node('button', [], { bind: { bg: 'primitive.color.c01' } }) })] });
+  const f = run('A1', EMPTY, A1);
+  const hub = asHub(applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: f.cmp.items, picks: allPromote(f.cmp.items), today: '2026-12-02' }).files);
+  const A2 = side('A2', { prims: { c01: '#ff0000' }, priv: true, comps: [btn({ template: node('button', [node('b')], { bind: { bg: 'primitive.A2.color.c01' } }) })] });
+  const cmp = compareHub({ app: 'A2', tokens: A2.tokens, components: A2.components, themes: {} }, hub);
+  const it = cmp.items.find((i) => i.id === 'component:Button');
+  assert.equal(it.group, 'diff');
+  const r = applyChoices({ hub, app: 'A2', project: A2, items: cmp.items, picks: { [it.id]: 'edit-shared' }, today: '2026-12-03' });
+  const t = JSON.parse(r.files['tokens.json']);
+  assert.equal(t.primitive.color.c02.$value.hex, '#ff0000');
+  assert.equal(JSON.parse(r.files['components/Button.json']).spec.template.bind.bg, 'primitive.color.c02');
+  assert.equal(r.app.choices['primitive:color:#ff0000'].choice, 'shared');
+});
+
+test('fix 2: withDependencies treats edit-shared like promote', async () => {
+  const { withDependencies } = await import('../core/hub-choices.mjs');
+  const items = [{ id: 'component:Button', kind: 'component', group: 'diff', name: 'Button' }, { id: 'role:role.x', kind: 'role', group: 'new', name: 'role.x' }];
+  const r = withDependencies(items, { 'component:Button': 'edit-shared' }, { Button: { template: { t: 'F', bind: { bg: 'role.x' }, kids: [] } } });
+  assert.deepEqual(r.added, ['role:role.x']);
+  assert.equal(r.picks['role:role.x'], 'promote');
+});
+
+test('fix 2: a component going to the hub that binds a token the hub will not contain is refused', () => {
+  const A1 = side('A1', { comps: [btn({ template: node('button', [], { bind: { bg: 'role.ghost' } }) })] });
+  const cmp = compareHub({ app: 'A1', tokens: A1.tokens, components: A1.components, themes: {} }, EMPTY);
+  assert.throws(() => applyChoices({ hub: EMPTY, app: 'A1', project: A1, items: cmp.items, picks: { 'component:Button': 'promote' }, today: '2026-12-03' }), /Button binds role\.ghost.*will not contain/);
+});
+
+test('fix 3: font.size.14 and font.lineHeight.14 are two items, also for an app-private path', async () => {
+  const { primitives } = await import('../core/hub-compare.mjs');
+  const dim = (v) => ({ $type: 'dimension', $value: { value: v, unit: 'px' } });
+  const tokens = { primitive: { font: { size: { 14: dim(14) }, lineHeight: { 14: dim(14) } } }, role: {} };
+  const m = primitives(tokens, 'A2');
+  assert.deepEqual([...m.keys()].sort(), ['primitive:font.lineHeight:14', 'primitive:font.size:14']);
+  const priv = { primitive: { A2: { font: { size: { 14: dim(14) }, lineHeight: { 14: dim(14) } } } }, role: {} };
+  assert.deepEqual([...primitives(priv, 'A2').keys()].sort(), ['primitive:font.lineHeight:14', 'primitive:font.size:14']);
+  const cmp = compareHub({ app: 'A2', tokens: priv, components: [], themes: {} }, { exists: false, components: {}, apps: [] });
+  assert.equal(cmp.items.filter((i) => i.kind === 'primitive').length, 2);
 });

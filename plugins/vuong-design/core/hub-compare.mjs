@@ -1,0 +1,211 @@
+// Compare one app's design system with the shared one (plan 14 Task 5, spec §7.1, §9.1, §13, §15.6). Pure: no file
+// reads, no clock; the hub comes from hub.mjs readHub (or built in memory).
+//
+// cmpSignature(component) -> sha1 hex. A component is a components.json entry plus its template structure:
+//   { kind, axes, props: [{ name, type }], variants: [{ props, bind? }], template?: node, bind? }
+//   node = { tag | t, kind?, kids?: [node], bind?: { <slot>: <token path> }, text?, icon? }.
+//   Hashed: kind, axes and variant prop sets without the `state` axis (states are compared apart, §15.6), props
+//   (name, type), the template structure (tag / kind / kids, recursively) and every bind by role token path (a
+//   primitive binding by its category only: primitive.color.c01 -> primitive:color). A bind value that is not a
+//   token path (a node path of a property bind) is left out. Text and icon refs are left out (§13). Keys sorted.
+// stripAppPrefix(name, app) -> name without the app segment: 'A2/role/color-primary' -> 'role/color-primary',
+//   'role.A2.role.color-primary' (Figma-source R4 path) -> 'role.color-primary'.
+// compareHub({ app, tokens, components, themes, share? }, hub) -> { items: [Item], errors: [string] }
+//   tokens = tokens.json; components = components.json's list (or the file object); themes = { mode: { '--var': value } };
+//   share = names the app proposes to share (default: its component names that do not start with its own prefix).
+//   Item = { id, kind: 'primitive' | 'role' | 'component', group: 'same' | 'new' | 'diff', name, app, hub,
+//            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode? }
+//   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same.
+//   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
+//   token's var is compared with the hub token's var. Hub role token: $extensions['vuong-design'].themes = { mode: value }
+//   (hex). Same = the base value and every theme both sides have are equal; a hub theme the app lacks is listed in
+//   hubThemes (the app takes the hub's value). Components are matched by name: same signature and states = same;
+//   same signature, other state set = diff with `states`; other signature = diff.
+//   errors: decision C (a shared name starts with '<code>-' or '<code>/' of an app of the hub) and one app code
+//   used by two projects.
+import { createHash } from 'node:crypto';
+import { parseColor, toHex } from './color.mjs';
+import { primKey } from './tokens.mjs';
+
+const VD = 'vuong-design';
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const sha1 = (s) => createHash('sha1').update(s).digest('hex');
+const isToken = (o) => o && typeof o === 'object' && ('$value' in o || '$type' in o);
+const extOf = (t) => (t && t.$extensions && t.$extensions[VD]) || {};
+
+function* leaves(o, path) {
+  if (!o || typeof o !== 'object') return;
+  if (isToken(o)) { yield [path.join('.'), o]; return; }
+  for (const [k, v] of Object.entries(o)) if (!k.startsWith('$')) yield* leaves(v, [...path, k]);
+}
+
+export function stripAppPrefix(name, app) {
+  const s = String(name);
+  if (s.startsWith(`${app}/`)) return s.slice(app.length + 1);
+  const parts = s.split('.');
+  if (parts.length > 2 && parts[1] === app) { const rest = parts.slice(2); return [parts[0], ...(rest[0] === parts[0] && rest.length > 1 ? rest.slice(1) : rest)].join('.'); }
+  const slash = s.split('/');
+  if (slash.length > 2 && slash[1] === app) return [slash[0], ...slash.slice(2)].join('/');
+  return s;
+}
+
+// ---- component signature -------------------------------------------------------------------------------------------
+
+const bindKey = (p) => {
+  const s = String(p);
+  const m = /^primitive\.([^.]+)\./.exec(s);
+  if (m) return `primitive:${m[1]}`;
+  return /^(role|component)\./.test(s) ? s : null;
+};
+const bindsOf = (b) => Object.entries(b || {}).map(([k, v]) => [k, bindKey(v)]).filter(([, v]) => v !== null).sort((a, c) => cmp(a[0], c[0]));
+const shape = (n) => {
+  if (!n || typeof n !== 'object') return null;
+  return { t: n.tag ?? n.t ?? null, k: n.kind ?? null, b: bindsOf(n.bind), c: (n.kids || []).map(shape) };
+};
+const propSets = (c) => (c.variants || [])
+  .map((v) => JSON.stringify(Object.entries(v.props || {}).filter(([k]) => k !== 'state').sort((a, b) => cmp(a[0], b[0]))))
+  .sort().filter((x, i, a) => a.indexOf(x) === i);
+
+export function cmpSignature(c) {
+  const tpl = c.template && (c.template.tag !== undefined || c.template.t !== undefined || c.template.kids) ? c.template : null;
+  const o = {
+    kind: c.kind ?? null,
+    axes: [...(c.axes || [])].filter((a) => a !== 'state').sort(),
+    sets: propSets(c),
+    props: (c.props || []).map((p) => [p.name, p.type]).sort((a, b) => cmp(a[0], b[0])),
+    tpl: shape(tpl),
+    bind: [...bindsOf(c.bind), ...(c.variants || []).flatMap((v) => bindsOf(v.bind))].sort((a, b) => cmp(JSON.stringify(a), JSON.stringify(b))),
+  };
+  return sha1(JSON.stringify(o));
+}
+
+const statesOf = (c) => {
+  if (Array.isArray(c.states)) return c.states.map((s) => (typeof s === 'string' ? s : s.state)).sort();
+  const set = new Set();
+  for (const v of c.variants || []) if (v.props && v.props.state) for (const s of String(v.props.state).split('+')) set.add(s);
+  return [...set].sort();
+};
+
+// ---- token values --------------------------------------------------------------------------------------------------
+
+const colorHex = (hex, alpha) => toHex({ ...parseColor(hex), a: alpha ?? 1 });
+function valueOf(tok) {
+  const v = tok.$value;
+  if (v && typeof v === 'object' && typeof v.hex === 'string') return colorHex(v.hex, v.alpha);
+  if (typeof v === 'string' && tok.$type === 'color') { const c = parseColor(v); return c.unparsed !== undefined ? v : toHex(c); }
+  const raw = extOf(tok).raw;
+  if (tok.$type === 'shadow' || /^primitive\.shadow\./.test(tok.__path || '')) return typeof raw === 'string' ? primKey('shadow', raw) : JSON.stringify(v);
+  if (v && typeof v === 'object' && 'value' in v) return String(v.value);
+  return typeof v === 'string' ? v : JSON.stringify(v);
+}
+const norm = (s) => (typeof s === 'string' && /^#[0-9a-f]{3,8}$/i.test(s) ? toHex(parseColor(s)) : s);
+
+function flat(tokens) {
+  const all = new Map(leaves(tokens || {}, []));
+  const resolve = (t, depth = 0) => {
+    const v = t.$value;
+    if (typeof v === 'string' && /^\{[^}]+\}$/.test(v) && depth < 8) {
+      const to = all.get(v.slice(1, -1));
+      return to ? resolve(to, depth + 1) : v;
+    }
+    return valueOf(t);
+  };
+  return { all, resolve };
+}
+
+function primitives(tokens, app) {
+  const out = new Map();
+  for (const [p, t] of leaves((tokens || {}).primitive, ['primitive'])) {
+    const seg = p.split('.');
+    const cat = seg[1] === app ? seg[2] : seg[1];
+    if (!cat) continue;
+    const val = valueOf({ ...t, __path: p });
+    out.set(`primitive:${cat}:${val}`, { name: p, value: val });
+  }
+  return out;
+}
+
+function roles(tokens, app, hubSide) {
+  const { all, resolve } = flat(tokens);
+  const out = new Map();
+  for (const [p, t] of all) {
+    if (!p.startsWith('role.')) continue;
+    const e = extOf(t);
+    const path = stripAppPrefix(p, app);
+    const key = e.var ? stripAppPrefix(e.var, app) : path;
+    if (out.has(key)) continue;
+    out.set(key, { path, token: t, value: resolve(t), themes: hubSide ? e.themes || {} : {} });
+  }
+  return out;
+}
+
+// ---- compare -------------------------------------------------------------------------------------------------------
+
+export function compareHub({ app, tokens, components, themes = {}, share } = {}, hub = {}) {
+  const items = [], errors = [];
+  const H = hub && hub.exists ? hub : { tokens: null, components: {}, apps: [] };
+
+  // primitives
+  const hp = primitives(H.tokens, app);
+  for (const [id, a] of primitives(tokens, app)) {
+    const h = hp.get(id);
+    items.push({ id, kind: 'primitive', group: h ? 'same' : 'new', name: a.name, app: a.value, hub: h ? h.value : null });
+  }
+
+  // roles
+  const hr = roles(H.tokens, app, true);
+  const ar = roles(tokens, app, false);
+  for (const [key, a] of ar) {
+    const id = `role:${a.path}`;
+    const h = hr.get(key);
+    if (!h) { items.push({ id, kind: 'role', group: 'new', name: a.path, app: norm(a.value), hub: null }); continue; }
+    let group = 'same', appV = norm(a.value), hubV = norm(h.value), mode;
+    const varName = extOf(a.token).var;
+    const missing = [];
+    if (appV !== hubV) group = 'diff';
+    else for (const [m, hv] of Object.entries(h.themes).sort((x, y) => cmp(x[0], y[0]))) {
+      const av = themes[m] && varName !== undefined ? themes[m][varName] : undefined;
+      if (av === undefined) { missing.push(m); continue; }
+      const an = Array.isArray(av) ? toHex({ r: av[0], g: av[1], b: av[2], a: av[3] ?? 1 }) : norm(av);
+      if (an !== norm(hv)) { group = 'diff'; appV = an; hubV = norm(hv); mode = m; break; }
+    }
+    const it = { id, kind: 'role', group, name: a.path, app: appV, hub: hubV };
+    if (mode) it.mode = mode;
+    if (missing.length && group === 'same') it.hubThemes = missing;
+    items.push(it);
+  }
+
+  // components
+  const list = Array.isArray(components) ? components : (components && components.components) || [];
+  for (const c of list) {
+    const id = `component:${c.name}`;
+    const sig = cmpSignature(c);
+    const h = (H.components || {})[c.name];
+    if (!h) { items.push({ id, kind: 'component', group: 'new', name: c.name, app: sig, hub: null }); continue; }
+    const as = statesOf(c), hs = statesOf(h);
+    const appOnly = as.filter((s) => !hs.includes(s)), hubOnly = hs.filter((s) => !as.includes(s));
+    const it = { id, kind: 'component', group: 'same', name: c.name, app: sig, hub: h.sig ?? null };
+    if (h.sig !== sig) it.group = 'diff';
+    else if (appOnly.length || hubOnly.length) { it.group = 'diff'; it.states = { appOnly, hubOnly }; }
+    items.push(it);
+  }
+
+  // decision C: shared names never start with an app prefix
+  const codes = [...new Set([...(H.apps || []).map((a) => a.app), ...(share ? [app] : [])])].sort();
+  const names = share ?? list.map((c) => c.name).filter((n) => !n.startsWith(`${app}-`) && !n.startsWith(`${app}/`));
+  for (const n of names) {
+    for (const code of codes) {
+      if (code === app && !share) continue;
+      const pre = n.startsWith(`${code}-`) ? `${code}-` : n.startsWith(`${code}/`) ? `${code}/` : null;
+      if (pre) { errors.push(`shared name '${n}' starts with the prefix '${pre}' of app ${code}`); break; }
+    }
+  }
+
+  // one app code used by two projects
+  const by = new Map();
+  for (const e of H.apps || []) (by.get(e.app) || by.set(e.app, []).get(e.app)).push(e);
+  for (const [code, es] of [...by].sort((a, b) => cmp(a[0], b[0]))) {
+    for (let i = 1; i < es.length; i++) errors.push(`app code ${code} is used by ${es[0].project} and ${es[i].project}`);
+  }
+  return { items, errors };
+}

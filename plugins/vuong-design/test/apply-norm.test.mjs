@@ -217,3 +217,32 @@ test('R74: SRC_SQUASH on a FILL icon axis restores FIXED at `to`; the record car
   const again = applyNorm(s, [{ ...e, status: 'auto' }], 's1');
   assert.equal(find(again.spec, '0.1.1').sz[0], 'FIXED');
 });
+
+// plan 14 Task 12: hub typography / shadow entries (source hub) write family, weight, letter spacing and box shadow
+test('hub entries: font family / weight / letter spacing per run and node, box shadow; a value that differs throws', () => {
+  const s = spec();
+  s.kids[0].paint.shadow = 'rgba(0, 0, 0, 0.1) 0px 1px 2px 0px';
+  const at = (sp, id) => { let r = null; const w = (n) => { if (n.id === id) r = n; (n.kids || []).forEach(w); }; w(sp); return r; };
+  const E = (prop, cat, from, to, nodes) => ({ id: `h-${prop}`, cat, role: 'r', prop, nodes, from, to, code: 'HUB', status: 'answered', source: 'hub' });
+  const entries = [
+    E('fontFamily', 'type', 'Inter', 'Arial', [{ screen: 's1', node: '0.0.0', run: 0 }]),
+    E('fontWeight', 'type', 400, 700, [{ screen: 's1', node: '0.0.0', run: 0 }]),
+    E('letterSpacing', 'type', 0, 0.5, [{ screen: 's1', node: '0.0.0', run: 0 }]),
+    E('shadow', 'shadow', 'rgba(0, 0, 0, 0.1) 0px 1px 2px 0px', 'rgba(0, 0, 0, 0.2) 0px 2px 4px 0px', [{ screen: 's1', node: '0.0' }]),
+  ];
+  const { spec: out, applied } = applyNorm(s, entries, 's1');
+  const f = at(out, '0.0.0').font;
+  assert.deepEqual([f.ff, f.fw, f.ls, f.remeasure], ['Arial', '700', '0.5px', true]); // a string weight stays a string
+  assert.equal(at(out, '0.0').paint.shadow, 'rgba(0, 0, 0, 0.2) 0px 2px 4px 0px');
+  assert.deepEqual(applied.map((a) => a.prop), ['fontFamily', 'fontWeight', 'letterSpacing', 'shadow']);
+  assert.equal(at(s, '0.0.0').font.ff, 'Inter'); // input untouched
+  // a run with its own value equal to `from` follows; one that differs is left alone
+  const s2 = spec();
+  at(s2, '0.0.0').runs[1].s.fw = '400';
+  at(s2, '0.0.0').runs[3].s.fw = '600';
+  const o2 = applyNorm(s2, [entries[1]], 's1').spec;
+  assert.deepEqual([at(o2, '0.0.0').runs[1].s.fw, at(o2, '0.0.0').runs[3].s.fw], ['700', '600']);
+  // a from that is not the node's value throws, naming entry, node and prop
+  assert.throws(() => applyNorm(spec(), [E('fontFamily', 'type', 'Georgia', 'Arial', [{ screen: 's1', node: '0.0.0', run: 0 }])], 's1'), /h-fontFamily node 0.0.0 run 0 prop fontFamily: expected "Georgia", found "Inter"/);
+  assert.throws(() => applyNorm(spec(), [entries[3]], 's1'), /h-shadow node 0.0 prop shadow: expected/);
+});

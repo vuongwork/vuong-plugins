@@ -9,7 +9,8 @@
 //    (every value new: the names 0.11.0 gave). Ledger keys: primKey(cat, value). ledgerFromTokens(tokens, names) seeds a
 //    ledger from an earlier tokens.json (renames of `names` followed back to their cNN / sNN name).
 //  - Values are the values AFTER normalisation: a use covered by an entry with status 'auto' or 'answered' takes the
-//    entry's `to` (type entries: fontSize -> size, lineHeight -> lineHeight); 'ask' entries keep `from`. Uses with no
+//    entry's `to` (type entries: fontSize -> size, lineHeight -> lineHeight; plan 14 hub entries also fontFamily -> family,
+//    fontWeight -> weight, letterSpacing -> letterSpacing); 'ask' entries keep `from`. Uses with no
 //    value (inventory `unparsed`, space-between gaps) and geometry noise (inventory `noise`, R67: space / size / radius
 //    under 0.5 px) get no token and no map entry.
 //  - tokens = { primitive, role, component: {} } (groups are plain objects; a token has $type, $value, $description
@@ -92,6 +93,9 @@
 //    added (src 'shared', css line with primitiveCss) unless a token of that path is already there. own?: { [hub role
 //    path]: { appValue?, appThemes? } }: a role the hub won keeps the app's own value (and own theme values) in its
 //    $extensions, so the shared step compares the same app side as ds (hub-compare.mjs).
+//    Task 12: values / inject are now only the fallback of a colour / number role whose uses no entry can take; a
+//    typography / shadow win reaches the nodes through hub entries (normalize.mjs hubEntries). shadowComputedCss(dtcg)
+//    -> the box-shadow CSS in Chrome's computed form (the value those entries write).
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
 import { emptyLedger, issueNames, formatName, seedLedger } from './names-ledger.mjs';
@@ -106,6 +110,7 @@ const VD = 'vuong-design';
 export const cssVarName = (p) => '--' + p.split('.').slice(1).join('-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
 export const PILL_PX = 9999; // R70: radius.full
 const TYPE_VAR_KEYS = ['size', 'family', 'lineHeight', 'weight', 'letterSpacing']; // inventory type use `tokens` keys
+const TYPE_HUB_PROPS = [['fontFamily', 'family'], ['fontWeight', 'weight'], ['letterSpacing', 'letterSpacing']]; // entry prop -> type value key
 
 const fmtNum = (v, d) => (d <= 2 ? String(r2(v)) : String(Number(v.toFixed(d))));
 export const numName = (v, d = 2) => fmtNum(v, d).replace('-', 'm').replace('.', '_');
@@ -148,6 +153,11 @@ function normValue(u, idx) {
     if (fs) { v.size = fs.to; by.push(fs); }
     const lh = look('lineHeight', undefined, v.lineHeight);
     if (lh) { v.lineHeight = lh.to; by.push(lh); }
+    // plan 14 Task 12: a hub typography win also sets family, weight and letter spacing (only hub entries carry them)
+    for (const [prop, key] of TYPE_HUB_PROPS) {
+      const e = look(prop, u.run, v[key]);
+      if (e) { v[key] = e.to; by.push(e); }
+    }
     return { value: v, by };
   }
   const e = look(u.prop, u.cat === 'color' ? u.run : undefined, u.value);
@@ -338,6 +348,16 @@ export function ledgerFromTokens(tokens, names = {}) {
 const cssColorOf = (c) => (c && typeof c === 'object' && typeof c.hex === 'string' ? toHex({ ...parseColor(c.hex), a: c.alpha ?? 1 }) : String(c));
 const cssDimOf = (d) => (d && typeof d === 'object' ? `${d.value}${d.unit || 'px'}` : String(d));
 const cssShadowOf = (v) => (Array.isArray(v) ? v : [v]).map((l) => `${l.inset ? 'inset ' : ''}${cssDimOf(l.offsetX)} ${cssDimOf(l.offsetY)} ${cssDimOf(l.blur)} ${cssDimOf(l.spread)} ${cssColorOf(l.color)}`).join(', ');
+// plan 14 Task 12: a DTCG shadow written as Chrome computes box-shadow ('rgba(0, 0, 0, 0.2) 0px 2px 4px 0px', 'inset' last),
+// the form capture records, so a hub shadow written into a spec reads back from the proxy DOM unchanged and parses
+// (parseShadow) into the same DTCG value
+export function shadowComputedCss(v) {
+  const col = (c) => {
+    const x = parseColor(cssColorOf(c)), ch = [x.r, x.g, x.b].map((k) => Math.round(k * 255)).join(', ');
+    return x.a >= 1 ? `rgb(${ch})` : `rgba(${ch}, ${Number(x.a.toFixed(4))})`;
+  };
+  return (Array.isArray(v) ? v : [v]).map((l) => `${col(l.color)} ${cssDimOf(l.offsetX)} ${cssDimOf(l.offsetY)} ${cssDimOf(l.blur)} ${cssDimOf(l.spread)}${l.inset ? ' inset' : ''}`).join(', ');
+}
 export const aliasPath = (v) => { const m = typeof v === 'string' ? /^\{([^}]+)\}$/.exec(v) : null; return m ? m[1] : null; };
 
 export function primitiveCss(path, t) {

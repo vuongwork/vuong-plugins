@@ -7,7 +7,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalize } from '../core/normalize.mjs';
-import { buildTokens, tokenMap } from '../core/tokens.mjs';
+import { buildTokens, tokenMap, parseShadow } from '../core/tokens.mjs';
+import { applyNorm } from '../core/apply-norm.mjs';
 import { sharedDesign } from '../core/ds.mjs';
 import { renderDsReport } from '../core/ds-report.mjs';
 import { emptyLedger, issueNames } from '../core/names-ledger.mjs';
@@ -252,6 +253,119 @@ test('I3: a typography role and a shadow role changed in the hub: the merged tok
   for (const id of roleIds) assert.equal(after.find((i) => i.id === id).group, 'same', id);
 });
 
+// ---- Task 12 (spec §13, user 2026-12-03): typography and shadow hub values reach spec-norm, verify and design data ----
+
+const tpv = (o = {}) => ({ family: 'Georgia', size: 16, weight: 500, style: 'normal', lineHeight: 24, letterSpacing: 0, transform: 'none', ...o });
+const SH_APP = 'rgba(0, 0, 0, 0.1) 0px 1px 2px 0px', SH_HUB = 'rgba(0, 0, 0, 0.2) 0px 2px 4px 0px';
+function t12Uses(type, shadow) {
+  seq = 0;
+  return [
+    use('type', 'text', type, 'p.title|div.card', { run: 0, node: '0.1' }), use('type', 'text', type, 'p.title|div.card', { run: 0, node: '0.2' }),
+    use('shadow', 'shadow', shadow, 'div.card|div.in', { node: '0.3' }), use('shadow', 'shadow', shadow, 'div.card|div.in', { node: '0.4' }),
+  ];
+}
+// the modelled spec of screen s1 for t12Uses (two HUG texts, two cards with a shadow)
+const t12Spec = (type, shadow) => {
+  const txt = (id) => ({ id, t: 'T', sz: ['HUG', 'HUG'], w: 40, h: type.lineHeight, runs: [{ t: 'Hi' }],
+    font: { ff: type.family, fs: `${type.size}px`, fw: type.weight, fst: 'normal', lh: type.lineHeight, ...(type.letterSpacing ? { ls: `${type.letterSpacing}px` } : { ls: 'normal' }), c: 'rgb(0, 0, 0)' } });
+  return { id: '0', t: 'F', sz: ['FIXED', 'FIXED'], w: 300, h: 400, kids: [txt('0.1'), txt('0.2'), { id: '0.3', t: 'F', paint: { shadow } }, { id: '0.4', t: 'F', paint: { shadow } }] };
+};
+// the saved `shared` record of every role of the app, made when the hub still had the app's values
+const t12Choices = (APP) => {
+  const appT = buildTokens(inv(APP)).tokens, ch = {};
+  for (const [p] of leaves(appT.role)) { const id = `role:role.${p}`; const it = itemOf(APP, hubOf(appT), id); ch[id] = { value: valueSig(it), hub: it.hub, choice: 'shared' }; }
+  return ch;
+};
+// the value of a token path, aliases followed
+const deref = (T, p) => { let t = at(T, p); for (let i = 0; i < 8 && t && typeof t.$value === 'string' && /^\{.+\}$/.test(t.$value); i++) t = at(T, t.$value.slice(1, -1)); return t; };
+// every binding of the token map agrees with the node value of the target spec (what Figma builds and design data names)
+function bindsAgree(I, built, s, spec) {
+  const m = tokenMap(I, built.tokens, s.entries, {}, s.tokOpts);
+  const nodes = new Map(); const w = (n) => { nodes.set(n.id, n); (n.kids || []).forEach(w); }; w(spec);
+  let checked = 0;
+  for (const [node, props] of Object.entries(m.s1 || {})) {
+    const n = nodes.get(node);
+    for (const [prop, path] of Object.entries(props)) {
+      const t = deref(built.tokens, path);
+      if (prop === 'type') {
+        const v = t.$value, part = (a) => deref(built.tokens, a.slice(1, -1)).$value;
+        assert.equal(n.font.ff, part(v.fontFamily), `${node} family`);
+        assert.equal(parseFloat(n.font.fs), part(v.fontSize).value, `${node} size`);
+        assert.equal(Number(n.font.fw), part(v.fontWeight), `${node} weight`);
+        assert.equal(Number(n.font.lh), t.$extensions[VD].lineHeightPx, `${node} line height`);
+        assert.equal(n.font.ls === 'normal' ? 0 : parseFloat(n.font.ls), part(v.letterSpacing).value, `${node} letter spacing`);
+        checked++;
+      } else if (prop === 'shadow') {
+        assert.deepEqual(parseShadow(n.paint.shadow), t.$value, `${node} shadow`);
+        checked++;
+      }
+    }
+  }
+  return checked;
+}
+
+test('hub typography win: spec-norm node, verify and design-data carry the hub size / weight / family / line height (entries, applyNorm, tokens)', () => {
+  const APP = t12Uses(tpv(), SH_APP);
+  const hub = hubBuilt(t12Uses(tpv({ family: 'Arial', size: 18, weight: 700, lineHeight: 26, letterSpacing: 0.5 }), SH_APP));
+  const choices = t12Choices(APP);
+  const { I, s, built } = design(APP, hub, { choices });
+  assert.deepEqual(s.pending, []);
+  // the hub value goes through normalisation entries, one per changed field, source hub; no alias-only override
+  const hubE = s.entries.filter((e) => e.source === 'hub').map((e) => [e.cat, e.prop, e.from, e.to, e.nodes.length, e.status]).sort();
+  assert.deepEqual(hubE, [
+    ['type', 'fontFamily', 'Georgia', 'Arial', 2, 'answered'], ['type', 'fontSize', 16, 18, 2, 'answered'], ['type', 'fontWeight', 500, 700, 2, 'answered'],
+    ['type', 'letterSpacing', 0, 0.5, 2, 'answered'], ['type', 'lineHeight', 24, 26, 2, 'answered'],
+  ]);
+  assert.equal(s.tokOpts.shared.values, undefined);
+  // spec-norm: the text nodes carry the hub values
+  const { spec, applied } = applyNorm(t12Spec(tpv(), SH_APP), s.entries, 's1');
+  for (const id of ['0.1', '0.2']) {
+    const f = spec.kids.find((k) => k.id === id).font;
+    assert.deepEqual([f.ff, f.fs, f.fw, f.lh, f.ls, f.remeasure], ['Arial', '18px', 700, 26, '0.5px', true], id);
+  }
+  assert.equal(applied.filter((a) => a.cat === 'type').length, 10);
+  // the merged role is shared and equal to the hub's; every binding agrees with the node values
+  const role = leaves(built.tokens.role).find(([, t]) => t.$type === 'typography')[0];
+  assert.equal(srcOf(built.tokens, `role.${role}`), 'shared');
+  assert.equal(at(built.tokens, `role.${role}`).$value, at(hub.tokens, `role.${role}`).$value);
+  assert.equal(compareHub({ app: 'A2', tokens: built.tokens, components: [] }, hub).items.find((i) => i.id === `role:role.${role}`).group, 'same');
+  assert.equal(bindsAgree(I, built, s, spec), 4); // two texts, two cards
+  // a Figma-source app still gets the win as not applied (spec §15.3)
+  const f = design(APP, hub, { choices, figma: true });
+  assert.deepEqual(f.s.pending.map((p) => [p.item, p.reason]), [[`role:role.${role}`, 'figma-source']]);
+  assert.equal(f.s.entries.filter((e) => e.source === 'hub').length, 0);
+});
+
+test('hub shadow win: spec-norm node and design-data carry the hub shadow', () => {
+  const APP = t12Uses(tpv(), SH_APP);
+  const hub = hubBuilt(t12Uses(tpv(), SH_HUB));
+  const { I, s, built } = design(APP, hub, { choices: t12Choices(APP) });
+  assert.deepEqual(s.pending, []);
+  assert.deepEqual(s.entries.filter((e) => e.source === 'hub').map((e) => [e.cat, e.prop, e.from, e.to, e.nodes.length]), [['shadow', 'shadow', SH_APP, SH_HUB, 2]]);
+  assert.equal(s.tokOpts.shared.values, undefined);
+  const { spec } = applyNorm(t12Spec(tpv(), SH_APP), s.entries, 's1');
+  for (const id of ['0.3', '0.4']) assert.equal(spec.kids.find((k) => k.id === id).paint.shadow, SH_HUB, id);
+  const role = leaves(built.tokens.role).find(([, t]) => t.$type === 'shadow')[0];
+  assert.equal(srcOf(built.tokens, `role.${role}`), 'shared');
+  assert.equal(at(built.tokens, `role.${role}`).$value, '{primitive.shadow.s01}');
+  assert.deepEqual(at(built.tokens, 'primitive.shadow.s01').$value, at(hub.tokens, 'primitive.shadow.s01').$value);
+  assert.equal(srcOf(built.tokens, 'primitive.shadow.s01'), 'shared');
+  assert.equal(at(built.tokens, 'primitive.A2.shadow'), undefined);
+  assert.equal(bindsAgree(I, built, s, spec), 4); // two texts, two cards
+});
+
+test('hub typography win: a style the nodes cannot take (italic in the hub) is listed as not applied, never alias-only', () => {
+  const APP = t12Uses(tpv(), SH_APP);
+  const hub = hubBuilt(t12Uses(tpv({ size: 18, style: 'italic' }), SH_APP));
+  const { s, built } = design(APP, hub, { choices: t12Choices(APP) });
+  const role = leaves(built.tokens.role).find(([, t]) => t.$type === 'typography')[0];
+  assert.deepEqual(s.pending.map((p) => [p.item, p.reason]), [[`role:role.${role}`, 'no-field']]);
+  assert.equal(s.entries.filter((e) => e.source === 'hub').length, 0);
+  // the app keeps its own value: the token stays the app's (private), as the nodes
+  assert.equal(srcOf(built.tokens, `role.${role}`), 'A2');
+  assert.equal(s.tokOpts.shared.values, undefined);
+});
+
 test('I4: hubEntries retargets entries of COLOR_NEAR and GRID4, takes nodes out of an ask entry, handles a number role', () => {
   // role div.x: #1a73e8 x3 and #1f78ee (ΔE 1.92: COLOR_NEAR in the same role) answered into #1a73e8; padding 16 and 14
   // (no majority: GRID4) answered to 16. The hub changed the role colour to #1565c0 and the padding to 20.
@@ -390,6 +504,38 @@ test('round 2: the theme-only win survives the same cycle and is not open on the
   assert.ok(!openItems(sh2.items, readChoices(c.cf)).some((i) => i.id === 'role:role.color-primary'));
 });
 
+test('Task 12: a typography and a shadow win survive ds -> shared step -> page record saved -> ds again (appValue kept)', async () => {
+  const APP = t12Uses(tpv(), SH_APP);
+  const hub = hubBuilt(t12Uses(tpv({ family: 'Arial', size: 18, weight: 700, lineHeight: 26 }), SH_HUB));
+  const c = await cycle(APP, hub);
+  const first = t12Choices(APP);
+  writeChoices(c.cf, first);
+  const r1 = c.ds(readChoices(c.cf));
+  const ids = Object.keys(first).sort();
+  assert.equal(ids.length, 2);
+  for (const id of ids) {
+    const t = at(r1.built.tokens, id.slice(5));
+    assert.equal(t.$extensions[VD].src, 'shared', id);
+    // the app's own value stays visible to the shared step
+    assert.equal(t.$extensions[VD].appValue, first[id].value, id);
+  }
+  assert.ok(r1.s.entries.some((e) => e.source === 'hub' && e.cat === 'type'));
+  assert.ok(r1.s.entries.some((e) => e.source === 'hub' && e.cat === 'shadow'));
+  const sh1 = await c.step();
+  for (const id of ids) assert.equal(sh1.items.find((i) => i.id === id).group, 'same', id);
+  c.save(sh1.items);
+  for (const id of ids) assert.equal(readChoices(c.cf).choices[id].value, first[id].value, id);
+  const r2 = c.ds(readChoices(c.cf));
+  for (const id of ids) {
+    assert.equal(srcOf(r2.built.tokens, id.slice(5)), 'shared', id);
+    assert.equal(at(r2.built.tokens, id.slice(5)).$value, at(hub.tokens, id.slice(5)).$value, id);
+  }
+  assert.deepEqual(r2.s.entries.filter((e) => e.source === 'hub').map((e) => e.prop).sort(), r1.s.entries.filter((e) => e.source === 'hub').map((e) => e.prop).sort());
+  const sh2 = await c.step();
+  assert.deepEqual([sh2.decide, sh2.confirm], [0, 0]);
+  for (const id of ids) assert.ok(!openItems(sh2.items, readChoices(c.cf)).some((i) => i.id === id), id);
+});
+
 // ---- the ds run (browser) --------------------------------------------------------------------------------------------
 
 const skipPw = process.env.VD_PLAYWRIGHT_FROM ? false : 'set VD_PLAYWRIGHT_FROM to a dir with node_modules/playwright-core';
@@ -468,4 +614,131 @@ test('final fix M3: hubPending typography / shadow values are written readably, 
   assert.doesNotMatch(html, /\[object Object\]/);
   assert.match(html, /fontFamily: Inter, fontSize: 14px, fontWeight: 400 → fontFamily: Roboto, fontSize: 16px, fontWeight: 500/);
   assert.match(html, /offsetX: 0px, offsetY: 1px, blur: 2px, color: #0000001a → 0 2px 4px #00000033/);
+});
+
+// ---- Task 12: the ds run with a typography and a shadow hub win (browser) ----------------------------------------------
+
+const T12_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>t12</title>
+<style>
+  :root { --ink: #222222; --title-family: Georgia; --title-size: 16px; --title-weight: 400; --title-lh: 24px; --shadow-card: 0px 1px 2px 0px rgba(0, 0, 0, 0.1); }
+  body { margin: 0; font-family: Georgia, serif; color: var(--ink); }
+  .scr { width: 300px; height: 400px; background: #ffffff; }
+  .card { margin: 8px; padding: 12px; background: #eeeeee; box-shadow: var(--shadow-card); }
+  .title { margin: 0; font-family: var(--title-family); font-size: var(--title-size); font-weight: var(--title-weight); line-height: var(--title-lh); }
+</style></head><body>
+<div class="scr"><div class="card"><p class="title">New orders</p></div></div>
+<div class="scr"><div class="card"><p class="title">Next week</p></div></div>
+</body></html>`;
+
+test('design-data of an app with hub wins: every node value equals the value of the token it binds (ds run, verify passes)', { skip: skipPw }, async () => {
+  const { main } = await import('../core/ds.mjs');
+  const { designData } = await import('../core/export.mjs');
+  const { runIds } = await import('../core/ids.mjs');
+  const { approve } = await import('../core/ids-ledger.mjs');
+  const { varIndex } = await import('../core/token-vars.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'vd-ds-t12-'));
+  tmps.push(root);
+  const dir = join(root, 'app1'), hubDir = join(root, 'hub');
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(hubDir, { recursive: true });
+  writeFileSync(join(dir, 'app1.html'), T12_HTML);
+  const base = { version: 1, html: 'app1.html', root: '.scr', webFonts: false };
+  writeFileSync(join(dir, 'vd-plain.json'), JSON.stringify({ ...base, out: 'plain' }));
+  writeFileSync(join(dir, 'vd-project.json'), JSON.stringify({ ...base, out: 'ds', shared: '../hub', app: 'A1' }));
+  const fonts = ['Georgia', 'Arial'];
+  const fm = { available: fonts, substitute: (f) => (fonts.includes(String(f).trim().replace(/^["']|["']$/g, '')) ? f : 'Georgia') };
+  const run = async (pf) => {
+    const lines = [];
+    const code = await main(['--project', join(dir, pf)], { fontMap: fm, browser, log: (m) => lines.push(String(m)), cwd: dir });
+    return { code, out: lines.join('\n') };
+  };
+  // the app alone: its tokens are what the hub held when the app chose `shared`
+  const p0 = await run('vd-plain.json');
+  assert.equal(p0.code, 0, p0.out);
+  const plain = JSON.parse(readFileSync(join(dir, 'plain', 'tokens.json'), 'utf8'));
+  const typeRole = leaves(plain.role).find(([, t]) => t.$type === 'typography')[0], shRole = leaves(plain.role).find(([, t]) => t.$type === 'shadow')[0];
+  // another app changed both in the hub: Arial 18 / 700 / 26 px, letter spacing 0.5 px; a stronger shadow
+  const H = JSON.parse(JSON.stringify(plain));
+  const dim = (v) => ({ $type: 'dimension', $value: { value: v, unit: 'px' }, $extensions: { [VD]: {} } });
+  H.primitive.font.family.arial = { $type: 'fontFamily', $value: 'Arial', $extensions: { [VD]: {} } };
+  H.primitive.font.size['18'] = dim(18);
+  H.primitive.font.weight['700'] = { $type: 'fontWeight', $value: 700, $extensions: { [VD]: {} } };
+  H.primitive.font.lineHeight['26'] = dim(26);
+  H.primitive.font.letterSpacing['0_5'] = dim(0.5);
+  H.primitive.typography['t18-700'] = { $type: 'typography', $value: { fontFamily: '{primitive.font.family.arial}', fontSize: '{primitive.font.size.18}', fontWeight: '{primitive.font.weight.700}',
+    letterSpacing: '{primitive.font.letterSpacing.0_5}', lineHeight: 1.4444 }, $extensions: { [VD]: { lineHeightPx: 26, lineHeightToken: 'primitive.font.lineHeight.26' } } };
+  H.primitive.shadow.s09 = { $type: 'shadow', $value: parseShadow(SH_HUB), $extensions: { [VD]: {} } };
+  H.role[typeRole].$value = '{primitive.typography.t18-700}';
+  H.role[shRole].$value = '{primitive.shadow.s09}';
+  writeFileSync(join(hubDir, 'vd-shared.json'), JSON.stringify({ version: 1 }));
+  writeFileSync(join(hubDir, 'tokens.json'), JSON.stringify(H));
+  const ch = {};
+  for (const it of compareHub({ app: 'A1', tokens: plain, components: [] }, hubOf(plain)).items) {
+    if (it.id === `role:role.${typeRole}` || it.id === `role:role.${shRole}`) ch[it.id] = { value: valueSig(it), hub: it.hub, choice: 'shared' };
+  }
+  assert.equal(Object.keys(ch).length, 2);
+  writeFileSync(join(dir, CHOICES_FILE), JSON.stringify({ v: 1, choices: ch }));
+
+  // the ds run: every screen passes verify (norm records explain the changes, the proxy draws the hub values)
+  const r = await run('vd-project.json');
+  assert.equal(r.code, 0, r.out);
+  const out = join(dir, 'ds');
+  const norm = JSON.parse(readFileSync(join(out, 'normalisation.json'), 'utf8'));
+  assert.equal(norm.hubPending, undefined);
+  assert.deepEqual([...new Set(norm.entries.filter((e) => e.source === 'hub').map((e) => `${e.cat}.${e.prop}`))].sort(),
+    ['shadow.shadow', 'type.fontFamily', 'type.fontSize', 'type.fontWeight', 'type.letterSpacing', 'type.lineHeight']);
+  const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
+  assert.equal(report.screens.length, 2);
+  assert.equal(report.pass, true);
+  for (const { report: sc, summary } of report.screens) {
+    assert.ok(sc.norm && sc.norm.applied > 0, `${sc.id}: verified against its target spec`);
+    assert.deepEqual(sc.norm.unexplained, [], JSON.stringify(sc.norm));
+    assert.equal(summary.pass, true, sc.id);
+  }
+  const T = JSON.parse(readFileSync(join(out, 'tokens.json'), 'utf8'));
+  assert.equal(srcOf(T, `role.${typeRole}`), 'shared');
+  assert.equal(srcOf(T, `role.${shRole}`), 'shared');
+  // spec-norm and design data: a node's value is the value of every token it binds
+  const ir = JSON.parse(readFileSync(join(out, 'ir.json'), 'utf8'));
+  const specs = new Map();
+  for (const s of ir.screens) {
+    const sp = JSON.parse(readFileSync(join(out, `spec-norm-${String(s.id ?? s.name).replace(/[^A-Za-z0-9._-]/g, '_')}.json`), 'utf8'));
+    const m = new Map(); const w = (n) => { m.set(n.id, n); (n.kids || []).forEach(w); }; w(sp);
+    specs.set(String(s.id ?? s.name), m);
+  }
+  const ids = runIds({ ir, components: null, dir: join(root, 'no-ledger') });
+  const ledger = { screens: Object.fromEntries(Object.entries(ids.ledger.screens).map(([k, L]) => [k, approve(L)])) };
+  const dd = designData({ ledger, decoded: {}, scans: {}, ir, project: 'P1', generatedAt: '2026-12-03T00:00:00.000Z' });
+  const vi = varIndex(T);
+  let typeChecks = 0, shadowChecks = 0;
+  for (const [si, scr] of dd.screens.entries()) {
+    const raw = String(ir.screens[si].id ?? ir.screens[si].name), L = ledger.screens[scr.code], sm = specs.get(raw);
+    for (const x of scr.nodes) {
+      const e = L.nodes.find((n) => n.id === x.id), n = e && sm.get(e.node);
+      if (!n) continue;
+      for (const name of (x.tokens && x.tokens.text) || []) {
+        const path = vi.get(name), tok = at(T, path), vars = tok.$extensions[VD].vars || {};
+        const key = Object.keys(vars).find((k) => vars[k] === name);
+        const ty = deref(T, path), part = (a) => deref(T, a.slice(1, -1)).$value;
+        const want = { size: part(ty.$value.fontSize).value, family: part(ty.$value.fontFamily), weight: part(ty.$value.fontWeight),
+          lineHeight: ty.$extensions[VD].lineHeightPx, letterSpacing: part(ty.$value.letterSpacing).value }[key];
+        const got = { size: parseFloat(n.font.fs), family: n.font.ff, weight: Number(n.font.fw), lineHeight: Number(n.font.lh),
+          letterSpacing: n.font.ls == null || n.font.ls === 'normal' ? 0 : parseFloat(n.font.ls) }[key];
+        assert.equal(got, want, `${x.id} ${name} (${key})`);
+        typeChecks++;
+      }
+      for (const name of (x.tokens && x.tokens.effect) || []) {
+        assert.deepEqual(parseShadow(n.paint.shadow), deref(T, vi.get(name)).$value, `${x.id} ${name}`);
+        shadowChecks++;
+      }
+    }
+  }
+  assert.equal(typeChecks, 8); // two titles x family, size, weight, line height variables
+  assert.equal(shadowChecks, 2);
+  // the hub values: Arial 18 px / 700 / 26 px / 0.5 px and the hub shadow on the nodes
+  const title = [...specs.values()][0];
+  const tn = [...title.values()].find((n) => n.t === 'T');
+  assert.deepEqual([tn.font.ff, parseFloat(tn.font.fs), Number(tn.font.fw), Number(tn.font.lh), parseFloat(tn.font.ls)], ['Arial', 18, 700, 26, 0.5]);
+  assert.ok([...title.values()].some((n) => n.paint && n.paint.shadow === SH_HUB));
 });

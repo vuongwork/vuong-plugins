@@ -147,7 +147,7 @@
 //  - layer 2: the norm deltas (norm proxy box minus modelled proxy box, per node) go through the same root / follower
 //    attribution as the R18 model deltas (condition (a)); followers are counted (norm.followers). Each norm root is
 //    listed in `roots` with layer 'norm'; it is explainedBy 'norm' (entry = the entries of the records used) only when
-//    (b) a box record (any category but colour and radius: those never explain a box change) sits in the subtree of
+//    (b) a box record (any category but colour, radius and shadow: those never explain a box change) sits in the subtree of
 //    the node's nearest source ancestor (through syn frames), i.e. on the node, its layout parent, a sibling or
 //    anything inside them (padding / gap move the children and resize a HUG parent, a resized sibling pushes it, a HUG
 //    frame follows its children), AND (agreement) on every axis in root.why the measured norm delta equals,
@@ -183,6 +183,12 @@
 //    the target spec must be covered by a record on that node with the matching category / prop, from = the old value
 //    and to = the new value (numbers within 0.01 px, colours by hex); font.remeasure only with a type record. A record
 //    with to != from that no difference uses, a node added / removed and changed children are findings too.
+//  - plan 14 Task 12 (hub records of an app with a shared design system, never in a project without one): type
+//    fontFamily (spec font.ff / runs.N.s.ff, compared by first family), fontWeight (fw), letterSpacing (ls, unset /
+//    'normal' = 0) and shadow (paint.shadow, CSS with spaces folded) are audited like the fields above; layer 3 maps
+//    the expected family, run weight / family and box-shadow through them; a HUG text with a family / weight / letter
+//    spacing record takes its measured size change on HUG axes (re-measured in the new face, no arithmetic
+//    prediction); a shadow record or a text's HUB type record may explain its own node's crop.
 //  - layer 3 reads the norm proxy DOM. An expected value (source computed) that equals a record's `from` on that node
 //    (text / run colour, background, border colour and width, icon paint, corner radius, run font size) is replaced by
 //    the record's `to`; any other difference stays a data finding (so a wrong `to` is a finding against the record).
@@ -305,9 +311,17 @@ const hexOf = (v) => {
   const c = parseColor(v);
   return c.unparsed !== undefined ? null : toHex(c);
 };
-const recEq = (cat, a, b) => {
+// plan 14 Task 12: hub typography / shadow records (only an app with a shared design system has them): a family by its
+// first name, a box-shadow by its CSS (spaces folded), a letter spacing with unset / 'normal' read as 0
+const HUB_REC = { 'type|fontFamily': 'str', 'type|letterSpacing': 'ls', 'shadow|shadow': 'css' };
+const wsFold = (v) => String(v).replace(/\s+/g, ' ').trim();
+const recEq = (cat, a, b, prop) => {
   if (cat === 'color') { const x = hexOf(a), y = hexOf(b); return x !== null && x === y; }
-  const x = pxNum(a), y = pxNum(b);
+  const k = HUB_REC[`${cat}|${prop}`];
+  if (k === 'str') return a != null && b != null && firstFamily(String(a)) === firstFamily(String(b));
+  if (k === 'css') return a != null && b != null && wsFold(a) === wsFold(b);
+  const ls = (v) => (k === 'ls' && (v == null || v === 'normal') ? 0 : pxNum(v));
+  const x = ls(a), y = ls(b);
   return x !== null && y !== null && Math.abs(x - y) <= 0.01 + EPS;
 };
 // a record's colour as the proxy DOM computes it
@@ -318,7 +332,8 @@ const rgbOf = (hex) => {
   return normColor(c.a >= 1 ? `rgb(${ch})` : `rgba(${ch}, ${c.a})`);
 };
 // a record that can move or resize a box (colour and radius never do)
-const isBoxRec = (a) => a.cat !== 'color' && a.cat !== 'radius';
+const isBoxRec = (a) => a.cat !== 'color' && a.cat !== 'radius' && a.cat !== 'shadow';
+const FACE_PROPS = new Set(['fontFamily', 'fontWeight', 'letterSpacing']);
 const recDv = (a) => Number(a.to) - Number(a.from);
 // spec field path (static audit) -> [categories, record prop]
 const AUDIT = [
@@ -327,6 +342,8 @@ const AUDIT = [
   [/^w$/, () => [['size', 'icon'], 'width']], [/^h$/, () => [['size', 'icon'], 'height']],
   [/^font\.fs$/, () => [['type', 'icon'], 'fontSize']], [/^runs\.\d+\.s\.fs$/, () => [['type'], 'fontSize']],
   [/^font\.lh$/, () => [['type'], 'lineHeight']],
+  [/^(font|runs\.\d+\.s)\.ff$/, () => [['type'], 'fontFamily']], [/^(font|runs\.\d+\.s)\.fw$/, () => [['type'], 'fontWeight']],
+  [/^(font|runs\.\d+\.s)\.ls$/, () => [['type'], 'letterSpacing']], [/^paint\.shadow$/, () => [['shadow'], 'shadow']],
   [/^font\.c$/, () => [['color'], 'color']], [/^runs\.\d+\.s\.c$/, () => [['color'], 'color']],
   [/^icon\.(color|fill|stroke)$/, (m) => [['color'], m[1]]], [/^paint\.bg$/, () => [['color'], 'bg']],
   [/^paint\.radius\.([0-3])$/, (m) => [['radius'], `radius${['TL', 'TR', 'BR', 'BL'][+m[1]]}`]],
@@ -925,7 +942,7 @@ export function verifyScreen(input, opts = {}) {
       let why = null;
       if (!x) why = 'no such entry';
       else if (!NORM_APPLY.has(x.status)) why = `entry status ${x.status}`;
-      else if (x.prop !== a.prop || (x.cat != null && x.cat !== a.cat) || !recEq(a.cat, x.from, a.from) || !recEq(a.cat, x.to, a.to)) why = `entry says ${x.cat} ${x.prop} ${JSON.stringify(x.from)} -> ${JSON.stringify(x.to)}`;
+      else if (x.prop !== a.prop || (x.cat != null && x.cat !== a.cat) || !recEq(a.cat, x.from, a.from, a.prop) || !recEq(a.cat, x.to, a.to, a.prop)) why = `entry says ${x.cat} ${x.prop} ${JSON.stringify(x.from)} -> ${JSON.stringify(x.to)}`;
       if (!why) return true;
       recFindings.push({ id: String(a.node), kind: 'norm-spec', path: `record ${a.entry}`, expected: 'an auto / answered entry with the same prop, from and to', actual: `${a.cat} ${a.prop} ${JSON.stringify(a.from)} -> ${JSON.stringify(a.to)}: ${why}` });
       return false;
@@ -1108,6 +1125,13 @@ export function verifyScreen(input, opts = {}) {
     }
     if (s.t === 'T') {
       const fs = own.filter((a) => a.cat === 'type' && a.prop === 'fontSize'), lh = own.filter((a) => a.cat === 'type' && a.prop === 'lineHeight');
+      // plan 14 Task 12: a hub family / weight / letter spacing record re-measures a HUG text in the new face (proxy
+      // font.remeasure): no arithmetic predicts that, the measured change on a HUG axis is the text's own (layer 3
+      // checks the face the proxy drew against the record)
+      if (szA === 'HUG' && own.some((a) => a.cat === 'type' && FACE_PROPS.has(a.prop) && !recEq('type', a.from, a.to, a.prop))) {
+        const dd = dn(M, s.id);
+        return dd ? { v: dd[ax + 2], tol: t } : null;
+      }
       // R74: a HUG text whose own width changed (beyond tolerance) reflows: its new height is a whole number of lines
       // (never more lines when wider, never fewer when narrower) of its line height (the record's `to`, else the
       // spec's px value); a font-size record or a non-px line height gives no prediction
@@ -1324,7 +1348,7 @@ export function verifyScreen(input, opts = {}) {
       for (const p of new Set([...a.keys(), ...b.keys()])) {
         const va = a.get(p), vb = b.get(p);
         if (va === vb) continue;
-        if (p === 'font.remeasure' && vb === true && va === undefined && recsOf(id).some((r) => r.cat === 'type' && !recEq('type', r.from, r.to))) continue;
+        if (p === 'font.remeasure' && vb === true && va === undefined && recsOf(id).some((r) => r.cat === 'type' && !recEq('type', r.from, r.to, r.prop))) continue;
         // R93: a HUG frame size settled from the norm proxy (settleHug) is the layout's, not a record's
         // (and the abs.x / abs.y of an absolute one pinned right / bottom / centre, which moves with that size)
         const ax = { w: 0, h: 1, 'abs.x': 0, 'abs.y': 1 }[p];
@@ -1344,10 +1368,10 @@ export function verifyScreen(input, opts = {}) {
           for (const r of recsOf(id)) {
             if (!cats.includes(r.cat) || r.prop !== prop) continue;
             cand = cand || r;
-            if (recEq(r.cat, va, r.from) && recEq(r.cat, vb, r.to)) {
+            if (recEq(r.cat, va, r.from, r.prop) && recEq(r.cat, vb, r.to, r.prop)) {
               ok = true;
               // the same change listed for several runs of the node: every record of it is used
-              for (const q of recsOf(id)) if (q.cat === r.cat && q.prop === r.prop && recEq(r.cat, q.from, r.from) && recEq(r.cat, q.to, r.to)) used.add(q);
+              for (const q of recsOf(id)) if (q.cat === r.cat && q.prop === r.prop && recEq(r.cat, q.from, r.from, r.prop) && recEq(r.cat, q.to, r.to, r.prop)) used.add(q);
               break;
             }
           }
@@ -1359,14 +1383,14 @@ export function verifyScreen(input, opts = {}) {
     }
     for (const id of nAll.keys()) if (!specAll.has(id)) normSpecFindings.push({ id, kind: 'norm-spec', path: 'node', expected: 'absent', actual: 'added' });
     for (const r of recs) {
-      if (used.has(r) || recEq(r.cat, r.from, r.to)) continue;
+      if (used.has(r) || recEq(r.cat, r.from, r.to, r.prop)) continue;
       normSpecFindings.push({ id: String(r.node), kind: 'norm-spec', path: r.prop, expected: `${fmt(r.to)} (applied ${r.entry}: ${fmt(r.from)} -> ${fmt(r.to)})`, actual: 'not in the target spec' });
     }
   }
   // R66: the expected value of a node property under its records (source value = a record's from -> its to)
   const tgt = (id, cat, prop, v) => {
     if (!norm) return v;
-    for (const r of recsOf(id)) if (r.cat === cat && r.prop === prop && recEq(cat, v, r.from)) return cat === 'color' ? rgbOf(r.to) : r.to;
+    for (const r of recsOf(id)) if (r.cat === cat && r.prop === prop && recEq(cat, v, r.from, prop)) return cat === 'color' ? rgbOf(r.to) : r.to;
     return v;
   };
 
@@ -1406,7 +1430,7 @@ export function verifyScreen(input, opts = {}) {
     // R55: a text whose spec carries no font family cannot have its font checked: unchecked, never a silent skip
     if (isTextSrc(n) && !(s && s.font && s.font.ff != null)) uncheck(n.id, 'text without a font family in the spec: its font cannot be checked');
     if ((isTextSrc(n) || (n.kind === 'icon' && n.font)) && s && s.font && s.font.ff != null) {
-      const expected = firstFamily(s.font.ff), actual = d.ff != null ? firstFamily(d.ff) : null;
+      const expected = firstFamily(tgt(n.id, 'type', 'fontFamily', s.font.ff)), actual = d.ff != null ? firstFamily(d.ff) : null;
       if (expected !== actual) data.push({ id: n.id, kind: 'font', expected, actual });
       else if (missing.has(actual)) data.push({ id: n.id, kind: 'font', expected, actual: `${actual} (did not render)` });
     }
@@ -1458,7 +1482,7 @@ export function verifyScreen(input, opts = {}) {
     if (isTextSrc(n) && n.font) {
       if (!Array.isArray(d.runs)) miss.add('font-style');
       else {
-        const src = (n.runs || []).filter((r) => !r.br).map((r) => { const f = { ...n.font, ...(r.s || {}) }; return [r.t, tgt(id, 'type', 'fontSize', f.fs), f.fw, f.fst, f.td, f.tt, f.ff, tgt(id, 'color', 'color', f.c)]; });
+        const src = (n.runs || []).filter((r) => !r.br).map((r) => { const f = { ...n.font, ...(r.s || {}) }; return [r.t, tgt(id, 'type', 'fontSize', f.fs), tgt(id, 'type', 'fontWeight', f.fw), f.fst, f.td, f.tt, tgt(id, 'type', 'fontFamily', f.ff), tgt(id, 'color', 'color', f.c)]; });
         for (const f of runStyleDiff(src, d.runs, figReal)) data.push({ id, kind: 'font-style', ...f });
         // R55: every face a run uses (family, style, weight as rendered) must have loaded in the proxy
         if (!Array.isArray(faceMiss)) miss.add('font-face');
@@ -1524,7 +1548,7 @@ export function verifyScreen(input, opts = {}) {
     if (!d || isTextSrc(n)) continue;
     if (d.shadow == null || d.bgImage == null) { noEffect = true; continue; }
     const norm = (v) => (v == null || v === '' || v === 'none' ? 'none' : String(v).replace(/\s+/g, ' ').trim());
-    for (const [prop, expected, actual] of [['box-shadow', norm(p.shadow), norm(d.shadow)], ['background-image', norm(p.bgImage), norm(d.bgImage)]]) {
+    for (const [prop, expected, actual] of [['box-shadow', norm(p.shadow && tgt(n.id, 'shadow', 'shadow', p.shadow)), norm(d.shadow)], ['background-image', norm(p.bgImage), norm(d.bgImage)]]) {
       if (expected !== actual) data.push({ id: n.id, kind: 'effect', prop, expected, actual });
     }
   }
@@ -1621,7 +1645,8 @@ export function verifyScreen(input, opts = {}) {
       // R66: the node's own records that may change its pixels
       const own = norm ? recsOf(c.id) : [];
       const ownPaint = own.filter((a) => a.cat === 'color' || a.cat === 'radius' || a.cat === 'icon' || a.code === 'ICON_FRAME' || a.code === 'SRC_SQUASH' ||
-        (!!e && isTextSrc(e.n) && (a.code === 'TYPE_SCALE' || a.code === 'LINE_HEIGHT_INT')));
+        (!!e && isTextSrc(e.n) && (a.code === 'TYPE_SCALE' || a.code === 'LINE_HEIGHT_INT')) ||
+        a.cat === 'shadow' || (!!e && isTextSrc(e.n) && a.cat === 'type' && a.code === 'HUB'));
       const ownFrame = own.filter((a) => a.code === 'ICON_FRAME' || a.code === 'SRC_SQUASH');
       const byNorm = (rs) => ({ ...c, explainedBy: 'norm', entry: [...new Set(rs.map((a) => a.entry))], ...(r ? { root: r.id } : {}) });
       if (e && rasterIn(e)) cropExplained.push({ ...c, explainedBy: 'raster' });

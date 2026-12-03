@@ -50,7 +50,7 @@ import { normalize, hubEntries } from './normalize.mjs';
 import { applyNorm } from './apply-norm.mjs';
 import { readRules, rulesTemplate } from './rules-file.mjs';
 import { readNames } from './names-file.mjs';
-import { buildTokens, tokenMap, ledgerFromTokens, aliasPath } from './tokens.mjs';
+import { buildTokens, tokenMap, ledgerFromTokens, aliasPath, shadowComputedCss } from './tokens.mjs';
 import { readLedger, writeLedger } from './names-ledger.mjs';
 import { coverage, loadChecklist, projectQuestions } from './coverage.mjs';
 import { renderDsReport, typeSamples } from './ds-report.mjs';
@@ -135,10 +135,14 @@ const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : 
 //      (item.mode) wins when the record value is the app's base value. A changed app value is left to the review page
 //      (the item is open; ds keeps the app value). Base value: hubEntries (normalize.mjs) gives colour / number roles
 //      answered entries, source 'hub' (a retargeted answered question gets `hub` = the value now applied; a question
-//      whose ask entries the hub took over entirely gets resolved and `hub`); typography / shadow roles take the hub
-//      value in the merged token (tokOpts.shared.values / inject: the role aliases the hub primitive, copied in with the
-//      tokens it aliases; the nodes keep the HTML value, apply-norm has no field for them). A Figma-source app gets
-//      `pending` for every such item instead (§15.3).
+//      whose ask entries the hub took over entirely gets resolved and `hub`); Task 12 (user 2026-12-03): typography /
+//      shadow roles too (hubValueOf: the hub value resolved from the hub tokens; entries for family, size, weight, line
+//      height, letter spacing, box shadow), so spec-norm, verify and design data carry the hub value as tokens.json
+//      does. A typography win whose font style or text transform the nodes cannot take is `pending` (reason
+//      'no-field') and not applied (the role keeps the app value, as its nodes). Only a colour / number role whose uses
+//      no entry can take still gets the hub value in the merged token alone (tokOpts.shared.values / inject: the role
+//      aliases the hub primitive, copied in with the tokens it aliases). A Figma-source app gets `pending` for every
+//      such item instead (§15.3).
 //   2. The tokens are built again with the entries and compared again. An item is shared when the hub won it (step 1),
 //      or when it is Same and its choice is `shared` (a saved choice that still matches the item, else the group default:
 //      Same shared, New private; a Different item with no choice keeps the app value). tokOpts = { ledger, shared: { app,
@@ -191,10 +195,17 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
     const t = rt0.get(it.id), a = t && appRoles0.get(t.key);
     return !!a && rec.value === hexish(a.value);
   });
-  const he = hubEntries({ inv, entries, map: b0.map, tokens: b0.tokens, wins: wins.filter((it) => !it.mode), app, figma });
+  // Task 12: a typography / shadow win carries the hub value its entries write (hubValue, resolved from the hub tokens)
+  const baseWins = wins.filter((it) => !it.mode).map((it) => {
+    const t = rt0.get(it.id), h = t && hubRoles.get(t.key), hv = h ? hubValueOf(H.tokens, h.token) : undefined;
+    return hv === undefined ? it : { ...it, hubValue: hv };
+  });
+  const he = hubEntries({ inv, entries, map: b0.map, tokens: b0.tokens, wins: baseWins, app, figma });
   const pending = [...he.pending];
   if (figma) for (const it of wins.filter((x) => x.mode)) pending.push({ item: it.id, path: rt0.get(it.id).path, from: it.app, to: it.hub, mode: it.mode, reason: 'figma-source' });
-  const winIds = new Set(figma ? [] : wins.map((it) => it.id)), overrideIds = new Set(he.override.map((it) => it.id));
+  // a win the nodes cannot take (no-field) is not applied: the role keeps the app value, as its nodes
+  const notApplied = new Set(he.pending.map((p) => p.item));
+  const winIds = new Set(figma ? [] : wins.filter((it) => !notApplied.has(it.id)).map((it) => it.id)), overrideIds = new Set(he.override.map((it) => it.id));
   const win0 = new Map(wins.map((it) => [it.id, it]));
   const changed = JSON.stringify(he.entries) !== JSON.stringify(entries);
   const b1 = changed ? buildTokens(inv, he.entries, names, { ledger }) : b0;
@@ -257,6 +268,30 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
   }
   const shared = { app, paths, themes: themeOf, ...(Object.keys(values).length ? { values, inject } : {}), ...(Object.keys(own).length ? { own } : {}) };
   return { entries: he.entries, pending, tokOpts: { ledger, shared }, items, questions: qs, themeWins };
+}
+
+// plan 14 Task 12: the value hub entries write for a hub typography / shadow role token (aliases followed in the hub
+// tokens): typography -> { family, size, weight, style, lineHeight (px), letterSpacing, transform }, shadow -> the
+// box-shadow CSS in Chrome's computed form (tokens.mjs shadowComputedCss; an unparsed hub shadow: its raw CSS);
+// undefined for any other kind or a value that does not read.
+export function hubValueOf(tokens, token) {
+  const at = (p) => { const t = String(p).split('.').reduce((g, k) => (g && typeof g === 'object' ? g[k] : undefined), tokens); return t && typeof t === 'object' && '$value' in t ? t : null; };
+  const deref = (t) => { for (let i = 0; t && i < 8 && aliasPath(t.$value); i++) t = at(aliasPath(t.$value)); return t; };
+  const t = deref(token);
+  if (!t) return undefined;
+  const e = (t.$extensions && t.$extensions['vuong-design']) || {};
+  if (t.$type === 'shadow') return t.$value && typeof t.$value === 'object' ? shadowComputedCss(t.$value) : undefined;
+  if (t.$type === undefined && typeof e.raw === 'string') return e.raw;
+  if (t.$type !== 'typography' || !t.$value || typeof t.$value !== 'object') return undefined;
+  const part = (v) => { const x = aliasPath(v) ? deref(at(aliasPath(v))) : null; return x ? x.$value : v; };
+  const px = (v) => (v && typeof v === 'object' && typeof v.value === 'number' && (v.unit || 'px') === 'px' ? v.value : typeof v === 'number' ? v : undefined);
+  const fam = part(t.$value.fontFamily), size = px(part(t.$value.fontSize)), weight = Number(part(t.$value.fontWeight));
+  const ls = t.$value.letterSpacing === undefined ? 0 : px(part(t.$value.letterSpacing));
+  const lhTok = typeof e.lineHeightToken === 'string' ? at(e.lineHeightToken) : null;
+  const lh = typeof e.lineHeightPx === 'number' ? e.lineHeightPx : lhTok ? px(lhTok.$value) : typeof t.$value.lineHeight === 'number' && size !== undefined ? Math.round(t.$value.lineHeight * size * 100) / 100 : undefined;
+  const family = Array.isArray(fam) ? fam[0] : fam;
+  if (typeof family !== 'string' || size === undefined || !Number.isFinite(weight) || lh === undefined || ls === undefined) return undefined;
+  return { family, size, weight, style: e.fontStyle || 'normal', lineHeight: lh, letterSpacing: ls, transform: e.textTransform || 'none' };
 }
 
 // 0.11.1: the name ledger of a ds output folder: <dir>/names.json; without it, seeded from the tokens.json an earlier

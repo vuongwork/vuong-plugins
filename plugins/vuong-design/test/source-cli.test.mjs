@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { runSource, BUDGETS } from '../core/source.mjs';
 import { carryPng } from '../core/figma-carrier.mjs';
 import { fnv } from '../core/figma-encode.mjs';
+import { FORBIDDEN } from './forbidden.mjs';
 
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/figma-read-mini.json', import.meta.url), 'utf8'));
 const LINK = 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake';
@@ -56,7 +57,6 @@ function fakeBridge({ seen = [], fail = {}, cut = {}, reads = READS(), list = LI
     return { port: 1, done: Promise.resolve({ ok, reason, jobs }) };
   };
 }
-const FORBIDDEN = /\bcreate[A-Z]\w*\(|\.set[A-Z]\w*\(|setPluginData|appendChild|\.remove\(/;
 
 test('usage: no --project, an HTML project, a bad route, an unknown --only name', async () => {
   assert.equal((await run([])).code, 2);
@@ -327,7 +327,7 @@ test('courier batched: left screens go in src-batch-2 by ids; an error is sent a
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ['done', 'done', 'done', 'failed', 'done', 'done']);
 });
 
-test('courier batched: a screen cut twice falls back to src-read-<k> with the next budget; a cut one gets 120 s, its old results removed', async () => {
+test('courier batched: a screen cut twice goes alone with a budget above the batch one (120 s); a cut of that read fails it, its old results removed', async () => {
   const S = screensOf(2);
   const { p, src } = project();
   const F = join(src, 'figma'), R = join(F, 'results');
@@ -339,15 +339,8 @@ test('courier batched: a screen cut twice falls back to src-read-<k> with the ne
   assert.equal(r3.code, 0, r3.lines.join('\n'));
   assert.deepEqual(keysOf(r3), ['src-read-02']);
   const budget = () => Number(readFileSync(join(F, 'src-read-02.js'), 'utf8').match(/readNode\(root, (\d+)\)/)[1]);
-  assert.equal(budget(), BUDGETS[1]);
+  assert.equal(budget(), 120000, 'strictly above the 90000 the batch had');
   assert.ok(!FORBIDDEN.test(readFileSync(join(F, 'src-read-02.js'), 'utf8')));
-  writeFileSync(join(R, 'src-read-02.json'), JSON.stringify(withSum({ v: 1, id: '20:1', cut: true })));
-  putPng(R, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true }));
-  const r4 = await run(['--project', p, '--ingest']);
-  assert.equal(r4.code, 0, r4.lines.join('\n'));
-  assert.ok(!existsSync(join(R, 'src-read-02.json')) && !existsSync(join(R, 'src-read-02.png')), 'the cut results are removed');
-  assert.deepEqual(keysOf(r4), ['src-read-02']);
-  assert.equal(budget(), BUDGETS[2]);
   // the read alone has no shot: one get_screenshot line, for that screen only
   putPng(R, 'src-read-02', S.reads['20:1']);
   const r5 = await run(['--project', p, '--ingest']);
@@ -365,7 +358,11 @@ test('courier batched: a screen cut twice falls back to src-read-<k> with the ne
   await run(['--project', b.p, '--ingest']);
   putPng(RB, 'src-batch-2', batch(S, { read: [], left: ['20:1'], cut: '20:1', list: false }));
   await run(['--project', b.p, '--ingest']);
-  for (let i = 1; i < BUDGETS.length; i++) { putPng(RB, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true })); await run(['--project', b.p, '--ingest']); }
+  assert.equal(Number(readFileSync(join(FB, 'src-read-02.js'), 'utf8').match(/readNode\(root, (\d+)\)/)[1]), 120000);
+  writeFileSync(join(RB, 'src-read-02.json'), JSON.stringify(withSum({ v: 1, id: '20:1', cut: true })));
+  putPng(RB, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true }));
+  await run(['--project', b.p, '--ingest']);
+  assert.ok(!existsSync(join(RB, 'src-read-02.json')) && !existsSync(join(RB, 'src-read-02.png')), 'the cut results are removed');
   const fin = json(join(b.src, 'read.json')).screens;
   assert.equal(fin[1].status, 'failed');
   assert.match(fin[1].error, /time budget/);
@@ -572,8 +569,14 @@ test('courier: a bad result names what to do and prints the courier line for tha
   assert.match(bad.lines.join('\n'), /send src-batch-1 again/);
   assert.deepEqual(keysOf(bad), ['src-batch-1']);
   // a bridge read while the courier round is unfinished: the round is abandoned
-  await run(['--project', p, '--route', 'bridge'], { startBridge: fakeBridge({ seen: [] }) });
+  const cleanCode = readFileSync(join(F, 'src-clean.js'), 'utf8');
+  const br = await run(['--project', p, '--route', 'bridge'], { startBridge: fakeBridge({ seen: [] }) });
   assert.ok(!existsSync(join(F, 'state.json')), 'the abandoned courier state is gone');
+  // the clean step stays reachable: a copy beside the read, named on the last lines before read.json
+  assert.equal(readFileSync(join(src, 'src-clean.js'), 'utf8'), cleanCode);
+  assert.equal(br.lines.at(-2), `an unfinished courier read was abandoned: send ${join(src, 'src-clean.js')} with use_figma to remove its leftover result frames (1 use_figma call)`);
+  assert.equal(br.lines.at(-1), `read.json: ${join(src, 'read.json')}`);
+  assert.ok(br.lines.length <= 15);
   const again = await run(['--project', p, '--ingest']);
   assert.equal(again.code, 2);
   assert.match(again.lines.join('\n'), /no courier round/);
@@ -604,4 +607,46 @@ test('courier batched: screens left untried (budget / maxBytes spent on others) 
   assert.equal(r5.code, 0, r5.lines.join('\n'));
   assert.ok(!shotLinesOf(r5).length);
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ids.map(() => 'done'));
+});
+
+test('courier batched: ingest uses the skip src-batch-1 was written with (an old failed screen gone from the page): kept screens are not sent again', async () => {
+  const S3 = screensOf(3);
+  const { p, src } = project();
+  await run(['--project', p], { startBridge: fakeBridge({ reads: S3.reads, list: S3.list }) });
+  const F = join(src, 'figma'), R = join(F, 'results');
+  const rd = json(join(src, 'read.json'));
+  rd.screens[2] = { ...rd.screens[2], status: 'failed', error: 'x' }; delete rd.screens[2].hash;
+  writeFileSync(join(src, 'read.json'), JSON.stringify(rd));
+  await run(['--project', p, '--route', 'courier']);
+  assert.deepEqual(JSON.parse(readFileSync(join(F, 'src-batch-1.js'), 'utf8').match(/SKIP = new Set\((\[.*\])\)/)[1]), ['10:1', '20:1']);
+  // the failed screen is gone from the page: the batch lists the 2 kept screens and reads nothing
+  const S2 = { reads: Object.fromEntries(Object.entries(S3.reads).slice(0, 2)), list: S3.list.slice(0, 2) };
+  putPng(R, 'src-batch-1', batch(S2, { read: [] }));
+  const r = await run(['--project', p, '--ingest']);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.ok(!existsSync(join(F, 'src-batch-2.js')), 'no src-batch-2');
+  assert.ok(!r.lines.some((l) => l.startsWith('courier:')), r.lines.join('\n'));
+  assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ['done', 'done']);
+});
+
+test('courier batched: the batch result is right but the lone src-read-<k> result file is missing: same handling as a missing batch result (named, asked again)', async () => {
+  const S = screensOf(2);
+  const { p, src } = project();
+  const F = join(src, 'figma'), R = join(F, 'results');
+  await run(['--project', p, '--route', 'courier']);
+  putPng(R, 'src-batch-1', batch(S, { read: ['10:1'], left: ['20:1'], cut: '20:1' }));
+  await run(['--project', p, '--ingest']);
+  putPng(R, 'src-batch-2', batch(S, { read: [], left: ['20:1'], cut: '20:1', list: false }));
+  assert.deepEqual(keysOf(await run(['--project', p, '--ingest'])), ['src-read-02']);
+  for (let i = 0; i < 2; i++) { // asked again as often as it stays missing; nothing is lost or failed
+    const miss = await run(['--project', p, '--ingest']);
+    assert.equal(miss.code, 1, miss.lines.join('\n'));
+    assert.ok(miss.lines.some((l) => l.includes(join(R, 'src-read-02'))), miss.lines.join('\n'));
+    assert.deepEqual(keysOf(miss), ['src-read-02']);
+    assert.ok(!existsSync(join(src, 'read.json')));
+  }
+  putPng(R, 'src-read-02', S.reads['20:1']);
+  const ok = await run(['--project', p, '--ingest']);
+  assert.equal(ok.code, 0, ok.lines.join('\n'));
+  assert.deepEqual(shotLinesOf(ok).length, 1);
 });

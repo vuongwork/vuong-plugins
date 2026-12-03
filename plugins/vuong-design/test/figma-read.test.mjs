@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { listScreensPayload, readScreenPayload, readBatchPayload, checkRead, withFile } from '../core/figma-read.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
+import { FORBIDDEN } from './forbidden.mjs';
 
 const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
 const run = (code, figma) => new AsyncFn('figma', code)(figma);
@@ -487,7 +488,6 @@ test('M6: read { file: false } has no file block but the bound ids; withFile(rea
 });
 
 // ---- plan 10b Task 6: one batched courier read (list, reads, 1x shots) ----
-const FORBID = /\bcreate[A-Z]\w*\(|\.set[A-Z]\w*\(|setPluginData|appendChild|\.remove\(/;
 async function three() {
   const fig = makeFakeFigma({ dynamicPage: true, textStyles: ['type/body'] });
   const mk = (n) => { const s = screen(fig, { name: n }); fig.currentPage.appendChild(s); const v = kid(s, fig.createVector()); v.resize(24, 24); return s; };
@@ -497,7 +497,7 @@ async function three() {
 test('readBatchPayload: list + reads + 1x shots in one result; each read equals readScreenPayload(node, { file: false }) byte for byte; names / skip filter; read-only', async () => {
   const { fig, a, b, c } = await three();
   const code = readBatchPayload({ page: null, names: null, skip: [] });
-  assert.doesNotMatch(code, FORBID);
+  assert.doesNotMatch(code, FORBIDDEN);
   const before = fig._log.length;
   const r = await run(code, fig);
   assert.equal(fig._log.length, before);
@@ -549,7 +549,7 @@ test('readBatchPayload({ ids }): no list, no file block; an unknown node is an e
   const { fig, a, c } = await three();
   const code = readBatchPayload({ ids: [c.id, a.id, '9:999'], shotScale: 1 });
   assert.ok(!code.includes('getLocalVariablesAsync'));
-  assert.doesNotMatch(code, FORBID);
+  assert.doesNotMatch(code, FORBIDDEN);
   const r = await run(code, fig);
   assert.deepEqual(Object.keys(r).sort(), ['errors', 'left', 'reads', 'shots', 'v']);
   assert.deepEqual(Object.keys(r.reads), [c.id, a.id]);

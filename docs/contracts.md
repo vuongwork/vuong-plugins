@@ -13,7 +13,7 @@ Thứ tự các plugin dùng hợp đồng:
 
 | # | Plugin | Ghi |
 |---|---|---|
-| 1 | `vuong-intake` | Gói intake, câu hỏi mở |
+| 1 | `vuong-intake` | Gói intake |
 | 2 | `vuong-spec`, phần requirement | REQ, AC, NFR |
 | 3 | `vuong-arch` | Nền kỹ thuật |
 | 4 | `vuong-design` | Màn hình, field |
@@ -39,7 +39,7 @@ Schema: `schemas/ids.v1.schema.json`. Một ID có dạng `<TIỀN TỐ>-<phần
 | `RULE-` | Một rule nghiệp vụ: công thức, điều kiện, trạng thái | `vuong-spec`, phần design |
 | `MSG-` | Một thông báo hoặc mã lỗi | `vuong-spec`, phần design |
 | `TC-` | Một test case | `vuong-test` |
-| `Q-` | Một câu hỏi mở | `vuong-intake`, `vuong-spec` |
+| `Q-` | Một câu hỏi mở | `vuong-spec` |
 
 Luật:
 
@@ -210,7 +210,7 @@ Mỗi ADR một file `arch/adr/ADR-*.md`. Tiêu đề đầu là `# ADR-001: <t�
 |---|---|---|
 | REQ, AC, NFR | `vuong-spec`, phần requirement | Mỗi REQ có ít nhất 1 AC. Mọi API, RULE, SCR trỏ về một REQ có thật. REQ nào cũng có API, SCR hoặc RULE phủ |
 | Test case | `vuong-test` | Mỗi AC có ít nhất 1 TC. TC trỏ tới ID có thật |
-| Câu hỏi mở | `vuong-intake`, `vuong-spec` | Không còn câu hỏi `open` trỏ vào module. Câu `assumed` phải có `assumption` và `signedBy` |
+| Câu hỏi mở | `vuong-spec` | Không còn câu hỏi `open` trỏ vào module. Câu `assumed` phải có `assumption` và `signedBy` |
 
 "Test chạy đạt" không nằm trong `ready.mjs`: `ready.mjs` chạy trước khi có code, lúc đó unit test viết trước theo TDD (test-driven development) còn đỏ là đúng. Kết quả chạy test do gate của `vuong-code` kiểm sau khi code xong.
 

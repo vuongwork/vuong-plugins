@@ -8,14 +8,14 @@
 
 **Tech Stack:** Node ≥ 18, ESM `.mjs`, `node:test`, no npm dependency; Figma only through the bridge and the official Figma MCP (`use_figma`, `upload_assets`, `download_assets`).
 
-**Spec:** `docs/superpowers/specs/2026-12-02-vuong-design-shared-ds-design.md` (approved; every point decided 2026-12-03, §16 rows 49-57: A-I). Read it whole before a task; this plan cites it as §n. Code paths below are from `plugins/vuong-design/` at `e5d03f9` (plugin 0.11.0; no code change since `bc82cc6`, the commit the spec was checked against).
+**Spec:** `docs/superpowers/specs/2026-12-02-vuong-design-shared-ds-design.md` (approved; every point decided 2026-12-03, §16 rows 49-57: A-I; row 58: plan aligned with 0.11.1). Read it whole before a task; this plan cites it as §n. Code paths below are from `plugins/vuong-design/` at `4f89b0a` (plugin 0.11.1, the name ledger; checked 2026-12-03 against `origin`: no newer vuong-design code on any branch).
 
 ## Global Constraints
 
 - No npm dependency; Node ≥ 18, ESM `.mjs`, `node:test`, like the rest of the plugin (§3).
 - Figma batch limits unchanged: 50 KB with the bridge (`core/pipeline.mjs:64`), 400 KB with the courier (`core/next.mjs:261, 272` passes `--batch-kb 400`; `--batch-kb` default 50, range 10-600, `core/figma.mjs:405-410`).
 - Runtime size as installed (LF, comment lines dropped, measured as the tests do): screen runtime `core/figma-runtime.js` ≤ **17 408 B** (`test/figma-runtime.test.mjs:82`; 16 962 B on 2026-12-03, **446 B** left); component runtime `core/figma-runtime-cmp.js` ≤ **16 384 B** (`test/figma-cmp.test.mjs:86`; 10 758 B, 5 626 B left). Never raise a limit: when a task does not fit, measure, name the bytes, and cut elsewhere in the same runtime (§3).
-- **No byte change without `shared`** (§2, §13): ds, cmp, ids, export outputs and every script `figma.mjs plan` writes are byte-equal to 0.11.0 for a project without `shared`; Task 1's golden test pins this and stays green after every task. The runtimes may change version, but a version change must not send a built screen or component again (§13).
+- **No byte change without `shared`** (§2, §13): ds, cmp, ids, export outputs and every script `figma.mjs plan` writes are byte-equal to 0.11.1 for a project without `shared`; Task 1's golden test pins this and stays green after every task. The runtimes may change version, but a version change must not send a built screen or component again (§13).
 - Every decision goes through a page served by `answer.mjs` / `approve.mjs`; no file is opened for the user, no ledger is written by hand (§3).
 - Pages: square corners (`border-radius: 0` only), same template as the existing pages (`core/ids-page.mjs`: radios, "Not answered", Submit lists what is not answered).
 - No customer or real project names anywhere in the repo (fixtures use app codes `A1`, `A2`, `A3` and files `app1.html` ...); grep the changed files before each commit.
@@ -28,22 +28,22 @@
 
 - **R14-1 files.** Hub (default folder `ds-shared/`, the project's `shared` path):
   - `vd-shared.json` `{ "version": 1, "about"?, "figma"?: { "mode": "one-file" | "library", "file"?: <file name>, "library"?: <library file name> } }`; `figma.mode` is chosen on the review page (Task 8), never by hand.
-  - `names.json` `{ "v": 1, "next": { "color": <n>, "shadow": <n> }, "names": [{ "path", "value", "by", "at", "status": "active" | "gone" }] }` (one entry per line, sorted by path).
+  - `names.json`: the 0.11.1 ledger format of `core/names-ledger.mjs` (`{ "v": 1, "color": { <value key>: n }, "shadow": {...}, "next", "width" }`, value keys from `tokens.mjs` `primKey`), plus `"meta": { "color"?: { <value key>: { "by": <app>, "at": <ISO date> } }, "shadow"?: {...} }` (Task 3; spec §5: who added a name and when). A number is never issued again, also after its value is gone (no `status` field: a key not in the hub's `tokens.json` is gone).
   - `apps.json` `{ "v": 1, "apps": [{ "app", "project": <path relative to the hub, '/' separators>, "uses": { "tokens": [path], "components": [name] } }] }` (sorted by app).
   - `components/<name>.json` `{ "v": 1, "name", "id": "C-<name>", "decl", "sig", "spec", "by", "states": [state id] }`.
   - `hub.lock` `{ "v": 1, "sig": <sha1 of every other hub file, sorted by path>, "by": <app>, "at": <ISO time> }`.
   - `figma-state.json` `{ "v": 1, "probe"?: <Task 21 result>, "layout"?: "pages" | "sections", "colour"?: "modes" | "override", "sent": { [item id]: <hub sig of the item when sent> }, "run"?: { "app", "at" }, "keys"?: { [item id]: <library key> } }`.
-- **R14-2 app files** (next to the project file, written only by ds / the page): `vd-prim-ledger.json` (the app's primitive name ledger, same format as `names.json`), `vd-shared-choices.json` `{ "v": 1, "choices": { [item id]: { "value": <app value sig>, "hub": <hub value sig | null>, "choice" } } }`. Compare result: `<out>/shared.json` `{ "v": 1, "app", "hub": <hub.lock sig at compare>, "items": [Item], "open": <n> }`.
+- **R14-2 app files** (next to the project file, written only by ds / the page): the app's primitive name ledger is the 0.11.1 one, `<out>/names.json` (`ds.mjs` `loadNamesLedger`: seeded from `<out>/tokens.json` when missing), no new file; `vd-shared-choices.json` `{ "v": 1, "choices": { [item id]: { "value": <app value sig>, "hub": <hub value sig | null>, "choice" } } }`. Compare result: `<out>/shared.json` `{ "v": 1, "app", "hub": <hub.lock sig at compare>, "items": [Item], "open": <n> }`.
 - **R14-3 item ids:** `primitive:<cat>:<value>` (value = the token's canonical value: lower-case hex with alpha for colours, the parsed CSS for shadows, the px number for dimensions), `role:<token path>`, `component:<name>`.
 - **R14-4 choices** (page labels in English like every page of the plugin; spec §7.2 names in brackets): Same `shared` (default, "Use shared" / Dùng phần chung) · `private` ("Keep for this app"); New `private` (default, "This app only" / Riêng của app) · `promote` ("Add to shared" / Đưa vào kho); Different `private` ("Keep for this app (prefixed A2)") · `edit-shared` ("Change shared: every app follows"), no default; Different only by states (§15.6) `merge-states` · `private` · `drop-states`, no default.
 - **R14-5 private names in tokens.json** (spec fixes only the Figma names): a private role keeps its path (`role.color-primary`) with `$extensions['vuong-design'].src = 'A2'`; a private primitive gets the app segment after the tier (`primitive.A2.color.c01`), so it never collides with the hub's `primitive.color.c01`. Figma names follow §9.1: `varNameOf('primitive.A2.color.c01')` is already `A2/color/c01`; a private role is `A2/` + `varNameOf(path)` = `A2/role/color-primary`. Shared tokens carry `src: 'shared'`. Private components are named `A2-<name>` in `components.json` (ID `C-A2-<name>` through `componentId`, unchanged).
-- **R14-6 (superseded 2026-12-03 by 0.11.1: the ledger `core/names-ledger.mjs`, `<out>/names.json` applies to every project; Task 3 reuses it instead of a new module) the colour ledger (decision I) applies only to projects with `shared`**: a project without `shared` keeps the 0.11.0 numbering, as the "no byte change" rule requires. (Listed as an open point in the report: if the user wants it for every project, it is a separate change with its own golden update.)
+- **R14-6 (2026-12-03, replaces the earlier ruling):** the colour ledger (decision I) shipped in 0.11.1 for every project (`core/names-ledger.mjs`, `<out>/names.json`, seeded from the existing `tokens.json`; measured on a real 76-screen project: 25/25 names kept). Plan 14 adds no second ledger module and no app ledger file; Task 3 only adds `meta` for the hub.
 - **R14-7 Figma plan key (§14, MCP quota):** `figma.plan` in `vd-project.json`: `"starter" | "professional" | "organization" | "enterprise"`; only `starter` warns.
 
 ## Review Focus
 
 1. A project whose `shared` folder does not exist yet (the first app, case f) → compare treats the hub as empty (every item New), the page offers "Create the shared design system from this one", and nothing is written before Submit (test in Task 7).
-2. An app whose `tokens.json` was built by 0.10.x (colour numbers counted without the icon `currentColor` uses) → the ledger seeded from that `tokens.json` before the first 0.12.0 ds run keeps every `cNN` name even when the counts reorder (test in Task 3).
+2. An app whose `tokens.json` was built by 0.10.x (colour numbers counted without the icon `currentColor` uses) → the ledger seeded from that `tokens.json` keeps every `cNN` name even when the counts reorder (shipped in 0.11.1, pinned by `ledger (b)` / `ledger (d)` in `test/tokens.test.mjs`; Task 3 keeps them green).
 3. A saved choice for an item whose value changed since (the app edited its colour, or another app changed the hub) → the item is asked again; the old choice is not applied (test in Task 6).
 4. A role the hub has in Light and Dark, the app only in Light with the same value → Same, and the app's merged `tokens.json` takes the hub's Dark value (test in Task 5).
 5. A screen frame renamed by hand in Figma (the `A2 · ` prefix removed) or moved to another page → still found through the stored node id / plugin data key; no second copy is built (test in Task 13).
@@ -61,10 +61,10 @@
 - Produces: the golden file `{ plan: { [batch key]: sha1 of code + data }, ds: { [file]: sha1 }, cmp: {...}, ids: {...}, export: {...} }` every later task keeps green.
 
 - [ ] **Step 1: Write the test** (it writes the golden file when `VD_GOLDEN_WRITE=1`, compares otherwise):
-  - `no shared: plan scripts of the sample screens are byte-equal to 0.11.0` — `planAll` on `fixtures/figma-encode-planora.json.gz` + `figma-cmp-planora.json.gz` (load as `test/figma-cmp.test.mjs:749-752` does), default page / cmpPage, sha1 of each item's `code` and `data`.
-  - `no shared: ds, cmp and ids outputs of ds-mini.html are byte-equal to 0.11.0` (browser) — `ds.mjs` on `fixtures/ds-mini.html` into a temp folder, then `cmp.mjs`, then `ids.mjs`; sha1 of `tokens.json`, `tokens.css`, `token-map.json`, `normalisation.json`, `questions.json`, `components.json`, every `ids/*.json`.
-  - `no shared: export of the export test fixture is byte-equal to 0.11.0` — the fixture the first `designData` test of `test/export.test.mjs` builds, `generatedAt` fixed.
-- [ ] **Step 2: Generate on unchanged 0.11.0 code:** `cd plugins/vuong-design && VD_GOLDEN_WRITE=1 VD_PLAYWRIGHT_FROM=<dir> node --test test/no-shared-bytes.test.mjs`, then run again without `VD_GOLDEN_WRITE`: PASS.
+  - `no shared: plan scripts of the sample screens are byte-equal to 0.11.1` — `planAll` on `fixtures/figma-encode-sample-a.json.gz` + `figma-cmp-sample-a.json.gz` (load as `test/figma-cmp.test.mjs:749-752` does), default page / cmpPage, sha1 of each item's `code` and `data`.
+  - `no shared: ds, cmp and ids outputs of ds-mini.html are byte-equal to 0.11.1` (browser) — `ds.mjs` on `fixtures/ds-mini.html` into a temp folder, then `cmp.mjs`, then `ids.mjs`; sha1 of `tokens.json`, `names.json`, `tokens.css`, `token-map.json`, `normalisation.json`, `questions.json`, `components.json`, every `ids/*.json`.
+  - `no shared: export of the export test fixture is byte-equal to 0.11.1` — the fixture the first `designData` test of `test/export.test.mjs` builds, `generatedAt` fixed.
+- [ ] **Step 2: Generate on unchanged 0.11.1 code (`4f89b0a`):** `cd plugins/vuong-design && VD_GOLDEN_WRITE=1 VD_PLAYWRIGHT_FROM=<dir> node --test test/no-shared-bytes.test.mjs`, then run again without `VD_GOLDEN_WRITE`: PASS.
 - [ ] **Step 3: Commit** `test(vuong-design): golden bytes of a project without shared (plan, ds, cmp, ids, export)`.
 
 ### Task 2: project keys `shared`, `app`, `figma.cmpPage`, `figma.plan`
@@ -88,31 +88,31 @@
 - [ ] **Step 4: Run** the file, then the suite (Task 1 golden included) — PASS.
 - [ ] **Step 5: Commit** `feat(vuong-design): project keys shared, app, figma.cmpPage, figma.plan; next passes --cmp-page`.
 
-### Task 3: name ledger (hub and per app, decision I)
+### Task 3: hub name ledger: who added a name and when (decision I)
+
+The ledger itself shipped in 0.11.1 (`core/names-ledger.mjs`; `buildTokens(inv, entries, names, { ledger })` at `core/tokens.mjs:325`, primitive names at `:377-390`; `ds.mjs` `loadNamesLedger` reads `<out>/names.json` or seeds it from `<out>/tokens.json`). Review Focus 2 is pinned by the existing tests `ledger (b)` and `ledger (d)` of `test/tokens.test.mjs`. This task only adds what the hub needs on top (spec §5: the app that added a name, and the date).
 
 **Files:**
-- Create: `plugins/vuong-design/core/name-ledger.mjs`
-- Modify: `plugins/vuong-design/core/tokens.mjs:287` (`buildTokens` signature), `:338-347` (primitive names)
-- Test: `plugins/vuong-design/test/name-ledger.test.mjs`, `plugins/vuong-design/test/tokens.test.mjs`
+- Modify: `plugins/vuong-design/core/names-ledger.mjs` (`issueNames`, `checkLedger`, `ledgerJson`, header comment)
+- Test: `plugins/vuong-design/test/names-ledger.test.mjs`
 
 **Interfaces:**
-- Produces (pure except read / write):
-  - `emptyLedger() -> Ledger` (`{ v: 1, next: { color: 1, shadow: 1 }, names: [] }`).
-  - `ledgerFromTokens(tokens, { by, at }) -> Ledger`: every `primitive.color.cNN` / `primitive.shadow.sNN` (also `primitive.<app>.color.cNN`) with its canonical value; `next` = highest number + 1.
-  - `nameWith(ledger, prims: [{ cat, value }], { by, at, prefix? }) -> { ledger, names: Map<'<cat>|<value>', path> }`: an active entry keeps its path; a value with no entry takes `next` (never a `gone` number); entries whose value is not in `prims` become `gone` (kept forever). Width `max(2, digits)` as `tokens.mjs:347`.
-  - `readNameLedger(path) -> Ledger` (missing file: `null`), `writeNameLedger(path, ledger)` (skips when the bytes would not change; one entry per line, sorted by path).
-  - `buildTokens(inv, entries = [], names = {}, { primNames } = {})`: `primNames` = the `names` map above; with it, colour / shadow primitives take their ledger path instead of the count order. Without the 4th argument: byte-equal (Task 1).
+- Consumes: the 0.11.1 module as it is (`emptyLedger`, `issueNames`, `formatName`, `seedLedger`, `checkLedger`, `ledgerJson`, `readLedger`, `writeLedger`).
+- Produces:
+  - `issueNames(ledger, cat, keys, { by, at } = {})`: with `by`, each key that gets a new number also gets `meta[cat][key] = { by, at }`; a key already in the ledger keeps its meta. Without `by` the ledger has no `meta` key at all (an app ledger stays byte-equal to 0.11.1).
+  - `checkLedger`: an optional `meta` (`{ color?, shadow? }` of `{ [key]: { by: string, at: string } }`) is accepted; a meta key that has no number is an error naming `where` and the key.
+  - `ledgerJson`: writes `meta` last, keys of each category in number order, only when present.
+  - The hub ledger is `<hub>/names.json` through the same `readLedger` / `writeLedger`; the app ledger stays `<out>/names.json` (no new file, no `vd-prim-ledger.json`). Private primitives keep their app ledger numbers; their path gets the app segment in Task 9 (R14-5).
 
 - [ ] **Step 1: Write the failing tests:**
-  - `nameWith: a new value takes the next number; a run with nothing new changes no byte` — ledger `c01 #1a73e8`, `c02 #ffffff`; add `#000000` → `primitive.color.c03`; `writeNameLedger` twice → second call writes nothing.
-  - `nameWith: a gone number is never given again` — drop `#ffffff`, then add `#eeeeee` → `c04`; `c02` has `status: 'gone'`.
-  - `ledgerFromTokens: seeded from an existing tokens.json` — tokens with `c01`..`c03` → `next.color === 4`, values canonical lower-case hex.
-  - `buildTokens with primNames: count order changes but names stay` (Review Focus 2) — inventory where `#ffffff` has 5 uses and `#1a73e8` 3 (0.10.x), ledger seeded from that run; then one more `#1a73e8` use per icon (`currentColor`, 0.11.0) so `#1a73e8` has 8 uses: with `primNames`, `#ffffff` keeps `c01`; without, it becomes `c02` (today's rule, unchanged).
-  - `buildTokens without primNames is byte-equal` — the existing tokens tests pass untouched.
-- [ ] **Step 2: Run** `node --test test/name-ledger.test.mjs test/tokens.test.mjs` — FAIL.
-- [ ] **Step 3: Implement**; header comments of both modules describe the ledger.
-- [ ] **Step 4: Run** — PASS; suite + golden PASS.
-- [ ] **Step 5: Commit** `feat(vuong-design): name ledger for primitive names (hub and per app); buildTokens primNames`.
+  - `issueNames with by/at: meta only for the keys that got a new number` — ledger with `#1a73e8` = 1; issue `[#1a73e8, #000000]` with `{ by: 'A2', at: '2026-12-03' }` → `meta.color` has `#000000` only.
+  - `issueNames without by: no meta key; ledgerJson byte-equal to the 0.11.1 text` (compare with the text the existing `checkLedger / readLedger / writeLedger` test writes).
+  - `checkLedger: meta for a key without a number is an error naming the key`.
+  - `ledgerJson with meta: deterministic, meta keys in number order`.
+- [ ] **Step 2: Run** `cd plugins/vuong-design && node --test test/names-ledger.test.mjs test/tokens.test.mjs` — FAIL (new tests only).
+- [ ] **Step 3: Implement**; the header comment describes `meta`.
+- [ ] **Step 4: Run** — PASS; suite + golden (Task 1) PASS.
+- [ ] **Step 5: Commit** `feat(vuong-design): name ledger keeps who added a name and when (meta, for the shared hub)`.
 
 ### Task 4: hub folder, hub.lock, apps.json rules (decision H)
 
@@ -202,7 +202,7 @@
 - Consumes: Tasks 3-6.
 - Produces:
   - `node core/shared.mjs --project <p>` → writes `<out>/shared.json` (R14-2); exit 0; exit 1 with the messages when `compareHub` has errors; last line `shared: <s> same, <n> new, <d> different (<o> to decide): answer.mjs --project <p> --shared`.
-  - `applyChoices({ hub, app, project, items, picks, today }) -> { files: { [hub path]: string | null }, app: { choices, primLedger } }` (pure): `names.json` appended (`promote` primitives take the hub's next number; the app's other private names stay, §13), `tokens.json` / `tokens.css` of the hub (shared tokens only, `var` only), `components/<name>.json`, `apps.json` `uses`; `edit-shared` replaces the hub value of that item; `merge-states` adds the states.
+  - `applyChoices({ hub, app, project, items, picks, today }) -> { files: { [hub path]: string | null }, app: { choices, primLedger } }` (pure; `primLedger` = the app's `<out>/names.json` ledger): `names.json` appended (`promote` primitives take the hub's next number through `issueNames(..., { by: app, at: today })`; the app's other private names stay, §13), `tokens.json` / `tokens.css` of the hub (shared tokens only, `var` only), `components/<name>.json`, `apps.json` `uses`; `edit-shared` replaces the hub value of that item; `merge-states` adds the states.
   - Creating the hub (case f): `applyChoices` on an empty hub with every item `promote` writes `vd-shared.json` `{ "version": 1 }` and the rest.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -257,14 +257,14 @@
   - Hub wins (§13): for each item whose choice is `shared` (or after `edit-shared` by another app) and whose app value differs, an entry `{ status: 'answered', from, to: <hub value>, source: 'hub' }` joins the normalisation entries before `applyNorm`; `design-system.html` "changes" shows source `shared design system`.
   - Near values: a value within the existing normalisation threshold of a hub value gets a question with the hub value as the first option (`recommended`).
   - A Figma-source app: the hub value is not applied to its nodes (that needs the edit work of part 3, §15.3); its "changes" list names the hub value as not applied yet.
-  - `vd-prim-ledger.json` next to the project: seeded with `ledgerFromTokens(<out>/tokens.json)` when missing and `<out>/tokens.json` exists (decision I), then `nameWith` each run.
+  - Ledgers (decision I): the app ledger is the 0.11.1 `<out>/names.json` (`loadNamesLedger`, unchanged); shared primitives take their names from the hub ledger `<hub>/names.json` (`issueNames(..., { by: app, at })` when a value is promoted, Task 7).
   - next / ds staleness: `vd-shared-choices.json` and `hub.lock` newer than `report.json` make ds out of date (Task 11).
 
 - [ ] **Step 1: Write the failing tests:**
   - `mergedTokens: shared and private tokens with src; private primitive path primitive.A2.color.c01`.
   - `hub entries: an app colour #1A73E8 with the hub at #1565C0 (choice shared) gives an answered entry to #1565c0 with source hub`.
   - `near value: #1A73E9 asks with #1a73e8 (hub) recommended`.
-  - `ledger seeded from an existing tokens.json before the first run` (decision I).
+  - `a shared primitive takes the hub ledger name; a private one keeps its app ledger number under primitive.A2.color` (decision I).
   - `ds run with --shared on app1.html` (browser): `tokens.json` has `src` on every token; a second run writes the same bytes.
   - golden test (Task 1) still passes.
 - [ ] **Step 2: Run** `node --test test/ds-shared.test.mjs` — FAIL.
@@ -303,7 +303,7 @@
 - Produces: step `shared`: not done when `shared.json` is missing or older than `report.json` (`shared.mjs --project`), or has open items (`answer.mjs --project <p> --shared`), or the hub sig differs from `shared.json.hub` and one of the app's used items changed (`ds.mjs --project`, note "the shared design system changed (by <app>)"); an app none of whose items changed is up to date (§13).
 
 - [ ] **Step 1: Write the failing tests:**
-  - next: `no shared: the steps are as in 0.11.0` (list of step ids unchanged).
+  - next: `no shared: the steps are as in 0.11.1` (list of step ids unchanged).
   - next: `shared: compare not run → shared.mjs; open Different → answer.mjs --shared; done → components`.
   - next: `the hub changed an item this app uses → ds again; an item it does not use → nothing to do`.
   - scenarios (pure: inventories and components built in the test; browser: the HTML fixtures through ds / shared / apply):

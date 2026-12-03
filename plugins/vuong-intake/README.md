@@ -34,7 +34,7 @@ Glossary và số liệu mong đợi để kiểm thử thuộc về project dù
 | `images/<mã file>/` | `read.py` | Ảnh xuất ra từ file nguồn; ảnh WMF/EMF có thêm bản `.png` |
 | `images.json` | `read.py` | Ảnh duy nhất theo hash: `icon` / `needs_reading` |
 | `units.json` | `number.py` | Mọi unit kèm ID `<id_prefix>-<mã file>-<S|L|P><nn>-<n>` |
-| `image_decisions.json` | người duyệt | Quyết định cho từng ảnh `needs_reading` |
+| `image_decisions.json` | người duyệt, trên trang `review.py` | Quyết định cho từng ảnh `needs_reading` |
 | `gate.json`, `pii_person.json` | `gate.py` | Kết quả gate, danh sách ảnh người duyệt đánh dấu `pii` |
 
 Mã file là 8 ký tự đầu SHA-1 của nội dung file, không lấy tên file (tên file thường chứa tên khách).

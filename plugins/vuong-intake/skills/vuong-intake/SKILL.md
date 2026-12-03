@@ -37,7 +37,13 @@ Cuối lệnh, `read.py` phân loại mọi ảnh của mọi file đã đọc v
 `python3 $SK/number.py` → `<out>/units.json`, ID dạng `<id_prefix>-<mã file>-<S|L|P|D><nn>-<n>` (S = sheet theo thứ tự workbook, L = slide, P = trang, D = phần của docx: thân, header, footnote… theo thứ tự đọc).
 
 ## 3. Duyệt ảnh `needs_reading`, rồi gate
-Script không đọc nội dung ảnh. Với mỗi ảnh `needs_reading`, người (hoặc bước sau, khi đã chốt cách đọc) ghi vào `<out>/image_decisions.json`:
+Script không đọc nội dung ảnh. Người duyệt từng ảnh `needs_reading` trên trang duyệt chạy ở máy:
+```bash
+python3 $SK/review.py            # in ra http://127.0.0.1:8770/ ; Ctrl+C để dừng
+```
+Trang hiện từng ảnh kèm vị trí (file, slide/sheet/trang, tên shape), kích thước, chữ nằm cạnh ảnh, và cho chọn cách xử lý, đánh dấu riêng tư, ghi chú; chọn nhiều ảnh để áp một cách xử lý. Mỗi thay đổi lưu ngay vào `<out>/image_decisions.json`. Server chỉ nghe ở 127.0.0.1. Trong sandbox của Claude Code, trình duyệt của người dùng không vào được server chạy trong sandbox: chạy lệnh này ngoài sandbox, hoặc đưa lệnh cho người dùng tự chạy (`! python3 …`).
+
+Khuôn file `image_decisions.json` (trang duyệt ghi ra, không cần sửa tay):
 ```json
 {"<hash>": {"action": "read_by_human | read_by_model | ocr | skip", "note": "ảnh chứa gì / vì sao bỏ"}}
 ```

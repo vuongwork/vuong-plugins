@@ -252,6 +252,37 @@ let results; // used by render-html
   check("unknown argument → exit 2", r3.code === 2);
 }
 
+// ── report-parts ──────────────────────────────────────────────────────────────
+section("report-parts");
+{
+  const { notRunReason, runVerdict, expectedActual } = await import(pathToFileURL(path.join(PLUGIN, "core/report-parts.mjs")).href);
+  const c = (id, layer, status, tests = []) => ({ id, layer, status, tests });
+  const t = (status) => ({ status });
+  const ranUt = [c("A", "ut", "notrun"), c("B", "ut", "passed", [t("passed")])];
+  check("NOT RUN: layer ran, case has no test", /đã chạy nhưng không có test mang tag A/.test(notRunReason(ranUt[0], ranUt)), notRunReason(ranUt[0], ranUt));
+  const noUt = [c("A", "ut", "notrun"), c("B", "api", "passed", [t("passed")])];
+  check("NOT RUN: layer has no result at all → names the flag", /chưa có kết quả nào/.test(notRunReason(noUt[0], noUt)) && /--jest-json/.test(notRunReason(noUt[0], noUt)), notRunReason(noUt[0], noUt));
+  const noApi = [c("A", "api", "notrun")];
+  check("NOT RUN: api layer names --api-json", /--api-json/.test(notRunReason(noApi[0], noApi)), notRunReason(noApi[0], noApi));
+  const skipOnly = [c("A", "ut", "notrun", [t("skipped")])];
+  check("NOT RUN: a skipped test does not count as the layer having run", /bị skip/.test(notRunReason(skipOnly[0], skipOnly)) && !/đã chạy nhưng/.test(notRunReason(skipOnly[0], skipOnly)), notRunReason(skipOnly[0], skipOnly));
+  const ea1 = expectedActual("S1 › G433 — no access: expected 'SAB3004' to be '' // Object.is equality\n\nAssertionError: S1 › G433 — no access: expected 'SAB3004' to be ''");
+  check("expected/actual: chai 'expected <actual> to be <expected>' (value after 'expected' is the actual one)", ea1.length === 1 && ea1[0].label === "S1 › G433 — no access" && ea1[0].expected === "''" && ea1[0].actual === "'SAB3004'", JSON.stringify(ea1));
+  const ea2 = expectedActual("above avg 1: grid rows expected 1[A] got 0[] | below avg 1: grid rows expected 3[B,C] got 0[]");
+  check("expected/actual: 'expected X got Y', several parts split on ' | '", ea2.length === 2 && ea2[0].label === "above avg 1: grid rows" && ea2[0].expected === "1[A]" && ea2[0].actual === "0[]" && ea2[1].expected === "3[B,C]", JSON.stringify(ea2));
+  const ea3 = expectedActual("S4 D534; S1 G431: expected { role: 'HRM' } to deeply equal { role: 'PIC' }");
+  check("expected/actual: '; ' inside a label does not split it", ea3.length === 1 && ea3[0].label === "S4 D534; S1 G431" && ea3[0].expected === "{ role: 'PIC' }" && ea3[0].actual === "{ role: 'HRM' }", JSON.stringify(ea3));
+  const ea4 = expectedActual("above avg 310.38: values [1] exp 1 got 0, vm.dataFilter [x]");
+  check("expected/actual: 'exp X got Y, <context>' keeps the context apart", ea4.length === 1 && ea4[0].expected === "1" && ea4[0].actual === "0" && ea4[0].note === "vm.dataFilter [x]", JSON.stringify(ea4));
+  const ea5 = expectedActual("expect(received).toBe(expected)\n\nExpected: 5\nReceived: 4");
+  check("expected/actual: Jest 'Expected:' / 'Received:' lines", ea5.length === 1 && ea5[0].expected === "5" && ea5[0].actual === "4", JSON.stringify(ea5));
+  check("expected/actual: no pattern → empty (raw error shown)", expectedActual("page select still visible").length === 0 && expectedActual("").length === 0);
+  check("verdict: no cases → incomplete", runVerdict([], []) === "incomplete");
+  check("verdict: failed case → fail", runVerdict([c("A", "ut", "failed", [t("failed")])], [t("failed")]) === "fail");
+  check("verdict: all passed → pass", runVerdict([c("A", "ut", "passed", [t("passed")])], [t("passed")]) === "pass");
+  check("verdict: passed + not run → incomplete", runVerdict([c("A", "ut", "passed", [t("passed")]), c("B", "ut", "notrun")], [t("passed")]) === "incomplete");
+}
+
 // ── render-html ───────────────────────────────────────────────────────────────
 section("render-html");
 {
@@ -264,15 +295,30 @@ section("render-html");
   check("case FAIL", row("F-001").includes("✗ FAIL"), row("F-001"));
   check("case BLOCKED", row("X-001").includes("■ BLOCKED"), row("X-001"));
   check("case NOT RUN", row("N-001").includes("○ NOT RUN"), row("N-001"));
+  check("case table keeps its columns + Evidence; no case cards", /<th>ID<\/th><th>Layer<\/th><th>Flow<\/th><th>Expected<\/th><th>Source<\/th><th>Status<\/th><th>Tests<\/th><th>Evidence<\/th>/.test(html) && !/<article class="case/.test(html), html.slice(html.indexOf('id="cases"'), html.indexOf('id="cases"') + 500));
+  const detail = (id) => (html.match(new RegExp(`<tr class="detail"[^>]*id="d-${id}"[^>]*>[\\s\\S]*?</td></tr>`)) || [""])[0];
+  check("A: a case's tests sit in a detail row under it — open for FAIL, hidden for PASS", /^<tr class="detail" id="d-F-001">/.test(detail("F-001")) && /class="err"/.test(detail("F-001")) && /^<tr class="detail" hidden id="d-P-001">/.test(detail("P-001")), detail("F-001").slice(0, 300) + "\n" + detail("P-001").slice(0, 200));
+  check("scroll-spy uses the same offset as a menu click (scroll-padding-top)", /const spy = \(\) =>[\s\S]{0,200}scrollPaddingTop/.test(html));
+  check("menu underlines the section in view (scroll-spy)", /\.topbar nav a\.on\{/.test(html) && /const spy = \(\) =>/.test(html) && /addEventListener\("scroll", spy/.test(html));
+  check("case filters and the table header stay on top while the case table scrolls", /\.filters\{position:sticky;top:var\(--tb\)/.test(html) && /table\.cases thead th\{position:sticky;top:calc\(var\(--tb\) \+ var\(--fb\)\)/.test(html) && /setProperty\("--tb"/.test(html));
+  check("case table has fixed widths for the short columns", /<table class="cases"><colgroup><col class="w-id"><col class="w-layer"><col class="w-flow"><col class="w-exp"><col class="w-src"><col class="w-status"><col class="w-tests"><col class="w-ev"><\/colgroup>/.test(html));
+  check("A: no separate per-file test table", !/<table class="tests">/.test(html) && !/<th>Error \(expected \/ actual\)<\/th>/.test(html));
+  check("B: filter bar (status buttons, layer select, search box)", /<div class="filters">/.test(html) && /data-f="failed"/.test(html) && /data-f="notrun"/.test(html) && /<select[^>]*id="f-layer"/.test(html) && /<input[^>]*id="f-text"/.test(html));
+  check("B: case rows carry status / layer for the filter", /<tr id="c-F-001" class="case-row" data-status="failed" data-layer="ut">/.test(html), row("F-001").slice(0, 200));
+  check("NOT RUN table in Cần xử lý gives the layer reason", /<section id="attention">[\s\S]*href="#c-N-001"[\s\S]*Layer ut (đã chạy nhưng không có test mang tag N-001|chưa có kết quả nào)/.test(html));
+  check("D: failed cases in Cần xử lý are a short table linking to the case row", /<table class="att">[\s\S]*?<a href="#c-F-001">/.test(html.slice(html.indexOf('id="attention"'), html.indexOf('id="cases"'))));
   check("diff reproduced", row("D1").includes("✗ reproduced"), row("D1"));
   check("diff not reproduced", row("D2").includes("✓ not reproduced"), row("D2"));
   check("diff unverified", row("D3").includes("○ unverified"), row("D3"));
   check("data created + needs-be counts", html.includes("1 left in UI, 1 need BE/DB") && html.includes("E2E001-H"));
   check("write guard aborted / writes shown", html.includes("write guard aborted 1") && html.includes("POST http://x/api/save → 200") && html.includes("1 blocked by guard"));
   check("assumption count", html.includes("1 expected = assumption"));
-  check("summary rows labelled, chips link to sections", /<div class="stat-row"><div class="stat-label"><b>Cases /.test(html) && /<a href="#failed" class="chip failed">1 fail</.test(html) && /<h2 id="cases">/.test(html), html.slice(html.indexOf('class="stats"'), html.indexOf('class="stats"') + 900));
+  check("summary rows labelled, chips apply the case filter", /<div class="stat-row"><div class="stat-label"><b>Cases /.test(html) && /<a href="#cases" data-filter="failed" class="chip failed">1 fail\b/.test(html) && /id="cases"/.test(html), html.slice(html.indexOf('class="stats"'), html.indexOf('class="stats"') + 900));
+  check("report: nav with 4 anchors, verdict banner, meta folded", /<header class="topbar">[\s\S]*?<nav>(?=[\s\S]*href="#overview")(?=[\s\S]*href="#attention")(?=[\s\S]*href="#cases")(?=[\s\S]*href="#appendix")/.test(html) && /class="verdict verdict-fail"/.test(html) && /<details class="meta-box"><summary>[^<]*<\/summary>[\s\S]*?Scope/.test(html), html.slice(0, 1500));
+  const appendix = html.slice(html.indexOf('id="appendix"'));
+  check("report: not-covered / diff / data / coverage sit in the collapsed appendix", ["not-covered", "diff", "data"].every((id) => appendix.includes(`id="${id}"`)) && /<details[^>]*id="diff"/.test(appendix) && !/<details[^>]*\bopen\b/.test(appendix), appendix.slice(0, 800));
   check("Needs attention: failed tests grouped, blocked / not-run cases listed", /<div class="group-title failed" id="failed">/.test(html) && /id="blocked"/.test(html) && /id="notrun"/.test(html));
-  check("test results as table: error / API / evidence columns", /<th>Error \(expected \/ actual\)<\/th><th>API calls<\/th><th>Evidence<\/th>/.test(html));
+
   check("summary counts", html.includes("1 pass") || html.includes(">3 pass<"));
   check("untagged warning", html.includes("1 test(s) have no [ID] tag"));
   check("run notes embedded", html.includes("note from b"));
@@ -285,6 +331,48 @@ section("render-html");
   check("report has a fixed name (index.html), --keep copies to history/", r3.code === 0 && existsSync(path.join(T, "W2/report/index.html")) && readdirSync(path.join(T, "W2/report/history")).some((f) => /^report-\d{8}-\d{6}\.html$/.test(f)), r3.all);
   const r4 = run("core/render-html.mjs", [okFile, "--out", path.join(T, "W2/report")]);
   check("re-render replaces index.html, no new files", r4.code === 0 && readdirSync(path.join(T, "W2/report")).sort().join() === "fe.html,history,index.html", readdirSync(path.join(T, "W2/report")).join());
+  // evidence, escaping, untagged tests, empty run
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const shotPath = path.join(T, "ev/ok.png");
+  mkdirSync(path.dirname(shotPath), { recursive: true });
+  writeFileSync(shotPath, PNG);
+  const mk = (cases, tests) => ({ meta: { scope: "ev", generatedAt: "2026-12-03T00:00:00Z" }, cases, notCovered: [], diff: [], tests, coverage: null, notes: "", inputs: {}, dataCreated: [], triage: [] });
+  const cs = (id, layer = "e2e") => ({ id, layer, flow: "E1", expected: "x", source: "SRS 1" });
+  const tt = (name, ids, extra = {}) => ({ file: "e.mjs", name, ids, status: "passed", duration: 10, error: null, stack: "playwright", shots: [], ...extra });
+  const evFile = w("ev/results.json", JSON.stringify(mk([cs("A<1>"), cs("B-1"), cs("C-1"), cs("D-1", "ut")], [tt("[A<1>] with shot", ["A<1>"], { shots: [shotPath] }), tt("[B-1] no shot", ["B-1"]), tt("[C-1] missing shot", ["C-1"], { shots: [path.join(T, "ev/gone.png")] }), tt("loose test", [])])));
+  run("core/render-html.mjs", [evFile, "--out", path.join(T, "ev/report")]);
+  const ev = readFileSync(path.join(T, "ev/report/index.html"), "utf8");
+  const evRow = (id) => (ev.match(new RegExp(`<tr id="c-${id}"[^>]*>[\\s\\S]*?</tr>`)) || [""])[0];
+  check("A: Evidence column shows a thumbnail for a case with a shot", /class="thumb"/.test(evRow("A&lt;1&gt;")), evRow("A&lt;1&gt;"));
+  check("evidence: shot embedded; case with a shot has no 'thiếu evidence'", /<img /.test(ev) && !/thiếu evidence/.test(evRow("A&lt;1&gt;")), evRow("A&lt;1&gt;"));
+  check("evidence: e2e case without shot is labelled in the case table, not failed", /thiếu evidence/.test(evRow("B-1")) && /✓ PASS/.test(evRow("B-1")), evRow("B-1"));
+  check("evidence: missing shot file is shown and still counts as no evidence", /missing screenshot/.test(ev) && /thiếu evidence/.test(evRow("C-1")), evRow("C-1"));
+  check("ids are escaped in id= and href=", /id="c-A&lt;1&gt;"/.test(ev) && !/id="c-A<1>"/.test(ev) && !/href="#c-A<1>"/.test(ev));
+  check("tests without a case are listed apart", /<h3>Test không gắn case<\/h3>[\s\S]*loose test/.test(ev));
+  check("not-run ut case: its layer has no result → says so", /Layer ut chưa có kết quả nào/.test(ev), ev.slice(ev.indexOf('id="attention"'), ev.indexOf('id="attention"') + 600));
+  const dupFile = w("ev/dup.json", JSON.stringify(mk([cs("B")], [tt("[B] x [B]", ["B", "B"], { file: "b.spec.ts", stack: "playwright", status: "failed", error: "boom", exchanges: [{ method: "GET", url: "http://x/a", status: 500, ms: 3 }] })])));
+  run("core/render-html.mjs", [dupFile, "--out", path.join(T, "ev/report3")]);
+  const dup = readFileSync(path.join(T, "ev/report3/index.html"), "utf8");
+  check("test detail shows stack and file", /playwright · b\.spec\.ts/.test(dup));
+  const longFile = w("ev/long.json", JSON.stringify(mk([cs("L")], [tt("[L] long", ["L"], { status: "failed", error: Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n") })])));
+  run("core/render-html.mjs", [longFile, "--out", path.join(T, "ev/report4")]);
+  const lg = readFileSync(path.join(T, "ev/report4/index.html"), "utf8");
+  check("C: a long error shows 6 lines, the rest folded", /line 6\n?<\/div><details class="more"><summary>xem thêm \(6 dòng\)<\/summary>/.test(lg) && !/line 7[\s\S]*?<details class="more">/.test(lg.slice(0, lg.indexOf('details class="more"'))), lg.slice(lg.indexOf("line 1"), lg.indexOf("line 1") + 300));
+  check("failed test: error calls listed, the full call list folded", /<div class="err">GET \/a → 500<\/div><details class="calls"><summary>1 call\(s\)/.test(dup), dup.slice(dup.indexOf("GET /a"), dup.indexOf("GET /a") + 200));
+  check("report header: logo, title and menu in one top bar", /<header class="topbar"><div class="brandrow">[\s\S]*?<\/div><nav>(?=[\s\S]*href="#overview")(?=[\s\S]*href="#appendix")[\s\S]*?<\/nav><\/header>/.test(dup) && (dup.match(/class="brandrow"/g) || []).length === 1, dup.slice(dup.indexOf("<body>"), dup.indexOf("<body>") + 600));
+  const eaFile = w("ev/ea.json", JSON.stringify(mk([cs("E")], [tt("[E] grid", ["E"], { status: "failed", error: "rows: grid rows expected 625[a] got 626[b]" })])));
+  run("core/render-html.mjs", [eaFile, "--out", path.join(T, "ev/report5")]);
+  const eah = readFileSync(path.join(T, "ev/report5/index.html"), "utf8");
+  check("failed test: Expected and Actual in labelled columns, raw error folded", /<table class="ea"><thead><tr><th><\/th><th>Expected<\/th><th>Actual<\/th><\/tr><\/thead><tbody><tr><td class="lbl">rows: grid rows<\/td><td class="exp">625\[a\]<\/td><td class="act">626\[b\]<\/td><\/tr>/.test(eah) && /<details class="raw"><summary>Lỗi gốc<\/summary>/.test(eah), eah.slice(eah.indexOf('class="ea"'), eah.indexOf('class="ea"') + 400));
+  check("Cần xử lý: failed cases in a table with Expected / Actual", /<table class="att">[\s\S]*?<a href="#c-E">[\s\S]*?625\[a\][\s\S]*?626\[b\]/.test(eah.slice(eah.indexOf('id="attention"'), eah.indexOf('id="cases"'))));
+  const manyFile = w("ev/many.json", JSON.stringify(mk([cs("M")], [tt("[M] two shots", ["M"], { shots: [shotPath, shotPath] })])));
+  run("core/render-html.mjs", [manyFile, "--out", path.join(T, "ev/report6")]);
+  check("test with several shots: a gallery under the text, not one shot per line", /<div class="test-body many-shots"><div class="test-main">/.test(readFileSync(path.join(T, "ev/report6/index.html"), "utf8")));
+  check("test with a shot: error left, shot right", /<div class="test-body has-shots"><div class="test-main">[\s\S]*?<\/div><div class="test-ev"><div class="shots">/.test(ev), ev.slice(ev.indexOf("test-body"), ev.indexOf("test-body") + 300));
+  check("links into a closed fold open it", /hashchange/.test(dup));
+  const emptyFile = w("ev/empty.json", JSON.stringify(mk([], [])));
+  run("core/render-html.mjs", [emptyFile, "--out", path.join(T, "ev/report2")]);
+  check("empty run is INCOMPLETE, never PASS", /verdict-incomplete/.test(readFileSync(path.join(T, "ev/report2/index.html"), "utf8")));
 }
 
 // ── cleanup-list ──────────────────────────────────────────────────────────────
@@ -1194,7 +1282,7 @@ section("triage");
   check("collect reads triage.md next to cases.md", (res.triage || []).length === 2, c.all);
   run("core/render-html.mjs", [path.join(D, "results.json"), "--out", path.join(D, "report")]);
   const html = existsSync(path.join(D, "report")) ? readdirSync(path.join(D, "report")).map((f) => readFileSync(path.join(D, "report", f), "utf8")).join("") : "";
-  check("report: latest verdict next to the failure, not-reviewed count", /reviewed: <b>app correct — expected to fix<\/b> · Tester 2026-11-04 · BE right per BA → fix Expected/.test(html) && !/bug confirmed/.test(html) && /1 fail not reviewed/.test(html) && /reviewed 1 \/ not reviewed 1/.test(html), html.slice(html.indexOf("Needs attention"), html.indexOf("Needs attention") + 1500));
+  check("report: latest verdict next to the failure, not-reviewed count", /reviewed: <b>app correct — expected to fix<\/b> · Tester 2026-11-04 · BE right per BA → fix Expected/.test(html) && !/bug confirmed/.test(html) && /2 fail \(1 not reviewed\)/.test(html) && /reviewed 1 \/ not reviewed 1/.test(html), html.slice(html.indexOf("Needs attention"), html.indexOf("Needs attention") + 1500));
   const ex = run("core/export-cases.mjs", [path.join(D, "results.json"), "--out", path.join(D, "x")]);
   check("export-cases: verdict in evidence", ex.code === 0, ex.all);
 }

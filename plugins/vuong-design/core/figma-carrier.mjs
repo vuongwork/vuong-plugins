@@ -78,10 +78,16 @@ export const carrierInstallCode = () => `// vuong-design carrier runner (figma-c
 figma.root.setSharedPluginData('${NS}','crun',${JSON.stringify(RUN_BODY)});figma.root.setSharedPluginData('${NS}','crunv','${CARRIER_VERSION}');
 return{carrier:'installed',version:'${CARRIER_VERSION}'};
 `;
-// carriersCleanCode(): carriers-clean.js, sent last: removes the carrier page (the result carriers left)
-export const carriersCleanCode = () => `// vuong-design: remove the result carriers (figma-carrier.mjs)
+// carriersCleanCode(prefix): carriers-clean.js, sent last: removes the carrier page (the result carriers left).
+// With a prefix (a Figma source read: 'src-') only that run's `vd-result <prefix>...` frames go, so a figma.mjs build
+// half way on the same file keeps its results; the page goes only when empty and not the only page.
+export const carriersCleanCode = (prefix) => prefix == null ? `// vuong-design: remove the result carriers (figma-carrier.mjs)
 const p=figma.root.children.find(p=>p.name=='${CARRIER_PAGE}');if(!p)return{carriers:0};await p.loadAsync();const n=p.children.length;
 if(figma.root.children.length>1)p.remove();else for(const c of[...p.children])c.remove();return{carriers:n};
+` : `// vuong-design: remove the source-read carriers (figma-carrier.mjs)
+const p=figma.root.children.find(p=>p.name=='${CARRIER_PAGE}');if(!p)return{carriers:0,left:0,page:'none'};await p.loadAsync();
+let n=0;for(const c of[...p.children])if(c.name.startsWith(${JSON.stringify('vd-result ' + prefix)})){c.remove();n++}
+const l=p.children.length,g=!l&&figma.root.children.length>1;if(g)p.remove();return{carriers:n,left:l,page:g?'removed':'kept'};
 `;
 // runnerCode(hash, key): X.run.js, the use_figma code that runs the carried script (README "Figma carrier")
 export function runnerCode(hash, key) {

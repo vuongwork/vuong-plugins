@@ -540,7 +540,7 @@
 
 ### Task 25: GATE: measure import by key on vd-lib-bench (needs the user)
 
-> Measured 2026-12-03 through `use_figma` on `vd-lib-travel` (spec §10): import by key works, parallel calls are required (sequential ~210 ms per variable). Still to do: the bridge, the remote-key reads, and Steps 3.
+> Measured 2026-12-03 through `use_figma` on `vd-lib-travel` (spec §10): import by key works, parallel calls are required (sequential ~210 ms per variable). Bridge measured the same day (new empty file, one job 19.7 s): works, parallel 147 components 4.8 s, 682 variables 8.3 s first time; remote key reads 50 instances 565 ms, 200 variables 16 ms. Still to do: remote-key reads through the courier, and Step 3.
 
 - [ ] **Step 1:** Ask the user to publish the library `vd-lib-bench` (file exists, §10) and open an app file that can use it.
 - [ ] **Step 2:** Measure through `use_figma` (courier, carrier) and through the bridge: `importComponentByKeyAsync`, `importVariableByKeyAsync` time per call (10 calls each); `getMainComponentAsync().key` and `getVariableByIdAsync(id).key` on remote items in a read job.

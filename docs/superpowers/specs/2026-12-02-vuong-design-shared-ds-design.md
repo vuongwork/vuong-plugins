@@ -1,11 +1,11 @@
 # vuong-design: DS chung cho nhiều app (kho DS chung)
 
 Ngày: 2026-12-02. Cập nhật: 2026-12-03 (đối chiếu code 0.11.0, bc82cc6).
-Trạng thái: đã duyệt (2026-12-02, gồm phản hồi soát §15). Các điểm "đề xuất" của §15.1, §15.3, §15.4, §15.6 người dùng chốt 2026-12-03. Thay đổi so với bản 2026-12-02: §16.
+Trạng thái: đã duyệt (2026-12-02, gồm phản hồi soát §15). Các điểm "đề xuất" của §15.1, §15.3, §15.4, §15.6 người dùng chốt 2026-12-03; các điểm còn chờ sau lần soát theo 0.11.0 (A-I, §16 dòng 49-57) cũng chốt 2026-12-03. Thay đổi so với bản 2026-12-02: §16.
 
 Đường dẫn code trong doc tính từ `plugins/vuong-design/`, đọc ở commit `bc82cc6` (plugin 0.11.0; lần soát trước ở `905169b`, 0.10.1).
 
-Số plan: doc này chưa có plan. "Plan 11" là UI-check inputs (`docs/superpowers/plans/2026-12-02-vuong-design-plan-11-ui-check-inputs.md`), không phải doc này.
+Số plan: plan triển khai doc này là **plan 14** (người dùng chốt 2026-12-03). Plan 11 là UI-check inputs (`docs/superpowers/plans/2026-12-02-vuong-design-plan-11-ui-check-inputs.md`); plan 12 (tầng `ui` của vuong-test) và plan 13 (`raw`, việc C) đã được plan 11 đặt tên (`:181`, `:15`).
 
 ## 1. Mục đích và lý do
 
@@ -26,7 +26,7 @@ Cách dùng Figma cũng phải mở: thường một người dựng Figma và t
 - Mỗi project (`vd-project.json`) đọc một nguồn: một file HTML (`html`) hoặc các màn của một trang Figma (`source: { kind: 'figma', file, link, page?, screens?, route? }`, plan 10 phần 1). Bắt buộc có đúng một trong hai (`core/project-file.mjs:124-125`; khóa `source`: `:5-10, 30-34`; commit `ca987e4`). ds rút token, vai trò, thang giá trị trong phạm vi nguồn đó (`README.md`, "Design system CLI"). Chưa có khái niệm DS chung.
 - Màn trong Figma được nhận diện bằng cặp (mã màn, tên file nguồn) và chỉ tìm trong trang đích, kể cả trong section của trang đó (`core/figma-runtime.js:91, 172, 179, 181`; tên file là `basename` của HTML, `core/layout.mjs:153`). Hai app cùng tên file (ví dụ cùng `screens.html`), cùng mã màn `S1`, cùng một trang thì **app sau dựng đè màn của app trước**. Xem §15.2.
 - **Component được nhận diện bằng plugin data `cmp`** trên trang Components (`core/figma-runtime-cmp.js:17`). Giá trị là tên K: `<tên>`, `<tên>/<trục=giá trị, …>` cho từng variant, `icon/<ref>` cho icon (`core/figma-cmp.mjs:8-9`). Bộ variant chia nhiều lô có thêm khóa toàn file `cs:<tên>` trên `figma.root` (`core/figma-runtime-cmp.js:98`). Tên layer không dùng để tìm. Hai project cùng có `Button` thì project sau sửa luôn `Button` của project trước.
-- **Biến được tìm theo tên và bị cập nhật khi giá trị khác** (`README.md`, "Figma variables"). Tên màu gốc lại đánh số theo số lần dùng (`core/tokens.mjs:338-347`), nên `color/c01` của app 2 có thể là màu khác `color/c01` của app 1. Đẩy app 2 vào cùng file thì app 1 đổi màu. Số này còn đổi khi lên phiên bản: từ 0.11.0 icon svg tô bằng `currentColor` thêm một lần dùng màu, nên số màu gốc có thể dời (`README.md:237`). App nguồn Figma thì role giữ đúng tên biến Figma (R4, `core/tokens.mjs:40-45`; commit `c9622b8`); chỉ primitive mới đánh số `cNN`.
+- **Biến được tìm theo tên và bị cập nhật khi giá trị khác** (`README.md`, "Figma variables"). Tên màu gốc lại đánh số theo số lần dùng (`core/tokens.mjs:338-347`), nên `color/c01` của app 2 có thể là màu khác `color/c01` của app 1. Đẩy app 2 vào cùng file thì app 1 đổi màu. Số này còn đổi khi lên phiên bản: từ 0.11.0 icon svg tô bằng `currentColor` thêm một lần dùng màu, nên số màu gốc có thể dời (`README.md:237`, `core/inventory.mjs:88-92`). Cách chặn: sổ tên màu của từng app (§13). App nguồn Figma thì role giữ đúng tên biến Figma (R4, `core/tokens.mjs:40-45`; commit `c9622b8`); chỉ primitive mới đánh số `cNN`.
 - Tên trang màn đặt được theo project (`figma.page`). Trang Components chỉ đổi được bằng cờ `--cmp-page` (`core/figma.mjs:401, 440-441`).
 
 ## 2. Mục tiêu, không phải mục tiêu, phản mục tiêu
@@ -123,7 +123,7 @@ Sau khi ds của app chạy xong (sau bước chuẩn hoá và các câu hỏi h
   - Nguồn HTML: theo biến CSS trên `:root` (như hiện nay).
   - Nguồn Figma: theo tên biến Figma (R4, `core/tokens.mjs:40-45`); `screen.figma.vars` giữ id và collection của biến (`core/figma-source.mjs:7-9`).
   - Biến từ library (không local) hiện **không thành token**, chỉ có ghi chú tối đa 5 id (`core/figma-source.mjs:18-19`, `core/figma-read.mjs:54, 60-61`). App nguồn Figma dùng library của kho phải đọc thêm khóa biến trước khi ghép cặp (§15.3).
-- Từ 0.11.0 (plan 11), một token role đứng cho nhiều biến CSS: `$extensions['vuong-design']` có `var` (biến đặt tên token), `vars` (token chữ: biến cho size, family, lineHeight, weight, letterSpacing) và `aliases` (biến khác thấy trên các lần dùng của role) (`core/tokens.mjs:34-39, 500-504`). Gốc `tokens.json` có `$extensions['vuong-design'].untokenised`: biến CSS thấy trên lần dùng mà không thành token, kèm giá trị và lý do (`core/tokens.mjs:47-55, 565`). `varIndex` tra tên biến CSS ra đường dẫn token qua cả bốn nguồn này (`core/token-vars.mjs:21-35`). Ghép cặp theo tên biến CSS phải dùng cùng cách tra (một biến của app khớp `var`, `vars` hay `aliases` của token kho). **Chờ người dùng quyết:** kho giữ `vars` / `aliases` của app nào (gộp mọi app, hay chỉ `var`, còn bí danh để ở `tokens.json` của từng app).
+- Từ 0.11.0 (plan 11), một token role đứng cho nhiều biến CSS: `$extensions['vuong-design']` có `var` (biến đặt tên token), `vars` (token chữ: biến cho size, family, lineHeight, weight, letterSpacing) và `aliases` (biến khác thấy trên các lần dùng của role) (`core/tokens.mjs:34-39, 500-504`). Gốc `tokens.json` có `$extensions['vuong-design'].untokenised`: biến CSS thấy trên lần dùng mà không thành token, kèm giá trị và lý do (`core/tokens.mjs:47-55, 565`). `varIndex` tra tên biến CSS ra đường dẫn token qua cả bốn nguồn này (`core/token-vars.mjs:21-35`). Ghép cặp theo tên biến CSS phải dùng cùng cách tra (một biến của app khớp `var`, `vars` hay `aliases` của token kho). **Người dùng chốt 2026-12-03:** kho chỉ giữ tên biến CSS chính (`var`) của role chung; bí danh (`vars`, `aliases`) ở lại `tokens.json` của từng app. Ghép cặp tra biến của app qua `varIndex` của `tokens.json` app, rồi so `var` của token đó với `var` của kho.
 - App dùng chung bộ biến CSS với kho thì ghép cặp theo tên chính xác. Kho ghi `tokens.css` của token chung. Khi viết HTML cho app sau, `spec-to-html` nhận `tokens.css` của kho (đầu vào sẵn có, `skills/spec-to-html/SKILL.md:8, 51`), để biến CSS trùng tên với kho.
 
 ### 7.2 Lựa chọn cho từng mục
@@ -169,7 +169,7 @@ Một người dựng, nhưng có thể có hai trang duyệt mở cho hai app. 
   - **Component: tiền tố nối bằng `-`, không dùng `/`.** Ví dụ `A2-Card`. Lý do: `/` trong tên component đã có nghĩa (`<tên>/<trục=giá trị>` là variant, `icon/<ref>` là icon, `core/figma-cmp.mjs:8-9`); `componentId` lấy phần trước `/` đầu tiên (`core/ids-format.mjs:9-11, 42-43`), nên `A2/Card` sẽ thành `C-A2` và `A2/Button` thành `C-A2-2`; bước scan gom component theo `n.split('/')[0]` (`core/figma.mjs:958`); đọc lại bằng nguồn Figma thì `A2 / Card` thành hai class `a2 card` (`core/figma-source.mjs:27-31`). Với `A2-Card`: ID là `C-A2-Card` qua `componentId` không đổi, scan và `classOf` giữ một khóa.
   - **Biến, text style, effect style: giữ nhóm bằng `/`.** Ví dụ `A2/color/c01`, `A2/role/color-primary`. An toàn vì tên biến không đi qua `componentId`; tên biến đã là đường dẫn token đổi `.` thành `/` (`core/figma-vars.mjs:102`). Một điểm phải xử lý: đọc lại bằng nguồn Figma, R4 tách tên biến theo `/` thành đường dẫn role và chỉ bỏ đoạn đầu `role` (`core/tokens.mjs:190-193`), nên `A2/role/color-primary` thành `role.A2.role.color-primary`. Bước `shared` bỏ tiền tố `<app>/` trước khi ghép cặp.
   - Tên primitive riêng đánh số riêng trong app, không chạm số của kho.
-- **Đề xuất (chờ duyệt):** bước `shared` từ chối tên phần chung bắt đầu bằng `<mã app>-` hay `<mã app>/` của một app trong kho, để tên riêng và tên chung không bao giờ trùng.
+- **Người dùng chốt 2026-12-03:** bước `shared` từ chối tên phần chung bắt đầu bằng `<mã app>-` hay `<mã app>/` của một app trong kho, để tên riêng và tên chung không bao giờ trùng.
 - Plugin data của component và biến ghi thêm nguồn (`shared` hoặc mã app). Runtime tìm component theo (tên, nguồn) thay vì chỉ theo tên, để không còn đè. Cả khóa `cmp` lẫn khóa `cs:<tên>` trên `figma.root` (`core/figma-runtime-cmp.js:98`) phải có nguồn.
 
 ### 9.2 Hai cách dựng
@@ -233,6 +233,8 @@ Plugin thử cách 1 trước (số mode tối đa lấy từ bước thăm dò,
 
 ## 11. Vị trí trong quy trình
 
+Các bước dưới đây làm ở plan 14 (§ đầu doc).
+
 ```
 App nguồn HTML:
 layout → ds → (câu hỏi, duyệt như cũ) → shared (mới) → cmp → ids → figma plan → send → … → export
@@ -246,13 +248,13 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 - `next.mjs` thêm bước `shared` khi project có khóa `shared`: chờ duyệt khi còn mục nhóm Khác chưa chọn, hoặc kho mới hơn kết quả so sánh của app.
 - `cmp` dùng phần chung từ kho, chỉ dựng component riêng của app.
 - Sổ ID: component chung có ID trong kho (`C-<tên>`), component riêng của app có ID trong sổ của app (`C-A2-Card` cho component `A2-Card`, §9.1). `C-` không phải tiền tố hợp đồng, và `C-A2-Card` khớp mẫu `componentId` của `design-data.v1` (`^C-[A-Za-z0-9-]+$`, `schemas/design-data.v1.schema.json:61-64`).
-- Từ 0.11.0, bước ids từ chối mã màn bắt đầu bằng tiền tố hợp đồng (`REQ-`, `AC-`, `NFR-`, `ADR-`, `SCR-`, `API-`, `TBL-`, `RULE-`, `MSG-`, `TC-`, `Q-`, không phân biệt hoa thường; lấy từ `$defs` của `schemas/ids.v1.schema.json`) (`core/ids.mjs:105-110`, `core/ids-format.mjs:51-58`). Tên frame có tiền tố app (§15.2) mà không được bỏ tiền tố trước khi tính mã thì app mã `AC`, `TC`, `Q`… làm bước ids dừng (`AC · S1` → `AC-S1`). **Đề xuất (chờ duyệt):** `apps.json` từ chối mã app trùng một tiền tố hợp đồng.
+- Từ 0.11.0, bước ids từ chối mã màn bắt đầu bằng tiền tố hợp đồng (`REQ-`, `AC-`, `NFR-`, `ADR-`, `SCR-`, `API-`, `TBL-`, `RULE-`, `MSG-`, `TC-`, `Q-`, không phân biệt hoa thường; lấy từ `$defs` của `schemas/ids.v1.schema.json`) (`core/ids.mjs:105-110`, `core/ids-format.mjs:51-58`). Tên frame có tiền tố app (§15.2) mà không được bỏ tiền tố trước khi tính mã thì app mã `AC`, `TC`, `Q`… làm bước ids dừng (`AC · S1` → `AC-S1`). **Người dùng chốt 2026-12-03:** `apps.json` từ chối mã app trùng một tiền tố hợp đồng (`REQ`, `AC`, `NFR`, `ADR`, `SCR`, `API`, `TBL`, `RULE`, `MSG`, `TC`, `Q`; danh sách lấy như `contractPrefixes`, `core/ids-format.mjs:51-58`), và nêu lý do: mã đó làm mã màn có tiền tố app trùng một ID hợp đồng.
 - Bước layout của app (`core/figma-layout.mjs`) phải biết mã app khi đặt section (§15.7).
 - `export`:
   - Component: nguồn (`shared` / mã app) là trường tùy chọn mới của `component` trong `design-data.v1`. Schema này đóng (`additionalProperties: false`; `component` chỉ có `id, key, nodes, figma`, `schemas/design-data.v1.schema.json:477-515`). `$comment` cho phép thêm trường tùy chọn trong v1 khi sửa schema và exporter cùng lúc (`:526`); plan 11 đã thêm `tol` theo cách này (`:262, 299, 517-524`). Thêm trường phải sửa schema gốc ở `schemas/`. `tools/sync-shared.py` chỉ chép sang `plugins/vuong-test/contracts/` (`tools/sync-shared.json:6-16`). Bản `plugins/vuong-design/schemas/` phải chép tay cho trùng từng byte; `test/schema-check.test.mjs:116-124` chặn khi lệch (từ 0.11.0 kiểm cả `ids.v1.schema.json`). Đo ở `bc82cc6`: ba bản `design-data.v1` trùng từng byte.
   - Token không nằm trong `design-data`. Nguồn của token ghi trong `$extensions['vuong-design']` của từng token trong `tokens.json` mà export chép ra (gốc `$extensions['vuong-design']` đã dùng cho `untokenised`, `core/tokens.mjs:565`).
   - Plan 11 (UI-check inputs, `docs/superpowers/plans/2026-12-02-vuong-design-plan-11-ui-check-inputs.md`) đã gộp trong 0.11.0. Export nay: chép nguyên byte `tokens.json` của thư mục ds sang `export/tokens.json`, `ds = { file: 'tokens.json', hash }` (`core/export.mjs:559, 581-582`); từ chối khi một node dùng biến CSS mà `tokens.json` không tra ra (blocker `vars`, `core/export.mjs:461-467`; `next.mjs` báo cùng lỗi); ghi `tol` cho node từ allowlist đã duyệt (`core/export-tol.mjs`). `next.mjs` coi export cũ khi `tokens.json` hay allowlist mới hơn (`core/next.mjs:387-389`). Ngoài ra plan 11 thêm `vars` / `aliases` / `untokenised` vào `tokens.json` (§7.1) và luật tiền tố hợp đồng (ở trên).
-  - Hệ quả cho kho: `export/tokens.json` là bản của app. Nó phải chứa mọi token chung mà màn của app dùng (kèm nguồn), nếu không export dừng ở blocker `vars`. Sửa phần chung đổi `tokens.json` của app, nên `ds.hash` đổi và `next.mjs` đòi export lại.
+  - Hệ quả cho kho: `export/tokens.json` là bản của app. Nó phải chứa mọi token chung mà màn của app dùng (kèm nguồn), nếu không export dừng ở blocker `vars`. **Người dùng chốt 2026-12-03:** ds của app ghi `tokens.json` gộp (token chung cộng token riêng, nguồn ghi trong `$extensions['vuong-design']` của từng token); export không đổi (chép nguyên byte). Sửa phần chung đổi `tokens.json` của app, nên `ds.hash` đổi và `next.mjs` đòi export lại.
 
 ## 12. Kiểm chứng
 
@@ -280,6 +282,7 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 - **Theme:** kho giữ giá trị mỗi theme cho mỗi role chung. Một role là Trùng khi mọi theme cả hai bên cùng có đều trùng giá trị. App thiếu một theme mà kho có thì app dùng giá trị theme đó của kho.
 - **Màu riêng ở cách library (§9.3):** phần riêng không được nằm trong file library, nên cách library luôn dùng ghi đè trên instance (cách 2). Mode theo app (cách 1) chỉ dùng ở cách một file.
 - **Tên primitive riêng của app:** cũng có sổ tên riêng của app (cùng module với sổ của kho), để chạy lại không đánh số lại và không đổi tên biến trong Figma. Đưa một primitive vào kho thì nó lấy số tiếp theo của kho; các tên riêng khác giữ nguyên.
+- **Sổ tên màu của từng app khi lên phiên bản (người dùng chốt 2026-12-03):** mỗi app có sổ tên màu (cùng module với sổ tên của kho). Một primitive `cNN` đã cấp thì giữ số, nên lên phiên bản plugin không dời được tên. Ví dụ: 0.11.0 đếm thêm lần dùng màu của icon `currentColor` (`README.md:237`, `core/inventory.mjs:88-92`). Sổ được lập từ `tokens.json` đang có, trước lần chạy ds đầu tiên bằng phiên bản mới. 0.11.0 có thật sự dời tên trên một project thật hay không: đang đo riêng, kết quả sẽ bổ sung (Chưa có thông tin).
 - **Xoá hoặc trả một mục kho về riêng:** ngoài phạm vi bản này. Mục chung không còn app nào dùng chỉ được báo trên trang.
 - **Trạng thái gửi Figma của phần chung (cách một file):** nằm trong kho (`ds-shared/figma-state.json`), được bảo vệ bằng cùng `hub.lock`. App nào plan cũng đọc trạng thái này, chỉ gửi phần chung còn chờ, và không bao giờ gửi một bản cũ hơn bản trong kho.
 - **Giữ lựa chọn qua các lần chạy:** mỗi app có file lựa chọn (giống file rules, do trang ghi), khóa theo mục và giá trị. Chạy lại thì chỉ hỏi mục mới hoặc mục đã đổi. App không có mục nào bị một thay đổi của kho chạm tới thì được coi là đã cập nhật.
@@ -293,7 +296,7 @@ source → ds → (câu hỏi, duyệt) → shared (mới) → cmp → ids → d
 
 ## 15. Phản hồi soát lần 1 (2026-12-02)
 
-Người dùng đã duyệt các điểm dưới đây. Các điểm "đề xuất" của §15.1, §15.3, §15.4, §15.6 được chốt 2026-12-03, có chỉnh theo code 0.10.1 (§16). Mục nào còn ghi "đề xuất (chờ duyệt)" thì chờ người dùng soát.
+Người dùng đã duyệt các điểm dưới đây. Các điểm "đề xuất" của §15.1, §15.3, §15.4, §15.6 được chốt 2026-12-03, có chỉnh theo code 0.10.1 (§16). Các điểm còn chờ sau lần soát theo 0.11.0 được chốt 2026-12-03 (§16 dòng 49-57).
 
 ### 15.1 Giới hạn gói Figma: plugin phát hiện và xử lý, không thu hẹp thiết kế
 
@@ -320,7 +323,7 @@ Người dùng đã duyệt các điểm dưới đây. Các điểm "đề xu�
   - Là **một job riêng, gửi trước plan**: bước `figma-probe` trong `next.mjs`, qua bridge hoặc courier, theo khuôn `figma-probe.mjs`. `figma.mjs` không bao giờ gọi Figma (chỉ chuẩn bị lệnh `use_figma` và nhận kết quả, `core/figma.mjs:2`; gửi là `serve` hoặc courier, `core/next.mjs:261-273`), nên thăm dò không thể nằm trong plan.
   - Đo: số trang đang có, tạo rồi xoá một trang, thêm mode đến khi bị từ chối, liệt kê library.
   - Chi phí đo trên Pro (2026-12-03, §10): 2,0 s trong Figma, phần lớn là liệt kê library (1 891 ms). Qua courier thêm khoảng 8 s cho lần gọi (`core/figma.mjs:406-407`).
-  - **Đề xuất (chờ duyệt):** chỉ liệt kê library khi `vd-shared.json` chọn cách library; cách một file thì bỏ, còn khoảng 0,1 s trong Figma.
+  - **Người dùng chốt 2026-12-03:** chỉ liệt kê library khi `vd-shared.json` chọn cách library; cách một file thì bỏ, còn khoảng 0,1 s trong Figma.
   - Kết quả ghi vào trạng thái Figma của project (cách một file: `ds-shared/figma-state.json`), không vào `core/figma-facts.json` (§10). Plan đọc kết quả đã lưu, không thăm dò lại mỗi lượt.
   - `figma.mjs plan` chọn bố cục theo kết quả đã lưu:
     - đủ trang: mỗi app một trang;
@@ -348,7 +351,7 @@ Plugin bảo đảm điều này. Người dùng không phải tự đặt tên 
   - Phần chung không có tiền tố.
   - Plugin data ghi nguồn: `shared` hoặc mã app.
 - **Mã app** phải duy nhất trong kho.
-  - `apps.json` từ chối mã đã có.
+  - `apps.json` từ chối mã đã có, và mã trùng một tiền tố hợp đồng (§11).
   - Hai app cùng mã thì bước `shared` dừng, báo cả hai đường dẫn project.
 - **Kiểm tra sau khi dựng:** đếm tên trùng giữa các app trên file đích. Số này phải bằng 0, khác 0 thì check thất bại.
   - `figma.mjs check` không đọc file Figma: nó capture lại HTML và so với readback đã lưu từ lúc dựng và shots (`core/figma.mjs:42-50`, `core/figma-check.mjs:1-4`). Nó không thấy node của app khác.
@@ -390,7 +393,7 @@ Những gì đổi khi app có nguồn Figma:
   - Phải đọc lại (`source.mjs`) trước khi áp, để không áp lên bản cũ.
 - **Đọc nguồn trên trang dùng chung:** job đọc hiện lấy mọi frame rộng ≥ 320 px trên `source.page`, kể cả trong mọi section (`core/figma-read.mjs:85-97`). Chỉ lọc được bằng `source.screens` (tên frame, khớp đúng), `skip`, `ids` (`core/figma-read.mjs:336-343`, `core/source.mjs:9-11`). Không lọc theo section hay app. Xem quy tắc ở §15.7.
 - **Thứ tự làm:**
-  1. Làm doc này: kho, ghép cặp, trang duyệt, §15.2.
+  1. Làm doc này (plan 14): kho, ghép cặp, trang duyệt, §15.2.
   2. Phần 3 dùng lại quy tắc tìm theo (tên, nguồn) của doc này.
 
 ### 15.4 Sửa phần chung: không gửi lại màn khi không cần (người dùng chốt 2026-12-03)
@@ -403,7 +406,7 @@ Những gì đổi khi app có nguồn Figma:
     - **Phần section: xong ở 0.10.2** (`078c06a`). R99 nay đi đệ quy vào mọi SECTION, ở mọi độ sâu, và vào con của COMPONENT_SET (`core/figma-vars.mjs:298`). Lỗi của một app (sau bước layout, màn trong section bị báo "edited by hand") đã sửa; test: `test/figma-cmp.test.mjs:381` (2 màn trong section và 1 component trong section đều được ký lại, `edited` = 0).
     - **Còn phải làm cho nhiều app:** R99 vẫn chỉ ký lại trên các trang `[figma.page, cmpPage]` của project đang chạy (`core/figma.mjs:288` truyền `pages`; `core/figma-vars.mjs:296` lọc theo `D.pg`). Lô biến của phần chung phải ký lại khung có `sig` trên **mọi trang có màn hoặc component của bất kỳ app nào dùng kho** (lấy từ `apps.json` → `figma.page`, `figma.cmpPage` của từng project), và trang `Screens` chung ở bố cục section (§15.1). Phần đệ quy giữ nguyên.
   - **Điều kiện 2: quyết định giữ màn của plan không coi đổi giá trị biến chung là thay đổi.** Plan chỉ giữ màn khi hash dữ liệu không đổi (`core/figma.mjs:462-465`). Hash tính trên dữ liệu đã thay giá trị thật vào (`core/figma.mjs:252`; bảng giá trị `core/figma-encode.mjs:42`). Với "kho thắng, tự áp" (§13), `spec-norm` của app khác đổi giá trị, nên hash đổi và màn bị gửi lại.
-  - **Việc phải làm:** khi project có `shared`, hash của thuộc tính gắn biến chung tính theo id / tên biến, không theo giá trị. Đổi giá trị chỉ đến màn qua biến chung đã gắn thì không đổi hash. Project không có `shared` giữ hash như hiện nay (§13, phạm vi "không đổi một byte").
+  - **Việc phải làm (người dùng chốt 2026-12-03):** khi project có `shared`, hash của thuộc tính gắn biến chung tính theo id / tên biến, không theo giá trị. Đổi giá trị chỉ đến màn qua biến chung đã gắn thì không đổi hash. Project không có `shared` giữ hash như hiện nay (§13, phạm vi "không đổi một byte").
   - Test: sửa một biến chung rồi chạy cả hai app, plan ra 0 lô màn và không màn nào bị coi là edited.
 - **Cách library:**
   - Plan của kho gửi thay đổi vào file library.
@@ -448,7 +451,7 @@ Một app có thể chuyển từ "trang riêng" sang "section trong trang `Scre
   - màn: (app, mã màn, file);
   - component: (tên, nguồn);
   - section: (`sec`, app).
-- **Chỉ áp khi project có `shared`.** Gửi node id trong dữ liệu lô và tìm trên mọi trang làm đổi byte script `plan`, trái với phạm vi "không đổi một byte" của §13. Cách rẻ và nhất quán: node id chỉ nằm trong dữ liệu lô khi project có `shared`; không có `shared` thì dữ liệu lô như hiện nay và runtime tìm như cũ (runtime được lên phiên bản theo §13).
+- **Chỉ áp khi project có `shared` (người dùng chốt 2026-12-03).** Gửi node id trong dữ liệu lô và tìm trên mọi trang làm đổi byte script `plan`, trái với phạm vi "không đổi một byte" của §13. Cách rẻ và nhất quán: node id chỉ nằm trong dữ liệu lô khi project có `shared`; không có `shared` thì dữ liệu lô như hiện nay và runtime tìm như cũ (runtime được lên phiên bản theo §13).
 - **Tìm trên mọi trang của file**, không chỉ trang đích. Chỉ phải đổi năm chỗ ở trên: runtime màn, runtime component, layout, ký lại R99 (chỉ còn danh sách trang: lấy trang của mọi app từ `apps.json`; phần section xong ở 0.10.2), danh sách của job đọc. Shots, ids, scan đã tra theo id; `check`, `export` không đọc Figma.
   - Có hai bản cùng khoá thì dừng, báo cả hai vị trí. Không tự chọn bản nào.
   - **Chi phí (tối ưu tối đa):** không quét toàn file mỗi lô.
@@ -482,7 +485,7 @@ Một app có thể chuyển từ "trang riêng" sang "section trong trang `Scre
 
 ## 16. Thay đổi so với bản 2026-12-02
 
-Lý do chung: soát lại theo code 0.10.1 (`905169b`) và quyết định của người dùng 2026-12-03 (dòng 1-38); soát lại theo code 0.11.0 (`bc82cc6`, gồm 0.10.2) (dòng 39-48).
+Lý do chung: soát lại theo code 0.10.1 (`905169b`) và quyết định của người dùng 2026-12-03 (dòng 1-38); soát lại theo code 0.11.0 (`bc82cc6`, gồm 0.10.2) (dòng 39-48); quyết định của người dùng 2026-12-03 cho các điểm còn chờ (dòng 49-57).
 
 | # | Chỗ | Thay đổi | Lý do |
 |---|---|---|---|
@@ -534,3 +537,12 @@ Lý do chung: soát lại theo code 0.10.1 (`905169b`) và quyết định của
 | 46 | §15.3 | Thêm 0.10.2 (R99) và 0.11.0 (plan 11) vào trạng thái | `078c06a`, `96a2360`, `bc82cc6` |
 | 47 | §15.4 | Điều kiện 1: phần section xong ở 0.10.2 (lỗi một app đã sửa); còn lại cho nhiều app là danh sách trang lấy từ `apps.json` | `core/figma-vars.mjs:296, 298`, `core/figma.mjs:288`, `test/figma-cmp.test.mjs:381` |
 | 48 | §15.7 | Năm chỗ: mục R99 chỉ còn đổi danh sách trang | Như dòng 47 |
+| 49 | §15.4 (A) | Điều kiện 2: có `shared` thì hash thuộc tính gắn biến chung tính theo id / tên biến; không `shared` giữ hash như nay. Đã chốt | Người dùng chốt 2026-12-03 |
+| 50 | §15.7 (B) | Node id trong dữ liệu lô và tìm trên mọi trang chỉ khi có `shared`. Đã chốt | Người dùng chốt 2026-12-03 |
+| 51 | §9.1 (C) | Bỏ "đề xuất (chờ duyệt)": bước `shared` từ chối tên chung bắt đầu bằng `<mã app>-` / `<mã app>/` | Người dùng chốt 2026-12-03 |
+| 52 | §15.1 (D) | Bỏ "đề xuất (chờ duyệt)": chỉ liệt kê library khi `vd-shared.json` chọn cách library | Người dùng chốt 2026-12-03 |
+| 53 | Đầu doc, §11, §15.3 (E) | Plan triển khai doc này là plan 14 | Plan 11 = UI-check inputs; plan 12, 13 đã được plan 11 đặt tên (`plan-11…md:15, 181`) |
+| 54 | §7.1 (F) | Kho chỉ giữ `var` của role chung; `vars` / `aliases` ở `tokens.json` của từng app | Người dùng chốt 2026-12-03 |
+| 55 | §11 (G) | ds của app ghi `tokens.json` gộp (chung + riêng, nguồn trong `$extensions['vuong-design']` của từng token); export không đổi | Người dùng chốt 2026-12-03 |
+| 56 | §11, §15.2 (H) | `apps.json` từ chối mã app trùng tiền tố hợp đồng, nêu lý do | Người dùng chốt 2026-12-03; `core/ids-format.mjs:51-58` |
+| 57 | §1, §13 (I) | Sổ tên màu của từng app, lập từ `tokens.json` đang có trước lần ds đầu ở phiên bản mới; số đo dời tên của 0.11.0: Chưa có thông tin (đang đo) | Người dùng chốt 2026-12-03; `README.md:237`, `core/inventory.mjs:88-92` |

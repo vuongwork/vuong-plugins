@@ -74,8 +74,9 @@ export function enrichComponents(components, { specs = {}, map = {} } = {}) {
 //   (compareHub) and the saved choices decide as ds.mjs sharedDesign does for tokens: a saved choice that still matches the
 //   item (hub-choices.mjs openItems), else the group default (Same shared, New private, Different none = private).
 //   Shared: shared / promote / edit-shared / merge-states / drop-states; private: private (or no answer).
+// SHARED_CHOICES = the choices that make an item shared (next.mjs compares them with the src ds / cmp wrote).
 // unprefixed(name, app) = name without the app prefix `<app>-` (the name a private component has in components.json).
-const SHARED_CHOICES = new Set(['shared', 'promote', 'edit-shared', 'merge-states', 'drop-states']);
+export const SHARED_CHOICES = new Set(['shared', 'promote', 'edit-shared', 'merge-states', 'drop-states']);
 export function componentSources(components, { app, hub, choices = {} } = {}) {
   const list = Array.isArray(components) ? components : (components && components.components) || [];
   const items = compareHub({ app, tokens: null, components: list, themes: {} }, hub || {}).items.filter((i) => i.kind === 'component');

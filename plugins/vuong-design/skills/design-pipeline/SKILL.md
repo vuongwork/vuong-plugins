@@ -20,6 +20,10 @@ Find `vd-project.json` in the project (it is usually next to `vd-rules.json`). I
 - `components`: `"vd-components.json"`, even before the file exists. Without the key next.mjs still stops at the
   components step before Figma; `false` only when the user wants the screens in Figma without components.
 - `figma`: `{ "out": "build/vd-figma", "file": "<Figma file name>" }`, once the user wants Figma.
+- `shared` and `app`: only when several apps share one design system (a hub folder, e.g. `"shared": "../ds-shared"`,
+  and this app's short code, e.g. `"app": "A2"`: a letter then letters or digits, at most 8, not a contract ID prefix
+  such as `AC` or `TC`). Without `shared` nothing changes. The first app's review page creates the hub; never write
+  files in the hub yourself.
 - `themes`: `{ "Dark": "<dark page>.html" }` when the same screens exist in another theme (a page with its own `:root`
   colours). Each becomes a mode of the Figma Role collection; the user switches a page or frame to it in Figma. Never
   ask the user to type theme colours into Figma by hand.
@@ -58,6 +62,16 @@ What each step needs from you:
 - **Nothing to approve** (next.mjs prints no command): a layout error the plugin cannot explain is a plugin bug, so
   report it with the screen and node. A data finding or an unchecked node means the HTML must change. Read
   `report.html` for that one screen only.
+- **shared** (only with `shared` in the project; plan 14): `shared.mjs --project` compares this app's design system
+  with the hub (same / new / different, nothing written to the hub; milliseconds). Then `answer.mjs --project <p>
+  --shared` opens the review page: the user chooses per item (Same: "Use the shared one" by default; New: "Keep it
+  private to this app" by default or "Add it to the shared design system"; Different: no default, keep it private (name
+  with the app prefix) or "Change the shared one", with the screens of every app it touches listed before Submit). Start it in the background, give the user the URL, wait.
+  Submit writes the hub and the choices; it does not rewrite `shared.json`, so next.mjs then asks for ds and / or
+  shared.mjs again. A Submit refused with "changed since this page opened" (another app changed the hub): stop the
+  server and run what next.mjs prints (ds, then shared.mjs). When another app changed something this app uses,
+  next.mjs asks for ds again ("the shared design system changed (by A2)"); an app none of whose items changed goes on.
+  Never decide an item for the user.
 - **components** (`cmp.mjs --project`): no browser, quick. It must come before the first Figma send (next.mjs and
   `figma.mjs plan` enforce it). Without a declarations file next.mjs then prints `answer.mjs --project --components`:
   start it in the background and give the user the URL it prints (the chooser page). Tell them in one message how many

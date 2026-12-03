@@ -108,3 +108,17 @@ test('Figma source: A2/role/color-primary compares as role.color-primary', () =>
   const r = compareHub({ app: 'A2', tokens, components: [], themes: {} }, hub);
   assert.equal(one(r, 'role:role.color-primary').group, 'same');
 });
+
+test('plan 14 Task 11: a private typography primitive (aliases under primitive.<app>.) has the id it gets once shared', () => {
+  const typo = (fam) => ({ $type: 'typography', $value: { fontFamily: `{${fam}.font.family.georgia}`, fontSize: `{${fam}.font.size.14}` } });
+  const fam = { $type: 'fontFamily', $value: 'Georgia' }, size = { $type: 'dimension', $value: { value: 14, unit: 'px' } };
+  const own = { primitive: { A1: { font: { family: { georgia: fam }, size: { 14: size } }, typography: { 't14-400': typo('primitive.A1') } } },
+    role: { 'font-size-body': { $type: 'typography', $value: '{primitive.A1.typography.t14-400}', $extensions: { [VD]: { var: '--font-size-body' } } } } };
+  const hubT = { primitive: { font: { family: { georgia: fam }, size: { 14: size } }, typography: { 't14-400': typo('primitive') } },
+    role: { 'font-size-body': { $type: 'typography', $value: '{primitive.typography.t14-400}', $extensions: { [VD]: { var: '--font-size-body' } } } } };
+  const before = compareHub({ app: 'A1', tokens: own, components: [] }, emptyHub).items;
+  const afterShare = compareHub({ app: 'A1', tokens: hubT, components: [] }, hubOf(hubT)).items;
+  const ids = (xs) => xs.map((i) => `${i.id} ${i.app}`).sort();
+  assert.deepEqual(ids(before), ids(afterShare));
+  assert.ok(afterShare.every((i) => i.group === 'same'));
+});

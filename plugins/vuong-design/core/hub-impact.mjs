@@ -3,7 +3,8 @@
 // affectedScreens(hub, change: [item id]) -> [{ app, screens: [code] }], apps sorted by app code, screens sorted, apps with
 //   no screen left out. hub = readHub(dir) (hub.apps entries { app, project, uses }, project relative to the hub; projectOf).
 //   For each app: readProject(project).out -> token-map.json ({ screen: { node: { prop: token path } } }: a screen is
-//   affected when a node maps to the token path of a `role:<path>` id) and components.json (components[].variants[].nodes[]
+//   affected when a node maps to the token path of a `role:<path>` id, unless its tokens.json gives that role a src other than
+//   shared: the app kept it for itself, Task 11) and components.json (components[].variants[].nodes[]
 //   .screen: the screens that hold an instance of a `component:<name>` id, matched by the exact shared name). Primitive ids
 //   are not looked up (a primitive id is its value, so a changed value is another item). An app whose project or files are
 //   missing or unreadable is left out.
@@ -30,8 +31,11 @@ export function affectedScreens(hub, change) {
     if (!proj.out) continue;
     const screens = new Set();
     const map = roles.size ? readJson(join(proj.out, 'token-map.json')) : null;
+    // plan 14 Task 11: a role this app kept for itself (its tokens.json src is the app code) keeps its path: not affected
+    const toks = roles.size ? readJson(join(proj.out, 'tokens.json')) : null;
+    const own = (p) => { const t = String(p).split('.').reduce((g, s) => (g && typeof g === 'object' ? g[s] : undefined), toks); const src = t && t.$extensions && t.$extensions['vuong-design'] && t.$extensions['vuong-design'].src; return src !== undefined && src !== 'shared'; };
     for (const [screen, nodes] of Object.entries(map || {})) {
-      if (Object.values(nodes || {}).some((props) => Object.values(props || {}).some((p) => typeof p === 'string' && (roles.has(p) || roles.has(stripAppPrefix(p, e.app)))))) screens.add(screen);
+      if (Object.values(nodes || {}).some((props) => Object.values(props || {}).some((p) => typeof p === 'string' && !own(p) && (roles.has(p) || roles.has(stripAppPrefix(p, e.app)))))) screens.add(screen);
     }
     const cj = comps.size ? readJson(join(proj.out, 'components.json')) : null;
     for (const c of (cj && cj.components) || []) {

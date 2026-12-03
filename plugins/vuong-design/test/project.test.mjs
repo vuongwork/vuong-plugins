@@ -1070,3 +1070,117 @@ test('next: plan command carries --cmp-page from the project', () => {
   assert.equal(n.id, 'figma-plan');
   assert.ok(n.cmd.includes(' --cmp-page "Components A2"') || n.cmd.includes(" --cmp-page 'Components A2'"), n.cmd);
 });
+
+// ---- plan 14 Task 11: the shared design system step -----------------------------------------------------------------
+
+const VDX = 'vuong-design';
+const hcol = (hex) => ({ $type: 'color', $value: { colorSpace: 'srgb', hex, alpha: 1 }, $extensions: { [VDX]: { src: 'shared' } } });
+const hrole = (alias, ext = {}) => ({ $type: 'color', $value: `{${alias}}`, $extensions: { [VDX]: ext } });
+// the hub of A1 (role.color-primary -> c01, role.color-surface -> c02) and an app A2 whose ds made both roles shared
+const hubTokens = (primary = '#1a73e8') => ({
+  primitive: { color: { c01: hcol(primary), c02: hcol('#ffffff') } },
+  role: { 'color-primary': hrole('primitive.color.c01', { var: '--color-primary', src: 'shared' }), 'color-surface': hrole('primitive.color.c02', { var: '--color-surface', src: 'shared' }) },
+  component: {},
+});
+async function sharedStage({ uses = ['primitive.color.c01', 'primitive.color.c02', 'role.color-primary', 'role.color-surface'] } = {}) {
+  const { writeHub } = await import('../core/hub.mjs');
+  const s = stage();
+  const hubDir = join(s.d, 'hub');
+  writeHub(hubDir, {
+    'vd-shared.json': JSON.stringify({ version: 1, figma: { mode: 'file' } }),
+    'tokens.json': JSON.stringify(hubTokens()),
+    'apps.json': JSON.stringify({ v: 1, apps: [{ app: 'A2', project: '../ps.json', uses: { tokens: uses, components: [] } }] }),
+  }, { expectSig: 'empty', by: 'A1' });
+  age(join(hubDir, 'hub.lock'), 1500);
+  const path = put(s.d, 'ps.json', { version: 1, html: 'ui.html', out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', shared: 'hub', app: 'A2', figma: { out: 'fig', file: 'Design' } });
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'tokens.json', hubTokens()), 2000);
+  return { ...s, hubDir, path, writeHub, project: () => readProject(path) };
+}
+const ids = (r) => r.steps.map((x) => x.id);
+
+test('next: no shared: the steps are as in 0.11.1', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const r = nextSteps(s.project());
+  assert.deepEqual(ids(r), ['html', 'ds', 'questions', 'approve', 'components', 'states', 'ids', 'figma-plan']);
+  assert.equal(r.next.id, 'figma-plan');
+});
+
+test('next: shared: compare not run -> shared.mjs; open Different -> answer.mjs --shared; done -> components', async () => {
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  const s = await sharedStage();
+  let r = nextSteps(s.project());
+  assert.deepEqual(ids(r), ['html', 'ds', 'questions', 'approve', 'shared']);
+  assert.equal(r.next.id, 'shared');
+  assert.match(r.next.cmd, /shared\.mjs"? --project/);
+  assert.match(r.steps.at(-1).note, /not compared yet/);
+  // compared: one Different item without a choice
+  const sig = (await import('../core/hub.mjs')).hubSig(s.hubDir);
+  const diff = { id: 'role:role.color-primary', kind: 'role', group: 'diff', name: 'role.color-primary', app: '#1565c0', hub: '#1a73e8' };
+  const same = { id: 'role:role.color-surface', kind: 'role', group: 'same', name: 'role.color-surface', app: '#ffffff', hub: '#ffffff' };
+  age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: sig, items: [diff, same], open: 2 }), 2500);
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'shared');
+  assert.match(r.next.cmd, /answer\.mjs"? --project .* --shared$/);
+  assert.match(r.next.why, /2 items to decide/);
+  // an older compare than the ds run: compare again
+  age(join(s.out, 'shared.json'), 1900);
+  assert.match(nextSteps(s.project()).next.cmd, /shared\.mjs"? --project/);
+  age(join(s.out, 'shared.json'), 2500);
+  // the page saved the choices: role.color-primary is kept for this app while ds made it shared: ds again
+  writeChoices(join(s.d, CHOICES_FILE), { choices: { [diff.id]: choiceRecord(diff, 'private'), [same.id]: choiceRecord(same, 'shared') } });
+  age(join(s.d, CHOICES_FILE), 2600);
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'ds');
+  assert.match(r.next.why, /the shared choices changed: role:role\.color-primary/);
+  // ds ran with the choice (the role is the app's own): the compare is older than ds, and older than the choices
+  const own = hubTokens('#1565c0');
+  own.role['color-primary'].$extensions[VDX].src = 'A2';
+  age(put(s.out, 'tokens.json', own), 2000);
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'shared', r.next.why);
+  assert.match(r.next.cmd, /shared\.mjs"? --project/);
+  assert.match(r.next.why, /choices saved on the review page/);
+  // compared again: nothing open, the step is done and the components come next
+  age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: sig, items: [diff, same], open: 0 }), 2700);
+  r = nextSteps(s.project());
+  assert.deepEqual(ids(r), ['html', 'ds', 'questions', 'approve', 'shared', 'components']);
+  assert.equal(r.steps.find((x) => x.id === 'shared').done, true);
+  assert.equal(r.next.id, 'components');
+});
+
+test('next: the hub changed an item this app uses -> ds again; an item it does not use -> nothing to do', async () => {
+  const { hubSig } = await import('../core/hub.mjs');
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  const same = (n, v) => ({ id: `role:role.${n}`, kind: 'role', group: 'same', name: `role.${n}`, app: v, hub: v });
+  const items = [same('color-primary', '#1a73e8'), same('color-surface', '#ffffff')];
+  const done = async (s) => {
+    writeChoices(join(s.d, CHOICES_FILE), { choices: Object.fromEntries(items.map((i) => [i.id, choiceRecord(i, 'shared')])) });
+    age(join(s.d, CHOICES_FILE), 2400);
+    age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: hubSig(s.hubDir), items, open: 0 }), 2500);
+    assert.equal(nextSteps(s.project()).next.id, 'components');
+  };
+  // A1 edits role.color-primary (used by A2): ds of A2 is out of date, the note names who changed it
+  const s = await sharedStage();
+  await done(s);
+  s.writeHub(s.hubDir, { 'tokens.json': JSON.stringify(hubTokens('#1565c0')) }, { expectSig: hubSig(s.hubDir), by: 'A1' });
+  let r = nextSteps(s.project());
+  assert.equal(r.next.id, 'ds', r.next.why);
+  assert.match(r.next.cmd, /ds\.mjs"? --project/);
+  assert.match(r.next.why, /the shared design system changed \(by A1\)/);
+  assert.match(r.next.why, /role\.color-primary/);
+  // the same edit seen by an app that uses only role.color-surface: up to date, nothing to do
+  const t = await sharedStage({ uses: ['primitive.color.c02', 'role.color-surface'] });
+  const own = hubTokens();
+  delete own.role['color-primary']; delete own.primitive.color.c01;
+  age(put(t.out, 'tokens.json', own), 2000);
+  await done(t);
+  t.writeHub(t.hubDir, { 'tokens.json': JSON.stringify(hubTokens('#1565c0')) }, { expectSig: hubSig(t.hubDir), by: 'A1' });
+  r = nextSteps(t.project());
+  assert.equal(r.steps.find((x) => x.id === 'ds').done, true, JSON.stringify(r));
+  assert.equal(r.steps.find((x) => x.id === 'shared').done, true);
+  assert.match(r.steps.find((x) => x.id === 'shared').note, /nothing this app uses/);
+  assert.equal(r.next.id, 'components');
+});

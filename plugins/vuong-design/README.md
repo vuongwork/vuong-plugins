@@ -60,6 +60,7 @@ Requirements: Node 18+ and Playwright for the steps that open a browser (`ds`, `
 | `components` | cmp, next, figma plan (via next) | the components file; `false`: no components (next.mjs skips the step and plans with `--no-components`) |
 | `ids` | ids, answer `--ids`, export, figma plan (via next: `--ids`) | the ID ledger folder; default `<project folder>/ids` |
 | `figma.out`, `figma.file`, `figma.page`, `figma.route` | next, approve `--figma` | the `figma.mjs` folder, the Figma file name (`serve --file`), page (`plan --page`) and route: `"bridge"` (default) or `"courier"` (no Figma Desktop: next.mjs plans with `--batch-kb 400`) |
+| `shared`, `app` | ds, shared, answer `--shared`, cmp, ids, export, next | plan 14: the shared design system folder (hub) and this app's code (a letter then letters or digits, at most 8; required with `shared`); see [Shared design system](#shared-design-system). Without `shared` every step runs as before |
 | `themes` | next, figma plan (via next) | `{ "Dark": "screens-dark.html" }`: other pages of the same screens in another theme. Each page's `:root` colour custom properties (`--color-ink` ...) become a mode of the Figma Role collection (`role/color-ink` gets the Dark value); the default mode is renamed Light. Switch a page or frame to the mode in Figma. Only the first mode of a collection gets the token values, so a mode added by hand is never overwritten |
 
 `next.mjs` never runs a step. It reads what the steps wrote and compares file times: a page, rules, names or allowlist file newer than `report.json` means ds must run again, and a ds report newer than the Figma `state.json` means plan must run again. The ids step is not a file time: next.mjs runs the ids step in memory and compares with the ledger on disk (94-172 ms per call on the 20-screen corpus; `next.mjs` itself 0.34-0.35 s). Then it prints the first step not done, with its command; the steps done before the last two are named on one line, so stdout stays within 15 lines. The ids step also waits while hand edits found by the last scan have no answer in the ledger (e.g. a node added by hand and deleted in Figma). A pending `rebuild.json` makes it print `figma.mjs plan … --force <screen> [--force cmp:<name>]` for the screens and components chosen on the approve page, before the Figma check even when that is out of date (a Submit with a Keep and a Rebuild saves the allowlist too): rebuild, send, then check. The file records the report it was chosen on (`report`); a later check keeps it pending while one of its screens still fails there (a `report.json` that cannot be read keeps it pending too, and the line names the error). It is not acted on once none of them fails (a file without `report`: once it is older than the last check), and that, or an unreadable file, gets a line asking to choose again on the page. A failing screen with nothing to approve (an unexplained norm root, a data finding, an unchecked node) stops it with the reason: the HTML or the plugin must change.
@@ -282,6 +283,71 @@ node plugins/vuong-design/core/approve.mjs --out <run output folder> --allowlist
 Serves `report.html` of a `layout.mjs`, `ds.mjs` or `figma.mjs check` run on 127.0.0.1 and opens it (R109: opened as a file it shows a red bar and its buttons are disabled; R119: Figma is shot at width A only, so an item at width B shows the pictures of the same node at A, said so in the captions, and a large item with no picture says to judge it by its numbers). Every finding the gate can allowlist (needs-approval entries, crop fails, unexplained roots other than norm roots) has an **approve** box and an optional reason; R96: a crop is shown on the proxy it was measured on (the normalised layout proxy when the screen has normalisation records), and a crop whose subtree holds records names them ("Caused by a normalisation answer: node prop from → to (code)"), so a picture the rules spoiled is fixed by changing that answer, not approved; there is no bulk tick for such items. Submit saves each ticked finding's `allowlistDraft` entry from `report.json` with `approved: true` (an empty reason becomes "approved in report.html <date>"), also for its repeats on other screens. An entry with the same file, screen, node, width, kind and stage is replaced (R102: approving on a figma check report keeps the ds entry of the same node); the others are kept; the old file is copied to `<allowlist>.bak`. One finding that is not open in `report.json`, or cannot be allowlisted, saves none. Re-run the check with `--allowlist` to apply them. Until then the page reads the file when it opens and shows the findings already in it as saved; "show only items left to approve" hides everything else (allowlisted, saved, repeats, findings that cannot be approved, and screens with nothing left). Opened as a plain file, the page shows the boxes but cannot save.
 
 **Figma approve page** (`approve.mjs --project … --figma`; the ds page keeps its tick boxes and "Tick at least one item first."). Every finding has three choices: **Keep the Figma version** (saved in the allowlist as above; the reason box is optional), **Rebuild from the HTML** (the whole screen is built again, so every hand edit on it is lost; the page names the screens a repeated finding rebuilds and, from `GET /rebuild-info`, the official IDs of nodes added by hand that the rebuild loses), **I will fix it in Figma** (nothing is saved; take new shots, scan and check again). A Submit with findings that have no choice lists them per screen with "Go to" and sends nothing; when some are answered and no choice conflicts, the box offers "Submit the answered ones anyway": those are saved, the others stay open for the next check. A screen with Rebuild and Keep together is a conflict, also when the Keep was saved on an earlier Submit or the screen is in an unused `rebuild.json`; the page names it, and the server refuses it (400, nothing written). When the only conflict is with Keeps saved earlier, the button "Rebuild anyway: drop the kept entries for <screen>" sends `dropKept`: the server removes the figma-stage entries of that screen from the allowlist (old file `.bak`) and then saves the rebuild. To change one's mind about a Rebuild saved on an earlier Submit (the screen is in the unused `rebuild.json`): Keep on that screen is a conflict whose line has the button "Cancel the rebuild of <screen>", and "I will fix it in Figma" there shows "<screen> is still chosen for a rebuild on <day>: next.mjs will rebuild it" with the same button. It sends `dropRebuild`: the server removes the screen from `rebuild.json` (the file is deleted when nothing is left), then saves the keeps, and the page says "Cancelled the rebuild of <screen>." A Submit with Rebuild writes `<figma out>/figma/rebuild.json` = `{ v: 1, screens, components, at, report }` (`report`: the `generated` time of the report it was chosen on), joined with an unused one; `figma.mjs plan` sets `used` when its `--force` covers the whole file. The reply carries `next` (the next step of the project).
+
+## Shared design system
+
+Plan 14 (0.12.0; spec `docs/superpowers/specs/2026-12-02-vuong-design-shared-ds-design.md`). Several apps (each its own
+`vd-project.json`) share one design system kept in a folder, the **hub**. A project opts in with `"shared": "<hub
+folder>"` and `"app": "<code>"` (e.g. `A2`); without `shared` nothing changes (golden test `test/no-shared-bytes.test.mjs`:
+ds, cmp, ids, export and `figma.mjs plan` outputs are byte-identical to 0.11.1). Figma for the hub (one file or a library)
+comes with phase 14b; this release covers the files, the steps and the review page.
+
+**Hub files** (`core/hub.mjs`; written only by the review page, never by hand):
+
+| file | content |
+|---|---|
+| `vd-shared.json` | `{ "version": 1, "about"?, "figma"?: { "mode": "file" \| "library", ... } }`; the Figma set-up is chosen on the review page |
+| `tokens.json`, `tokens.css` | the shared tokens (DTCG, `src: "shared"`); a shared role keeps only its CSS variable `var` (aliases stay in each app) and its theme values in `$extensions['vuong-design'].themes`. `tokens.css` is the input of `spec-to-html` for the next app, so its variables have the hub's names |
+| `names.json` | the 0.11.1 name ledger (`core/names-ledger.mjs`) plus `meta` (which app added a colour / shadow name and when); a number is never issued again |
+| `components/<name>.json` | `{ v, name, id: "C-<name>", decl, sig, spec, by, states }` |
+| `apps.json` | `{ v: 1, apps: [{ app, project, uses: { tokens, components } }] }`, `project` relative to the hub |
+| `hub.lock` | `{ v, sig, by, at }`: the signature of every other hub file and the app that wrote it last |
+
+**Steps** (`next.mjs` adds `shared` after `approve`, only with `shared`):
+
+1. ds of the app reads the hub: `tokens.json` is merged (shared tokens with `src: "shared"`, the app's own with `src:
+   "<app>"`; a private primitive is `primitive.<app>.color.cNN`, a private component `<app>-<name>`, ID `C-<app>-<name>`).
+   A value of a shared item the app chose to share wins over the HTML (the hub wins, shown in `design-system.html`
+   "changes" with source shared design system); a value near a hub colour is asked with the hub value first.
+2. `shared.mjs --project <p>` compares the app with the hub and writes `<out>/shared.json` (items Same / New /
+   Different: primitives by value, roles by CSS variable, components by structure signature and states). Nothing is
+   written to the hub. A missing hub is empty: every item New (the first app).
+3. `answer.mjs --project <p> --shared` serves the review page (square corners, radios, "Not answered"; Submit lists
+   what is not answered). Same: "Use the shared one" (default) or "Keep it private to this app"; New: "Keep it private to
+   this app" (default) or "Add it to the shared design system"; Different: no default, "Keep it private to this app (name
+   with the app prefix)" or "Change the shared one" (every app that uses it changes too); a component that differs only by
+   states: no default, add this app's states to the shared one, keep it private, or do not use the extra states. Before Submit the page lists, for every shared change,
+   the screens of every app it touches (`core/hub-impact.mjs`). A component going to the hub takes the New tokens it
+   binds with it. Submit writes the hub and `vd-shared-choices.json` next to the project file (the choices are kept per
+   item and value: a later run asks only for new or changed items).
+4. next.mjs then asks for ds again when the choices change what ds merged, and for `shared.mjs` again (the page does
+   not rewrite `shared.json`). The step is done when `shared.json` is newer than `report.json` and the choices, and
+   nothing is left to decide.
+
+**Rules.** Hub writes are guarded by `hub.lock`: a page opened before another app's Submit is refused (409, naming that
+app); next.mjs then asks for ds of this app again, then the compare (§8). After a shared change, another app's ds is out
+of date only when an item it uses changed (`next.mjs` `sharedChanges`: a used token whose value or hub theme differs
+from its merged `tokens.json`, a used component whose hub signature or states changed): next.mjs prints "the shared
+design system changed (by A2)"; an app none of whose items changed stays up to date. Decision C: a shared name may not
+start with `<code>-` or `<code>/` of an app of the hub (refused by the compare). Decision H: `apps.json` refuses an app
+code that is a contract ID prefix (`REQ`, `AC`, `NFR`, `ADR`, `SCR`, `API`, `TBL`, `RULE`, `MSG`, `TC`, `Q`, any case) or
+that another project already uses. Decision I: colour and shadow names come from ledgers (the hub's for shared
+primitives, the app's `<out>/names.json` for its own); a promoted value takes the hub's next number, the app's other
+names stay.
+
+**Not done** (spec §2, §13): versions of the hub (an app cannot stay on an older hub; use Figma's library updates for
+that); deleting a shared item or making it private again (an item no app uses any more is only reported on the page).
+
+**Measured** (2026-12-03, Intel Core i5-10400, 12 threads, 15 GB, Linux, Node 22.23.1; `test/hub-scenarios.test.mjs`
+"cases b and e on the HTML fixtures", three runs; fixtures `test/fixtures/hub/`: A1 `app1.html` 3 screens, A3 `app3.html`
+2 screens, A4 `app2-b.html` 2 screens, A2 `app2.html` 2 screens; 21-24 items per app):
+
+| what | measured |
+|---|---|
+| `shared.mjs` per app (its `main()` in the test process, Node start not included; reads the ds output and the hub, compares, writes `shared.json`) | 3.1-5.6 ms per call, 21 calls (7 per run) |
+| `affectedScreens` for one shared colour (`role:role.color-primary`), 4 apps in `apps.json` | 2.6-3.6 ms |
+| screens to run ds again after A2 changed the shared primary colour | 3 (A1: A1-01, A1-02, A1-03); A3 (does not use it) and A4 (kept its own primary colour) 0, next.mjs says they are up to date |
+| the same on a real project with many screens, and `shared.mjs` as a CLI (with Node start) | Chưa có thông tin |
 
 ## Acceptance
 

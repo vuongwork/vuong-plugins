@@ -15,7 +15,7 @@
 //   share = names the app proposes to share (default: its component names that do not start with its own prefix).
 //   Item = { id, kind: 'primitive' | 'role' | 'component', group: 'same' | 'new' | 'diff', name, app, hub,
 //            states?: { appOnly, hubOnly }, hubThemes?: [mode], mode? }
-//   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same.
+//   Ids (R14-3): primitive:<cat>:<value>, role:<token path>, component:<name>. Primitives: same value = same (a composite value is read without the app segment of its aliases, {primitive.A2.x} = {primitive.x}, Task 11).
 //   Roles are matched by the token's `var` (decision F: the hub keeps only var; aliases stay in the app): the app
 //   token's var is compared with the hub token's var. Hub role token: $extensions['vuong-design'].themes = { mode: value }
 //   (hex). Same = the base value and every theme both sides have are equal; a hub theme the app lacks is listed in
@@ -123,12 +123,17 @@ export function primCat(path, app) {
   return s[1] === 'font' && s.length > 3 ? `font.${s[2]}` : s[1];
 }
 
+// plan 14 Task 11: a composite value (typography) names its parts by alias; a private part is under primitive.<app>., the
+// same part once shared under primitive.: the value is compared without the app segment, so the id does not change when
+// the item becomes shared (else its saved choice would never match again)
+const appFree = (v, app) => (app && typeof v === 'string' ? v.split(`{primitive.${app}.`).join('{primitive.') : v);
+
 export function primitives(tokens, app) {
   const out = new Map();
   for (const [p, t] of leaves((tokens || {}).primitive, ['primitive'])) {
     const cat = primCat(p, app);
     if (!cat) continue;
-    const val = valueOf({ ...t, __path: p });
+    const val = appFree(valueOf({ ...t, __path: p }), app);
     out.set(`primitive:${cat}:${val}`, { name: p, value: val });
   }
   return out;
@@ -143,7 +148,7 @@ export function roles(tokens, app, hubSide) {
     const path = stripAppPrefix(p, app);
     const key = e.var ? stripAppPrefix(e.var, app) : path;
     if (out.has(key)) continue;
-    out.set(key, { path, token: t, value: resolve(t), themes: hubSide ? e.themes || {} : {} });
+    out.set(key, { path, token: t, value: appFree(resolve(t), app), themes: hubSide ? e.themes || {} : {} });
   }
   return out;
 }

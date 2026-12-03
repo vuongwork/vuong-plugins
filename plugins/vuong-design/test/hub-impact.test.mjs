@@ -38,3 +38,13 @@ test('affectedScreens: a component by its instances; missing project or files ar
   assert.deepEqual(affectedScreens(hub, ['component:Btn']), [{ app: 'A1', screens: ['S-1', 'S-2'] }]);
   assert.deepEqual(affectedScreens(hub, ['component:Btn', 'component:Card', 'role:role.x']), [{ app: 'A1', screens: ['S-1', 'S-2', 'S-9'] }]);
 });
+
+test('plan 14 Task 11: an app that kept the role for itself (tokens.json src = its code) is not affected', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vd-impact-'));
+  const m = { 'S-01': { 'n.0': { fill: 'role.color-primary' } } };
+  const hub = { dir: path.join(root, 'ds-shared'), exists: true, apps: [app(root, 'A1', { map: m }), app(root, 'A4', { map: m })] };
+  const tok = (src) => ({ role: { 'color-primary': { $type: 'color', $value: '#000000', $extensions: { 'vuong-design': { src } } } } });
+  fs.writeFileSync(path.join(root, 'A1', 'out', 'tokens.json'), JSON.stringify(tok('shared')));
+  fs.writeFileSync(path.join(root, 'A4', 'out', 'tokens.json'), JSON.stringify(tok('A4')));
+  assert.deepEqual(affectedScreens(hub, ['role:role.color-primary']), [{ app: 'A1', screens: ['S-01'] }]);
+});

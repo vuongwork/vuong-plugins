@@ -2,6 +2,8 @@
 the user's own Python). Works on Linux, macOS, Windows.
 
 Usage:  python3 docread_env.py pdf    venv with PyMuPDF                      hosts: pypi.org, files.pythonhosted.org
+        python3 docread_env.py read   venv with PyMuPDF, openpyxl, python-pptx (+ lxml, Pillow): every reader here
+                                      hosts: pypi.org, files.pythonhosted.org
         python3 docread_env.py ocr    venv with CPU torch + easyocr, and the OCR models for ja+en and vi+en
                                       hosts: pypi.org, files.pythonhosted.org, download.pytorch.org,
                                       download-r2.pytorch.org, github.com, objects/release-assets.githubusercontent.com
@@ -16,11 +18,12 @@ download of ~1 GB), and find_python() falls back to it while the shared one does
 """
 import hashlib, json, os, subprocess, sys, venv
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from docread_common import home
+from docread_common import home, writable_hint
 
 # Each profile: pip install steps, in order (one list = one `pip install` call), and the module that proves it is there.
 PROFILES = {
     'pdf': {'steps': [['pymupdf']], 'check': 'pymupdf'},
+    'read': {'steps': [['pymupdf', 'openpyxl', 'python-pptx']], 'check': 'pymupdf, openpyxl, pptx'},
     'ocr': {'steps': [['--index-url', 'https://download.pytorch.org/whl/cpu', 'torch', 'torchvision'], ['easyocr']],
             'check': 'easyocr', 'models': True},
 }
@@ -102,9 +105,7 @@ def setup(profile, base=None, legacy=()):
         with open(os.path.join(base, 'requirements.txt'), 'w', encoding='utf-8') as f:
             f.write(requirements(profile))
     except OSError as e:
-        raise SystemExit(f'docread_env: cannot write {base} ({e.strerror}). In a Claude Code sandbox, run this once '
-                         f'outside the sandbox, or add {home()} to sandbox.filesystem.allowWrite in '
-                         f'~/.claude/settings.json; or set DOCREAD_HOME to a folder that survives restarts.')
+        raise SystemExit(writable_hint([(base, e.strerror)]) + '\nOr set DOCREAD_HOME to a folder that survives restarts.')
     if not os.path.exists(py):
         venv.EnvBuilder(with_pip=True).create(os.path.join(base, 'venv'))
     spec = PROFILES[profile]

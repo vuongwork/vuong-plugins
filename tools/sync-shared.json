@@ -1,7 +1,7 @@
 {
   "docread": {
     "source": "shared/docread",
-    "plugins": ["vuong-trans"]
+    "plugins": ["vuong-trans", "vuong-intake"]
   },
   "contracts": {
     "source": "shared/contracts",

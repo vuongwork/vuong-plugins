@@ -1,36 +1,40 @@
 """Helpers shared by every vuong-intake script (Linux, macOS, Windows). Standard library only.
 
-- Switches stdout/stderr to UTF-8 so Japanese text prints on a Windows console.
-- intake_home() / venv_python(): where setup_env.py puts the private venv.
+- Importing this module puts _shared/ on sys.path: the document-reading code, a copy of shared/docread of the
+  vuong-plugins repo made by tools/sync-shared.py (the same code vuong-trans reads files with). Importing
+  docread_common switches stdout/stderr to UTF-8 so Japanese text prints on a Windows console.
+- intake_home(): $VINTAKE_HOME, a venv folder the user chose; else None and the shared venvs are used
+  (_shared/docread_env.py: ~/.vuong-docread/env/<hash>).
 - file_code(path): stable 8-hex code from the file CONTENT. IDs use it instead of the file name,
   because customer file names often contain customer names.
 
 Package layout under OUT (the --out folder every script takes):
-    OUT/raw/<code>.json        one per source file (read_xlsx.py / read_pptx.py / read_pdf.py)
-    OUT/images/<code>/...      exported image files
-    OUT/images.json            triage.py
+    OUT/raw/<code>.json        one per source file (read.py)
+    OUT/images/<code>/...      exported image files; a WMF/EMF picture also as <name>.png when it could be converted
+    OUT/images.json            read.py: every unique image, sorted (icon / needs_reading)
     OUT/units.json             number.py
     OUT/image_decisions.json   written by the agent/human: what was done with each needs_reading image
     OUT/gate.json              gate.py
 """
 import hashlib, json, os, sys, tempfile
 
-for _s in (sys.stdout, sys.stderr):
-    try:
-        _s.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+_SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared')
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
+import docread_common  # noqa: E402,F401  (UTF-8 stdout on import)
+
+SUPPORTED = ('.xlsx', '.pptx', '.pdf', '.docx')
 
 
 def intake_home():
-    return os.environ.get('VINTAKE_HOME') or os.path.join(tempfile.gettempdir(), 'vintake')
+    """$VINTAKE_HOME (venvs in a folder of the user's choice), else None."""
+    return os.environ.get('VINTAKE_HOME') or None
 
 
-def venv_python(base=None):
-    base = base or intake_home()
-    if os.name == 'nt':
-        return os.path.join(base, 'venv', 'Scripts', 'python.exe')
-    return os.path.join(base, 'venv', 'bin', 'python')
+def fallback_home():
+    """Where setup_env.py builds the venv when ~/.vuong-docread cannot be written (sandbox): the system temp folder,
+    which a restart may clear (setup_env.py then builds it again)."""
+    return os.path.join(tempfile.gettempdir(), 'vintake')
 
 
 DEFAULTS = {'out': None, 'id_prefix': 'SRC', 'short_chars': 20, 'icon_px': 64, 'few_colors': 3,
@@ -92,8 +96,9 @@ def read_json(path):
 
 def new_raw(kind, path):
     """Skeleton every reader fills.
-    units : text pieces, each {"part": sheet name | slide n | page n, "type": ..., "pos": {...}, "text": ...}
-    images: exported images, each {"part", "pos", "file" (relative to OUT), "ext", "bytes"}"""
+    units : text pieces, each {"part": sheet name | "slide n" | "page n" | docx part, "type": ..., "pos": {...}, "text": ...}
+    images: exported images, each {"part", "pos", "file" (relative to OUT), "ext", "bytes", "png"? (relative to OUT,
+            for a WMF/EMF picture converted to pixels)}"""
     return {'kind': kind, 'source': os.path.abspath(path), 'code': file_code(path),
             'units': [], 'images': [], 'stats': {}, 'notes': []}
 

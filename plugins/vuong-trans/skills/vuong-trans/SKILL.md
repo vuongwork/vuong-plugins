@@ -55,8 +55,10 @@ or to set `VTRANS_FONT_DIR`.
 - **Project**: `python3 $SK/scripts/tm.py project <file>` prints the default name (nearest parent folder that is not a date /
   VN / EN / input… folder); same name for every file of one customer; tell the user. Data: `$VTRANS_DATA` (default
   `~/.vuong-trans/projects/<project>/`: `tm/<target>.json`, `glossary_<target>.md`, `keep.txt`, `runs/`). In a Claude Code
-  sandbox Bash (yours and every subagent's) cannot write there: `prepare` stops and prints the fix (folder created once
-  + `sandbox.filesystem.allowWrite` in `~/.claude/settings.json`, which `/sandbox` cannot add) — show it to the user.
+  sandbox Bash (yours and every subagent's) cannot write there: `prepare` prints the fix first (folder created once
+  + `"sandbox": { "filesystem": { "allowWrite": ["~/.vuong-trans", "~/.vuong-docread"] } }` in
+  `~/.claude/settings.json`, which `/sandbox` cannot add) — show it to the user; it stops when the work dir cannot be
+  written.
   The same applies to `~/.vuong-docread` (`$DOCREAD_HOME`: shared venvs and OCR cache): without it OCR results are not
   cached (ocr.py says so) and `setup_env.py` cannot make a venv.
 - **Target** `vi` | `en` | `ja`; the source may be any of them or mixed. Always pass `--target` (without it the scripts fall back
@@ -105,7 +107,7 @@ or to set `VTRANS_FONT_DIR`.
      `--fit report`, then:
      `python3 $SK/scripts/fit_render.py <out.pptx> --source <src.pptx> --slides auto --out <out_fixed.pptx> --work $W`
      Pass 1 lays every slide out from font metrics (layout.py, no program needed, ~0.1 s a slide); pass 2 confirms the
-     deck once on a real render — PowerPoint or LibreOffice, whichever this machine has (render.py, found at run time,
+     deck once on a real render — PowerPoint or LibreOffice, whichever this machine has (_shared/render.py, found at run time,
      order `$VTRANS_RENDERER`) — and fixes what pass 1 missed. No renderer → the deck is still fixed; tell the user it
      was not confirmed on a render. It prints the fonts the deck asks for that this machine lacks (measured with a
      substitute) — say so: the customer's PowerPoint may wrap slightly differently. Issues the SOURCE slide already has

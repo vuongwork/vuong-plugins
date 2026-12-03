@@ -22,7 +22,8 @@ W defaults to <vt_data>/projects/<P>/runs/<YYYY-MM-DD>_<source name>; P defaults
 """
 import argparse, datetime, glob, json, os, re, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import chunk_files, ensure_writable, project_dir
+from common import chunk_files, ensure_writable, project_dir, vt_data
+from docread_common import check_writable
 from shared_terms import shared_terms
 import tm
 
@@ -121,6 +122,9 @@ def write_agents(W, target, img_size):
 
 
 def prepare(a):
+    # ~/.vuong-trans (projects, translation memory) and ~/.vuong-docread (shared venvs, OCR cache): prints the one
+    # sandbox setting that fixes both when one cannot be written; the run goes on (no OCR cache, ...)
+    check_writable(vt_data())
     W = ensure_writable(work_dir(a))                         # stops with the sandbox fix before any work is done
     got = tm.restore_glossary(a.project, a.target, W)        # before extract: the saved keep.txt decides what is kept
     keep = os.path.join(W, 'keep.txt')
@@ -347,7 +351,7 @@ def view(a):
     """One PNG sheet of the chosen slides, cut from the PDFs `confirm` kept in W/render: a changed slide from its
     own last render (as delivered), any other from the deck render."""
     from PIL import Image, ImageDraw
-    from extract_images import render_page_png
+    from render import render_page_png
     d = os.path.join(work_dir(a), 'render')
     if not os.path.exists(os.path.join(d, 'deck.pdf')):
         raise SystemExit(f'vuong-trans view: no render kept in {d} — run `translate.py confirm` first '

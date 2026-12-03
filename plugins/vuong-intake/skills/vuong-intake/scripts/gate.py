@@ -5,23 +5,25 @@ OUT/pii_person.json. Standard library only.
 Usage: python3 gate.py [--out OUT] [--id-prefix SRC] [--config intake.config.json] <input file or folder> [...]
 
 Checks (each FAIL is printed with what to fix):
-  1. every input file was processed: each .xlsx/.pptx/.pdf (folders scanned recursively, Office lock files
+  1. every input file was processed: each .xlsx/.pptx/.pdf/.docx (folders scanned recursively, Office lock files
      "~$*" ignored) has OUT/raw/<file code>.json; any other file type FAILs as "not processed"
-  2. OUT/images.json and OUT/units.json exist and cover every raw file
-  3. every unit has a unique ID of the form <prefix>-<code>-<part>-<n> and a non-empty position
-  4. every image with status needs_reading has an entry in OUT/image_decisions.json:
+  2. every input file gave at least one unit (text or picture): a file with 0 units FAILs by name (empty, unreadable,
+     or read wrongly: open it and look)
+  3. OUT/images.json and OUT/units.json exist and cover every raw file
+  4. every unit has a unique ID of the form <prefix>-<code>-<part>-<n> and a non-empty position
+  5. every image with status needs_reading has an entry in OUT/image_decisions.json:
        {"<image hash>": {"action": "read_by_human" | "read_by_model" | "ocr" | "skip",
-                         "pii": true | false,     # required when the face check is "unknown"
+                         "pii": true,             # optional: a person marks a private picture (e.g. a photo of a person)
                          "note": "what was found / why skipped"}}
-  5. person photos: every image with face == pii_person, or decision pii == true, is listed in
-     OUT/pii_person.json; such an image must not have action read_by_model
-PDF pages flagged needs_ocr are listed as warnings (OCR is out of scope in this version).
+  6. private pictures: every image whose decision has pii == true is listed in OUT/pii_person.json; such an image
+     must not have action read_by_model. There is no automatic face detection: only the person reviewing marks pii
+Warnings: PDF pages flagged needs_ocr (OCR is not run in this version); WMF/EMF pictures not turned into PNG (no
+LibreOffice, or a sandbox: run read.py outside it).
 """
 import argparse, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import add_common_args, file_code, read_json, resolve, write_json
+from common import SUPPORTED, add_common_args, file_code, read_json, resolve, write_json
 
-SUPPORTED = ('.xlsx', '.pptx', '.pdf')
 ACTIONS = {'read_by_human', 'read_by_model', 'ocr', 'skip'}
 
 
@@ -42,7 +44,7 @@ def main():
     ap.add_argument('--id-prefix')
     ap.add_argument('inputs', nargs='+')
     a = resolve(ap.parse_args(), 'id_prefix')
-    ID_RE = re.compile(r'^' + re.escape(a.id_prefix) + r'-[0-9a-f]{8}-[SLP]\d{2,}-\d+$')
+    ID_RE = re.compile(r'^' + re.escape(a.id_prefix) + r'-[0-9a-f]{8}-[SLPD]\d{2,}-\d+$')
     fails, warns = [], []
     J = lambda n: os.path.join(a.out, n)
 
@@ -56,13 +58,22 @@ def main():
             continue
         c = file_code(f)
         codes.add(c)
-        if not os.path.exists(J(os.path.join('raw', c + '.json'))):
-            fails.append(f'not processed: {f} (expected raw/{c}.json; run the reader)')
+        rp = J(os.path.join('raw', c + '.json'))
+        if not os.path.exists(rp):
+            fails.append(f'not processed: {f} (expected raw/{c}.json; run read.py)')
+            continue
+        raw = read_json(rp)
+        if not raw['units'] and not raw['images']:
+            why = '; '.join(raw.get('notes', [])) or 'no text and no picture found'
+            fails.append(f'0 units: {f} ({why})')
+        if raw.get('stats', {}).get('vector_unconverted'):
+            warns.append(f"{f}: {raw['stats']['vector_unconverted']} WMF/EMF picture(s) not turned into PNG "
+                         f"(see raw/{c}.json notes; re-run read.py where LibreOffice can start)")
 
     # 2. package files
     for n in ('images.json', 'units.json'):
         if not os.path.exists(J(n)):
-            fails.append(f'{n} missing (run {"triage.py" if n == "images.json" else "number.py"})')
+            fails.append(f'{n} missing (run {"read.py" if n == "images.json" else "number.py"})')
     tri = read_json(J('images.json')) if os.path.exists(J('images.json')) else {'images': []}
     uj = read_json(J('units.json')) if os.path.exists(J('units.json')) else {'sources': [], 'units': []}
     raw_codes = {f[:-5] for f in os.listdir(J('raw'))} if os.path.isdir(J('raw')) else set()
@@ -82,7 +93,7 @@ def main():
         if not u.get('pos'):
             fails.append(f'{uid}: no position')
         if u.get('type') == 'image' and u.get('status') == 'not_triaged':
-            fails.append(f'{uid}: image not triaged (re-run triage.py, then number.py)')
+            fails.append(f'{uid}: image not sorted (re-run read.py, then number.py)')
 
     # 4. needs_reading decisions
     dec = read_json(J('image_decisions.json')) if os.path.exists(J('image_decisions.json')) else {}
@@ -93,25 +104,17 @@ def main():
         if im['status'] == 'needs_reading':
             if not d or d.get('action') not in ACTIONS:
                 pending.append(im)
-            elif im['face'] == 'unknown' and not isinstance(d.get('pii'), bool):
-                fails.append(f'{im["file"]}: face check unknown, decision must say "pii": true/false')
-        is_pii = im['face'] == 'pii_person' or bool(d and d.get('pii') is True)
-        if is_pii:
+        if d and d.get('pii') is True:
             pii.append({'hash': im['hash'], 'file': im['file'],
-                        'places': [f"{p['source_code']} {p['part']}" for p in im['places']],
-                        'source_of_flag': 'face detection' if im['face'] == 'pii_person' else 'human decision'})
+                        'places': [f"{p['source_code']} {p['part']}" for p in im['places']]})
             if d and d.get('action') == 'read_by_model':
-                fails.append(f'{im["file"]}: person photo must never be sent to a model (action read_by_model)')
+                fails.append(f'{im["file"]}: marked pii, must never be sent to a model (action read_by_model)')
     if pending:
         fails.append(f'{len(pending)} needs_reading image(s) without a decision in image_decisions.json, '
                      f'first: ' + ', '.join(i['file'] for i in pending[:5]))
 
     # 5. pii list
     write_json(J('pii_person.json'), pii)
-    face_unknown = sum(i['face'] == 'unknown' for i in tri['images'])
-    if face_unknown:
-        warns.append(f'{face_unknown} image(s) not checked for faces (OpenCV not installed); '
-                     f'pii for needs_reading images comes from the human decision only')
     for s in uj['sources']:
         for p in s.get('pages', []):
             if 'needs_ocr' in p['flags']:

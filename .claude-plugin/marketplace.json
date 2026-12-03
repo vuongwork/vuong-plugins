@@ -17,6 +17,11 @@
       "description": "Translate pptx, xlsx, docx, pdf and txt/md/csv between Japanese, Vietnamese and English, keeping the layout, including text inside images"
     },
     {
+      "name": "vuong-intake",
+      "source": "./plugins/vuong-intake",
+      "description": "Read raw customer documents (xlsx, pptx, pdf, docx; Japanese or English) into an intake package: every text and picture with its place and a stable ID, pictures sorted, checked by a gate. Scripts only, no model"
+    },
+    {
       "name": "vuong-design",
       "source": "./plugins/vuong-design",
       "description": "HTML tĩnh → design system → Figma có biến, component, ID; kiểm tra từng node"

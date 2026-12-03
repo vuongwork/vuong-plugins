@@ -1,21 +1,37 @@
-"""Renderers that turn a .pptx into a PDF, found on the machine at run time, and a reader for the words of a PDF.
+# GENERATED from shared/docread/render.py by tools/sync-shared.py. Do not edit this copy: edit shared/docread/render.py, then run that script.
+"""Renderers found on the machine at run time: a .pptx (or .xlsx / .docx) to PDF, a PDF page to PNG, a WMF/EMF picture to
+PNG, and a reader for the words of a PDF.
 
-Nothing here is required: layout.py checks and fixes slides without any renderer. A renderer only confirms the result
-on a real render. Which ones exist is decided on every run, never assumed:
+Nothing here is required by the readers: a renderer only confirms a result on a real render, or turns the vector
+pictures (WMF/EMF: diagrams and tables pasted from Visio or Excel) into pixels. Which renderers exist is decided on every
+run, never assumed:
   - powerpoint   Microsoft PowerPoint — Windows (COM through PowerShell) or macOS (AppleScript). Closest to what the
-                 customer opens.
+                 customer opens. .pptx only.
   - libreoffice  LibreOffice — Windows, macOS, Linux; found on PATH or in its default install folders.
-Order: $VTRANS_RENDERER (comma list, e.g. "libreoffice,powerpoint"; "none" = never render), default powerpoint first.
-Adding one = a class with `name`, `available()`, `blocked()` (why it cannot start here, else None) and
-`to_pdf(src, out_dir)` in RENDERERS.
+Order: $DOCREAD_RENDERER or $VTRANS_RENDERER (comma list, e.g. "libreoffice,powerpoint"; "none" = never render),
+default powerpoint first. Adding one = a class with `name`, `available()`, `blocked()` (why it cannot start here, else
+None) and `to_pdf(src, out_dir)` in RENDERERS.
 
-Words of a PDF: poppler's pdftotext when found, else PyMuPDF (imported, or the PDF venv of setup_env.py pdf).
+  to_pdf(path)                  PDF of a .pptx (a .pdf is returned as is)
+  render_pdf(src, tmp)          the same, stopping with what to do when no renderer works (used to crop WMF/EMF)
+  render_page_png(pdf, n, dpi, out_png)   one page to PNG: pdftoppm, else PyMuPDF
+  vector_to_png(paths, out_dir, dpi)  WMF/EMF files to PNG: LibreOffice -> PDF -> page at dpi, white margin cut
+                                ({path: png path}; a file it could not convert is left out)
+  pdf_pages(pdf)                words of every page: pdftotext, else PyMuPDF (imported, or the PDF venv)
+Temp folders: tmpdir(kind) (vt_<kind>_* in the system temp folder, or inside $VTRANS_TMP when a caller owns one).
+
+Source: shared/docread in the vuong-plugins repo. Each plugin carries a copy in scripts/_shared/ (tools/sync-shared.py).
 """
 import glob, json, os, pathlib, shutil, subprocess, sys, tempfile, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import common
+import docread_common  # noqa: F401  (UTF-8 stdout on Windows)
+import docread_env
 
 WIN, MAC = os.name == 'nt', sys.platform == 'darwin'
+
+# Python of the PDF venv for a profile name -> path or None. A plugin with venvs of its own (older folders, a folder the
+# user chose) sets this to its own lookup; by default the shared venv of docread_env.py.
+env_python = docread_env.find_python
 
 
 def _which(*names, extra=()):
@@ -105,8 +121,8 @@ RENDERERS = {'powerpoint': PowerPoint(), 'libreoffice': LibreOffice()}
 
 
 def find(order=None):
-    """The first renderer of `order` / $VTRANS_RENDERER this machine has, or None."""
-    order = order or os.environ.get('VTRANS_RENDERER') or 'powerpoint,libreoffice'
+    """The first renderer of `order` / $DOCREAD_RENDERER / $VTRANS_RENDERER this machine has, or None."""
+    order = order or os.environ.get('DOCREAD_RENDERER') or os.environ.get('VTRANS_RENDERER') or 'powerpoint,libreoffice'
     for name in [x.strip().lower() for x in order.split(',')]:
         r = RENDERERS.get(name)
         if r is not None and r.available():
@@ -115,15 +131,16 @@ def find(order=None):
 
 
 # ---------- temp folders ----------
-# Every temp folder of vuong-trans starts with one of these. A script that owns worker processes (fit_render.py) sets
-# $VTRANS_TMP to a folder of its own and removes it at the end: workers never run atexit, so they must not own folders.
+# Every temp folder made here starts with one of these. A script that owns worker processes (vuong-trans fit_render.py)
+# sets $VTRANS_TMP to a folder of its own and removes it at the end: workers never run atexit, so they must not own
+# folders.
 STALE_PREFIXES = ('vt_render_', 'vt_lo_', 'vt_fit_', 'vt_ocr_', 'vtrans_render_')
 STALE_AFTER = 86400                  # s; a folder older than this is left over by a killed run (one run takes minutes)
 _atexit = []
 
 
 def sweep_stale(root=None):
-    """Remove vuong-trans temp folders older than STALE_AFTER: what killed runs left behind."""
+    """Remove temp folders of these scripts older than STALE_AFTER: what killed runs left behind."""
     import time
     root = root or tempfile.gettempdir()
     for d in glob.glob(os.path.join(root, 'vt*_*')):
@@ -194,6 +211,88 @@ def to_pdf(path, renderer=None):
     return r.to_pdf(path, tmpdir('render'))
 
 
+def render_pdf(src, tmp):
+    """The deck as a PDF in `tmp` with whatever renderer this machine has (PowerPoint, LibreOffice); SystemExit with
+    what to do when none works. Fails inside some sandboxes ('no valid pipe path'): ask the user before running it
+    outside the sandbox."""
+    r = find()
+    if r is None:
+        raise SystemExit('No renderer found (PowerPoint or LibreOffice) — install LibreOffice; it is needed to render '
+                         'WMF/EMF pictures.')
+    try:
+        pdf = r.to_pdf(src, tmp)
+    except Exception:
+        pdf = ''
+    if not os.path.exists(pdf):
+        raise SystemExit(f'{r.name} could not render the deck (needed for WMF/EMF pictures). '
+                         'If running in a sandbox, ask the user to approve running this conversion outside the sandbox.')
+    return pdf
+
+
+def render_page_png(pdf, page_no, dpi, out_png):
+    """One page of `pdf` to PNG: pdftoppm if installed, else PyMuPDF if importable."""
+    exe = poppler_tool('pdftoppm')
+    if exe:
+        stem = out_png[:-4]
+        subprocess.run([exe, '-f', str(page_no), '-l', str(page_no), '-r', str(dpi), '-png', '-singlefile', pdf, stem], check=True)
+        return
+    try:
+        import pymupdf
+    except ImportError:
+        raise SystemExit('Needs poppler (pdftoppm) or PyMuPDF (pip install pymupdf) in this Python to crop WMF/EMF pictures.')
+    doc = pymupdf.open(pdf)
+    doc[page_no - 1].get_pixmap(dpi=dpi).save(out_png)
+
+
+def trim_white(png, pad=8):
+    """Cut the white margin around the drawing of a PNG, in place (LibreOffice puts a lone picture on a full page)."""
+    from PIL import Image, ImageChops
+    with Image.open(png) as im:
+        rgb = im.convert('RGB')
+    diff = ImageChops.difference(rgb, Image.new('RGB', rgb.size, 'white')).convert('L').point(lambda v: 255 if v > 12 else 0)
+    box = diff.getbbox()
+    if not box:
+        return
+    x0, y0, x1, y1 = box
+    rgb.crop((max(0, x0 - pad), max(0, y0 - pad), min(rgb.width, x1 + pad), min(rgb.height, y1 + pad))).save(png)
+
+
+def vector_to_png(paths, out_dir, dpi=220):
+    """WMF/EMF files (pictures taken out of an .xlsx / .docx / .pptx) to PNG: LibreOffice turns them into PDF in one call,
+    each page is drawn at `dpi` (render_page_png) and its white margin cut. Returns ({path: png path}, why nothing was
+    converted or None). A file LibreOffice could not convert is left out of the map; the PNG names follow the file
+    names, so give each file a distinct stem."""
+    if not paths:
+        return {}, None
+    lo = RENDERERS['libreoffice']
+    if not lo.available():
+        return {}, 'LibreOffice not found (it turns WMF/EMF pictures into PNG): install it, then read the file again'
+    why = lo.blocked()
+    if why:
+        return {}, why + ' — run the reader outside the sandbox to convert WMF/EMF pictures'
+    os.makedirs(out_dir, exist_ok=True)
+    tmp = tmpdir('render')
+    try:
+        subprocess.run([lo.exe(), f'-env:UserInstallation={_lo_profile()}', '--headless', '--norestore',
+                        '--convert-to', 'pdf', '--outdir', tmp, *[os.path.abspath(p) for p in paths]],
+                       check=True, capture_output=True, timeout=600)
+        got = {}
+        for p in paths:
+            stem = os.path.splitext(os.path.basename(p))[0]
+            pdf = os.path.join(tmp, stem + '.pdf')
+            if not os.path.exists(pdf):
+                continue
+            png = os.path.join(out_dir, stem + '.png')
+            render_page_png(pdf, 1, dpi, png)
+            trim_white(png)
+            got[p] = png
+        return got, None
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        return {}, f'LibreOffice could not convert the WMF/EMF pictures ({e.__class__.__name__})'
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 # ---------- words of a PDF ----------
 def pdf_pages(pdf):
     """[(width, height, [(x0, y0, x1, y1, text, line_id, block_id)])] — pdftotext when found, else PyMuPDF."""
@@ -205,7 +304,7 @@ def pdf_pages(pdf):
         return _mupdf(pdf)
     except ImportError:
         pass
-    py = common.env_python('pdf')
+    py = env_python('pdf')
     if py and os.path.exists(py):
         out = subprocess.run([py, '-I', os.path.abspath(__file__), '--mupdf-json', pdf], check=True,
                              capture_output=True).stdout.decode('utf-8')

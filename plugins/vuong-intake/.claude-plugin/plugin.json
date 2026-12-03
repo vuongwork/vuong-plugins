@@ -1,13 +1,13 @@
 {
   "name": "vuong-intake",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/vuongwork/vuong-plugins/tree/main/plugins/vuong-intake",
   "repository": "https://github.com/vuongwork/vuong-plugins",
   "documentationUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-intake/README.md",
   "supportUrl": "https://github.com/vuongwork/vuong-plugins/issues",
   "privacyPolicyUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-intake/PRIVACY.md",
-  "description": "Đọc tài liệu thô của khách (xlsx, pptx, pdf; tiếng Nhật hoặc tiếng Anh) thành gói intake: mỗi mục có vị trí và ID, ảnh được phân loại, gate kiểm trước khi bàn giao. Chỉ dùng script, không gọi model.",
+  "description": "Đọc tài liệu thô của khách (xlsx, pptx, pdf, docx; tiếng Nhật hoặc tiếng Anh) thành gói intake: mỗi mục có vị trí và ID, ảnh được phân loại, gate kiểm trước khi bàn giao. Chỉ dùng script, không gọi model.",
   "author": {
     "name": "vuongwork", "email": "vuongpq.work@gmail.com"
   }

@@ -4,13 +4,15 @@ Every function writes OUT/<name>.png and fills `meta` entries (OUT/meta.json via
   pptx_pictures(src, out)   pictures of the slides (groups opened): {name s<slide>_<k>, slide, shape_id, sha1, px,
                             dup_of?, vector?}. Identical pictures (sha1 of the bytes) are written once, the others get
                             dup_of. WMF/EMF (vector) pictures are listed with their box on the slide, not written:
-                            cropping them needs a render of the slide (the caller's renderer).
+                            crop_vectors() cuts them from a render of the slide.
+  crop_vectors(src, vector, out, dpi)  the WMF/EMF pictures pptx_pictures() listed, cropped from a render of their slide
+                            (render.py: PowerPoint or LibreOffice) so they stay sharp
   media_pictures(src, out)  .xlsx / .docx: the media folder of the zip: {name m_<file stem>, part, sha1, px, dup_of?}
   pdf_pictures(...)         raster pictures >= 90x50 pt of a PDF page, or a whole page: {name, src, page, rect, whole, dpi}
 PNG keeps transparency (icons on transparent stay that way); pictures whose longer side is below min_px are skipped
 (icons); a format Pillow cannot read is listed as unreadable.
 """
-import hashlib, io, json, os, sys, zipfile
+import hashlib, io, json, os, shutil, sys, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 MEDIA = {'.xlsx': 'xl/media/', '.docx': 'word/media/'}     # zip folders holding the pictures of these kinds
@@ -67,6 +69,29 @@ def pptx_pictures(src, out, min_width=0.0, min_px=64):
             first[h] = name
             meta.append(m)
     return meta, vector, skipped, unread
+
+
+def crop_vectors(src, vector, out, dpi=220):
+    """Write out/<name>.png for each (meta entry, box) of `vector` (pptx_pictures), cropped from a render of the deck at
+    `dpi`, and set the entry's px. One render of the deck, one PNG per slide. SystemExit (render.render_pdf) when no
+    renderer works here: the caller decides what to do with the pictures then."""
+    import render
+    from PIL import Image
+    tmp = render.tmpdir('render')              # removed at exit, also when the render fails
+    pdf = render.render_pdf(os.path.abspath(src), tmp)
+    pages = {}
+    for m, (x0, y0, x1, y1) in vector:
+        i = m['slide']
+        if i not in pages:                      # one render per slide, not per picture
+            pages[i] = os.path.join(tmp, f'page{i}.png')
+            render.render_page_png(pdf, i, dpi, pages[i])
+        with Image.open(pages[i]) as im:
+            iw, ih = im.size
+            box = (int(x0 * iw), int(y0 * ih), int(x1 * iw), int(y1 * ih))
+            crop = im.crop(box)
+            crop.save(f"{out}/{m['name']}.png")
+            m['px'] = list(crop.size)
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 def name_of(part):

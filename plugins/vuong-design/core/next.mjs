@@ -287,7 +287,10 @@ export function nextSteps(p) {
   const repPath = join(p.out, 'report.json');
   const rep = readJson(repPath);
   const dsHtml = join(p.out, 'design-system.html');
-  const inputs = [isFigma ? ['the Figma read', readPath] : ['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist]].filter(([, f]) => f && existsSync(f));
+  // plan 14 Task 13 (fix I1): with `shared`, the theme pages are ds inputs too (a hub theme win holds only while the app's
+  // own theme values are those saved with its choice)
+  const themeIn = p.shared && p.themes ? Object.entries(p.themes).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([m, f]) => [`the theme page ${m}`, f]) : [];
+  const inputs = [isFigma ? ['the Figma read', readPath] : ['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist], ...themeIn].filter(([, f]) => f && existsSync(f));
   // R101: a rules file changed only in its states section (answer.mjs --states) is not a ds input change
   const sameForDs = (n, f) => (n === 'the rules' && rep.args && rep.args.rulesKey && rep.args.rulesKey === rulesDsKey(f)) ||
     (n === 'the allowlist' && allowlistSameForDs(rep, f));

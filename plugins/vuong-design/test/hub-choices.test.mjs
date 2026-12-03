@@ -84,7 +84,7 @@ test('openItems: a record whose app theme values differ from the item\'s is open
   assert.deepEqual(openItems([it], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } }), []);
   const r = openItems([{ ...it, appModes: { Dark: '#7799ffff' } }], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } });
   assert.deepEqual(r.map((i) => [i.id, i.default]), [[it.id, 'shared']]);
-  // a mode the app added since the record counts as a change too
+  // a hub mode the app set since the record (appModes holds only the hub's modes) counts as a change too
   assert.equal(openItems([{ ...it, appModes: { Dark: '#8ab4f8ff', Contrast: '#000000ff' } }], { [it.id]: { ...rec, themes: { Dark: '#8ab4f8ff' } } }).length, 1);
   assert.deepEqual(openItems([it], { [it.id]: rec }), []);
 });

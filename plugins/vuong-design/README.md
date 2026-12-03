@@ -337,7 +337,10 @@ of date only when an item it uses changed (`next.mjs` `sharedChanges`: a used to
 differ from those recorded at its last compare in `shared.json`, a used component whose hub signature or states
 changed): next.mjs prints "the shared design system changed (by A2)"; an app none of whose items changed stays up to
 date. A theme value the hub changed in a role the app shares replaces the app's own and is listed in
-`design-system.html` (HUB-THEME). Decision C: a shared name may not
+`design-system.html` (HUB-THEME), but only while the app's own values of the hub's theme modes are those saved with
+its choice: an app that edits one of them (its theme page) is asked again and keeps its value meanwhile; with `shared`,
+a theme page newer than the last ds run makes next.mjs run ds again. A choice saved before 0.12.0 has no theme values:
+the hub keeps winning until the app submits the review page once more. Decision C: a shared name may not
 start with `<code>-` or `<code>/` of an app of the hub (refused by the compare). Decision H: `apps.json` refuses an app
 code that is a contract ID prefix (`REQ`, `AC`, `NFR`, `ADR`, `SCR`, `API`, `TBL`, `RULE`, `MSG`, `TC`, `Q`, any case) or
 that another project already uses. Decision I: colour and shadow names come from ledgers (the hub's for shared

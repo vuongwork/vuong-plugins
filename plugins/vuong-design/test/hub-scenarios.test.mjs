@@ -52,7 +52,7 @@ function makeApp(root, code, { colors = { primary: '#1a73e8', surface: '#ffffff'
   return app;
 }
 
-const setDark = (dir, hex) => fs.writeFileSync(path.join(dir, 'dark.html'), `<style>:root { --color-primary: ${hex}; }</style>`);
+const setDark = (dir, hex) => { fs.writeFileSync(path.join(dir, 'dark.html'), `<style>:root { --color-primary: ${hex}; }</style>`); tick(path.join(dir, 'dark.html')); };
 
 // what ds (and cmp) write for the app with the hub as it is now: the hub tokens and components this app uses (apps.json
 // `uses`) are the hub's (src shared; a role whose own value differs carries appValue), the others are the app's own
@@ -292,6 +292,33 @@ test('Task 13: a theme value A2 changes itself after a hub theme win is asked ag
   assert.deepEqual([c.tok.src, c.s.themeWins], ['A2', []]);
   const open = openItems(c.s.items, c.choices).find((i) => i.id === 'role:role.color-primary');
   assert.deepEqual([open.group, open.mode, open.default], ['diff', 'Dark', undefined]);
+});
+
+test('Task 13 fix I1: after a hub theme win, an edit of the app\'s theme page makes next run ds again', async () => {
+  const root = tmp();
+  const a1 = await firstApp(root, 'A1', { dark: '#8ab4f8' });
+  const a2 = makeApp(root, 'A2', { dark: '#8ab4f8' });
+  await review(a2);
+  setDark(a1.dir, '#99ccff');
+  fakeDs(a1);
+  await review(a1, () => ({ 'role:role.color-primary': 'edit-shared' }));
+  // A2's ds with the hub's Dark won (what ds writes: the hub themes, the app's own in appThemes), then compare: settled
+  const win = () => {
+    fakeDs(a2);
+    const f = path.join(a2.out, 'tokens.json'), T = rj(f);
+    T.role['color-primary'].$extensions[VD].appThemes = { Dark: '#8ab4f8' };
+    json(f, T);
+    for (const x of ['tokens.json', 'report.json']) tick(path.join(a2.out, x));
+  };
+  win();
+  const c2 = await compare(a2);
+  assert.deepEqual([c2.decide, c2.confirm], [0, 0]);
+  settled(a2);
+  // A2 edits its own Dark page: ds is out of date, it runs again before anything else
+  setDark(a2.dir, '#7799ff');
+  const n = nextSteps(readProject(a2.project));
+  assert.equal(n.next.id, 'ds');
+  assert.match(n.next.why, /the theme page Dark changed since the last run/);
 });
 
 test('case f: A1 and A2 in parallel, no first app', async () => {

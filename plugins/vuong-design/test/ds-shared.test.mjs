@@ -773,6 +773,22 @@ test('Task 13: compare items of a project with themes carry the app\'s own theme
   const it = itemOf(appUses(), T13_HUB(), 'role:role.color-primary', { Dark: { '--color-primary': '#8ab4f8' } });
   assert.deepEqual([it.group, it.mode, it.appModes], ['diff', 'Dark', { Dark: '#8ab4f8' }]);
   assert.equal('appModes' in itemOf(appUses(), T13_HUB(), 'role:role.color-primary'), false);
+  // fix M1: only the hub's modes (the hub has Dark only)
+  const two = itemOf(appUses(), T13_HUB(), 'role:role.color-primary', { Dark: { '--color-primary': '#8ab4f8' }, Contrast: { '--color-primary': '#000000' } });
+  assert.deepEqual(two.appModes, { Dark: '#8ab4f8' });
+});
+
+test('Task 13 fix M1: the app edits a mode the hub lacks: the hub win is kept and the item is not open', () => {
+  const choices = { 'role:role.color-primary': T13_REC };
+  const themes = { Dark: { '--color-primary': '#8ab4f8' }, Contrast: { '--color-primary': '#222222' } };
+  const { s, built } = design(appUses(), T13_HUB(), { choices, themes });
+  const r = at(built.tokens, 'role.color-primary').$extensions[VD];
+  assert.deepEqual([r.src, r.themes], ['shared', { Dark: '#99ccff' }]);
+  assert.deepEqual(s.themeWins.map((w) => w.mode), ['Dark']);
+  // the compare the review page reads (after the merge, with the won token): Same, record still matches
+  const sh = compareHub({ app: 'A2', tokens: built.tokens, components: [], themes }, T13_HUB()).items.find((i) => i.id === 'role:role.color-primary');
+  assert.deepEqual([sh.group, sh.appModes], ['same', { Dark: '#8ab4f8' }]);
+  assert.deepEqual(openItems([sh], choices), []);
 });
 
 test('Task 13: theme win kept while the app\'s own Dark value is unchanged', () => {

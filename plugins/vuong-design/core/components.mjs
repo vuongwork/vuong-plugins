@@ -12,7 +12,7 @@
 // decl = readComponentsFile('vd-components.json'): what the user declared per base class (kind, extra state classes,
 // modifier classes as variant axes, name, shapes, stateMap: { class: state id } read by states.mjs), bare groups to keep and component names to drop. Nothing is guessed: the
 // corpus and the vd-html profile carry no role / aria / data-state / button / input (measured 2026-11-24), and
-// Planora marks controls and states with short classes (btn, ck, tog, on, off, done), so kinds, extra states and
+// Sample A marks controls and states with short classes (btn, ck, tog, on, off, done), so kinds, extra states and
 // modifiers only come from the declaration. componentsDraft() writes suggestions the user may copy.
 //
 // Identity of a source node: tag + its classes that are neither state classes (inventory STATE, or the `states`

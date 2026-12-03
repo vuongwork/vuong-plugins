@@ -71,7 +71,7 @@ const render = (o = {}) => {
   const f = fixture();
   const html = renderDsReport({
     tokens: f.tokens, entries: f.norm.entries, questions: f.questions, coverage: f.cov, counts: f.norm.counts,
-    samples: { 'primitive.typography.t16-500': 'Hôm nay' }, title: 'Planora design system', generated: '2026-11-22T00:00:00Z', ...o,
+    samples: { 'primitive.typography.t16-500': 'Hôm nay' }, title: 'Sample A design system', generated: '2026-11-22T00:00:00Z', ...o,
   });
   return { ...f, html };
 };

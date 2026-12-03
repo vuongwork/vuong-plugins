@@ -329,22 +329,22 @@ test('gradients: CSS angle, side keywords and radial size / position become node
   }
 });
 
-test('Planora encoding is deterministic: two runs give the same batches', () => {
-  const codes = () => planBatches(encodePlanora(), { runtime: RUNTIME }).map((b) => b.code).join('\n');
+test('Sample A encoding is deterministic: two runs give the same batches', () => {
+  const codes = () => planBatches(encodeSampleA(), { runtime: RUNTIME }).map((b) => b.code).join('\n');
   assert.equal(codes(), codes());
 });
 
-// ---- 18 Planora screens (fixture: the real spec-norm-s*.json of a ds run, gzipped, with svgDefs, W and token map) ----
-const planora = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/figma-encode-planora.json.gz', import.meta.url))).toString('utf8'));
+// ---- 18 Sample A screens (fixture: the real spec-norm-s*.json of a ds run, gzipped, with svgDefs, W and token map) ----
+const sampleA = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/figma-encode-sample-a.json.gz', import.meta.url))).toString('utf8'));
 
-function encodePlanora() {
-  const tables = newTables(planora.V);
-  return planora.screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: planora.file, W: s.W, map: planora.map, svgDefs: s.svgDefs, tables, tokens: planora.tokens }));
+function encodeSampleA() {
+  const tables = newTables(sampleA.V);
+  return sampleA.screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: sampleA.file, W: s.W, map: sampleA.map, svgDefs: s.svgDefs, tables, tokens: sampleA.tokens }));
 }
 
-test('18 Planora screens: batches stay within 50 000 bytes and hold each screen once', () => {
-  assert.equal(planora.screens.length, 18);
-  const encs = encodePlanora();
+test('18 Sample A screens: batches stay within 50 000 bytes and hold each screen once', () => {
+  assert.equal(sampleA.screens.length, 18);
+  const encs = encodeSampleA();
   const batches = planBatches(encs, { runtime: RUNTIME });
   const seen = [];
   batches.forEach((b, i) => {
@@ -374,20 +374,20 @@ test('18 Planora screens: batches stay within 50 000 bytes and hold each screen 
     D.screens.forEach((s) => walk(s.T));
     for (const T of Object.keys(used)) assert.equal(used[T].size, D[T].length, `batch ${b.n} table ${T} has unused entries`);
   });
-  assert.deepEqual(seen, planora.screens.map((s) => s.id));
+  assert.deepEqual(seen, sampleA.screens.map((s) => s.id));
   assert.ok(batches.length >= 2, 'more than one batch');
   // decoding gives back every spec node
   for (const b of batches) for (const s of decodeForTest(dataOf(b))) {
-    const spec = planora.screens.find((x) => x.id === s.screen).spec;
+    const spec = sampleA.screens.find((x) => x.id === s.screen).spec;
     const ids = (n, out = []) => { out.push(n.id); (n.kids || []).forEach((k) => ids(k, out)); return out; };
     assert.deepEqual(ids(s.tree), ids(spec));
   }
 });
 
-test('Planora encoded size per screen (data alone, own tables) stays small', (t) => {
-  const encs = encodePlanora();
+test('Sample A encoded size per screen (data alone, own tables) stays small', (t) => {
+  const encs = encodeSampleA();
   const sizes = encs.map((e) => planBatches([e], { runtime: '__DATA__' })[0].bytes);
-  const spec = planora.screens.map((s) => Buffer.byteLength(JSON.stringify(s.spec), 'utf8'));
+  const spec = sampleA.screens.map((s) => Buffer.byteLength(JSON.stringify(s.spec), 'utf8'));
   const avg = sizes.reduce((a, b) => a + b, 0) / sizes.length, avgSpec = spec.reduce((a, b) => a + b, 0) / spec.length;
   const unbound = {}; let raw = 0;
   for (const e of encs) { raw += e.raw; for (const [k, v] of Object.entries(e.unbound)) unbound[k] = (unbound[k] || 0) + v; }

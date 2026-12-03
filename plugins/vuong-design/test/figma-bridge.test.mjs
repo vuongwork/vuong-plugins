@@ -232,12 +232,12 @@ test('a plugin in another file gets no job; the one in the target file gets them
   const { out, F } = await planned();
   const st0 = readJson(F, 'state.json');
   const whys = [];
-  const r = await serveWith(out, ['--send', 'pending'], [{ file: 'Planora Design', whys }, { file: 'Test' }]);
+  const r = await serveWith(out, ['--send', 'pending'], [{ file: 'Sample A Design', whys }, { file: 'Test' }]);
   assert.equal(r.code, 0, r.lines.join('\n'));
   assert.deepEqual(r.seen[0], []);
   assert.deepEqual(r.seen[1], st0.order);
   assert.match(whys.join('\n'), /this run is for Figma file "Test"/);
-  assert.match(r.lines.join('\n'), /plugin in Figma file "Planora Design" ignored/);
+  assert.match(r.lines.join('\n'), /plugin in Figma file "Sample A Design" ignored/);
 });
 
 test('two plugin windows in files of the target name: no job is sent', async () => {

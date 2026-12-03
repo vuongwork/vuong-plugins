@@ -9,7 +9,7 @@
 //    width in Figma terms (figmaNaturalW): a text -> figmaTextBox(max).w; an H frame -> paddings + gaps + its HUG /
 //    FIXED children at their modelled widths + its one FILL child at the rest (two or more FILL children, wrap or
 //    space-between: unchanged); a V frame -> paddings + the widest child (FILL children at the inner width).
-//    A text's natural width there is figmaTextBox + FIGMA_TEXT_SLACK (1 px): on real Figma (Planora t8, 259
+//    A text's natural width there is figmaTextBox + FIGMA_TEXT_SLACK (1 px): on real Figma (Sample A t8, 259
 //    single-line HUG texts, 2026-11-24) Figma's own width was figmaTextBox -2..+1 px (234 equal, 13 at +1), and a
 //    text at a max of exactly figmaTextBox wrapped its last word at width B (s3, s8, s11: +1 line). The slack is a
 //    model delta of about 1 px at B, under tolModel.

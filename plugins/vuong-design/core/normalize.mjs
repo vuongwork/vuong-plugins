@@ -103,7 +103,7 @@
 //                  shrinks; usually B, the wider) -> question `squash|<cat>|<from>|<proposal>` (options declared /
 //                  keep), proposal the larger size at both widths. An icon off 16/20/24 px reaches ICON_FRAME first.
 //                  R74: an icon axis the spec made flexible (infer saw its size change between A and B and made it
-//                  FILL; the Planora `.say` avatar: an svg of width 34 squashed to 26 px at A) is the same case when
+//                  FILL; the Sample A `.say` avatar: an svg of width 34 squashed to 26 px at A) is the same case when
 //                  inventory gives it a `natural` size (a flex item that cannot grow, may shrink: capture's flex.n),
 //                  its sizes at A and B differ by more than 0.75 px and the smaller one is more than 0.75 px under
 //                  the natural size: the same question, proposal = the natural size, tried before FLEX (a token

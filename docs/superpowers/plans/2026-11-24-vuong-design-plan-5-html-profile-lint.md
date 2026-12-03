@@ -4,7 +4,7 @@
 
 **Goal:** Biến "HTML tình cờ hợp với Figma" thành hợp đồng có kiểm tra. (1) Một profile ngắn `vd-html v1`, mỗi luật kiểm được bằng máy. (2) `core/lint.mjs`: kiểm một file HTML trong vài giây, 0 token, ra kết quả gọn, chặn trước `layout`/`ds`. (3) Template khởi đầu đúng profile. (4) Skill `spec-to-html` cho bước model duy nhất: sinh HTML từ spec, vòng lặp lint ≤ 3 lần.
 
-**Vì sao:** sửa lỗi ở lúc sinh HTML rẻ nhất. Planora: 76 câu hỏi chuẩn hoá mở (giá trị viết cứng), s3 dựa vào flex-shrink, phải truyền `--root/--widen` riêng. Các lỗi đó lint bắt được trong vài giây.
+**Vì sao:** sửa lỗi ở lúc sinh HTML rẻ nhất. Sample A: 76 câu hỏi chuẩn hoá mở (giá trị viết cứng), s3 dựa vào flex-shrink, phải truyền `--root/--widen` riêng. Các lỗi đó lint bắt được trong vài giây.
 
 **Architecture:** `lint.mjs` mở trang một lần bằng Chromium của `browser.mjs` (không qua `capture.mjs`, vốn nặng), chạy một hàm `page.evaluate` trả về danh sách vi phạm; đổi bề rộng khung nới một lần (A → A + 120) để kiểm co giãn. Không có model. `layout.mjs`/`ds.mjs` gọi `lintFile` trước pipeline (cổng), mặc định `--root '[data-vd-screen]'` khi file theo profile.
 
@@ -27,8 +27,8 @@
 
 ## Review Focus
 
-1. Lỗi E (chặn) chỉ dành cho thứ làm pipeline ra kết quả sai hoặc không chạy. Cái chỉ làm giảm độ chính xác là W. Không được chặn nhầm file Planora vì cảnh báo.
-2. W3 (flex-shrink) phải bắt được s3 Planora (hàng `.say`) và không báo trên hàng flex bình thường không bị co (test cả hai).
+1. Lỗi E (chặn) chỉ dành cho thứ làm pipeline ra kết quả sai hoặc không chạy. Cái chỉ làm giảm độ chính xác là W. Không được chặn nhầm file Sample A vì cảnh báo.
+2. W3 (flex-shrink) phải bắt được s3 Sample A (hàng `.say`) và không báo trên hàng flex bình thường không bị co (test cả hai).
 3. Ảnh / stylesheet ngoài: Google Fonts CSS được phép (không tính E5); `data:` được phép; mọi `src` khác là E4.
 4. Màn không giãn khi nới (W2) không được báo nhầm khi chỉ màn con giãn còn màn cha cố định theo ý (đo phần tử con FILL, không chỉ khung màn).
 5. stdout không vượt 15 dòng dù file có hàng trăm vi phạm.
@@ -96,7 +96,7 @@ Nội dung (tiếng Anh như README, ngắn, mỗi luật một mục có mã):
 - [ ] **Step 1: Fixtures** (mỗi file 1–3 màn nhỏ): `lint-clean.html` (theo profile hoàn toàn, phải ra 0/0), `lint-errors.html` (script, ảnh https, `<use>` thiếu, font `Comic Neue`, canvas, id trùng), `lint-warns.html` (grid, viền khác màu, outline + filter + text-shadow, ảnh PNG 24 px, màu viết cứng, font `Arial`, `var(--x, #fff)`, absolute dày), `lint-shrink.html` (hàng avatar 32 + khối chữ dài để co → W3; hàng thứ hai cùng cấu trúc với `min-width:0; flex:1` → không báo), `lint-fixed.html` (màn width cố định 300 → W2).
 - [ ] **Step 2: Test** `lint.test.mjs` (bỏ qua khi thiếu Playwright, như test cũ): mỗi fixture ra đúng tập mã và mức; `lint-clean` 0 lỗi 0 cảnh báo; `tokens.color.ratio` của `lint-clean` = 1; `summarize` của một kết quả 300 finding ≤ 15 dòng; `main` exit 0/1/2 (2 với `--html` thiếu file); `--strict` đổi exit thành 1 khi chỉ có cảnh báo; `--log` nối đúng một dòng JSON.
 - [ ] **Step 3: Chạy test → FAIL**, viết `lint.mjs`, chạy lại → PASS. Chạy cả `node --test plugins/vuong-design/test/` (test cũ không đổi).
-- [ ] **Step 4: Đo thật** trên `$VD_CORPUS_DIR/planora-ui-screens.html --root ".cell .sc" --widen ".ph"`: ghi thời gian, số lỗi/cảnh báo, các mã. Kỳ vọng: 0 lỗi; có W3 ở s3; W7 cho thấy tỉ lệ var thấp. Nếu có lỗi E thì xem lại: E chỉ đúng khi pipeline thực sự hỏng vì nó.
+- [ ] **Step 4: Đo thật** trên `$VD_CORPUS_DIR/sample-a-ui-screens.html --root ".cell .sc" --widen ".ph"`: ghi thời gian, số lỗi/cảnh báo, các mã. Kỳ vọng: 0 lỗi; có W3 ở s3; W7 cho thấy tỉ lệ var thấp. Nếu có lỗi E thì xem lại: E chỉ đúng khi pipeline thực sự hỏng vì nó.
 - [ ] Commit `feat(vuong-design): lint.mjs checks HTML against vd-html v1`.
 
 ### Task 3: Cổng lint trong `layout.mjs` / `ds.mjs`
@@ -137,7 +137,7 @@ Nội dung (tiếng Anh như README, ngắn, mỗi luật một mục có mã):
 ## Ngoài phạm vi (ghi lại, chưa làm)
 
 - `normalize` tự sửa HTML ngoài (thay `<use>` bằng symbol, nhúng ảnh, gắn `data-vd-screen`): làm khi có HTML ngoài thật cần đưa vào.
-- Sinh lại mockup Planora theo profile: không làm; s3/s4 đã có hướng xử lý ở kế hoạch 3.
+- Sinh lại mockup Sample A theo profile: không làm; s3/s4 đã có hướng xử lý ở kế hoạch 3.
 - Hợp nhất log đo chạy (`runs.jsonl`) cho cả `ds.mjs`/`figma.mjs`: lint có `--log` trước, các lệnh khác theo sau.
 
 ## Kết quả thử thật và việc chuyển sang pipeline (2026-11-24)
@@ -161,7 +161,7 @@ Sonnet 5.5, 29,8k token output, 2 vòng lint (vòng 1: 6 cảnh báo, vòng 2 s�
 
 - **W14** `aspect-ratio` trên phần tử giãn: CSS giữ tỉ lệ khi nới, Figma giữ chiều cao → mọi thứ bên dưới lệch (R1, R2, R4). Chốt chiều cao px → R4 hết lỗi bố cục.
 - **W15** nội dung bị cắt ở đáy khung màn và phần nhìn thấy đổi khi nới (bài dài R2, danh sách R1). Cắt nội dung cho vừa → R1, R2 đạt; tổng 4/5. Ca giáp ranh: bản đã cắt vẫn có một chấm đầu dòng 6 px ẩn khác nhau ở A/B → W15 báo nhưng layout qua (chấp nhận, là cảnh báo).
-- Còn lại R4: chip lệch 2,02 px do làm tròn bề rộng chữ (`figmaModel`), cùng loại Planora s4 → pipeline.
+- Còn lại R4: chip lệch 2,02 px do làm tròn bề rộng chữ (`figmaModel`), cùng loại Sample A s4 → pipeline.
 
 Ba lượt, mỗi lượt lộ đúng một nhóm lỗ hổng mới mà lint bỏ sót (W12; W13; W14 + W15). Profile chưa thể coi là ổn định: chạy tiếp một mẫu khác loại sau khi merge.
 
@@ -186,8 +186,8 @@ Sonnet 5.5, 18,2k token output (lượt 4: 25,2k), 2,7 phút, **1 vòng lint s�
 - **W19** chữ nhiều dòng căn giữa trong cột flex `align-items:center` ôm nội dung, nới thì rộng ra; Figma giữ bề rộng (W1, W4 qua màn nền). Sửa `align-items: stretch` + `text-align: center`.
 - **W20** 7 spacer rỗng `flex:1` giả space-evenly: capture bỏ (không vẽ gì), các cột dồn kiểu space-between (W1, W4). Một spacer giữa hai nhóm thì không sao (không báo).
 - Sửa hai lỗi trên: W1, W4 đạt → 3/5 (W5 đã đạt sẵn).
-- **Pipeline (ưu tiên cao, profile đang khuyên dùng):** phần tử absolute đặt bằng **offset %** (`left:20%; width:60%` thanh khoảng, `left:10%…60%` dải AQI, chấm `left:70%` + `margin-left:-6px`) lệch: dải AQI sai ngay ở bề rộng A (x lệch 19,74 px mỗi đoạn), thanh/chấm sai ở B (-24 px). `left:0; width:%` (Ví Nhỏ) và `top:50%` đường lưới (Hẹn Khám) thì đạt; Planora có 8 offset % vẫn đạt. Chưa rõ nguyên nhân (strip absolute `left:0;right:0` lồng? SCALE với offset?), nên **chưa làm luật lint** (thử W21: báo nhầm 9 chỗ đạt). Repro: `$VD_CORPUS_DIR/samples-out/troi-hom-nay-v2/troi-hom-nay.html`, màn W2, W3.
-- Thử W19 bản rộng (mọi chữ nhiều dòng giãn khi nới): báo nhầm 11 chỗ Planora và hàng chục chỗ corpus → thu về chỉ cột flex có căn ngang khác stretch.
+- **Pipeline (ưu tiên cao, profile đang khuyên dùng):** phần tử absolute đặt bằng **offset %** (`left:20%; width:60%` thanh khoảng, `left:10%…60%` dải AQI, chấm `left:70%` + `margin-left:-6px`) lệch: dải AQI sai ngay ở bề rộng A (x lệch 19,74 px mỗi đoạn), thanh/chấm sai ở B (-24 px). `left:0; width:%` (Ví Nhỏ) và `top:50%` đường lưới (Hẹn Khám) thì đạt; Sample A có 8 offset % vẫn đạt. Chưa rõ nguyên nhân (strip absolute `left:0;right:0` lồng? SCALE với offset?), nên **chưa làm luật lint** (thử W21: báo nhầm 9 chỗ đạt). Repro: `$VD_CORPUS_DIR/samples-out/troi-hom-nay-v2/troi-hom-nay.html`, màn W2, W3.
+- Thử W19 bản rộng (mọi chữ nhiều dòng giãn khi nới): báo nhầm 11 chỗ Sample A và hàng chục chỗ corpus → thu về chỉ cột flex có căn ngang khác stretch.
 
 Đánh giá: skill nay tránh được mọi lỗi đã biết ngay vòng đầu và tốn ít token hơn (18k so với 25–30k). Lỗ hổng mới vẫn xuất hiện ở các cơ chế chưa gặp; ngoài phần offset % (pipeline), profile v1 sau 5 lượt bao 9 cơ chế co giãn (W12–W20).
 
@@ -198,7 +198,7 @@ Sonnet 5.5, 18,2k token output (lượt 4: 25,2k), 2,7 phút, **1 vòng lint s�
 - `core/diagnose.mjs`: tóm tắt thư mục layout/ds thành vài dòng mỗi màn hỏng (thay cho việc model đọc report.json/ir.json). Skill bước 5 dùng nó.
 - `core/session-log.mjs`: ghi chi phí session (model, token, phút) vào `runs.jsonl`. Skill bước 6.
 - Còn: thử nhánh có `tokens.css` của dự án (chưa lượt nào chạy).
-- **Lượt 6: nhánh có `tokens.css`** (5 màn Planora mới, token `ds.mjs` của Planora chưa chuẩn hoá): Sonnet 15,3k token output, 3,5 phút, lint 1 vòng sạch, **layout 5/5**. `ds.mjs` (luật Planora): 9 câu mở / 5 màn = 1,8 câu/màn (Planora gốc 76 / 18 = 4,2). 6 câu GRID4 phần lớn là padding suy ra (khoảng trống còn lại 313/447 px, ô nhập 53 px), không do token.
+- **Lượt 6: nhánh có `tokens.css`** (5 màn Sample A mới, token `ds.mjs` của Sample A chưa chuẩn hoá): Sonnet 15,3k token output, 3,5 phút, lint 1 vòng sạch, **layout 5/5**. `ds.mjs` (luật Sample A): 9 câu mở / 5 màn = 1,8 câu/màn (Sample A gốc 76 / 18 = 4,2). 6 câu GRID4 phần lớn là padding suy ra (khoảng trống còn lại 313/447 px, ô nhập 53 px), không do token.
 - `session-log.mjs` không tìm thấy transcript khi skill `cd` vào thư mục output → nay dò ngược lên thư mục cha, cuối cùng lấy transcript mới nhất (≤ 10 phút) của mọi dự án.
 - Lint 8–15 s ở file này là thời gian tải Google Fonts (thêm Roboto Mono, trình duyệt mới không cache); phần tính trong trang ~30 ms. `lint.json` nay có `timing` từng phần.
 - Nhánh lint chưa đọc được `vd-rules.json` có khoá `states` (thêm ở nhánh figma): hết khi merge.

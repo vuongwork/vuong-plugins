@@ -196,15 +196,15 @@ test('withStates: a component that has the state axis already keeps it; two vari
   assert.throws(() => withStates([c], dup), /two variants named state=default, variant=a/);
 });
 
-test('Planora with approved states: 4 btn states, chip / ck / fab / tog disabled; batches under 50 000 bytes; every node read back as encoded', async (t) => {
-  const planora = gz('figma-encode-planora.json.gz'), comps = gz('figma-cmp-planora.json.gz'), states = { ...gz('figma-cmp-planora-states.json.gz'), approved: true };
-  const tokens = { ...planora.tokens, ...stateTokens(states) };
+test('Sample A with approved states: 4 btn states, chip / ck / fab / tog disabled; batches under 50 000 bytes; every node read back as encoded', async (t) => {
+  const sampleA = gz('figma-encode-sample-a.json.gz'), comps = gz('figma-cmp-sample-a.json.gz'), states = { ...gz('figma-cmp-sample-a-states.json.gz'), approved: true };
+  const tokens = { ...sampleA.tokens, ...stateTokens(states) };
   const V = varNames(tokens);
   assert.deepEqual(V.filter((n) => n.startsWith('state/')), ['state/pressed/overlay', 'state/disabled/content', 'state/disabled/container', 'state/focus/width', 'state/error/width']);
   const tables = newTables(V);
-  const ctx = { file: planora.file, map: planora.map, tables, tokens };
-  const encs = planora.screens.map((s) => encodeScreen(s.spec, { ...ctx, screen: s.id, W: s.W, svgDefs: s.svgDefs }));
-  const cmp = cmpEncode(comps, planora.screens, { ...ctx, states });
+  const ctx = { file: sampleA.file, map: sampleA.map, tables, tokens };
+  const encs = sampleA.screens.map((s) => encodeScreen(s.spec, { ...ctx, screen: s.id, W: s.W, svgDefs: s.svgDefs }));
+  const cmp = cmpEncode(comps, sampleA.screens, { ...ctx, states });
   for (const e of encs) cmp.mark(e);
   const stateItems = cmp.items.filter((x) => /state=(pressed|disabled|loading)/.test(x.cm.v));
   assert.equal(stateItems.length, states.components.reduce((n, c) => n + c.proposed.length, 0));

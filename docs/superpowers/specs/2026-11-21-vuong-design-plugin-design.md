@@ -232,7 +232,7 @@ Bài học từ bản thử: % lệch pixel cả màn đã che mất lỗi đè 
 
 ## 16. Chi phí và chống công cốc
 
-Số đo bản thử (2 màn Planora): khoảng 13 lượt gọi Figma; mã gửi sang Figma 21–23 KB (khoảng 8 nghìn token, tính hai lần vì AI đọc rồi chép); kiểm tra khoảng 200 token mỗi ảnh. Ngoại suy 18 màn: khoảng 25–30 lượt gọi, 130–150 nghìn token. Chưa đo hướng A nên chưa có con số so sánh.
+Số đo bản thử (2 màn Sample A): khoảng 13 lượt gọi Figma; mã gửi sang Figma 21–23 KB (khoảng 8 nghìn token, tính hai lần vì AI đọc rồi chép); kiểm tra khoảng 200 token mỗi ảnh. Ngoại suy 18 màn: khoảng 25–30 lượt gọi, 130–150 nghìn token. Chưa đo hướng A nên chưa có con số so sánh.
 
 - Ước tính token và lượt gọi trước khi chạy; người dùng duyệt.
 - Lưu tiến độ vào file trạng thái (gồm ID node đã tạo); hết hạn mức hoặc bị ngắt thì chạy tiếp từ chỗ dừng.
@@ -273,7 +273,7 @@ Số đo bản thử (2 màn Planora): khoảng 13 lượt gọi Figma; mã gử
 - **Tài liệu:** tách sang plugin tài liệu, trao đổi qua hợp đồng dữ liệu (mục 12).
 - **Đầu vào bản 1:** HTML tĩnh (một file nhiều màn, như mockup vibe ra). App web chạy thật để bản 2.
 - **Trạng thái component:** lấy từ HTML, thiếu thì sinh theo luật và duyệt một lượt (mục 10).
-- **Bộ nghiệm thu bản 1:** 18 màn Planora (`git show a4a0967:docs/design/planora-ui-screens.html`) và mockup của finance-controller (`docs/superpowers/specs/2026-11-05-ui-redesign-entry-mockup.html` và các `calendar-layout*.html` trong `.superpowers/brainstorm/`) để kiểm chứng thuật toán trên style khác hẳn. Không có mẫu Excel (không cần, xem mục 12).
+- **Bộ nghiệm thu bản 1:** 18 màn Sample A (`git show a4a0967:docs/design/sample-a-ui-screens.html`) và mockup của finance-controller (`docs/superpowers/specs/2026-11-05-ui-redesign-entry-mockup.html` và các `calendar-layout*.html` trong `.superpowers/brainstorm/`) để kiểm chứng thuật toán trên style khác hẳn. Không có mẫu Excel (không cần, xem mục 12).
 
 **Quyết định của người viết tài liệu (người dùng xem lại):**
 - Skill Figma chính thức vẫn tải mỗi phiên vì công cụ bắt buộc; khoảng 25–28 nghìn token đó tính vào ngân sách cố định. Bộ dựng của plugin vẫn tuân theo các luật trong `figma-use`.
@@ -283,7 +283,7 @@ Số đo bản thử (2 màn Planora): khoảng 13 lượt gọi Figma; mã gử
 
 ## Phụ lục: bản thử ngày 2026-11-20/21
 
-File Figma: https://www.figma.com/design/GZhIx2XJNiFhwEJXW8fadH (màn A1, A4 của Planora). Mã bản thử nằm ở thư mục tạm, là code bỏ đi.
+File Figma: https://www.figma.com/design/GZhIx2XJNiFhwEJXW8fadH (màn A1, A4 của Sample A). Mã bản thử nằm ở thư mục tạm, là code bỏ đi.
 
 | Vòng | Thay đổi | Lệch pixel A1/A4 | Node lệch quá ngưỡng A1/A4 |
 |---|---|---|---|
@@ -293,7 +293,7 @@ File Figma: https://www.figma.com/design/GZhIx2XJNiFhwEJXW8fadH (màn A1, A4 c�
 | 4 | Cập nhật theo phần khác (343 byte) | 2,3% / 2,1% | 34 / 11 |
 | Sau khi vá bộ kiểm tra | Đo cả đoạn chữ, so nội dung từng node | | bắt thêm 4 nhãn lệch trái 7–17px và 2 icon sai |
 
-**Bản thử 2 (thuật toán đệ quy hình học, chỉ chạy trên máy, so với bản mô phỏng flexbox):** 25 màn (18 Planora, 7 finance-controller), 1535/1535 node được kiểm tra, 93,2% trong ngưỡng ở độ rộng gốc và 92,5% ở +120px. 12/18 màn Planora và các màn lịch đạt 99–100%. Tách nhóm theo độ gần dùng 86 lần, không lần nào phải lùi về khung đệm cố định. Kiểm tra bằng lỗi cài: 5/5 lỗi bị bắt; % pixel cả màn chỉ đổi 0,01–0,13%. Dữ liệu 2–39 KB/màn (khoảng 230 byte/node).
+**Bản thử 2 (thuật toán đệ quy hình học, chỉ chạy trên máy, so với bản mô phỏng flexbox):** 25 màn (18 Sample A, 7 finance-controller), 1535/1535 node được kiểm tra, 93,2% trong ngưỡng ở độ rộng gốc và 92,5% ở +120px. 12/18 màn Sample A và các màn lịch đạt 99–100%. Tách nhóm theo độ gần dùng 86 lần, không lần nào phải lùi về khung đệm cố định. Kiểm tra bằng lỗi cài: 5/5 lỗi bị bắt; % pixel cả màn chỉ đổi 0,01–0,13%. Dữ liệu 2–39 KB/màn (khoảng 230 byte/node).
 
 **Bản thử 3 (dựng 3 màn lên Figma thật, 11 lượt gọi):** sau khi tách phần chênh do chữ, bố cục khớp 100% (A1), 92,9% (lịch), 90,7% (nhập liệu). Khớp: chia FILL kể cả padding, space-between bỏ qua gap, min/max trên FILL, ràng buộc trái/phải/hai bên/giữa, viền không ảnh hưởng bố cục, hình xoay. Khác: làm tròn khung chữ, viền trên ô FILL, ràng buộc SCALE, chữ nhiều cỡ trong một dòng, font thay thế (chi tiết ở mục 7).
 

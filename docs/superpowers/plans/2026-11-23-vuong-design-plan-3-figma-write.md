@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-21-vuong-design-plugin-design.md` mục 3, 7 (các khác biệt Figma, R47), 10 (chỉ phần gắn biến/text style), 11 (ID trong `setSharedPluginData`), 13, 14, 16, 18 (giả định 7, 5 bản nhẹ). Kế hoạch 1–2 và README plugin (R1–R80, m5–m8 trong comment đầu file mã). Mã bộ dựng của bản thử (chỉ để đọc): `docs/superpowers/spikes/vuong-design/spike3/runtime.js`, `probe.js`.
 
-**Tách phạm vi.** Mục "kế hoạch 3" trong plan 2 gồm cả component. Bản này (3) lo phần ghi màn có biến và kiểm tra trên Figma thật, đủ để Planora lên Figma sửa tiếp được. Để sang **kế hoạch 3b**: nhận diện component và biến thể, trạng thái sinh theo luật, instance swap icon, sổ ID theo quy ước dự án, cập nhật theo phần khác, `design-data.json` và hình màn đánh số, các trang Bìa / Component / Mẫu / Tham chiếu của mục 13 (bản 3 chỉ ghi biến, style và trang màn). Kế hoạch 4 (đóng gói) giữ nguyên.
+**Tách phạm vi.** Mục "kế hoạch 3" trong plan 2 gồm cả component. Bản này (3) lo phần ghi màn có biến và kiểm tra trên Figma thật, đủ để Sample A lên Figma sửa tiếp được. Để sang **kế hoạch 3b**: nhận diện component và biến thể, trạng thái sinh theo luật, instance swap icon, sổ ID theo quy ước dự án, cập nhật theo phần khác, `design-data.json` và hình màn đánh số, các trang Bìa / Component / Mẫu / Tham chiếu của mục 13 (bản 3 chỉ ghi biến, style và trang màn). Kế hoạch 4 (đóng gói) giữ nguyên.
 
 ## Global Constraints
 
@@ -53,7 +53,7 @@
   - `zero`: khung rộng 0,01 mang SCALE, con treo L/R bên trong → resize cha, đọc x con.
   - `hug`: con SCALE trong cha HUG → resize nội dung, đọc con.
   - `overlay`: ô FILL có viền vẽ bằng khung absolute LR/TB phủ trên, `strokesIncludedInLayout=false` → kích thước ô không đổi khi đổi viền 1 → 4 px.
-  - `shrink` (cho Planora s3): hàng H rộng 240, avatar 32 FIXED + khối chữ (a) FILL + `maxWidth` 180, (b) `layoutGrow=1` + chữ `textAutoResize='HEIGHT'` → đọc bề rộng khối chữ ở cha 240 và 360.
+  - `shrink` (cho Sample A s3): hàng H rộng 240, avatar 32 FIXED + khối chữ (a) FILL + `maxWidth` 180, (b) `layoutGrow=1` + chữ `textAutoResize='HEIGHT'` → đọc bề rộng khối chữ ở cha 240 và 360.
   - `base`: hàng H `counterAxisAlignItems='BASELINE'` chữ 22 px và 12,5 px → độ lệch chân chữ ≤ 0,5 px.
 
 - [ ] **Step 1: Viết test** `figma-probe.test.mjs`: `probePayload()` dài ≤ 20 000 byte và đúng cú pháp (`new AsyncFunction('figma', src)` không ném lỗi; chạy thật chỉ ở Step 5); `readFacts` với kết quả mẫu (dựng tay trong test, mỗi ca có số đo) ra đúng `Facts` cho cả hai nhánh của từng trường (ví dụ `lh` cao 17 → `round`, 17,4 → `keep`); `loadFacts()` khi không có file → `DEFAULT_FACTS` với `lineHeightFrac: 'keep'`, `scaleBasis: 'frame'`, `zeroWidthAnchor: 'ok'`, `scaleInHug: 'ok'`, `strokeOverlay: 'ok'`.
@@ -80,7 +80,7 @@
   - `shrinkFill`: nếu (a) hoặc (b) `ok`, node có cờ `shrink` (khung bị co nhỏ hơn nội dung, như s3 `n.0.13.0`) được mô hình theo cách đó (ưu tiên (b)), bỏ cờ `shrink`, thêm cờ `shrinkModelled`; cả hai `no` → giữ nguyên như hiện nay.
 - [ ] **Step 1: Viết test** cho từng nhánh trên spec dựng tay (một test mỗi trường, gọi `applyFigmaModel` với `facts` truyền vào): ví dụ `lineHeightFrac:'round'` + lh 17,4 → 17 và có cờ `figmaLineHeight`; `facts` mặc định → spec giống hệt trước (so `JSON.stringify` với kết quả cũ).
 - [ ] **Step 2: Chạy** → FAIL. **Step 3: Viết** theo `figma-facts.json` thật. **Step 4: Chạy** cả bộ test → PASS.
-- [ ] **Step 5: Chạy nghiệm thu (a) và (b)** như README. Ghi số mới vào README (bảng Acceptance, dòng "after plan 3 Task 2"), so với 20/25 và 23/25; mỗi số đổi phải có lý do theo cờ ở trên. Nếu s3 Planora đạt nhờ `shrinkModelled`, ghi rõ.
+- [ ] **Step 5: Chạy nghiệm thu (a) và (b)** như README. Ghi số mới vào README (bảng Acceptance, dòng "after plan 3 Task 2"), so với 20/25 và 23/25; mỗi số đổi phải có lý do theo cờ ở trên. Nếu s3 Sample A đạt nhờ `shrinkModelled`, ghi rõ.
 - [ ] **Step 6: Commit** `feat(vuong-design): model the measured Figma facts in the proxy`.
 
 ### Task 3: Bảng token theo node
@@ -107,8 +107,8 @@
   - `encodeScreen(spec, ctx: { screen, file, W: [A, B], map, svgDefs, tables }): Enc` — dữ liệu gọn theo kiểu bản thử: khoá một chữ, bỏ giá trị mặc định, bảng dùng chung `tables = { C: string[] (hex có alpha), F: array (bộ font), I: array (icon [viewBox, markup]), V: string[] (tên biến) }`; tham chiếu biến bằng chỉ số vào `V`. Mỗi node mang `o` (id spec) để đọc ngược.
   - `planBatches(encs: Enc[], { limit = PAYLOAD_LIMIT, runtime: string }): Batch[]`, `Batch = { n, screens: string[], bytes, code: string }` — gom màn theo thứ tự cho đến khi `runtime + dữ liệu` chạm `limit`; mỗi lô mang bảng chỉ gồm phần nó dùng.
   - `class OversizeError extends Error { screen, bytes }`.
-- [ ] **Step 1: Viết test**: spec nhỏ mã hoá rồi giải mã (`decodeForTest`, chỉ trong test) ra lại đúng cây; giá trị mặc định (padding 0, `pa:'S'`) không có trong dữ liệu; 18 màn Planora từ fixture rút gọn chia lô, mọi lô ≤ 50 000 byte, mỗi màn nằm đúng một lô; `oversize screen`: một màn giả 60 KB → `OversizeError` có `screen` và `bytes`; mã hoá tất định (hai lần → cùng chuỗi).
-- [ ] **Step 2: Chạy** → FAIL. **Step 3: Viết.** **Step 4: Chạy** → PASS. Ghi kích thước trung bình mỗi màn Planora vào README (bản thử: khoảng 8 KB/màn).
+- [ ] **Step 1: Viết test**: spec nhỏ mã hoá rồi giải mã (`decodeForTest`, chỉ trong test) ra lại đúng cây; giá trị mặc định (padding 0, `pa:'S'`) không có trong dữ liệu; 18 màn Sample A từ fixture rút gọn chia lô, mọi lô ≤ 50 000 byte, mỗi màn nằm đúng một lô; `oversize screen`: một màn giả 60 KB → `OversizeError` có `screen` và `bytes`; mã hoá tất định (hai lần → cùng chuỗi).
+- [ ] **Step 2: Chạy** → FAIL. **Step 3: Viết.** **Step 4: Chạy** → PASS. Ghi kích thước trung bình mỗi màn Sample A vào README (bản thử: khoảng 8 KB/màn).
 - [ ] **Step 5: Commit** `feat(vuong-design): compact Figma encoding and batches under 50 KB`.
 
 ### Task 5: Bộ dựng chạy trong Figma
@@ -135,7 +135,7 @@
 **Interfaces:**
 - Consumes: `tokens.json`, `makeFakeFigma`.
 - Produces: `varsPayload(tokens, { collection = 'vuong-design' }): string[]` (một hoặc vài lô ≤ 50 KB) tạo/cập nhật: collection `Primitive` (màu, space, size, radius, border, opacity dạng FLOAT/COLOR), collection `Role` (biến alias trỏ `Primitive`), text style từ `primitive.typography` (tên `type/<tên token>`), effect style từ `primitive.shadow`; `varNames(tokens): string[]` (bảng `V` của Task 4, cùng thứ tự). Tên biến trong Figma = đường token với `/` (`color/c01`, `role/text-muted`). Mô tả biến = `$description`.
-- [ ] **Step 1: Viết test** trên fake: chạy payload → đủ số biến = số token màu + số; alias của `Role` trỏ đúng biến `Primitive`; chạy lại → không thêm biến hay style (đếm trước/sau bằng nhau), giá trị đổi trong tokens thì biến được cập nhật; token typography → text style đúng font, cỡ, line-height px, letter-spacing; payload Planora (tokens thật 210 KB) chia ≤ 50 KB mỗi lô.
+- [ ] **Step 1: Viết test** trên fake: chạy payload → đủ số biến = số token màu + số; alias của `Role` trỏ đúng biến `Primitive`; chạy lại → không thêm biến hay style (đếm trước/sau bằng nhau), giá trị đổi trong tokens thì biến được cập nhật; token typography → text style đúng font, cỡ, line-height px, letter-spacing; payload Sample A (tokens thật 210 KB) chia ≤ 50 KB mỗi lô.
 - [ ] **Step 2: Chạy** → FAIL. **Step 3: Viết.** **Step 4: Chạy** → PASS.
 - [ ] **Step 5: Commit** `feat(vuong-design): Figma variables, text and effect styles from tokens.json`.
 
@@ -159,14 +159,14 @@
 - [ ] **Step 5: README:** mục "Figma CLI": ba lệnh, vòng làm việc của AI (plan → gửi từng lô bằng `use_figma` → lưu kết quả → ingest → `get_screenshot` từng màn, tải bằng curl thành `shot-<màn>.png` → check), bảng file ra.
 - [ ] **Step 6: Commit** `feat(vuong-design): figma CLI (plan, ingest, check) with real-Figma verification`.
 
-### Task 8: Nghiệm thu trên Figma thật (Planora)
+### Task 8: Nghiệm thu trên Figma thật (Sample A)
 
 **Files:**
-- Modify: `plugins/vuong-design/README.md` (mục Acceptance: "Figma"), `E:\tools\Planora\docs\design\figma-plan.md` (bảng trạng thái, repo khác: commit riêng ở nhánh hiện tại của Planora, chỉ file này)
+- Modify: `plugins/vuong-design/README.md` (mục Acceptance: "Figma"), `E:\tools\SampleA\docs\design\figma-plan.md` (bảng trạng thái, repo khác: commit riêng ở nhánh hiện tại của Sample A, chỉ file này)
 
-- [ ] **Step 1: Hỏi người dùng** file Figma cho Planora (file mới "Planora Design" hay file có sẵn) và báo ước tính từ `figma.mjs plan` (dự kiến 2–3 lô biến, 4–6 lô màn, 18 ảnh, tổng khoảng 30 lượt). Chỉ làm tiếp khi người dùng đồng ý.
-- [ ] **Step 2: Chạy** `ds.mjs` trên `planora-ui-screens.html` với `--rules E:/tools/Planora/docs/design/vd-rules.json`, rồi `figma.mjs plan`, gửi các lô `vars-*` rồi `batch-*` bằng `use_figma` (skill `figma:figma-use` đã load), ingest từng kết quả, chụp từng màn, `figma.mjs check --mutate`.
-- [ ] **Step 3: Ghi số** vào README: số màn đạt trên Figma thật so với bản mô phỏng (bản mô phỏng: 16/18 với file luật Planora), lệch lớn nhất proxy vs Figma (mục tiêu ≤ 0,5 px khung, ≤ 1 px chữ; vượt thì liệt kê node và nguyên nhân), số node `unbound` theo lý do, `fontMissing`, lỗi cài bắt/sót, số lượt gọi thật và KB đã gửi. Nếu proxy và Figma lệch nhau có hệ thống, ghi nguyên nhân và đề xuất sửa `figma-facts.json` / `figma-model.mjs`, chưa sửa trong task này.
+- [ ] **Step 1: Hỏi người dùng** file Figma cho Sample A (file mới "Sample A Design" hay file có sẵn) và báo ước tính từ `figma.mjs plan` (dự kiến 2–3 lô biến, 4–6 lô màn, 18 ảnh, tổng khoảng 30 lượt). Chỉ làm tiếp khi người dùng đồng ý.
+- [ ] **Step 2: Chạy** `ds.mjs` trên `sample-a-ui-screens.html` với `--rules E:/tools/Sample A/docs/design/vd-rules.json`, rồi `figma.mjs plan`, gửi các lô `vars-*` rồi `batch-*` bằng `use_figma` (skill `figma:figma-use` đã load), ingest từng kết quả, chụp từng màn, `figma.mjs check --mutate`.
+- [ ] **Step 3: Ghi số** vào README: số màn đạt trên Figma thật so với bản mô phỏng (bản mô phỏng: 16/18 với file luật Sample A), lệch lớn nhất proxy vs Figma (mục tiêu ≤ 0,5 px khung, ≤ 1 px chữ; vượt thì liệt kê node và nguyên nhân), số node `unbound` theo lý do, `fontMissing`, lỗi cài bắt/sót, số lượt gọi thật và KB đã gửi. Nếu proxy và Figma lệch nhau có hệ thống, ghi nguyên nhân và đề xuất sửa `figma-facts.json` / `figma-model.mjs`, chưa sửa trong task này.
 - [ ] **Step 4: Chạy lại không đổi gì** (`plan` + gửi lại một lô) → không có frame, biến, style trùng; sửa tay một chữ trong Figma rồi gửi lại lô đó → màn đó `skippedEdited`. Ghi kết quả vào README.
-- [ ] **Step 5: Cập nhật** `figma-plan.md` của Planora: dòng kế hoạch 3 (trạng thái, link file Figma, số đạt), ghi kế hoạch 3b. Không ghi thông tin cá nhân.
-- [ ] **Step 6: Commit** plugin `docs(vuong-design): plan 3 acceptance on real Figma` và Planora `docs(design): Planora screens written to Figma by vuong-design (plan 3)`.
+- [ ] **Step 5: Cập nhật** `figma-plan.md` của Sample A: dòng kế hoạch 3 (trạng thái, link file Figma, số đạt), ghi kế hoạch 3b. Không ghi thông tin cá nhân.
+- [ ] **Step 6: Commit** plugin `docs(vuong-design): plan 3 acceptance on real Figma` và Sample A `docs(design): Sample A screens written to Figma by vuong-design (plan 3)`.

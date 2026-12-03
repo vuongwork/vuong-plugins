@@ -3,14 +3,19 @@
 // same bytes (no clock; every list is sorted; the order of uses and screens does not matter).
 //
 // cssVarName(path) -> the CSS variable name of a token path (the rule of the css layer; token-vars.mjs uses it too)
-// buildTokens(inv, entries = [], names = {}) -> { tokens, css, map, warnings }
+// buildTokens(inv, entries = [], names = {}, { ledger = null } = {}) -> { tokens, css, map, warnings, ledger }
+//  - ledger (names-ledger.mjs, 0.11.1): the primitive colour / shadow names issued earlier in the project. A value in it
+//    keeps its number; new values get the next numbers, in the order below; the returned ledger adds them. null = none
+//    (every value new: the names 0.11.0 gave). Ledger keys: primKey(cat, value). ledgerFromTokens(tokens, names) seeds a
+//    ledger from an earlier tokens.json (renames of `names` followed back to their cNN / sNN name).
 //  - Values are the values AFTER normalisation: a use covered by an entry with status 'auto' or 'answered' takes the
 //    entry's `to` (type entries: fontSize -> size, lineHeight -> lineHeight); 'ask' entries keep `from`. Uses with no
 //    value (inventory `unparsed`, space-between gaps) and geometry noise (inventory `noise`, R67: space / size / radius
 //    under 0.5 px) get no token and no map entry.
 //  - tokens = { primitive, role, component: {} } (groups are plain objects; a token has $type, $value, $description
 //    and $extensions['vuong-design'] = { uses, nodes, screens, ... }).
-//    primitive: color.cNN (by uses, descending, then hex), space.N, size.N (FIXED frame / image sizes and icon
+//    primitive: color.cNN (new numbers by uses, descending, then hex; an issued name keeps its number: ledger above;
+//      color and shadow primitives are listed in number order), space.N, size.N (FIXED frame / image sizes and icon
 //      width / height), radius.N, border.N (stroke widths), shadow.sNN, opacity.N (percent), font.family.<name>,
 //      font.size.N (text and glyph-icon sizes), font.weight.N, font.lineHeight.N (px), font.letterSpacing.N (px),
 //      typography.t<size>-<weight> (composite). R70: every pill radius (inventory `pill`) goes to one primitive
@@ -68,8 +73,8 @@
 //    A use with a run (text colour, type) whose node has several runs for that prop is keyed `<prop>|<run>`
 //    (`type|0`, `color|2`), counted over ALL the node's uses (also dropped ones); with a single run it is keyed plain (`type`, `color`).
 //    Left out: uses without a token (unparsed, noise, space-between gap) and uses an 'ask' entry covers (the value
-//    stays the source value, the design system does not apply it). tokenMap rebuilds the tokens with buildTokens
-//    (same inv, entries, names) and throws when `tokens` differ from that, so the paths always exist in `tokens`.
+//    stays the source value, the design system does not apply it). tokenMap(inv, tokens, entries, names, { ledger })
+//    rebuilds the tokens with buildTokens (same inv, entries, names, ledger) and throws when `tokens` differ from that, so the paths always exist in `tokens`.
 //  - names (vd-names.json, names-file.mjs): { old path: new path } applied after naming; aliases follow. Errors
 //    throw (one Error listing them all); warnings (RENAME_NAMED, NAME_UNKNOWN) are returned.
 //  - css: ':root {' primitives first, then roles ('--role-<name>: var(--<primitive>)'), in token order. Variable
@@ -78,6 +83,7 @@
 //  - warnings: [{ code, path?, message }] sorted by code then path.
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
+import { emptyLedger, issueNames, formatName, seedLedger } from './names-ledger.mjs';
 import { varIndex } from './token-vars.mjs'; // a cycle (token-vars imports cssVarName): both only call each other in functions
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -226,9 +232,9 @@ const CAT_ORDER = ['color', 'space', 'size', 'radius', 'border', 'shadow', 'opac
   'font.lineHeight', 'font.letterSpacing', 'typography'];
 
 // per-node token map (see the header); `tokens` must be the tokens built from the same inv, entries and names
-export function tokenMap(inv, tokens, entries = [], names = {}) {
-  const built = buildTokens(inv, entries, names);
-  if (JSON.stringify(built.tokens) !== JSON.stringify(tokens)) throw new Error('tokenMap: tokens do not come from this inventory, entries and names');
+export function tokenMap(inv, tokens, entries = [], names = {}, { ledger = null } = {}) {
+  const built = buildTokens(inv, entries, names, { ledger });
+  if (JSON.stringify(built.tokens) !== JSON.stringify(tokens)) throw new Error('tokenMap: tokens do not come from this inventory, entries, names and name ledger');
   const ask = entryIndex(entries, ['ask']);
   const asked = (u) => {
     const look = (prop, run, from) => ask.has(JSON.stringify([u.screen, u.node, run ?? null, u.cat, prop, u.role, from]));
@@ -284,7 +290,40 @@ function untokenised(inv, uses, known) {
   return out;
 }
 
-export function buildTokens(inv, entries = [], names = {}) {
+// 0.11.1: the ledger key of a colour / shadow primitive value: the value as tokens compare it, written one way
+// (colour: toHex; shadow: the DTCG value of parseShadow, the CSS when it does not parse), so a seed from tokens.json
+// (which keeps the DTCG value, not the CSS) gives the same key
+export function primKey(cat, value) {
+  if (cat === 'color') { const c = parseColor(value); return c.unparsed !== undefined ? String(value) : toHex(c); }
+  const sh = parseShadow(value);
+  return sh ? JSON.stringify(sh) : String(value);
+}
+
+// 0.11.1: a name ledger seeded from an earlier tokens.json (names = the vd-names.json it was built with: a renamed
+// primitive is seeded under its old cNN / sNN name)
+export function ledgerFromTokens(tokens, names = {}) {
+  const back = new Map(Object.entries(names || {}).map(([from, to]) => [to, from]));
+  const out = [];
+  const walk = (g, path) => {
+    for (const [k, t] of Object.entries(g || {})) {
+      if (k.startsWith('$') || !t || typeof t !== 'object') continue;
+      const p = `${path}.${k}`;
+      if (!('$value' in t)) { walk(t, p); continue; }
+      const m = /^primitive\.(color|shadow)\.([a-z]\d+)$/.exec(back.get(p) ?? p);
+      if (!m) continue;
+      const v = t.$value, raw = t.$extensions && t.$extensions[VD] && t.$extensions[VD].raw;
+      let key = null;
+      if (m[1] === 'color' && v && typeof v.hex === 'string') key = primKey('color', toHex({ ...parseColor(v.hex), a: v.alpha ?? 1 }));
+      else if (m[1] === 'shadow') key = typeof raw === 'string' ? primKey('shadow', raw) : v && typeof v === 'object' ? JSON.stringify(v) : null;
+      if (key !== null) out.push({ cat: m[1], key, name: m[2] });
+    }
+  };
+  walk(tokens && tokens.primitive, 'primitive');
+  return seedLedger(out);
+}
+
+export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {}) {
+  let led = ledger || emptyLedger();
   const idx = entryIndex(entries);
   const warnings = [];
   const uses = [...((inv && inv.uses) || [])];
@@ -342,9 +381,13 @@ export function buildTokens(inv, entries = [], names = {}) {
   const order = [];
   for (const [cat, list] of byCat) {
     if (cat === 'color' || cat === 'shadow') {
+      // 0.11.1: numbers come from the name ledger: an issued name keeps its value; new values get the next numbers
+      // in the 0.11.0 order (uses descending, then value), so a project with no ledger is named as before
       list.sort((a, b) => cntCmp(a, b) || cmpStr(a.value, b.value));
-      const w = Math.max(2, String(list.length).length);
-      list.forEach((p, i) => { p.path = `primitive.${cat}.${cat[0]}${String(i + 1).padStart(w, '0')}`; });
+      const r = issueNames(led, cat, list.map((p) => primKey(cat, p.value)));
+      led = r.ledger;
+      list.forEach((p, i) => { p.num = r.numbers[i]; p.path = `primitive.${cat}.${formatName(cat[0], p.num, r.width)}`; });
+      list.sort((a, b) => a.num - b.num);
     } else if (cat === 'font.family' || cat === 'typography') {
       const nm = (p) => (cat === 'font.family' ? sanitize(p.value.toLowerCase()) : `t${numName(p.value.size)}-${p.value.weight}`);
       list.sort((a, b) => cmpStr(nm(a), nm(b)) || cntCmp(a, b) || cmpStr(JSON.stringify(a.value), JSON.stringify(b.value)));
@@ -565,5 +608,5 @@ export function buildTokens(inv, entries = [], names = {}) {
   if (Object.keys(untok).length) tokens.$extensions = { [VD]: { untokenised: untok } };
 
   warnings.sort((a, b) => cmpStr(a.code, b.code) || cmpStr(a.path || '', b.path || ''));
-  return { tokens, css, map, warnings };
+  return { tokens, css, map, warnings, ledger: led };
 }

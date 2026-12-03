@@ -21,7 +21,9 @@
 // questions.json (normalize questions, then the §8.4 project confirmations), vd-rules.draft.json (rulesTemplate of the
 // open questions), coverage.json, spec-norm-<id>.json (the target spec of each screen, compact JSON),
 // screen-<id>.png (the picture of each screen at width A, for the ID review page; the screen-*.png of screens no longer
-// in the run are deleted) and design-system.html. tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
+// in the run are deleted), design-system.html and names.json (0.11.1, names-ledger.mjs: the primitive colour / shadow
+// names issued in this folder, so a later run or version gives a value the same cNN / sNN; read at setup, before any
+// output; without it the folder's tokens.json, if any, seeds it; rewritten only when it changes; not a next.mjs input). tokens.json, tokens.css, token-map.json, normalisation.json, questions.json, vd-rules.draft.json and
 // coverage.json are deterministic (no clock; the order of screens does not matter).
 // --project with a Figma source (plan 10): layout.mjs reads <out>/source (pipeline-figma.mjs) instead of capturing; no
 // browser, no lint; screens[i].darkMode comes from the Figma read; design-system.html has no before / after crops.
@@ -40,7 +42,8 @@ import { normalize } from './normalize.mjs';
 import { applyNorm } from './apply-norm.mjs';
 import { readRules, rulesTemplate } from './rules-file.mjs';
 import { readNames } from './names-file.mjs';
-import { buildTokens, tokenMap } from './tokens.mjs';
+import { buildTokens, tokenMap, ledgerFromTokens } from './tokens.mjs';
+import { readLedger, writeLedger } from './names-ledger.mjs';
 import { coverage, loadChecklist, projectQuestions } from './coverage.mjs';
 import { renderDsReport, typeSamples } from './ds-report.mjs';
 import { answerImpact } from './report-html.mjs';
@@ -78,13 +81,13 @@ export function hasDarkMode(htmlPath) {
 // The design system of one HTML file. items = [{ screen, spec (modelled) }] in any order; rules = readRules(),
 // names = readNames(). Pure and deterministic. Returns { inv, norm, targets: { [screen id]: { spec, applied } },
 // built (buildTokens), cov, questions, draft, stale }.
-export function designSystem(items, { rules = { version: 1, answers: {} }, names = {}, checklist = loadChecklist() } = {}) {
+export function designSystem(items, { rules = { version: 1, answers: {} }, names = {}, checklist = loadChecklist(), ledger = null } = {}) {
   const pairs = items.map(({ screen, spec }) => ({ screen, spec }));
   const inv = inventory(pairs);
   const norm = normalize(inv, rules);
   const targets = {};
   for (const { screen, spec } of pairs) targets[String(screen.id ?? screen.name)] = applyNorm(spec, norm.entries, String(screen.id ?? screen.name));
-  const built = buildTokens(inv, norm.entries, names);
+  const built = buildTokens(inv, norm.entries, names, { ledger });
   const screens = pairs.map((p) => p.screen);
   const cov = coverage(checklist, { inv, tokens: built.tokens, screens, rules });
   const pq = projectQuestions({ inv, screens, tokens: built.tokens, rules });
@@ -92,7 +95,20 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
   const draft = rulesTemplate(questions);
   // answers to the §8.4 confirmations are no normalize question: not stale
   const stale = norm.stale.filter((k) => !pq.some((q) => q.key === k));
-  return { inv, norm, targets, built, cov, questions, draft, stale };
+  return { inv, norm, targets, built, cov, questions, draft, stale, ledger };
+}
+
+// 0.11.1: the name ledger of a ds output folder: <dir>/names.json; without it, seeded from the tokens.json an earlier
+// run (or version) wrote there (its primitive names, renames of `names` followed back); null for a new folder.
+// A names.json that does not read throws (setup: exit 2).
+export function loadNamesLedger(dir, names = {}) {
+  const led = readLedger(join(dir, 'names.json'));
+  if (led) return led;
+  const tj = join(dir, 'tokens.json');
+  if (!existsSync(tj)) return null;
+  let tokens;
+  try { tokens = JSON.parse(readFileSync(tj, 'utf8')); } catch { return null; }
+  return ledgerFromTokens(tokens, names);
 }
 
 // before / after crops for design-system.html: the first node of each applied entry, source page vs norm proxy at A
@@ -123,14 +139,16 @@ async function changeCrops(browser, entries, res, limit = 60) {
 export const DS_EXT = {
   usage: DS_USAGE,
   options: { rules: { type: 'string' }, names: { type: 'string' } },
-  async setup(o, deps = {}) {
+  async setup(o, deps = {}, jobs = []) {
     const cwd = deps.cwd || process.cwd();
     const pick = (given, file) => (given ? resolve(cwd, given) : existsSync(join(cwd, file)) ? join(cwd, file) : null);
     const rulesPath = pick(o.rules, 'vd-rules.json'), namesPath = pick(o.names, 'vd-names.json');
     if (o.rules && !existsSync(rulesPath)) throw new UsageError(`rules file not found: ${rulesPath}`);
     if (o.names && !existsSync(namesPath)) throw new UsageError(`names file not found: ${namesPath}`);
     const rules = readRules(rulesPath), names = readNames(namesPath), checklist = loadChecklist();
-    return { rules, names, checklist, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath, ...(rulesPath ? { rulesKey: rulesDsKey(rulesPath) } : {}) } };
+    // 0.11.1: one name ledger per output folder (corpus: per file), read before any output is written
+    const ledgers = new Map((jobs || []).map((j) => [j.path, o.out ? loadNamesLedger(join(o.out, j.dir || ''), names) : null]));
+    return { rules, names, checklist, ledgers, rulesPath, namesPath, project: o.project ? resolve(o.project) : null, files: new Map(), open: 0, args: { rules: rulesPath, names: namesPath, ...(rulesPath ? { rulesKey: rulesDsKey(rulesPath) } : {}) } };
   },
   normalize(job, items, state) {
     // plan 10: a Figma source carries darkMode on each screen (a variable collection with a second mode); no HTML to read
@@ -138,7 +156,7 @@ export const DS_EXT = {
       const dark = hasDarkMode(job.path);
       for (const it of items) it.screen.darkMode = dark;
     }
-    const ds = designSystem(items.map((it) => ({ screen: it.screen, spec: it.modelled.spec })), state);
+    const ds = designSystem(items.map((it) => ({ screen: it.screen, spec: it.modelled.spec })), { ...state, ledger: state.ledgers ? state.ledgers.get(job.path) : null });
     state.files.set(job.path, ds);
     // m8: verify cross-checks every applied record against the entries
     return items.map((it) => ({ ...ds.targets[String(it.screen.id ?? it.screen.name)], entries: ds.norm.entries }));
@@ -173,7 +191,8 @@ export const DS_EXT = {
     for (const f of readdirSync(dir)) if (/^screen-.+\.png$/.test(f) && !shots.has(f)) rmSync(join(dir, f), { force: true });
     writeFileSync(join(dir, 'tokens.json'), json(built.tokens));
     writeFileSync(join(dir, 'tokens.css'), built.css);
-    writeFileSync(join(dir, 'token-map.json'), json(tokenMap(ds.inv, built.tokens, norm.entries, state.names)));
+    writeFileSync(join(dir, 'token-map.json'), json(tokenMap(ds.inv, built.tokens, norm.entries, state.names, { ledger: ds.ledger })));
+    writeLedger(join(dir, 'names.json'), built.ledger);
     writeFileSync(join(dir, 'normalisation.json'), json({ entries: norm.entries, counts: norm.counts, unparsed: norm.unparsed, stale: ds.stale, ...(layoutImpact.length ? { layoutImpact } : {}), ...(built.warnings && built.warnings.length ? { warnings: built.warnings } : {}) }));
     writeFileSync(join(dir, 'questions.json'), json(questions));
     writeFileSync(join(dir, 'vd-rules.draft.json'), json(draft));

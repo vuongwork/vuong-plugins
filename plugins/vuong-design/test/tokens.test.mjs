@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildTokens, tokenMap, parseShadow, roleBase } from '../core/tokens.mjs';
+import { buildTokens, tokenMap, parseShadow, roleBase, ledgerFromTokens } from '../core/tokens.mjs';
 import { readNames, checkPath } from '../core/names-file.mjs';
 
 // Hand-built inventory uses (the shape inventory.mjs produces).
@@ -451,4 +451,86 @@ test('plan 11 fix: untokenised lists every variable seen on a use with no token 
   assert.equal(JSON.stringify(again), JSON.stringify(tokens));
   // nothing untokenised: no $extensions at the root
   assert.equal('$extensions' in buildTokens({ uses: inv.uses.slice(0, 1), vars: inv.vars }).tokens, false);
+});
+
+// ---------------- 0.11.1: primitive colour / shadow names are stable (names-ledger.mjs) ----------------
+// colours with use counts: n uses of each value, one role per value (2 uses => a role token)
+const SH1 = 'rgba(0, 0, 0, 0.1) 0px 1px 2px 0px', SH2 = 'rgba(0, 0, 0, 0.2) 0px 4px 8px 0px';
+function counted(counts, shadows = {}) {
+  seq = 0;
+  const uses = [];
+  for (const [hex, n] of Object.entries(counts)) for (let i = 0; i < n; i++) uses.push(use('color', 'bg', hex, `div.k${hex.slice(1)}|div.in`));
+  for (const [sh, n] of Object.entries(shadows)) for (let i = 0; i < n; i++) uses.push(use('shadow', 'shadow', sh, `div.s${n}|div.in`));
+  return { uses, vars: {} };
+}
+const prims = (tokens, cat) => Object.fromEntries(Object.entries(tokens.primitive[cat] || {}).map(([k, t]) => [k, cat === 'color' ? t.$value.hex + (t.$value.alpha !== undefined ? `@${t.$value.alpha}` : '') : JSON.stringify(t.$value)]));
+
+test('ledger (a): no ledger gives the same tokens as before and returns a ledger of the names issued', () => {
+  const plain = buildTokens(fixture(), entries);
+  const withEmpty = buildTokens(fixture(), entries, {}, { ledger: null });
+  assert.equal(JSON.stringify(withEmpty.tokens), JSON.stringify(plain.tokens));
+  assert.equal(withEmpty.css, plain.css);
+  assert.deepEqual(plain.ledger.next, { color: 5, shadow: 3 });
+  assert.equal(plain.ledger.color['#dce6e0'], 1);
+  assert.deepEqual(plain.ledger.width, { color: 2, shadow: 2 });
+});
+
+test('ledger (b): a run after the use counts flip keeps every colour and shadow name', () => {
+  const a = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc': 2 }, { [SH1]: 3, [SH2]: 1 }));
+  assert.deepEqual(prims(a.tokens, 'color'), { c01: '#101010', c02: '#fafafa', c03: '#3366cc' });
+  const b = buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc': 4 }, { [SH1]: 1, [SH2]: 5 }), [], {}, { ledger: a.ledger });
+  assert.deepEqual(prims(b.tokens, 'color'), prims(a.tokens, 'color'));
+  assert.deepEqual(prims(b.tokens, 'shadow'), prims(a.tokens, 'shadow'));
+  // without the ledger the order would flip (the 0.11.0 behaviour)
+  assert.deepEqual(prims(buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc': 4 })).tokens, 'color'), { c01: '#fafafa', c02: '#3366cc', c03: '#101010' });
+  assert.deepEqual(b.ledger, a.ledger);
+});
+
+test('ledger (c): a new value gets the next number; a value gone and back gets its old number; numbers are never reused', () => {
+  const a = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc': 2 }));
+  const b = buildTokens(counted({ '#101010': 5, '#3366cc': 2, '#e0a030': 9, '#00aa66': 1 }), [], {}, { ledger: a.ledger });
+  assert.deepEqual(prims(b.tokens, 'color'), { c01: '#101010', c03: '#3366cc', c04: '#e0a030', c05: '#00aa66' });
+  assert.deepEqual(Object.keys(b.tokens.primitive.color), ['c01', 'c03', 'c04', 'c05']); // in number order
+  const c = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#7a7a7a': 1 }), [], {}, { ledger: b.ledger });
+  assert.deepEqual(prims(c.tokens, 'color'), { c01: '#101010', c02: '#fafafa', c06: '#7a7a7a' });
+  assert.equal(c.ledger.next.color, 7);
+  assert.match(c.css, /--color-c06: #7a7a7a;/);
+});
+
+test('ledger: the zero padding of issued names never changes (c100 after c99, no c001)', () => {
+  const many = Object.fromEntries(Array.from({ length: 99 }, (_, i) => [`#0000${(i + 1).toString(16).padStart(2, '0')}`, 200 - i]));
+  const a = buildTokens(counted(many));
+  assert.ok(a.tokens.primitive.color.c01 && a.tokens.primitive.color.c99);
+  const b = buildTokens(counted({ ...many, '#ff00ff': 1000 }), [], {}, { ledger: a.ledger });
+  assert.equal(b.tokens.primitive.color.c100.$value.hex, '#ff00ff');
+  assert.equal(b.tokens.primitive.color.c01.$value.hex, a.tokens.primitive.color.c01.$value.hex);
+  // a fresh project of 100 values is padded to 3 digits, as before
+  assert.ok(buildTokens(counted({ ...many, '#ff00ff': 1000 })).tokens.primitive.color.c001);
+});
+
+test('ledger (d): seeding from an earlier tokens.json keeps its names (renames of vd-names.json followed back)', () => {
+  const old = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc80': 2 }, { [SH1]: 3, [SH2]: 1 }));
+  const seeded = ledgerFromTokens(old.tokens);
+  const b = buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc80': 4, '#e0a030': 2 }, { [SH1]: 1, [SH2]: 5 }), [], {}, { ledger: seeded });
+  assert.deepEqual(prims(b.tokens, 'color'), { ...prims(old.tokens, 'color'), c04: '#e0a030' });
+  assert.deepEqual(prims(b.tokens, 'shadow'), prims(old.tokens, 'shadow'));
+  // a primitive renamed by vd-names.json is seeded under its old name
+  const names = { 'primitive.color.c02': 'primitive.color.paper' };
+  const renamed = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc80': 2 }), [], names);
+  const l = ledgerFromTokens(renamed.tokens, names);
+  const c = buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc80': 4 }), [], names, { ledger: l });
+  assert.equal(c.tokens.primitive.color.paper.$value.hex, '#fafafa');
+  assert.equal(c.tokens.primitive.color.c03.$value.hex, '#3366cc');
+});
+
+test('ledger (e): role tokens alias the stable names; tokenMap takes the same ledger', () => {
+  const inv1 = counted({ '#101010': 5, '#fafafa': 3 });
+  const a = buildTokens(inv1);
+  const inv2 = counted({ '#101010': 2, '#fafafa': 8 });
+  const b = buildTokens(inv2, [], {}, { ledger: a.ledger });
+  assert.equal(b.tokens.role['k101010-bg'].$value, '{primitive.color.c01}');
+  assert.equal(b.tokens.role['kfafafa-bg'].$value, '{primitive.color.c02}');
+  const tm = tokenMap(inv2, b.tokens, [], {}, { ledger: a.ledger });
+  assert.ok(Object.values(tm.s1).some((m) => m.bg === 'role.kfafafa-bg'));
+  assert.throws(() => tokenMap(inv2, b.tokens, []), /tokens do not come from/);
 });

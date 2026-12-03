@@ -15,8 +15,12 @@
 //   "out": "build/vd-ds",            // ds.mjs output folder
 //   "ids": "ids",                    // the ID ledger folder (ids.mjs); default <project folder>/ids
 //   "rules": "vd-rules.json", "names": "vd-names.json", "allowlist": "vd-allowlist.json", "components": "vd-components.json",
-//   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens", "route": "bridge" },
+//   "figma": { "out": "build/vd-figma", "file": "My design", "page": "Screens", "route": "bridge",
+//               "cmpPage": "Components A2", "plan": "professional" },
 //                                    // route "courier" (no Figma Desktop): plan makes ~400 KB batches (figma.mjs --batch-kb)
+//   "shared": "../ds-shared", "app": "A2",
+//                                    // shared design system folder (path) and this project's app code (required with
+//                                    // "shared"; a letter then letters or digits, at most 8 characters)
 //   "themes": { "Dark": "screens-dark.html" }   // more pages of the same screens in another theme: each one's :root
 //                                              // colours become a mode of the Figma Role collection (figma.mjs --theme)
 // }
@@ -45,11 +49,12 @@ export class ProjectError extends Error {}
 export const PROJECT_VERSION = 1;
 const SOURCE_KEYS = ['kind', 'file', 'link', 'page', 'screens', 'route'];
 const FIGMA_LINK = /^https:\/\/(www\.)?figma\.com\/(design|file)\/[^/?#\s]+/;
-const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'allowlist', 'components'];
-const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components']);
+const STR = ['html', 'root', 'widen', 'name', 'out', 'ids', 'rules', 'names', 'allowlist', 'components', 'shared', 'app'];
+const PATHS = new Set(['html', 'out', 'ids', 'rules', 'names', 'allowlist', 'components', 'shared']);
+const APP_CODE = /^[A-Za-z][A-Za-z0-9]{0,7}$/;
 const NUM = ['viewport', 'widenBy'];
 const DEFAULT_FILES = { rules: 'vd-rules.json', allowlist: 'vd-allowlist.json' };
-const FIGMA = { out: 'path', file: 'string', page: 'string', route: ['bridge', 'courier'] };
+const FIGMA = { out: 'path', file: 'string', page: 'string', route: ['bridge', 'courier'], cmpPage: 'string', plan: ['starter', 'professional', 'organization', 'enterprise'] };
 
 // one sentence, two users: next.mjs (the last step of part 1) and figma.mjs plan|serve|check (refused with exit 2)
 export const FIGMA_PART2 = "figma: building and editing in Figma comes with part 2; this project's screens are already in Figma";
@@ -91,6 +96,7 @@ export function readProject(path) {
     if (k === 'components' && v === false) { out.components = false; continue; }
     if (STR.includes(k)) {
       if (typeof v !== 'string' || !v.trim()) throw new ProjectError(`${abs}: "${k}" must be a non-empty string${k === 'components' ? ' or false' : ''}`);
+      if (k === 'app' && !APP_CODE.test(v)) throw new ProjectError(`${abs}: "app" must be a letter then letters or digits, at most 8 characters`);
       out[k] = PATHS.has(k) ? resolve(dir, v) : v;
     } else if (NUM.includes(k)) {
       if (typeof v !== 'number' || !(v > 0)) throw new ProjectError(`${abs}: "${k}" must be a number > 0`);
@@ -121,6 +127,8 @@ export function readProject(path) {
       throw new ProjectError(`${abs}: unknown key "${k}" (known: version, about, ${[...STR, ...NUM, 'webFonts', 'source', 'figma', 'themes'].join(', ')})`);
     }
   }
+  if (out.shared && !out.app) throw new ProjectError(`${abs}: "app" is required with "shared" (a short code such as A2)`);
+  if (out.figma && out.figma.cmpPage !== undefined && out.figma.cmpPage === out.figma.page) throw new ProjectError(`${abs}: "figma.cmpPage" must differ from "figma.page"`);
   if (out.html && out.source) throw new ProjectError(`${abs}: give "html" or "source", not both`);
   if (!out.html && !out.source) throw new ProjectError(`${abs}: "html" or "source" is required`);
   // the files answer / approve create, when not named: next to the project file (DEFAULT_FILES). Set here only once

@@ -258,7 +258,7 @@ export function nextSteps(p) {
   const idsArg = ` --ids ${q(idsDir)}`;
   const themes = Object.entries(p.themes || {});
   // every plan command next.mjs prints (plain, a rebuild, --force) carries the same page, ID folder, components and themes
-  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${p.figma.route === 'courier' ? ' --batch-kb 400' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
+  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${p.figma.cmpPage ? ` --cmp-page ${q(p.figma.cmpPage)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${p.figma.route === 'courier' ? ' --batch-kb 400' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
   const planCmd = fig(planArgs);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run

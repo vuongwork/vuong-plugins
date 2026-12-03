@@ -1030,3 +1030,43 @@ test('figma.mjs plan | serve | check --project with a Figma source: exit 2 and t
     assert.equal(lines.join('\n'), FIGMA_SENTENCE);
   }
 });
+
+test('readProject: shared and app', () => {
+  const d = tmp();
+  const p = readProject(put(d, 'p.json', { version: 1, html: 'a', shared: '../ds-shared', app: 'A2' }));
+  assert.equal(p.shared, join(dirname(d), 'ds-shared'));
+  assert.equal(p.app, 'A2');
+});
+
+test('readProject: shared without app is refused', () => {
+  const d = tmp();
+  assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', shared: 'ds' })), /"app" is required with "shared" \(a short code such as A2\)/);
+});
+
+test('readProject: bad app code', () => {
+  const d = tmp();
+  for (const app of ['a 2', '2A', 'ABCDEFGHI']) {
+    assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', app })), /"app" must be a letter then letters or digits, at most 8 characters/, app);
+  }
+});
+
+test('readProject: figma.cmpPage and figma.plan', () => {
+  const d = tmp();
+  const p = readProject(put(d, 'p.json', { version: 1, html: 'a', figma: { out: 'f', page: 'Screens', cmpPage: 'Components A2', plan: 'professional' } }));
+  assert.equal(p.figma.cmpPage, 'Components A2');
+  assert.equal(p.figma.plan, 'professional');
+  assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', figma: { plan: 'pro' } })), /"figma.plan" must be "starter" or "professional" or "organization" or "enterprise"/);
+  assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', figma: { page: 'X', cmpPage: 'X' } })), /"figma.cmpPage" must differ from "figma.page"/);
+});
+
+test('next: plan command carries --cmp-page from the project', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const plain = nextSteps(s.project()).next.cmd;
+  assert.doesNotMatch(plain, /--cmp-page/);
+  const cp = readProject(put(s.d, 'pcmp.json', { version: 1, html: 'ui.html', out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', figma: { out: 'fig', file: 'Design', cmpPage: 'Components A2' } }));
+  const n = nextSteps(cp).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.ok(n.cmd.includes(' --cmp-page "Components A2"') || n.cmd.includes(" --cmp-page 'Components A2'"), n.cmd);
+});

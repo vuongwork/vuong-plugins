@@ -449,7 +449,7 @@ const FACTS = { version: 1, measured: null, lineHeightFrac: 'keep', textBox: 'ce
   scaleInHug: 'ok', strokeOverlay: 'ok', shrinkFill: { maxWidth: 'ok', growText: 'ok' }, baseline: 'ok' };
 const facts = (o = {}) => ({ ...FACTS, ...o });
 const NO_SHRINK = { shrinkFill: { maxWidth: 'no', growText: 'no' } };
-// planora s3 `.say`: a centred row (272 -> 368) of an avatar (natural 34) and a bubble (natural 302.5), gap 9; both
+// sample-a s3 `.say`: a centred row (272 -> 368) of an avatar (natural 34) and a bubble (natural 302.5), gap 9; both
 // squeezed at A by flex-shrink, both at their natural width (centred) at B
 const sayRow = () => screenOf(N('n', [0, 0, 272, 34], [0, 0, 368, 34], {
   flexBox: { jc: 'center', fd: 'row', ov: false },
@@ -537,7 +537,7 @@ test("facts scaleInHug 'breaks': no SCALE for the child of a hugging parent", ()
 });
 
 test('facts shrinkFill: a space-between container keeps its earlier sizing (no FILL + max, no shrinkModelled)', () => {
-  // planora s11 shape: two squeezed items at A (gap 8), at their natural sizes pushed apart at B
+  // sample-a s11 shape: two squeezed items at A (gap 8), at their natural sizes pushed apart at B
   const sbRow = () => screenOf(N('n', [0, 0, 244, 40], [0, 0, 364, 40], {
     flexBox: { jc: 'space-between', fd: 'row', ov: false },
     kids: [

@@ -80,7 +80,7 @@ test('R29-R31: the Task 7 holes are caught (HUG column gap, HUG-row card drift, 
   assert.ok(t.results[0].by.includes('crop') && t.results[0].by.includes('data'), JSON.stringify(t.results[0]));
 });
 
-// H4 (R32): mutate-mini.html n.1.1 = an end-anchored (margin-left:auto) HUG row of nine FIXED dots (planora `.mini`)
+// H4 (R32): mutate-mini.html n.1.1 = an end-anchored (margin-left:auto) HUG row of nine FIXED dots (sample-a `.mini`)
 test('R32: drift in an end-anchored HUG row of FIXED dots is caught by a layout root, not only by crop', { skip }, async () => {
   const r = await run('mutate-mini.html', { kinds: ['drift'], targets: { drift: 'n.1.1' } });
   assert.equal(r.baseline.pass, true, JSON.stringify(r.baseline));

@@ -84,7 +84,7 @@ await run('lh', async () => {
 
 await run('tb', async () => {
   const f = frame('tb', 300, 60);
-  const S = 'Planora tasks';
+  const S = 'Sample A tasks';
   const a = txt(S, 15, f); a.textAutoResize = 'WIDTH_AND_HEIGHT';
   const b = txt(S, 15, f); b.textAutoResize = 'WIDTH_AND_HEIGHT';
   b.letterSpacing = { unit: 'PIXELS', value: 0.5 };

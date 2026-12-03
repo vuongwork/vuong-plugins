@@ -18,7 +18,7 @@
 // radius.full drawn as a pill); Type (specimens); Shadows; Changes applied (auto / answered entries); Coverage.
 // Every value is shown with its unit (px, %, ΔE, :1, nodes, uses); colours as hex and oklch(L C H). Value cells
 // carry class "v" (tested: no bare number in them except inside hex / oklch / font weight / token names).
-// Size (Planora: ~500 tokens, ~90 questions): role tokens sit in the right column of their section (open, full
+// Size (Sample A: ~500 tokens, ~90 questions): role tokens sit in the right column of their section (open, full
 // height), with fixed sizes / borders / opacity and font primitives; the group
 // questions are collapsed when there are more than 20 (the project questions above settle them); a change group with
 // more than 30 rows is collapsed. A primitive whose value still waits for an answer (an `ask` entry's from) is tagged

@@ -131,7 +131,7 @@
 //   stays in `crop` (with sizeExplainedBy): the drawn content does not stretch with the box, so it really moved.
 //   R72: a text leaf's window in the proxy image is anchored at the edge its source text-align anchors the glyphs to
 //   (right / end: right edge, center: centre, else left), so a right aligned text whose box only grew to the left
-//   (Planora s11: CSS flex-shrink sized the source column to its content, Figma FILL splits it equally) compares the
+//   (Sample A s11: CSS flex-shrink sized the source column to its content, Figma FILL splits it equally) compares the
 //   glyphs that are really drawn at the same place; a glyph moved inside its box is still a fail.
 // pixel (whole screen, modelled proxy; the norm proxy with input.norm) and strict (share of checked nodes within
 // tolerance, modelled) are reference.
@@ -204,7 +204,7 @@
 //    record's change) against the Figma screenshot passes (input.cropsRefVsFigma, figma.mjs check; icon thresholds
 //    on an icon leaf). Without (iii) a wrong icon in a norm-resized icon slot was excused by the resize record (t8 s3,
 //    2026-11-24: src crop 0.47 explained, the reference crop 0 / 0, a swapped icon 0.83 explained as well).
-//  - R74 (SRC_SQUASH restoring a FIXED size, the Planora `.say` avatar): a size / icon record with szFrom (apply-norm
+//  - R74 (SRC_SQUASH restoring a FIXED size, the Sample A `.say` avatar): a size / icon record with szFrom (apply-norm
 //    turned a FILL / HUG axis into FIXED at `to`) predicts the node's own size as `to` minus its modelled proxy size
 //    (not to - from: the modelled FILL box was never `from` wide); the node no longer counts as a FILL item of its
 //    parent, so its FILL siblings absorb the difference (a weightedFill flag blocks the prediction only while two FILL
@@ -223,7 +223,7 @@
 //    needsApproval, modelDrift, R18 / R43) compares the norm proxy with the norm layout proxy, i.e. the Figma model
 //    of the spec that will be built, instead of the modelled proxy with the layout proxy. A plan-1 approval with no
 //    counterpart there (same node and width; a drift entry with a drift entry) is listed in norm.approvalsResolved
-//    { id, width, magnitude, drift? } (Planora's text round-up drift once line heights are whole px: Figma no longer
+//    { id, width, magnitude, drift? } (Sample A's text round-up drift once line heights are whole px: Figma no longer
 //    rounds the boxes, and what the target layout changes is each text's own record, checked above). One that
 //    remains, or a new one, is a needsApproval entry as before. No norm layout proxy: the plan-1 layer stands.
 //  - R78 (review I2: the norm layout proxy was trusted unchecked): input.normLayout must be marked 'normLayout' with
@@ -254,7 +254,7 @@ const TOL_MODEL = 2;
 const TOL_TEXT_ROUND = 2.5;
 const MODEL_NOT_ROUNDING = new Set(['fontSubstitution', 'figmaLineHeight', 'mixedRunHeight', 'strokeOverlay']);
 const CROP_PEAK = 40;
-// Crops on a real Figma screenshot (mark 'figma-real'; measured 2026-11-24 on 18 Planora screens, Chromium source vs
+// Crops on a real Figma screenshot (mark 'figma-real'; measured 2026-11-24 on 18 Sample A screens, Chromium source vs
 // Figma raster): identical text differs by up to ratio 0.77 / peak 220 (p90 0.19 / 124), so a text crop cannot gate
 // there; icons stay within 0.076 / 57 while another icon gives at least 0.49 / 122, hence their own threshold.
 //  - a text leaf: reference only (cropReference) once the readback covers every run property (text, size, family,
@@ -263,7 +263,7 @@ const CROP_PEAK = 40;
 //  - an icon leaf: fails above FIG_ICON_RATIO or at FIG_ICON_PEAK
 //  - anything else: CROP_RATIO / CROP_PEAK as everywhere
 // Figma's own width of a single-line HUG text against the norm (Chrome, figmaTextBox) proxy, measured on real Figma
-// (Planora t8, 259 texts, 2026-11-24): -2 .. +1 px (234 equal). R81: a norm root on real Figma within that range is
+// (Sample A t8, 259 texts, 2026-11-24): -2 .. +1 px (234 equal). R81: a norm root on real Figma within that range is
 // Figma's text measurement, explainedBy 'figmaText'.
 const FIG_TEXT_DW = [-2, 1];
 // R82: a plain frame leaf (solid background, radius, border: all read back as data) on real Figma fails its crop
@@ -1185,7 +1185,7 @@ export function verifyScreen(input, opts = {}) {
     const sum = (xs) => xs.reduce((a, b) => a + b, 0);
     const before = sum(dz2.slice(0, i)), after = sum(dz2.slice(i + 1)), all = sum(dz2), n = fk.length, g = gapOf(c.id);
     // R89: a FILL item with a max width (spec `max`) that does not fill: measured at the max in TGT, or (the plain
-    // layout of a capped text column, Planora s7 / s17 at B: 196.13 px under max 198 both before and after) its width
+    // layout of a capped text column, Sample A s7 / s17 at B: 196.13 px under max 198 both before and after) its width
     // unchanged; the row lays out as without it (space-between pushes the last item to the far edge)
     const capped = (k) => {
       if (ax !== 0 || !(Number(k.max) > 0)) return false;
@@ -1579,7 +1579,7 @@ export function verifyScreen(input, opts = {}) {
   const cropsL = Array.isArray(input.cropsLayout) ? input.cropsLayout : null, cropsNL = Array.isArray(input.cropsNormVsLayout) ? input.cropsNormVsLayout : null;
   const cropsRF = Array.isArray(input.cropsRefVsFigma) ? input.cropsRefVsFigma : null;
   // R77 for a resize record: an icon / image leaf's own ICON_FRAME / SRC_SQUASH record exists because the plain layout
-  // proxy cannot draw the leaf as the source does (Planora's squashed avatar is a 135.5 px FILL box there, the R61
+  // proxy cannot draw the leaf as the source does (Sample A's squashed avatar is a 135.5 px FILL box there, the R61
   // open crop), so (i) cannot hold. Instead the crop difference must be the declared resize itself: the norm layout
   // proxy draws the node at every such record's `to` on its axis (within tolFrame) and the source size differs from
   // `to` beyond the crop search on at least one of them. Anything else drawn in the leaf is left to the data checks

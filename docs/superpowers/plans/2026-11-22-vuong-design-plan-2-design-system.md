@@ -95,7 +95,7 @@ Các kế hoạch tiếp theo: 3 ghi Figma (biến từ `tokens.json`, text styl
 - Consumes: `Inventory`, `rules = readRules(path)` (không có file → luật rỗng).
 - Produces: `normalize(inv, rules, opts): { entries: Entry[], questions: Question[] }`.
   - `Entry = { id, cat, role, prop, nodes: [{ screen, node }], from, to, code, status: 'auto'|'answered'|'ask'|'kept', proposal?, question? }`. `status: 'ask'` không áp (spec đích giữ `from`). `id` tất định (băm của `cat|role|prop|from`).
-  - Mã lý do, theo đúng thứ tự mục 9 (dừng ở bước đầu tiên áp được): `TOKEN` (có tên → giữ, `kept`), `FLEX` (giá trị co giãn → không số, `kept`), `IN_SCALE` (đã trên lưới 4 / trong thang → giữ, `kept`; mục `kept` không ghi vào `entries` mà chỉ đếm theo mã), `ROLE_MAJORITY` (số ngoài thang, các `Use` cùng `role` có một giá trị chiếm đa số tuyệt đối và giá trị đó trong thang → lấy giá trị đó, `auto`), `GRID4` (không có đa số → hỏi; `proposal` = bội số của 4 gần nhất, hoà thì lấy số lớn hơn; `ask` hoặc `answered`), `COLOR_DE1` (màu chưa có tên, ΔE2000 < 1 với màu phổ biến hơn cùng `role` → gộp, `auto`), `COLOR_NEAR` (ΔE < 3 khác vai trò, hoặc một trong hai có tên → hỏi, `proposal` = màu phổ biến hơn), `TYPE_SCALE` (một câu hỏi cấp dự án: có đưa cỡ chữ về thang không; thang đề xuất = các cỡ đang dùng nhiều nhất, cỡ lẻ ghép vào cỡ gần nhất cùng vai trò), `LINE_HEIGHT_INT` (line-height lẻ px → làm tròn số nguyên; một câu hỏi cấp dự án, đề xuất "có"; đây là lời giải cho 8 mục chữ làm tròn của kế hoạch 1), `ICON_FRAME` (khung icon không phải 16/20/24 → đề xuất cỡ chuẩn gần nhất, hỏi), `SRC_SQUASH` (icon/ảnh FIXED bị co ở một độ rộng do flex-shrink: kích thước ở A khác B và khác kích thước khai báo → đề xuất giữ kích thước khai báo ở cả hai, hỏi; đây là trường hợp avatar `.say` của Planora s3/s4).
+  - Mã lý do, theo đúng thứ tự mục 9 (dừng ở bước đầu tiên áp được): `TOKEN` (có tên → giữ, `kept`), `FLEX` (giá trị co giãn → không số, `kept`), `IN_SCALE` (đã trên lưới 4 / trong thang → giữ, `kept`; mục `kept` không ghi vào `entries` mà chỉ đếm theo mã), `ROLE_MAJORITY` (số ngoài thang, các `Use` cùng `role` có một giá trị chiếm đa số tuyệt đối và giá trị đó trong thang → lấy giá trị đó, `auto`), `GRID4` (không có đa số → hỏi; `proposal` = bội số của 4 gần nhất, hoà thì lấy số lớn hơn; `ask` hoặc `answered`), `COLOR_DE1` (màu chưa có tên, ΔE2000 < 1 với màu phổ biến hơn cùng `role` → gộp, `auto`), `COLOR_NEAR` (ΔE < 3 khác vai trò, hoặc một trong hai có tên → hỏi, `proposal` = màu phổ biến hơn), `TYPE_SCALE` (một câu hỏi cấp dự án: có đưa cỡ chữ về thang không; thang đề xuất = các cỡ đang dùng nhiều nhất, cỡ lẻ ghép vào cỡ gần nhất cùng vai trò), `LINE_HEIGHT_INT` (line-height lẻ px → làm tròn số nguyên; một câu hỏi cấp dự án, đề xuất "có"; đây là lời giải cho 8 mục chữ làm tròn của kế hoạch 1), `ICON_FRAME` (khung icon không phải 16/20/24 → đề xuất cỡ chuẩn gần nhất, hỏi), `SRC_SQUASH` (icon/ảnh FIXED bị co ở một độ rộng do flex-shrink: kích thước ở A khác B và khác kích thước khai báo → đề xuất giữ kích thước khai báo ở cả hai, hỏi; đây là trường hợp avatar `.say` của Sample A s3/s4).
   - `Question = { key, cat, text (tiếng Anh, một câu), options, default, affects: số node }`. `key` tất định; `rules.answers[key]` là câu trả lời.
   - `rules-file.mjs`: `readRules(path)` (kiểm tra `version`, khoá lạ → lỗi rõ ràng kèm tên khoá), `rulesTemplate(questions)` (bản nháp để người dùng điền; script chỉ ghi nó vào `--out`, không bao giờ vào đường dẫn `--rules`).
 
@@ -163,7 +163,7 @@ Các kế hoạch tiếp theo: 3 ghi Figma (biến từ `tokens.json`, text styl
 - Ảnh cắt dùng lại `cutImages` của `report-html.mjs`.
 
 - [ ] **Step 1: Viết test** (theo kiểu `report-html.test.mjs`): có dòng kết luận, mọi số trong bảng có đơn vị (regex: không có số trần trong ô giá trị), có "How to read", mục `ask` có đoạn JSON parse được, không có `http` ngoài font của chính nguồn.
-- [ ] **Step 2–4:** FAIL → viết → PASS. Mở trang trên Planora bằng Playwright, chụp, xem bằng mắt một lần (ghi ảnh vào thư mục tạm, không commit).
+- [ ] **Step 2–4:** FAIL → viết → PASS. Mở trang trên Sample A bằng Playwright, chụp, xem bằng mắt một lần (ghi ảnh vào thư mục tạm, không commit).
 - [ ] **Step 5: Commit** `feat(vuong-design): visual design-system proposal page`.
 
 ### Task 9: CLI và nghiệm thu
@@ -183,7 +183,7 @@ Các kế hoạch tiếp theo: 3 ghi Figma (biến từ `tokens.json`, text styl
 - [ ] **Step 5: Chạy trên bộ nghiệm thu** hai lần: (a) không có file luật: số kế hoạch 1 không đổi, ghi số mục `auto` / `ask` theo mã; (b) với file luật thử `test/fixtures/rules-accept.json` trả lời "có" cho `LINE_HEIGHT_INT` và `SRC_SQUASH`: ghi số approvals còn lại (kỳ vọng: 8 mục chữ làm tròn và avatar s3/s4 không còn là approval/crop mở mà thành `norm` explained; nếu không đạt, ghi nguyên nhân, không nới bộ kiểm tra), `--mutate` 0 missed. Cập nhật README (phần Design system CLI, bảng đầu ra, số nghiệm thu).
 - [ ] **Step 6: Commit** `feat(vuong-design): design-system CLI and acceptance numbers`.
 
-### Task 10: Lỗi so ảnh còn lại ở Planora s11
+### Task 10: Lỗi so ảnh còn lại ở Sample A s11
 
 **Files:** tuỳ nguyên nhân (dự kiến `capture.mjs`, `infer.mjs` hoặc `proxy.mjs`).
 
@@ -192,4 +192,4 @@ Các kế hoạch tiếp theo: 3 ghi Figma (biến từ `tokens.json`, text styl
 
 ---
 
-**Sau Task 10:** review cả nhánh (như kế hoạch 1), sửa, cập nhật trạng thái trong `E:\tools\Planora\docs\design\figma-plan.md`, hỏi người dùng trước khi merge.
+**Sau Task 10:** review cả nhánh (như kế hoạch 1), sửa, cập nhật trạng thái trong `E:\tools\SampleA\docs\design\figma-plan.md`, hỏi người dùng trước khi merge.

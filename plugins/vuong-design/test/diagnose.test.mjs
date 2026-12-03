@@ -68,7 +68,7 @@ test('sessionCost: one count per message id, minutes from first to last line, sy
 });
 
 test('projectSlug matches the Claude Code project folder name', () => {
-  assert.equal(projectSlug('E:\\tools\\Planora'), 'E--tools-Planora');
+  assert.equal(projectSlug('E:\\tools\\SampleA'), 'E--tools-SampleA');
   assert.equal(projectSlug('/home/u/my.app'), '-home-u-my-app');
 });
 

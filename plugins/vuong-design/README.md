@@ -293,24 +293,24 @@ Current numbers (2026-11-22, after round 10, R60 and R72 (s11 crops): R56-R60 an
 
 | File | Screen | Checked | Unexplained roots | Explained roots | Needs approval (max px) | Crop fails A/B (+ linked) | Data | specBytes | Pass |
 |---|---|---|---|---|---|---|---|---|---|
-| planora-ui-screens.html | s0 | 81/81 | 0 | 0 | 0 | 0/0 | 0 | 20618 | pass |
-| planora-ui-screens.html | s1 | 59/59 | 0 | 0 | 0 | 0/0 | 0 | 14450 | pass |
-| planora-ui-screens.html | s2 | 64/64 | 0 | 0 | 0 | 0/0 | 0 | 13071 | pass |
-| planora-ui-screens.html | s3 | 56/56 | 1 | 5 | 0 | 1/0 (+1) | 0 | 13384 | fail |
-| planora-ui-screens.html | s4 | 62/62 | 0 | 6 | 1 (2.28) | 1/1 | 0 | 15623 | fail |
-| planora-ui-screens.html | s5 | 56/56 | 0 | 0 | 0 | 0/0 | 0 | 12790 | pass |
-| planora-ui-screens.html | s6 | 22/22 | 0 | 0 | 0 | 0/0 | 0 | 5540 | pass |
-| planora-ui-screens.html | s7 | 111/111 | 0 | 1 | 0 | 0/0 | 0 | 29972 | pass |
-| planora-ui-screens.html | s8 | 91/91 | 0 | 0 | 0 | 0/0 | 0 | 21134 | pass |
-| planora-ui-screens.html | s9 | 45/45 | 0 | 4 | 0 | 0/0 | 0 | 13048 | pass |
-| planora-ui-screens.html | s10 | 40/40 | 0 | 0 | 0 | 0/0 | 0 | 11718 | pass |
-| planora-ui-screens.html | s11 | 73/73 | 0 | 15 | 0 | 0/0 | 0 | 16507 | pass |
-| planora-ui-screens.html | s12 | 51/51 | 0 | 0 | 0 | 0/0 | 0 | 11708 | pass |
-| planora-ui-screens.html | s13 | 22/22 | 0 | 0 | 0 | 0/0 | 0 | 4707 | pass |
-| planora-ui-screens.html | s14 | 27/27 | 0 | 0 | 0 | 0/0 | 0 | 6585 | pass |
-| planora-ui-screens.html | s15 | 32/32 | 0 | 0 | 0 | 0/0 | 0 | 8619 | pass |
-| planora-ui-screens.html | s16 | 36/36 | 0 | 0 | 0 | 0/0 | 0 | 8989 | pass |
-| planora-ui-screens.html | s17 | 49/49 | 0 | 1 | 0 | 0/0 | 0 | 12875 | pass |
+| sample-a-ui-screens.html | s0 | 81/81 | 0 | 0 | 0 | 0/0 | 0 | 20618 | pass |
+| sample-a-ui-screens.html | s1 | 59/59 | 0 | 0 | 0 | 0/0 | 0 | 14450 | pass |
+| sample-a-ui-screens.html | s2 | 64/64 | 0 | 0 | 0 | 0/0 | 0 | 13071 | pass |
+| sample-a-ui-screens.html | s3 | 56/56 | 1 | 5 | 0 | 1/0 (+1) | 0 | 13384 | fail |
+| sample-a-ui-screens.html | s4 | 62/62 | 0 | 6 | 1 (2.28) | 1/1 | 0 | 15623 | fail |
+| sample-a-ui-screens.html | s5 | 56/56 | 0 | 0 | 0 | 0/0 | 0 | 12790 | pass |
+| sample-a-ui-screens.html | s6 | 22/22 | 0 | 0 | 0 | 0/0 | 0 | 5540 | pass |
+| sample-a-ui-screens.html | s7 | 111/111 | 0 | 1 | 0 | 0/0 | 0 | 29972 | pass |
+| sample-a-ui-screens.html | s8 | 91/91 | 0 | 0 | 0 | 0/0 | 0 | 21134 | pass |
+| sample-a-ui-screens.html | s9 | 45/45 | 0 | 4 | 0 | 0/0 | 0 | 13048 | pass |
+| sample-a-ui-screens.html | s10 | 40/40 | 0 | 0 | 0 | 0/0 | 0 | 11718 | pass |
+| sample-a-ui-screens.html | s11 | 73/73 | 0 | 15 | 0 | 0/0 | 0 | 16507 | pass |
+| sample-a-ui-screens.html | s12 | 51/51 | 0 | 0 | 0 | 0/0 | 0 | 11708 | pass |
+| sample-a-ui-screens.html | s13 | 22/22 | 0 | 0 | 0 | 0/0 | 0 | 4707 | pass |
+| sample-a-ui-screens.html | s14 | 27/27 | 0 | 0 | 0 | 0/0 | 0 | 6585 | pass |
+| sample-a-ui-screens.html | s15 | 32/32 | 0 | 0 | 0 | 0/0 | 0 | 8619 | pass |
+| sample-a-ui-screens.html | s16 | 36/36 | 0 | 0 | 0 | 0/0 | 0 | 8989 | pass |
+| sample-a-ui-screens.html | s17 | 49/49 | 0 | 1 | 0 | 0/0 | 0 | 12875 | pass |
 | 2026-11-05-ui-redesign-entry-mockup.html | s0 | 75/75 | 0 | 0 | 3 (3.25) | 0/0 | 0 | 22100 | fail |
 | 2026-11-05-ui-redesign-entry-mockup.html | s1 | 78/78 | 0 | 0 | 3 (4.25) | 0/0 | 0 | 20084 | fail |
 | calendar-layout.html | s0 | 9/9 | 0 | 0 | 0 | 0/0 | 0 | 2551 | pass |
@@ -322,7 +322,7 @@ Current numbers (2026-11-22, after round 10, R60 and R72 (s11 crops): R56-R60 an
 
 "Crop fails" are standalone crop fails; "+ linked" are crop fails on an unexplained size root (R44), which pass only together with that root's allowlist entry. "Needs approval" lists model roots above tolModel plus at most one cumulative model-drift entry per screen (R43), with the largest accumulated model delta as its magnitude. R85: an approval of at most `--tol-text-round` (default 2.5 px) whose scope (the node's parent and its subtree; the whole screen for the drift entry) holds a text and no other model flag (font substitution, line height, mixed run height, stroke overlay) is Figma rounding text widths: it is listed in `modelAccepted` and does not fail the screen. Set `--tol-text-round 0` to approve each one by hand.
 
-Plan-1 list (layout.mjs, still the state of run (a) below): 1 root, 8 approvals, 3 crops + 1 linked (planora s3 `.say` avatar at B; avatar crops of s3 and s4 under R61; text round-up drift on entry s0, s1 and calendar-v2 s1; planora s4 chip row width round-up).
+Plan-1 list (layout.mjs, still the state of run (a) below): 1 root, 8 approvals, 3 crops + 1 linked (sample-a s3 `.say` avatar at B; avatar crops of s3 and s4 under R61; text round-up drift on entry s0, s1 and calendar-v2 s1; sample-a s4 chip row width round-up).
 
 Design system run (`ds.mjs`, 2026-11-23, after R73-R80, m5, m6, m8, empty allowlist):
 
@@ -335,21 +335,21 @@ Design system run (`ds.mjs`, 2026-11-23, after R73-R80, m5, m6, m8, empty allowl
 
 After plan 3 Task 2 (2026-11-23): the facts in `core/figma-facts.json` match what the model already assumed for every field except shrinkFill (`maxWidth: ok, growText: ok`), so the only behaviour change is in infer.
 
-How shrinkFill is modelled: in a container without space-between, the most squeezed FILL item flagged `shrink` becomes FILL + maxWidth = its unshrunk size `flex.n` and carries the info flag `shrinkModelled` (verify lets it explain nothing). Its other squeezed siblings become FIXED at their width-A size. Width A is the design width: with one FILL item left, Figma gives it exactly the rest of the row there, whereas several FILL items would share equally where CSS shrinks in proportion. Space-between containers are left as they were. `applyFigmaModel` then raises every `max` to the node's natural width in Figma terms (T8 items C / D: Figma's text box is `figmaTextBox` = ceil(Chrome width − trailing letter-spacing), so a max equal to a text's Chrome width wrapped its last word in Figma): a text at `figmaTextBox(max).w`, an H frame at paddings + gaps + its other children's modelled widths + its one FILL child at the rest rounded the same way, a V frame at paddings + its widest child; never lowered. Planora: s3 bubble 302.5 -> 303, s6 286.47 -> 287, s7 196.14 -> 197, s8 266.91 -> 267, s11 267.75 -> 268 and 363.63 -> 364, s17 231.97 -> 232. Acceptance (b) after it (2026-11-24): unchanged, 24/25, 0 roots, 1 approval (2.28 px), 0 crops, 0 data, 186 s. Every `shrink` flag stays, and explains the FIXED siblings' size at B. Eight items are modelled: s3 1, s4 1, s6 2, s7 1, s8 1, s11 2. A re-run of the earlier code reproduced the rows above; against it:
-- **Unexplained roots 1 -> 0.** The planora s3 `n.0.13.0` root at B is gone because of `shrinkModelled` on the `.say` bubble (FILL, max 302.5 px). The avatar stays at 26 px, so width A is exact. At B the row centres a 26 px avatar and the 302.5 px bubble; `shrink` explains the avatar being 8 px narrower than the source's 34 px.
+How shrinkFill is modelled: in a container without space-between, the most squeezed FILL item flagged `shrink` becomes FILL + maxWidth = its unshrunk size `flex.n` and carries the info flag `shrinkModelled` (verify lets it explain nothing). Its other squeezed siblings become FIXED at their width-A size. Width A is the design width: with one FILL item left, Figma gives it exactly the rest of the row there, whereas several FILL items would share equally where CSS shrinks in proportion. Space-between containers are left as they were. `applyFigmaModel` then raises every `max` to the node's natural width in Figma terms (T8 items C / D: Figma's text box is `figmaTextBox` = ceil(Chrome width − trailing letter-spacing), so a max equal to a text's Chrome width wrapped its last word in Figma): a text at `figmaTextBox(max).w`, an H frame at paddings + gaps + its other children's modelled widths + its one FILL child at the rest rounded the same way, a V frame at paddings + its widest child; never lowered. Sample A: s3 bubble 302.5 -> 303, s6 286.47 -> 287, s7 196.14 -> 197, s8 266.91 -> 267, s11 267.75 -> 268 and 363.63 -> 364, s17 231.97 -> 232. Acceptance (b) after it (2026-11-24): unchanged, 24/25, 0 roots, 1 approval (2.28 px), 0 crops, 0 data, 186 s. Every `shrink` flag stays, and explains the FIXED siblings' size at B. Eight items are modelled: s3 1, s4 1, s6 2, s7 1, s8 1, s11 2. A re-run of the earlier code reproduced the rows above; against it:
+- **Unexplained roots 1 -> 0.** The sample-a s3 `n.0.13.0` root at B is gone because of `shrinkModelled` on the `.say` bubble (FILL, max 302.5 px). The avatar stays at 26 px, so width A is exact. At B the row centres a 26 px avatar and the 302.5 px bubble; `shrink` explains the avatar being 8 px narrower than the source's 34 px.
 - **Crops (a) 3 (+1) -> 2 (+0).** The s3 and s4 avatar crops at A are gone: the avatars are exact at A now. Their crops at B remain under R61 (26 px vs 34 px, 34.5 px vs 40 px): s3 goes 1/0 (+1) -> 0/1 and s4 goes 1/1 -> 0/1. The linked crop of the removed s3 root is gone with it.
 - **Crops (b) stay at 0.** Each avatar's own SRC_SQUASH record (26 -> 34, 34.5 -> 40) still explains its crop. **s3 passes in (b)**, so pass goes 23 -> 24; only s4 is left (the chip row approval). Pass in (a) stays at 20: s3 still fails there, on its avatar crop at B.
 - **Explained roots drop** because the width-A shrink roots of s3 and s4 are gone: (a) s3 5 -> 1, s4 8 -> 3; (b) s3 17 -> 11, s4 16 -> 8. s17 is unchanged: its shrink item sits in a space-between row.
 - **Unchanged:** approvals (8 in (a), 1 in (b), the s4 chip row at 2.28 px) and data. s6, s7 and s11 change only in specBytes. The lineHeightFrac, scaleBasis, zeroWidthAnchor, scaleInHug and strokeOverlay branches are inert with these facts.
 - **Mutations on (b)** (`--mutate --mutate-sample 2`) were run after the first version of this change, which added `shrinkModelled` to verify's non-explaining flags: 100 caught, 0 missed, 53 skipped. The four norm mutations are each caught on 7 screens and skipped on 2, as before (1005 s). verify has not changed since.
 
-(a) equals the plan-1 numbers above: without answers only the 13 `auto` entries of Planora apply (ROLE_MAJORITY: 9 gaps and paddings, 4 radius corners), all verified on the norm proxy. Entries without a rules file, per file (auto / ask): planora 13 / 445 (GRID4 386, LINE_HEIGHT_INT 20, COLOR_NEAR 17, ICON_FRAME 10, TYPE_SCALE 10, SRC_SQUASH 2), entry mockup 0 / 86 (GRID4 64, LINE_HEIGHT_INT 9, ICON_FRAME 6, COLOR_NEAR 4, TYPE_SCALE 3), calendar 0 / 3, calendar-v2 0 / 111, calendar-v3 0 / 89. Open questions: 168 in all (R80 removed 3 Planora GRID4 questions on stretching widths).
-Mutations on (b) (`--mutate --mutate-sample 2`: planora s0 and s9, every screen of the other files; the full corpus takes about 40 min with the norm renders): 100 caught, 0 missed, 53 skipped (no candidate); normSilent, normWrongValue (categories rotated by screen index, m6), normCropHide and normLayoutDrift each caught on all 7 screens with applied records (2 screens have none: skipped). 848 s.
+(a) equals the plan-1 numbers above: without answers only the 13 `auto` entries of Sample A apply (ROLE_MAJORITY: 9 gaps and paddings, 4 radius corners), all verified on the norm proxy. Entries without a rules file, per file (auto / ask): sample-a 13 / 445 (GRID4 386, LINE_HEIGHT_INT 20, COLOR_NEAR 17, ICON_FRAME 10, TYPE_SCALE 10, SRC_SQUASH 2), entry mockup 0 / 86 (GRID4 64, LINE_HEIGHT_INT 9, ICON_FRAME 6, COLOR_NEAR 4, TYPE_SCALE 3), calendar 0 / 3, calendar-v2 0 / 111, calendar-v3 0 / 89. Open questions: 168 in all (R80 removed 3 Sample A GRID4 questions on stretching widths).
+Mutations on (b) (`--mutate --mutate-sample 2`: sample-a s0 and s9, every screen of the other files; the full corpus takes about 40 min with the norm renders): 100 caught, 0 missed, 53 skipped (no candidate); normSilent, normWrongValue (categories rotated by screen index, m6), normCropHide and normLayoutDrift each caught on all 7 screens with applied records (2 screens have none: skipped). 848 s.
 (b): the 7 text round-up approvals (entry s0, s1, calendar-v2 s1) are resolved by LINE_HEIGHT_INT (R75); the s3 and s4 avatar crops are explained by their own SRC_SQUASH record (R74), now under R77: the norm layout proxy draws each avatar at the record's 34 px. Open questions: 161.
 
 What is left after (b) (1 root, 1 approval):
-- planora s3 `n.0.13.0` at B: the `.say` row centres its content at B (`justify-content: center`, both items at their natural width), but the spec keeps the bubble FILL, so in Figma the bubble fills the row and the avatar starts at the left edge, 23.25 px left of the source. Restoring the avatar's 34 px (SRC_SQUASH) fixes its size and its crop, not the centring: that needs the bubble to hug its text at B and shrink at A, which one Figma sizing mode cannot do (no flex-shrink; the nearest is HUG with a max width). Pending the user's approval, or a plan-3 decision.
-- planora s4 chip row width round-up (2.28 px at B): Figma rounds text box widths; not a line-height case, so LINE_HEIGHT_INT does not touch it (accepted as text rounding since R85).
+- sample-a s3 `n.0.13.0` at B: the `.say` row centres its content at B (`justify-content: center`, both items at their natural width), but the spec keeps the bubble FILL, so in Figma the bubble fills the row and the avatar starts at the left edge, 23.25 px left of the source. Restoring the avatar's 34 px (SRC_SQUASH) fixes its size and its crop, not the centring: that needs the bubble to hug its text at B and shrink at A, which one Figma sizing mode cannot do (no flex-shrink; the nearest is HUG with a max width). Pending the user's approval, or a plan-3 decision.
+- sample-a s4 chip row width round-up (2.28 px at B): Figma rounds text box widths; not a line-height case, so LINE_HEIGHT_INT does not touch it (accepted as text rounding since R85).
 - Without answers (a), the plan-1 list stands: the s3 root above with its linked crop, the avatar crops of s3 (A) and s4 (A, B) under R61, the 7 text round-up approvals and the s4 chip row.
 - To check in real Figma (plan 3): R47 SCALE is relative to the parent frame, CSS % to the containing block's padding box (equal here: no border, parent = containing block; otherwise the fit fails and fixed constraints stand in, visibly); the `left: 52%` badge and `left: 58%` / `55%` markers hang from zero-width SCALE anchor frames (Figma's minimum size is 0.01).
 
@@ -394,11 +394,11 @@ Every case is favourable, so plan 3b keeps its design: ids on instance children 
 `core/components.mjs` (plan 3b Task 2) decides which subtrees of the target specs (`spec-norm-<s>.json` with the capture IR) become Figma components, with their variants and properties. It is pure: no browser, no model, and the result does not depend on the order of screens. The full rules are in the file's header comment and in spec §10.
 
 - **No fixed count.** A control (tag `button` / `input` / `select` / `textarea`, or a kind declared for its class), a block with a state class, or a block with a class of its own, its own paint (fill, border, shadow or background image) and at least 2 nodes becomes a component, even if it is used once on one screen. A bare block (no class) repeated with the same structure under the same parent class is only a proposal until the user keeps it.
-- **Declarations, not guesses.** The corpus and the vd-html profile have no `role`, `aria-*`, `data-state`, `<button>` or `<input>`; Planora marks controls with short classes (`btn`, `ck`, `tog`, `chip`) and states with `on`, `off`, `done`. So kinds, extra state classes, modifier classes (variant axes) and the choice for classes with several structures come from `vd-components.json`, which the user chooses on the page `answer.mjs --components` (R108). `componentsDraft()` writes `vd-components.draft.json` with suggestions, notes (counts, screens, shapes) and `advice` (keep or not, and why), which the page ticks; agents never copy it into `vd-components.json`. Until the user answers, undeclared classes keep their old behaviour: a modifier class makes a separate component, and a class with several structures is built as layers.
+- **Declarations, not guesses.** The corpus and the vd-html profile have no `role`, `aria-*`, `data-state`, `<button>` or `<input>`; Sample A marks controls with short classes (`btn`, `ck`, `tog`, `chip`) and states with `on`, `off`, `done`. So kinds, extra state classes, modifier classes (variant axes) and the choice for classes with several structures come from `vd-components.json`, which the user chooses on the page `answer.mjs --components` (R108). `componentsDraft()` writes `vd-components.draft.json` with suggestions, notes (counts, screens, shapes) and `advice` (keep or not, and why), which the page ticks; agents never copy it into `vd-components.json`. Until the user answers, undeclared classes keep their old behaviour: a modifier class makes a separate component, and a class with several structures is built as layers.
 - **Kept bare blocks.** A bare block has no class to declare, so its `keep` entry carries the declaration: `"b:<hex>": "<name>"`, or `{ "name": "<name>", "kind": "tab", "stateMap": { "<class>": "<state id>" } }`. A kind other than `other` makes it a control with that kind's state table (a tab: `on` is `selected`); without one it stays `other` and keeps its HTML states as they are.
 - **Shapes.** Inside each variant the occurrences are clustered by structure. One structure per variant: a component. More than one: `shapes` in the declaration picks `variants` (one component set with a `shape` axis), `split` (one component per shape) or `container` (layers, the default, as plan 3 builds them).
 
-Planora (18 screens, 1155 spec nodes, ds run of 2026-11-24 with `vd-rules.json`; 11-18 ms per run):
+Sample A (18 screens, 1155 spec nodes, ds run of 2026-11-24 with `vd-rules.json`; 11-18 ms per run):
 
 | Declaration | Components (by reason) | Variants | Properties | Occurrences | Nodes inside instances | Skipped |
 |---|---|---|---|---|---|---|
@@ -426,7 +426,7 @@ With the draft, `btn` is one button with 4 variants (33 uses on 12 screens), `ck
   The values sit in `vd-rules.json` under `states`. `statesDraft()` writes them with `approved` empty. Proposed states go to Figma (`forFigma()`) only after the user sets `"approved": true`. Agents never write that.
 - **missing:** no rule exists for the state (checked, selected, on, filled, empty: draw them in the HTML), or the rule needs something the design system lacks: a focus or error token, a label, a content colour. Each entry has its reason and is listed for coverage.
 
-Planora (the same draft declaration, `vd-rules.json` without `states`; 5 ms):
+Sample A (the same draft declaration, `vd-rules.json` without `states`; 5 ms):
 
 | Component | Kind | States |
 |---|---|---|
@@ -436,7 +436,7 @@ Planora (the same draft declaration, `vd-rules.json` without `states`; 5 ms):
 | `tog` | switch | off from HTML; disabled proposed; on missing |
 | `fab` | button | default from HTML; pressed, disabled proposed; loading missing (icon only, no label); focus missing |
 
-`cmp-1` to `cmp-3` have kind `other`, so `on` stays an extra state. Planora has no focus or error token, so focus is missing on both buttons.
+`cmp-1` to `cmp-3` have kind `other`, so `on` stays an extra state. Sample A has no focus or error token, so focus is missing on both buttons.
 
 ### Instances must rebuild their target
 
@@ -459,7 +459,7 @@ Measured 2026-11-25 (Figma file "weather"):
 | Overridable | fills, image fills, borders, radius, shadow, opacity, clip; padding, gap, wrap, wrap gap, alignment, sizing mode; every font property; text; icon colours |
 | Not overridable | layout direction; position (`x`, `y`) and rotation, both refused by Figma ("cannot be overridden in an instance: relative-transform"); width and height through `resize`; min / max width; adding a child |
 
-`resize` and min / max width read back unchanged without an error, so they count as not overridable. Planora does not need them: no use differs from its template in a FIXED child size.
+`resize` and min / max width read back unchanged without an error, so they count as not overridable. Sample A does not need them: no use differs from its template in a FIXED child size.
 
 A use with such a difference is `detached`: it is listed with the reason and built as layers, as plan 3 builds it. Nested uses follow two more rules:
 
@@ -477,7 +477,7 @@ A use with such a difference is `detached`: it is listed with the reason and bui
 
 Pressed also gives the ratio without the overlay. The preview shows the contrast and the uses built as layers, and `cmp.mjs` prints the counts.
 
-Planora (the user's `vd-components.json` with the three tabs, approved `vd-rules.json`, 2026-11-25):
+Sample A (the user's `vd-components.json` with the three tabs, approved `vd-rules.json`, 2026-11-25):
 
 - 127 instances, 38 of them with overrides. The most common is a root fill, on 17 uses.
 - 4 uses are built as layers, all of them `bar`: its absolutely placed marker sits at a different x on each screen.
@@ -508,7 +508,7 @@ The preview has one section per component:
 - the groups that are not components, with the reason;
 - the two drafts.
 
-Each cell is an `<iframe srcdoc>` that holds the proxy page (`proxy.mjs`) of one subtree. It is drawn on the fill behind the component in its screen. `stateSpec()` draws a proposed state's patch on a copy of the template. Planora run: 0.26 s, `components.html` 142 KB.
+Each cell is an `<iframe srcdoc>` that holds the proxy page (`proxy.mjs`) of one subtree. It is drawn on the fill behind the component in its screen. `stateSpec()` draws a proposed state's patch on a copy of the template. Sample A run: 0.26 s, `components.html` 142 KB.
 
 ### Figma components
 
@@ -571,7 +571,7 @@ Each cell is an `<iframe srcdoc>` that holds the proxy page (`proxy.mjs`) of one
 - **`figCmp`:** the main of the screen's first instance is built wrong (its root fill inverted). Every instance of it on the screen shows that fill, and each one must be caught. On the components side, one variant's root fill is changed, and its check must fail.
 - **`figSwap`:** the first icon set by a component reads back as another icon component.
 
-Planora on the fake (18 screens, 14 components, fixture `test/fixtures/figma-cmp-planora.json.gz`, 2026-11-25):
+Sample A on the fake (18 screens, 14 components, fixture `test/fixtures/figma-cmp-sample-a.json.gz`, 2026-11-25):
 
 | | |
 |---|---|
@@ -588,7 +588,7 @@ Planora on the fake (18 screens, 14 components, fixture `test/fixtures/figma-cmp
 | State | What the variant adds |
 |---|---|
 | pressed | a top layer at full size, filled with the content colour, its opacity bound to `state/pressed/overlay` |
-| disabled | the root's fill and stroke move onto a bottom layer whose opacity is bound to `state/disabled/container`; each child's opacity is bound to `state/disabled/content`. A root without children (an empty checkbox) has no other content: its outline is the content, so the layer is bound to `state/disabled/content` (38 %; at 12 % Planora's checkbox border would drop from 1.61:1 to 1.05:1 on white) |
+| disabled | the root's fill and stroke move onto a bottom layer whose opacity is bound to `state/disabled/container`; each child's opacity is bound to `state/disabled/content`. A root without children (an empty checkbox) has no other content: its outline is the content, so the layer is bound to `state/disabled/content` (38 %; at 12 % Sample A's checkbox border would drop from 1.61:1 to 1.05:1 on white) |
 | loading | the label at opacity 0 (it keeps its size) and a centred spinner in the label's colour |
 | focus | a ring layer outside the root, its stroke weight bound to `state/focus/width`, in the focus colour token |
 | error | the root's stroke in the error colour token; its width is bound to `state/error/width` when the root had no stroke |
@@ -596,7 +596,7 @@ Planora on the fake (18 screens, 14 components, fixture `test/fixtures/figma-cmp
 - Figma cannot bind the opacity of a single fill, so a faded fill or an overlay is a layer of its own. Changing one variable then changes every state component that uses it.
 - These variants have no instances on the screens. Rules not approved, or `--no-components`: no `State` variables, no state variants, and every batch is the same, byte for byte, as without `states.json`.
 
-Planora with its states (fixture `test/fixtures/figma-cmp-planora-states.json.gz`, 2026-11-26): 22 state variants (btn: pressed, disabled and loading on each of its 4 variants; chip, ck, fab, tog: disabled; fab: pressed). The component batch is 29.5 KB; all 1 398 nodes are read back as encoded.
+Sample A with its states (fixture `test/fixtures/figma-cmp-sample-a-states.json.gz`, 2026-11-26): 22 state variants (btn: pressed, disabled and loading on each of its 4 variants; chip, ck, fab, tog: disabled; fab: pressed). The component batch is 29.5 KB; all 1 398 nodes are read back as encoded.
 
 **Real-Figma behaviour of components (plan 3b, 2026-11-26).** Found on the first real sends and handled (each with a fake-Figma or unit test):
 - An SVG `<g>` comes back as a GROUP without fills or strokes: the icon recolour walks the vectors only.
@@ -632,7 +632,7 @@ The mutation `baseline` in `report.json` is the raw report before the allowlist;
 
 `core/figma-encode.mjs` (plan 3 Task 4) turns each target spec (`spec-norm-<s>.json`) into compact data for the Figma builder: one-letter keys, Figma defaults left out, shared tables (`C` colours, `F` fonts, `I` icons, `V` variable names, `S` style names, `M` image sources), variable bindings as indices into `V` from `token-map.json`, and the spec id `o` on every node. The full format is in the file's header comment. `planBatches` packs screens in order into `use_figma` calls of at most 50 000 bytes (UTF-8, builder + data). Each batch carries only the table entries it uses. A screen too big to fit on its own throws `OversizeError` (screen, bytes); it is never cut. With `split` (the component batches), a component's variants that do not fit one call go in parts instead (see `cmp-NN` above).
 
-Planora (18 screens, ds run with `vd-rules.json`, 2026-11-23; fixture `test/fixtures/figma-encode-planora.json.gz`):
+Sample A (18 screens, ds run with `vd-rules.json`, 2026-11-23; fixture `test/fixtures/figma-encode-sample-a.json.gz`):
 
 | Measure | Value |
 |---|---|
@@ -697,10 +697,10 @@ Numbers are rounded to 0.01.
 
 ## Figma variables
 
-`core/figma-vars.mjs` (plan 3 Task 6) turns `tokens.json` into `use_figma` code that creates the variables and styles the encoder (`figma-encode.mjs`) and the runtime look up by name. `varsPayload(tokens, { limit })` returns one code string per batch (each at most 50 000 UTF-8 bytes, self-contained: a role alias finds its Primitive variable by name, also when it was made by an earlier batch, so run the batches in order). The builder is about 7 KB of every batch; the Planora tokens (about 210 KB of `tokens.json`, about 400 variables, 42 text styles) come to a few batches, and the test splits a token set of that size and checks each batch. `varNames(tokens)` is the encoder's `V` table (the fixture test asserts equality, same order). No Figma call is made by the plugin: the controller runs the batches.
+`core/figma-vars.mjs` (plan 3 Task 6) turns `tokens.json` into `use_figma` code that creates the variables and styles the encoder (`figma-encode.mjs`) and the runtime look up by name. `varsPayload(tokens, { limit })` returns one code string per batch (each at most 50 000 UTF-8 bytes, self-contained: a role alias finds its Primitive variable by name, also when it was made by an earlier batch, so run the batches in order). The builder is about 7 KB of every batch; the Sample A tokens (about 210 KB of `tokens.json`, about 400 variables, 42 text styles) come to a few batches, and the test splits a token set of that size and checks each batch. `varNames(tokens)` is the encoder's `V` table (the fixture test asserts equality, same order). No Figma call is made by the plugin: the controller runs the batches.
 
 - **Names**: variable = token path without `primitive.`, `.` -> `/` (`color/c01`, `space/12`, `radius/full`, `font/size/10_5`, `role/text-muted`); text style `type/<name>`; effect style `shadow/<name>`. Font family and weight, shadow and typography have no variable; a role token that aliases a typography or shadow has none either.
-- **Style variants**: a Figma text style sets the decoration and case of the text it styles. Applying the style resets them, and setting a decoration or case the style does not carry detaches the style (measured on Figma Desktop 2026-11-24; before this, struck-through done items lost their line in Figma). So the encoder binds a styled run that has a decoration, or a case other than its style's, to a variant `<style>/<suffix>` (`strike` | `underline`, then `upper` | `lower` | `title` | `original` when the case differs, joined by `-`; Planora: `type/t14-600/strike` only). `figma.mjs plan` passes the variants of every screen to `varsPayload(tokens, { variants })`, which makes each one as a copy of its base style with that decoration and case. A run with a decoration or case of its own gets an explicit range style. The fake Figma of the tests mimics both behaviours.
+- **Style variants**: a Figma text style sets the decoration and case of the text it styles. Applying the style resets them, and setting a decoration or case the style does not carry detaches the style (measured on Figma Desktop 2026-11-24; before this, struck-through done items lost their line in Figma). So the encoder binds a styled run that has a decoration, or a case other than its style's, to a variant `<style>/<suffix>` (`strike` | `underline`, then `upper` | `lower` | `title` | `original` when the case differs, joined by `-`; Sample A: `type/t14-600/strike` only). `figma.mjs plan` passes the variants of every screen to `varsPayload(tokens, { variants })`, which makes each one as a copy of its base style with that decoration and case. A run with a decoration or case of its own gets an explicit range style. The fake Figma of the tests mimics both behaviours.
 - **Collections**: `Primitive` and `Role`, one mode each (renamed `Value`). Role variables are aliases to the Primitive variable their `$value` reaches (an alias of an alias is followed to the end). Description = `$description`.
 - **Scopes** (always explicit, never `ALL_SCOPES`): colour -> `FRAME_FILL SHAPE_FILL TEXT_FILL STROKE_COLOR EFFECT_COLOR`; `space` -> `GAP` (Figma has no padding scope); `size` -> `WIDTH_HEIGHT`; `radius` -> `CORNER_RADIUS`; `border` -> `STROKE_FLOAT`; `opacity` -> `OPACITY` (value = the token x 100: Figma reads a variable bound to opacity as a percentage, so 0.9 is stored as 90; T8 measured a 0.9 variable drawing the node at 0.009. A literal role opacity gets `OPACITY` too. The encoder still matches a binding on the token's 0..1 value against the spec); `font.size` -> `FONT_SIZE`; `font.lineHeight` -> `LINE_HEIGHT`; `font.letterSpacing` -> `LETTER_SPACING`. A role takes the scopes of its primitive.
 - **Values**: colours as `{r, g, b, a}` (0..1); dimensions in px. Text styles: nearest face of the family (same rule as the runtime; substitutions in `fontMissing`), line height PIXELS from `$extensions['vuong-design'].lineHeightPx` else PERCENT = ratio x 100, letter spacing PIXELS, case from `textTransform`. Effect styles: one `DROP_SHADOW` / `INNER_SHADOW` per layer.
@@ -735,7 +735,7 @@ node core/figma.mjs check  --out <dir> [--mutate] [--allowlist <json>] [--html <
   - Role: the modelled proxy on a screen without applied norm records (as plan 1); the norm proxy on a screen with them (as plan 2, so the records explain what they change; the R75 Figma-model layer then compares real Figma with the norm layout proxy).
   - Boxes: A from the readback, B = A + dB. DOM per node from the reconstructed actual values (actual = encoded intent unless `d` says otherwise), in the shape of the proxy DOM.
   - Crops at width A on `shot-<screen>.png`. The screenshot's scale is its width / W_A; it is rescaled to the proxy's device scale 2. Request it at 2x: a 1x image loses too much detail for the crops. No screenshot → `crop` skipped, the screen fails. `state.shots.roots` records the frame each shot is of (`serve --shots`, `ingest-shots`); a shot whose screen has another root since (built again) is not used: check prints "screenshot of an earlier build" and the screen fails until new shots are taken. Shots recorded without roots are used as before.
-  - Crop rules on the Figma screenshot only (Chromium source vs Figma raster, measured on the 18 Planora screens: identical text differs by up to ratio 0.77 / peak 220, p90 0.19 / 124; icons by at most 0.076 / 57, while another icon gives at least 0.49 / 122):
+  - Crop rules on the Figma screenshot only (Chromium source vs Figma raster, measured on the 18 Sample A screens: identical text differs by up to ratio 0.77 / peak 220, p90 0.19 / 124; icons by at most 0.076 / 57, while another icon gives at least 0.49 / 122):
     - a text leaf's crop is reference only (`cropReference` in the report, never failing) when every run property is read back: text, size, family, weight, style, fill, decoration and case (a batch with `D.rd`). Its content and style are checked as data instead;
     - a frame with a dashed or dotted border: reference only when the dash pattern is read back (`D.rd`);
     - an icon leaf fails above ratio 0.25 or at peak 100 (`figIconRatio`, `figIconPeak`);
@@ -760,7 +760,7 @@ Exit codes: 0 every screen passes the gate (and no mutation was missed), 1 other
 
 R77 (iii), real Figma only: a norm record explains a crop only when the norm proxy's crop against the Figma screenshot also passes (`cropsRefVsFigma`, measured for the failing crops; icon thresholds on an icon leaf; no measurement explains nothing). Before it, a wrong icon in a norm-resized icon slot was excused by the resize record (t8 s3 `n.0.13.0`, SRC_SQUASH 26 -> 34: source crop 0.47 explained, norm proxy vs shot 0 / 0, a swapped icon 0.83 explained as well).
 
-R81, real Figma only: Figma measures a single-line HUG text -2 .. +1 px from the norm proxy (259 Planora texts: 234 equal, 13 at +1, 11 at -1, 1 at -2). A norm root whose axes are such a text's width, or agree with what its children / parent measured (a HUG chip following its text, the next sibling pushed), with such a text in its subtree or before it, is `explainedBy: 'figmaText'` (t8 s17 -2 px, s4 chip -1 px). 3 px (figMove) stays a root.
+R81, real Figma only: Figma measures a single-line HUG text -2 .. +1 px from the norm proxy (259 Sample A texts: 234 equal, 13 at +1, 11 at -1, 1 at -2). A norm root whose axes are such a text's width, or agree with what its children / parent measured (a HUG chip following its text, the next sibling pushed), with such a text in its subtree or before it, is `explainedBy: 'figmaText'` (t8 s17 -2 px, s4 chip -1 px). 3 px (figMove) stays a root.
 
 R82, real Figma only: a plain frame leaf (`figPlainFrame`: background, radius, border, position, clip only; all read back as data) fails its crop above ratio 0.25, or on ratio > 0.05 and peak >= 40 together. Measured on t8 (118 such crops): noise max ratio 0.172 (2.5 px progress markers at a fractional x, anti-aliasing only), max peak 51 (ratio 0.041); a hidden frame min 0.305 / 32. A pale frame vanishing (0.035 / 11) is under what a crop sees; its fill is data-checked.
 
@@ -770,9 +770,9 @@ Figma text slack (`figma-model.mjs` FIGMA_TEXT_SLACK = 1): a text's natural widt
 
 R83, real Figma only (`report.figmaReal`): an unexplained norm root is Figma drawing other than the norm proxy predicts, so an approved allowlist entry may cover it; a record-check root (`recordCheck`, a record whose `to` is wrong) and a norm-layout root (R78, `on: 'normLayout'`: the local norm layout proxy, not Figma) never, and on ds / layout checks R66 stands.
 
-Text width probe (2026-11-24, temporary text nodes created and removed through the bridge): Figma's own width of the 7 Planora texts with a raised `max` is at most that `max` (485 / 487, 287 / 288, 197 / 198, 268 / 268, 268 / 269, 365 / 365, 232 / 233), so FIGMA_TEXT_SLACK = 1 is enough there. t8 s11 `n.0.9.5.0` is not a `max` case: at width B its column is 364 px, Chrome fits the text in 363.63 px and Figma needs 365, so it wraps; the user approved it (Planora `docs/design/vd-allowlist.json`).
+Text width probe (2026-11-24, temporary text nodes created and removed through the bridge): Figma's own width of the 7 Sample A texts with a raised `max` is at most that `max` (485 / 487, 287 / 288, 197 / 198, 268 / 268, 268 / 269, 365 / 365, 232 / 233), so FIGMA_TEXT_SLACK = 1 is enough there. t8 s11 `n.0.9.5.0` is not a `max` case: at width B its column is 364 px, Chrome fits the text in 363.63 px and Figma needs 365, so it wraps; the user approved it (Sample A `docs/design/vd-allowlist.json`).
 
-Real-Figma run (2026-11-24, Planora 18 screens, bridge, file "Planora Design"): `serve --send pending --shots` 23/23 jobs, 25.8 s in Figma, 167.5 KB sent, 2384 KB back, 0 model tokens (vars: 43 text styles incl. the variant `type/t14-600/strike`, 396 variables, all unchanged on the resend). `check --mutate` (189 s): 13/18 pass, data findings 0 on every screen (decoration, case and dash included). Open: s8 and s11 a text wrapping at width B (+15 px height; s8 4 crops, s11 2), s3 `n.0.13.1.t` at B (17 px), s4 `n.0.11.11.2` (1 px), s17 `n.0.7.5.0` (2 px). Mutations: 104 caught, 0 missed, 22 skipped (no candidate): figMove, figText, figFill, figDrop, figCase 18 each; figDash 6 (12 screens without a dashed stroke); figIconPx 8 (10 without two icon identities).
+Real-Figma run (2026-11-24, Sample A 18 screens, bridge, file "Sample A Design"): `serve --send pending --shots` 23/23 jobs, 25.8 s in Figma, 167.5 KB sent, 2384 KB back, 0 model tokens (vars: 43 text styles incl. the variant `type/t14-600/strike`, 396 variables, all unchanged on the resend). `check --mutate` (189 s): 13/18 pass, data findings 0 on every screen (decoration, case and dash included). Open: s8 and s11 a text wrapping at width B (+15 px height; s8 4 crops, s11 2), s3 `n.0.13.1.t` at B (17 px), s4 `n.0.11.11.2` (1 px), s17 `n.0.7.5.0` (2 px). Mutations: 104 caught, 0 missed, 22 skipped (no candidate): figMove, figText, figFill, figDrop, figCase 18 each; figDash 6 (12 screens without a dashed stroke); figIconPx 8 (10 without two icon identities).
 Rerun and edit guard on real Figma (2026-11-24, copy of t8, `plan --redo`, screens s15-s17 only): resend of `vars-01` + `runtime` + the s15-s17 batch: collections 2, variables 396, text styles 43, effect styles 1 all unchanged (0 created, 0 updated); the three frames rebuilt in place, `extra` empty (no duplicate frame), 4.2 s. The user then changed one text in s16 by hand; resending the same batch: `built s15, s17; edited by hand, kept (skippedEdited): s16` (s16 kept its frame id and the hand edit, `extra` empty), 3 s. `plan --force s16` then sent a one-screen batch that rebuilt s16 (1.1 s). 0 model tokens in all three sends.
 
 After the text slack, R81 and R82 (same day, t8 resent with `ds.mjs` rerun): 16/18 pass; s4 keeps the plan-2 chip row approval (2.28 px); s11 still wraps one long text (about 364 px) at B: Figma's width there exceeds figmaTextBox + 1. Mutations: 117 caught, 0 missed, 27 skipped (figHide 13 caught). With the user-approved allowlist (s4 chip row approval, s11 width-B wrap: 1 root and 4 approvals): **18/18 pass**, mutations unchanged (231 s). Acceptance (b) with the s4 entry in `test/corpus.json`: 25/25 pass, 0 roots, 0 approvals, 0 crops.
@@ -828,7 +828,7 @@ Files in `<out>/figma/`:
 
 ## Figma bridge
 
-Sending a batch through `use_figma` makes a model retype it as the tool's `code`, then retype the result: about 0.8 output tokens per byte (18 Planora screens: about 140 KB, 110k tokens, 14 minutes). The bridge moves the same files with no model in between: `figma.mjs serve` (`core/figma-bridge.mjs`) serves a queue on `http://localhost:8787` (127.0.0.1 and ::1), and the development plugin in `figma-plugin/` (Figma Desktop) runs each job and posts the result back. What each route needs: the bridge needs Figma Desktop (the web app does not let a plugin reach localhost) but no paid Figma plan, no API key and no token, since it is a development plugin talking to localhost (a localhost-plugin MCP of the same kind runs on a free plan, reported by its users 2026-12-02); the courier (`use_figma`, the official Figma MCP) needs no Figma Desktop but needs a Figma seat that can use that MCP. So the bridge is the main route, and the courier the one for a user who can only open Figma in the browser.
+Sending a batch through `use_figma` makes a model retype it as the tool's `code`, then retype the result: about 0.8 output tokens per byte (18 Sample A screens: about 140 KB, 110k tokens, 14 minutes). The bridge moves the same files with no model in between: `figma.mjs serve` (`core/figma-bridge.mjs`) serves a queue on `http://localhost:8787` (127.0.0.1 and ::1), and the development plugin in `figma-plugin/` (Figma Desktop) runs each job and posts the result back. What each route needs: the bridge needs Figma Desktop (the web app does not let a plugin reach localhost) but no paid Figma plan, no API key and no token, since it is a development plugin talking to localhost (a localhost-plugin MCP of the same kind runs on a free plan, reported by its users 2026-12-02); the courier (`use_figma`, the official Figma MCP) needs no Figma Desktop but needs a Figma seat that can use that MCP. So the bridge is the main route, and the courier the one for a user who can only open Figma in the browser.
 
 - The plugin runs the script text `use_figma` would run (`vars-NN.js`, `runtime.js`, `batch-NN.js`, top-level `await` and `return`) and sends back the JSON of its return value. Nothing else changes: the loader still checks the runtime version and the data hash and adds the result hash, and each result goes through `ingest` as it arrives (saved first as `inbox/<key>.json`).
 - `--send` names the batches: comma-separated keys (`runtime,batch-01`, a bare number is `batch-NN`), `run` (the plan's this-run list) or `pending` (every batch not done). They are sent in plan order. Nothing is sent without `--send` or `--shots`.

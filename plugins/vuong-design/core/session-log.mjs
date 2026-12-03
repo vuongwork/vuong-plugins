@@ -7,7 +7,7 @@
 // with <id> = $CLAUDE_CODE_SESSION_ID (Claude Code sets it for every command it runs, subagents included). Without that
 // variable: the newest *.jsonl in <config>/projects/<slug of the working directory or the nearest parent that has one>/,
 // where <config> is $CLAUDE_CONFIG_DIR or ~/.claude and the slug replaces ':', '\', '/' and '.' by '-'
-// (E:\tools\Planora -> E--tools-Planora). Nothing else: a transcript of another project is never taken (it was, as the
+// (E:\tools\SampleA -> E--tools-SampleA). Nothing else: a transcript of another project is never taken (it was, as the
 // newest one of the last 10 minutes, and logged another session's cost). Appends one JSON line:
 //   { ts, tool: 'session', label?, session, models: { id: assistant turns }, apiCalls, output, input, cacheRead,
 //     cacheWrite, minutes, subagents?: [{ agent, models, apiCalls, output, input, cacheRead, cacheWrite, minutes }] }

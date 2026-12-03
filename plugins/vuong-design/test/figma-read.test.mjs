@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listScreensPayload, readScreenPayload, checkRead, withFile } from '../core/figma-read.mjs';
+import { listScreensPayload, readScreenPayload, readBatchPayload, checkRead, withFile } from '../core/figma-read.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
 
 const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
@@ -419,6 +419,51 @@ test('M3: paintless frame > [ellipse (stroke), vector] is one svg; a paintless f
   assert.equal(nb.kids[0].type, 'RECTANGLE');
 });
 
+// ---- N1: a shape with a variable-bound paint keeps its token (not part of an icon) ----
+const alias = (id) => ({ type: 'VARIABLE_ALIAS', id });
+test('N1: paintless frame > [ellipse fill bound to a variable, vector] is walked: the ellipse keeps its bound fill, the vector is its own svg', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = kid(s, fig.createFrame()); f.fills = [];
+  const e = kid(f, fig.createEllipse()); e.resize(8, 8);
+  e.fills = [{ ...solid(1, 0, 0), boundVariables: { color: alias('VariableID:lib/1') } }];
+  e.boundVariables = { fills: [alias('VariableID:lib/1')] };
+  kid(f, fig.createVector());
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const nf = r.root.kids[0];
+  assert.equal(nf.svg, undefined);
+  assert.equal(nf.kids.length, 2);
+  assert.equal(nf.kids[0].fills[0].var, 'VariableID:lib/1');
+  assert.ok(nf.kids[1].svg in r.svgs);
+});
+
+test('N1: paintless frame > [line, ellipse stroke bound] (slider) is walked', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = kid(s, fig.createFrame()); f.fills = [];
+  const l = kid(f, fig.createVector()); l.type = 'LINE'; // the fake has no createLine
+  const e = kid(f, fig.createEllipse()); e.resize(8, 8); e.fills = [];
+  e.strokes = [{ ...solid(0, 0, 1), boundVariables: { color: alias('VariableID:lib/2') } }];
+  e.boundVariables = { strokes: [alias('VariableID:lib/2')] };
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  const nf = r.root.kids[0];
+  assert.equal(nf.svg, undefined);
+  assert.equal(nf.kids.find((k) => k.type === 'ELLIPSE').strokes[0].var, 'VariableID:lib/2');
+});
+
+test('N1: paintless frame > [ellipse unbound stroke, vector] is still one svg (M3 unchanged)', async () => {
+  const fig = makeFakeFigma({ dynamicPage: true });
+  const s = screen(fig);
+  const f = kid(s, fig.createFrame()); f.fills = [];
+  const e = kid(f, fig.createEllipse()); e.resize(8, 8); e.fills = []; e.strokes = [solid(0, 0, 0)]; e.boundVariables = { strokes: [] };
+  kid(f, fig.createVector());
+  const r = await run(readScreenPayload(s.id), fig);
+  checkRead(r);
+  assert.ok(r.root.kids[0].svg in r.svgs);
+});
+
 // ---- final review M6: the file block once per run (list job), not once per screen ----
 test('M6: read { file: false } has no file block but the bound ids; withFile(read, list { file: true }) equals the full read', async () => {
   const fig = makeFakeFigma({ dynamicPage: true, textStyles: ['type/body'] });
@@ -439,4 +484,91 @@ test('M6: read { file: false } has no file block but the bound ids; withFile(rea
   const { sum, ...want } = full;
   assert.deepEqual(withFile(lean, list), want);
   assert.ok(JSON.stringify(lean).length < JSON.stringify(full).length);
+});
+
+// ---- plan 10b Task 6: one batched courier read (list, reads, 1x shots) ----
+const FORBID = /\bcreate[A-Z]\w*\(|\.set[A-Z]\w*\(|setPluginData|appendChild|\.remove\(/;
+async function three() {
+  const fig = makeFakeFigma({ dynamicPage: true, textStyles: ['type/body'] });
+  const mk = (n) => { const s = screen(fig, { name: n }); fig.currentPage.appendChild(s); const v = kid(s, fig.createVector()); v.resize(24, 24); return s; };
+  return { fig, a: mk('A'), b: mk('B'), c: mk('C') };
+}
+
+test('readBatchPayload: list + reads + 1x shots in one result; each read equals readScreenPayload(node, { file: false }) byte for byte; names / skip filter; read-only', async () => {
+  const { fig, a, b, c } = await three();
+  const code = readBatchPayload({ page: null, names: null, skip: [] });
+  assert.doesNotMatch(code, FORBID);
+  const before = fig._log.length;
+  const r = await run(code, fig);
+  assert.equal(fig._log.length, before);
+  const list = await run(listScreensPayload(null, { file: true }), fig);
+  assert.deepEqual([r.page, r.screens, r.file, r.notes], [list.page, list.screens, list.file, list.notes]);
+  assert.deepEqual(Object.keys(r.reads), [a.id, b.id, c.id]);
+  for (const n of [a, b, c]) {
+    assert.equal(JSON.stringify(r.reads[n.id]), JSON.stringify(await run(readScreenPayload(n.id, { file: false }), fig)));
+    assert.equal(r.shots[n.id], Buffer.from(await n.exportAsync({ format: 'PNG' })).toString('base64'));
+  }
+  assert.deepEqual([r.errors, r.left], [{}, []]);
+  assert.match(code, /value: 1\b/);
+  // names and skip: only the named screens, skip ids left out (listed all the same)
+  const f = await run(readBatchPayload({ page: null, names: ['A', 'C'], skip: [c.id] }), fig);
+  assert.equal(f.screens.length, 3);
+  assert.deepEqual(Object.keys(f.reads), [a.id]);
+  assert.deepEqual(Object.keys(f.shots), [a.id]);
+  assert.deepEqual(f.left, []);
+});
+
+test('readBatchPayload: budget spent -> the rest in left; maxBytes -> the rest in left; a throwing screen -> errors, the others read', async () => {
+  const { fig, a, b, c } = await three();
+  const real = Date.now; let t = 0;
+  Date.now = () => (t += 100);
+  try {
+    const r = await run(readBatchPayload({ page: null, names: null, skip: [], budgetMs: 600 }), fig);
+    assert.ok(Object.keys(r.reads).length >= 1 && Object.keys(r.reads).length < 3, JSON.stringify(Object.keys(r.reads)));
+    const all = [a.id, b.id, c.id];
+    assert.deepEqual([...Object.keys(r.reads), ...r.left], all, 'a screen cut by the budget is in left, not returned');
+    assert.equal(r.cut, r.left[0], 'the screen whose read was cut is named apart (cut); the ones after it were not tried');
+    for (const id of r.left) assert.equal(r.shots[id], undefined);
+  } finally { Date.now = real; }
+  const m = await run(readBatchPayload({ page: null, names: null, skip: [], maxBytes: 10 }), fig);
+  assert.deepEqual(Object.keys(m.reads), [a.id]);
+  assert.deepEqual(m.left, [b.id, c.id]);
+  assert.equal(m.cut, undefined, 'not started for maxBytes: no cut');
+  // a failed PNG export: the read stays, no shot (get_screenshot later)
+  b.exportAsync = async () => { throw new Error('no png'); };
+  const s = await run(readBatchPayload({ page: null, names: null, skip: [] }), fig);
+  assert.deepEqual([Object.keys(s.reads), Object.keys(s.shots), s.errors], [[a.id, b.id, c.id], [a.id, c.id], {}]);
+  Object.defineProperty(b, 'layoutMode', { get() { throw new Error('boom'); } });
+  const e = await run(readBatchPayload({ page: null, names: null, skip: [] }), fig);
+  assert.deepEqual(Object.keys(e.reads), [a.id, c.id]);
+  assert.match(e.errors[b.id], /boom/);
+  assert.deepEqual(e.left, []);
+});
+
+test('readBatchPayload({ ids }): no list, no file block; an unknown node is an error', async () => {
+  const { fig, a, c } = await three();
+  const code = readBatchPayload({ ids: [c.id, a.id, '9:999'], shotScale: 1 });
+  assert.ok(!code.includes('getLocalVariablesAsync'));
+  assert.doesNotMatch(code, FORBID);
+  const r = await run(code, fig);
+  assert.deepEqual(Object.keys(r).sort(), ['errors', 'left', 'reads', 'shots', 'v']);
+  assert.deepEqual(Object.keys(r.reads), [c.id, a.id]);
+  assert.equal(r.reads[a.id].file, undefined);
+  assert.match(r.errors['9:999'], /not found/);
+});
+
+test('readBatchPayload: maxBytes counts the list and file block; the first screen always starts, its cut is named', async () => {
+  const { fig, a, b, c } = await three();
+  const head = await run(readBatchPayload({ page: null, names: null, skip: [a.id, b.id, c.id] }), fig);
+  const size = JSON.stringify({ v: 1, page: head.page, screens: head.screens, file: head.file, notes: head.notes }).length;
+  // the file block alone is close to maxBytes: one screen read, then the rest left
+  const r = await run(readBatchPayload({ page: null, names: null, skip: [], maxBytes: size + 10 }), fig);
+  assert.deepEqual(Object.keys(r.reads), [a.id]);
+  assert.deepEqual(r.left, [b.id, c.id]);
+  // over maxBytes before any screen: the first one still starts (progress)
+  const o = await run(readBatchPayload({ page: null, names: null, skip: [], maxBytes: 1 }), fig);
+  assert.deepEqual(Object.keys(o.reads), [a.id]);
+  // the first screen cut: in left and named as cut
+  const x = await run(readBatchPayload({ ids: [a.id, b.id], budgetMs: -1 }), fig);
+  assert.deepEqual([Object.keys(x.reads), x.left, x.cut], [[], [a.id, b.id], a.id]);
 });

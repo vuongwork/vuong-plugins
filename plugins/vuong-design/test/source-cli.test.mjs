@@ -257,10 +257,10 @@ function screensOf(n) {
   return { reads, list };
 }
 // a batch result: ids read (with a shot unless in noShot), left, errors; list: the list part (batch 1)
-function batch(S, { read = Object.keys(S.reads), left = [], errors = {}, noShot = [], list = true } = {}) {
+function batch(S, { read = Object.keys(S.reads), left = [], cut, errors = {}, noShot = [], list = true } = {}) {
   const pick = (f) => Object.fromEntries(read.map((id) => [id, f(id)]));
   const shots = Object.fromEntries(read.filter((id) => !noShot.includes(id)).map((id) => [id, B64]));
-  return { v: 1, ...(list ? { page: 'Screens', screens: S.list, file: FIX[0].file, notes: [] } : {}), reads: pick((id) => S.reads[id]), shots, errors, left };
+  return { v: 1, ...(list ? { page: 'Screens', screens: S.list, file: FIX[0].file, notes: [] } : {}), reads: pick((id) => S.reads[id]), shots, errors, left, ...(cut ? { cut } : {}) };
 }
 const idsOf = (F, key) => JSON.parse(readFileSync(join(F, `${key}.js`), 'utf8').match(/const todo = (\[.*\]);/)[1]);
 
@@ -327,14 +327,14 @@ test('courier batched: left screens go in src-batch-2 by ids; an error is sent a
   assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ['done', 'done', 'done', 'failed', 'done', 'done']);
 });
 
-test('courier batched: a screen left twice falls back to src-read-<k> with the next budget; a cut one gets 120 s, its old results removed', async () => {
+test('courier batched: a screen cut twice falls back to src-read-<k> with the next budget; a cut one gets 120 s, its old results removed', async () => {
   const S = screensOf(2);
   const { p, src } = project();
   const F = join(src, 'figma'), R = join(F, 'results');
   await run(['--project', p, '--route', 'courier']);
-  putPng(R, 'src-batch-1', batch(S, { read: ['10:1'], left: ['20:1'] }));
+  putPng(R, 'src-batch-1', batch(S, { read: ['10:1'], left: ['20:1'], cut: '20:1' }));
   assert.deepEqual(keysOf(await run(['--project', p, '--ingest'])), ['src-batch-2']);
-  putPng(R, 'src-batch-2', batch(S, { read: [], left: ['20:1'], list: false }));
+  putPng(R, 'src-batch-2', batch(S, { read: [], left: ['20:1'], cut: '20:1', list: false }));
   const r3 = await run(['--project', p, '--ingest']);
   assert.equal(r3.code, 0, r3.lines.join('\n'));
   assert.deepEqual(keysOf(r3), ['src-read-02']);
@@ -361,9 +361,9 @@ test('courier batched: a screen left twice falls back to src-read-<k> with the n
   const b = project();
   const FB = join(b.src, 'figma'), RB = join(FB, 'results');
   await run(['--project', b.p, '--route', 'courier']);
-  putPng(RB, 'src-batch-1', batch(S, { read: ['10:1'], left: ['20:1'] }));
+  putPng(RB, 'src-batch-1', batch(S, { read: ['10:1'], left: ['20:1'], cut: '20:1' }));
   await run(['--project', b.p, '--ingest']);
-  putPng(RB, 'src-batch-2', batch(S, { read: [], left: ['20:1'], list: false }));
+  putPng(RB, 'src-batch-2', batch(S, { read: [], left: ['20:1'], cut: '20:1', list: false }));
   await run(['--project', b.p, '--ingest']);
   for (let i = 1; i < BUDGETS.length; i++) { putPng(RB, 'src-read-02', withSum({ v: 1, id: '20:1', cut: true })); await run(['--project', b.p, '--ingest']); }
   const fin = json(join(b.src, 'read.json')).screens;
@@ -577,4 +577,31 @@ test('courier: a bad result names what to do and prints the courier line for tha
   const again = await run(['--project', p, '--ingest']);
   assert.equal(again.code, 2);
   assert.match(again.lines.join('\n'), /no courier round/);
+});
+
+test('courier batched: screens left untried (budget / maxBytes spent on others) go on in src-batch-<n> with no try counted', async () => {
+  const S = screensOf(6);
+  const ids = S.list.map((s) => s.id);
+  const { p, src } = project();
+  const F = join(src, 'figma'), R = join(F, 'results');
+  await run(['--project', p, '--route', 'courier']);
+  // three batches, each reads one or two screens and leaves the rest untried
+  putPng(R, 'src-batch-1', batch(S, { read: ids.slice(0, 2), left: ids.slice(2) }));
+  const r2 = await run(['--project', p, '--ingest']);
+  assert.deepEqual(keysOf(r2), ['src-batch-2']);
+  assert.deepEqual(idsOf(F, 'src-batch-2'), ids.slice(2));
+  putPng(R, 'src-batch-2', batch(S, { read: ids.slice(2, 3), left: ids.slice(3), list: false }));
+  const r3 = await run(['--project', p, '--ingest']);
+  assert.deepEqual(keysOf(r3), ['src-batch-3']);
+  assert.deepEqual(idsOf(F, 'src-batch-3'), ids.slice(3));
+  putPng(R, 'src-batch-3', batch(S, { read: ids.slice(3, 4), left: ids.slice(4), list: false }));
+  const r4 = await run(['--project', p, '--ingest']);
+  assert.deepEqual(keysOf(r4), ['src-batch-4']);
+  assert.deepEqual(idsOf(F, 'src-batch-4'), ids.slice(4));
+  assert.ok(!readdirSync(F).some((f) => f.startsWith('src-read-')), 'no screen read alone');
+  putPng(R, 'src-batch-4', batch(S, { read: ids.slice(4), list: false }));
+  const r5 = await run(['--project', p, '--ingest']);
+  assert.equal(r5.code, 0, r5.lines.join('\n'));
+  assert.ok(!shotLinesOf(r5).length);
+  assert.deepEqual(json(join(src, 'read.json')).screens.map((s) => s.status), ids.map(() => 'done'));
 });

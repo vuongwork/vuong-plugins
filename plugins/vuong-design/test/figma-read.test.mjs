@@ -527,11 +527,13 @@ test('readBatchPayload: budget spent -> the rest in left; maxBytes -> the rest i
     assert.ok(Object.keys(r.reads).length >= 1 && Object.keys(r.reads).length < 3, JSON.stringify(Object.keys(r.reads)));
     const all = [a.id, b.id, c.id];
     assert.deepEqual([...Object.keys(r.reads), ...r.left], all, 'a screen cut by the budget is in left, not returned');
+    assert.equal(r.cut, r.left[0], 'the screen whose read was cut is named apart (cut); the ones after it were not tried');
     for (const id of r.left) assert.equal(r.shots[id], undefined);
   } finally { Date.now = real; }
   const m = await run(readBatchPayload({ page: null, names: null, skip: [], maxBytes: 10 }), fig);
   assert.deepEqual(Object.keys(m.reads), [a.id]);
   assert.deepEqual(m.left, [b.id, c.id]);
+  assert.equal(m.cut, undefined, 'not started for maxBytes: no cut');
   // a failed PNG export: the read stays, no shot (get_screenshot later)
   b.exportAsync = async () => { throw new Error('no png'); };
   const s = await run(readBatchPayload({ page: null, names: null, skip: [] }), fig);
@@ -553,4 +555,20 @@ test('readBatchPayload({ ids }): no list, no file block; an unknown node is an e
   assert.deepEqual(Object.keys(r.reads), [c.id, a.id]);
   assert.equal(r.reads[a.id].file, undefined);
   assert.match(r.errors['9:999'], /not found/);
+});
+
+test('readBatchPayload: maxBytes counts the list and file block; the first screen always starts, its cut is named', async () => {
+  const { fig, a, b, c } = await three();
+  const head = await run(readBatchPayload({ page: null, names: null, skip: [a.id, b.id, c.id] }), fig);
+  const size = JSON.stringify({ v: 1, page: head.page, screens: head.screens, file: head.file, notes: head.notes }).length;
+  // the file block alone is close to maxBytes: one screen read, then the rest left
+  const r = await run(readBatchPayload({ page: null, names: null, skip: [], maxBytes: size + 10 }), fig);
+  assert.deepEqual(Object.keys(r.reads), [a.id]);
+  assert.deepEqual(r.left, [b.id, c.id]);
+  // over maxBytes before any screen: the first one still starts (progress)
+  const o = await run(readBatchPayload({ page: null, names: null, skip: [], maxBytes: 1 }), fig);
+  assert.deepEqual(Object.keys(o.reads), [a.id]);
+  // the first screen cut: in left and named as cut
+  const x = await run(readBatchPayload({ ids: [a.id, b.id], budgetMs: -1 }), fig);
+  assert.deepEqual([Object.keys(x.reads), x.left, x.cut], [[], [a.id, b.id], a.id]);
 });

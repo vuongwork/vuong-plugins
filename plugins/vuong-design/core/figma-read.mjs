@@ -329,8 +329,10 @@ return done({ v: 1, id: R.id, name: R.name, w: R.w, h: R.h, file, root: R.root, 
 // whose name is in names (all when names is null) and whose id is not in skip, in list order; with ids: those nodes only,
 // no list, no file block. Per screen: the read readScreenPayload(id, { file: false }) returns (same sum) and a PNG at
 // shotScale (base64), each screen in its own try/catch. No new screen starts once budgetMs is spent or the result
-// passed maxBytes; a screen cut by the budget is not returned (in left).
-// -> { v: 1, page?, screens?, file?, notes?, reads: { [id]: read }, shots: { [id]: base64 }, errors: { [id]: msg }, left: [id] }
+// (list and file block included) passed maxBytes, but the first screen always starts (each batch makes progress).
+// left = the screens not returned in order: the one whose read the budget cut (also named as `cut`, the only one that
+// was tried) and the ones after it, never started. -> { v: 1, page?, screens?, file?, notes?, reads: { [id]: read },
+// shots: { [id]: base64 }, errors: { [id]: msg }, left: [id], cut?: id }
 export function readBatchPayload({ page = null, names = null, skip = [], ids = null, budgetMs = 90000, maxBytes = 400000, shotScale = 1 } = {}) {
   const head = ids ? `const out = { v: 1 };
 const todo = ${JSON.stringify(ids.map(String))};
@@ -341,22 +343,22 @@ const todo = screens.filter((s) => (NAMES === null || NAMES.includes(s.name)) &&
 `;
   return `${HEAD}const T0 = Date.now();
 ${head}${READ_CODE}const reads = {}, shots = {}, errors = {}, left = [];
-let bytes = 0;
+let bytes = JSON.stringify(out).length, cut;
 for (let i = 0; i < todo.length; i++) {
   const id = todo[i];
   const rest = ${Number(budgetMs)} - (Date.now() - T0);
-  if (rest <= 0 || bytes > ${Number(maxBytes)}) { left.push(...todo.slice(i)); break; }
+  if (i > 0 && (rest <= 0 || bytes > ${Number(maxBytes)})) { left.push(...todo.slice(i)); break; }
   try {
     const node = await figma.getNodeByIdAsync(id);
     if (!node) throw new Error('node not found: ' + id);
     const R = await readNode(node, rest);
-    if (R.cut) { left.push(...todo.slice(i)); break; }
+    if (R.cut) { cut = id; left.push(...todo.slice(i)); break; }
     reads[id] = done(R);
     bytes += JSON.stringify(reads[id]).length;
     try { shots[id] = figma.base64Encode(await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: ${Number(shotScale)} } })); bytes += shots[id].length; } catch (e) { /* no shot: get_screenshot */ }
   } catch (e) { errors[id] = String(e && e.message || e).slice(0, 200); }
 }
-return { ...out, reads, shots, errors, left };
+return cut === undefined ? { ...out, reads, shots, errors, left } : { ...out, reads, shots, errors, left, cut };
 `;
 }
 

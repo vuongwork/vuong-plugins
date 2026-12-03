@@ -23,9 +23,9 @@
 //    src-batch-1 (figma-read readBatchPayload: the list with the file block, then the read of every screen named by
 //    source.screens (all when none) with its 1x PNG shot, in one call; skip = the node ids of the old read.json screens
 //    plan keeps). --ingest: every result is checked first (missing / hash mismatch / not a batch: named, exit 1, nothing
-//    kept); pick / plan on the list; a planned screen with a read is kept in F (read-<k>.json, shot-<k>.png); one left,
-//    in errors or missing is sent again by id in src-batch-<n+1>; left twice: alone as src-read-<k> with the next
-//    budget (30 s, then 120 s; cut at 120 s fails it); errors or missing twice: failed. A read without a (PNG) shot gets
+//    kept); pick / plan on the list; a planned screen with a read is kept in F (read-<k>.json, shot-<k>.png); one left
+//    untried (no count), cut, in errors or missing is sent again by id in src-batch-<n+1>; cut twice: alone as
+//    src-read-<k> with the next budget (30 s, then 120 s; cut at 120 s fails it); errors or missing twice: failed. A read without a (PNG) shot gets
 //    a get_screenshot line into F/shot-<k>.png (curl of the URL; 1x). When every planned screen is in, <out>/source is
 //    written as the bridge does (withFile puts the stored file block back); last lines: send F/src-clean.js (removes
 //    this read's result frames), read.json.
@@ -309,7 +309,7 @@ function need(R, key, fn = (x) => x) {
 // checked as a single read is (checkedRead: node id, hash, content-hash keys)
 function checkBatch(x, withList) {
   const obj = (y) => y && typeof y === 'object' && !Array.isArray(y);
-  if (!obj(x) || x.v !== 1 || !obj(x.reads) || !obj(x.shots) || !obj(x.errors) || !Array.isArray(x.left)) throw new Error('not a batch result ({ v: 1, reads, shots, errors, left })');
+  if (!obj(x) || x.v !== 1 || !obj(x.reads) || !obj(x.shots) || !obj(x.errors) || !Array.isArray(x.left) || (x.cut !== undefined && typeof x.cut !== 'string')) throw new Error('not a batch result ({ v: 1, reads, shots, errors, left, cut? })');
   if (withList) { checkList(x); if (!x.file || !Array.isArray(x.file.vars)) throw new Error('the screen list has no file block'); }
   for (const [id, r] of Object.entries(x.reads)) { try { checkedRead(r, { node: id }); } catch (e) { throw new Error(`read of ${id}: ${first(e)}`); } }
   return x;
@@ -355,7 +355,7 @@ function courierRound1(o) {
   const skip = keptNodes(o.dir, loadOld(o.dir), o.only);
   script(F, 'src-batch-1', readBatchPayload({ page: o.source.page ?? null, names: o.source.screens || null, skip }));
   // n: the batch out (null: none); inBatch: its k (src-batch-1: the planned screens); single: k -> BUDGETS step of a
-  // screen read alone; tries: k -> { left, error, missing } counts; have: k read (F/read-<k>.json); noShot: k without a shot
+  // screen read alone; tries: k -> { cut, error, missing } counts (a screen left untried counts nothing); have: k read (F/read-<k>.json); noShot: k without a shot
   writeJson(statePath(F), { v: 3, step: 'read', only: o.only, n: 1, inBatch: null, single: {}, tries: {}, have: [], noShot: [], failed: {} });
   return { code: 0, lines: render(courierLines(F, ['src-batch-1'], o), warns, `read.json: ${join(o.dir, 'read.json')}`) };
 }
@@ -412,10 +412,12 @@ function courierRead(o, st, old) {
     for (const k of st.inBatch) {
       const s = bySk(k), r = B.reads[s.node];
       if (r && !r.cut) { keep(k, r, B.shots[s.node]); continue; }
-      const why = B.errors[s.node] !== undefined ? 'error' : B.left.includes(s.node) || r ? 'left' : 'missing';
-      const t = st.tries[k] = st.tries[k] || { left: 0, error: 0, missing: 0 };
+      // left untried (the batch ran out of time or bytes on other screens): on in the next batch, no try counted
+      if (B.cut !== s.node && !r && B.errors[s.node] === undefined && B.left.includes(s.node)) { rerun.push(k); continue; }
+      const why = B.errors[s.node] !== undefined ? 'error' : B.cut === s.node || r ? 'cut' : 'missing';
+      const t = st.tries[k] = st.tries[k] || { cut: 0, error: 0, missing: 0 };
       if (++t[why] < 2) rerun.push(k);
-      else if (why === 'left') { st.single[k] = 1; readScript(F, s, 1); } // alone, with the next budget
+      else if (why === 'cut') { st.single[k] = 1; readScript(F, s, 1); } // alone, with the next budget
       else st.failed[k] = why === 'error' ? `Figma error: ${B.errors[s.node]}` : 'not returned by the batch read (twice)';
     }
   }

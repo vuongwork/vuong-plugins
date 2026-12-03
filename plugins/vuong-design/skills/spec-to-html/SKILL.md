@@ -5,7 +5,8 @@ description: Use when a UI spec (screens, states, components) must become one st
 
 # spec-to-html: spec -> one vd-html v1 file
 
-Input: the spec path, optionally the project's `tokens.css`, and optionally UI samples (step 0). Output: one HTML file that follows `PLUGIN/PROFILE.md`.
+Input: the spec path, optionally the project's `tokens.css` (for an app of a shared design system, the hub's
+`<hub>/tokens.css`, so its CSS variables have the hub's names), and optionally UI samples (step 0). Output: one HTML file that follows `PLUGIN/PROFILE.md`.
 `PLUGIN=${CLAUDE_PLUGIN_ROOT}`. Pass paths between steps, never HTML bodies.
 
 ## Model
@@ -48,7 +49,9 @@ missing, the fix is `npx playwright install chromium`, once per machine; if that
      deviations from the sample as comment lines: a font not in Figma (the replacement from `core/font-map.mjs`), a style
      PROFILE forbids and what replaces it, main vs extra conflicts (main wins). A dark palette is only noted (dark pages
      are `themes` in `vd-project.json`).
-   - `tokens.css` given: use it as is, in the `:root` block. Do not invent tokens.
+   - `tokens.css` given: use it as is, in the `:root` block. Do not invent tokens. An app whose project has `shared`
+     takes the hub's `tokens.css` (the shared tokens) and adds only what the spec needs beyond it, with the same
+     prefixes; a value it wants different is kept under the hub's variable name and decided on the shared review page.
    - None: decide the tokens first, as a short table (color roles, space scale 4/8/12/16/20/24/32, radii, font sizes with
      integer line-heights, shadows), then write them as `--color-*`, `--space-*`, `--radius-*`, `--font-*`, `--size-*`,
      `--shadow-*`.

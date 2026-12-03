@@ -1030,3 +1030,245 @@ test('figma.mjs plan | serve | check --project with a Figma source: exit 2 and t
     assert.equal(lines.join('\n'), FIGMA_SENTENCE);
   }
 });
+
+test('readProject: shared and app', () => {
+  const d = tmp();
+  const p = readProject(put(d, 'p.json', { version: 1, html: 'a', shared: '../ds-shared', app: 'A2' }));
+  assert.equal(p.shared, join(dirname(d), 'ds-shared'));
+  assert.equal(p.app, 'A2');
+});
+
+test('readProject: shared without app is refused', () => {
+  const d = tmp();
+  assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', shared: 'ds' })), /"app" is required with "shared" \(a short code such as A2\)/);
+});
+
+test('readProject: bad app code', () => {
+  const d = tmp();
+  for (const app of ['a 2', '2A', 'ABCDEFGHI']) {
+    assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', app })), /"app" must be a letter then letters or digits, at most 8 characters/, app);
+  }
+});
+
+test('readProject: figma.cmpPage and figma.plan', () => {
+  const d = tmp();
+  const p = readProject(put(d, 'p.json', { version: 1, html: 'a', figma: { out: 'f', page: 'Screens', cmpPage: 'Components A2', plan: 'professional' } }));
+  assert.equal(p.figma.cmpPage, 'Components A2');
+  assert.equal(p.figma.plan, 'professional');
+  assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', figma: { plan: 'pro' } })), /"figma.plan" must be "starter" or "professional" or "organization" or "enterprise"/);
+  assert.throws(() => readProject(put(d, 'p.json', { version: 1, html: 'a', figma: { page: 'X', cmpPage: 'X' } })), /"figma.cmpPage" must differ from "figma.page"/);
+});
+
+test('next: plan command carries --cmp-page from the project', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const plain = nextSteps(s.project()).next.cmd;
+  assert.doesNotMatch(plain, /--cmp-page/);
+  const cp = readProject(put(s.d, 'pcmp.json', { version: 1, html: 'ui.html', out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', figma: { out: 'fig', file: 'Design', cmpPage: 'Components A2' } }));
+  const n = nextSteps(cp).next;
+  assert.equal(n.id, 'figma-plan');
+  assert.ok(n.cmd.includes(' --cmp-page "Components A2"') || n.cmd.includes(" --cmp-page 'Components A2'"), n.cmd);
+});
+
+// ---- plan 14 Task 11: the shared design system step -----------------------------------------------------------------
+
+const VDX = 'vuong-design';
+const hcol = (hex) => ({ $type: 'color', $value: { colorSpace: 'srgb', hex, alpha: 1 }, $extensions: { [VDX]: { src: 'shared' } } });
+const hrole = (alias, ext = {}) => ({ $type: 'color', $value: `{${alias}}`, $extensions: { [VDX]: ext } });
+// the hub of A1 (role.color-primary -> c01, role.color-surface -> c02) and an app A2 whose ds made both roles shared
+const hubTokens = (primary = '#1a73e8') => ({
+  primitive: { color: { c01: hcol(primary), c02: hcol('#ffffff') } },
+  role: { 'color-primary': hrole('primitive.color.c01', { var: '--color-primary', src: 'shared' }), 'color-surface': hrole('primitive.color.c02', { var: '--color-surface', src: 'shared' }) },
+  component: {},
+});
+async function sharedStage({ uses = ['primitive.color.c01', 'primitive.color.c02', 'role.color-primary', 'role.color-surface'] } = {}) {
+  const { writeHub } = await import('../core/hub.mjs');
+  const s = stage();
+  const hubDir = join(s.d, 'hub');
+  writeHub(hubDir, {
+    'vd-shared.json': JSON.stringify({ version: 1, figma: { mode: 'file' } }),
+    'tokens.json': JSON.stringify(hubTokens()),
+    'apps.json': JSON.stringify({ v: 1, apps: [{ app: 'A2', project: '../ps.json', uses: { tokens: uses, components: [] } }] }),
+  }, { expectSig: 'empty', by: 'A1' });
+  age(join(hubDir, 'hub.lock'), 1500);
+  const path = put(s.d, 'ps.json', { version: 1, html: 'ui.html', out: 'ds', rules: 'vd-rules.json', allowlist: 'vd-allowlist.json', shared: 'hub', app: 'A2', figma: { out: 'fig', file: 'Design' } });
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'tokens.json', hubTokens()), 2000);
+  return { ...s, hubDir, path, writeHub, project: () => readProject(path) };
+}
+const ids = (r) => r.steps.map((x) => x.id);
+
+test('next: no shared: the steps are as in 0.11.1', () => {
+  const s = stage();
+  ds(s.out, [screen(true)]);
+  age(put(s.out, 'components.json', { components: [] }), 2500);
+  const r = nextSteps(s.project());
+  assert.deepEqual(ids(r), ['html', 'ds', 'questions', 'approve', 'components', 'states', 'ids', 'figma-plan']);
+  assert.equal(r.next.id, 'figma-plan');
+});
+
+test('next: shared: compare not run -> shared.mjs; open Different -> answer.mjs --shared; done -> components', async () => {
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  const s = await sharedStage();
+  let r = nextSteps(s.project());
+  assert.deepEqual(ids(r), ['html', 'ds', 'questions', 'approve', 'shared']);
+  assert.equal(r.next.id, 'shared');
+  assert.match(r.next.cmd, /shared\.mjs"? --project/);
+  assert.match(r.steps.at(-1).note, /not compared yet/);
+  // compared: one Different item without a choice
+  const sig = (await import('../core/hub.mjs')).hubSig(s.hubDir);
+  const diff = { id: 'role:role.color-primary', kind: 'role', group: 'diff', name: 'role.color-primary', app: '#1565c0', hub: '#1a73e8' };
+  const same = { id: 'role:role.color-surface', kind: 'role', group: 'same', name: 'role.color-surface', app: '#ffffff', hub: '#ffffff' };
+  age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: sig, items: [diff, same], open: 2 }), 2500);
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'shared');
+  assert.match(r.next.cmd, /answer\.mjs"? --project .* --shared$/);
+  // final fix I6: as the page counts: the Different item is to decide, the Same one (a default, never saved) to confirm
+  assert.match(r.next.why, /1 item to decide, 1 to confirm/);
+  assert.match(r.steps.at(-1).note, /1 item to decide, 1 to confirm/);
+  // an older compare than the ds run: compare again
+  age(join(s.out, 'shared.json'), 1900);
+  assert.match(nextSteps(s.project()).next.cmd, /shared\.mjs"? --project/);
+  age(join(s.out, 'shared.json'), 2500);
+  // the page saved the choices: role.color-primary is kept for this app while ds made it shared: ds again
+  writeChoices(join(s.d, CHOICES_FILE), { choices: { [diff.id]: choiceRecord(diff, 'private'), [same.id]: choiceRecord(same, 'shared') } });
+  age(join(s.d, CHOICES_FILE), 2600);
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'ds');
+  assert.match(r.next.why, /the shared choices changed: role:role\.color-primary/);
+  // ds ran with the choice (the role is the app's own): the compare is older than ds, and older than the choices
+  const own = hubTokens('#1565c0');
+  own.role['color-primary'].$extensions[VDX].src = 'A2';
+  age(put(s.out, 'tokens.json', own), 2000);
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'shared', r.next.why);
+  assert.match(r.next.cmd, /shared\.mjs"? --project/);
+  assert.match(r.next.why, /choices saved on the review page/);
+  // compared again: nothing open, the step is done and the components come next
+  age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: sig, items: [diff, same], open: 0 }), 2700);
+  r = nextSteps(s.project());
+  assert.deepEqual(ids(r), ['html', 'ds', 'questions', 'approve', 'shared', 'components']);
+  assert.equal(r.steps.find((x) => x.id === 'shared').done, true);
+  assert.equal(r.next.id, 'components');
+});
+
+test('next: the hub changed an item this app uses -> ds again; an item it does not use -> nothing to do', async () => {
+  const { hubSig } = await import('../core/hub.mjs');
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  const same = (n, v) => ({ id: `role:role.${n}`, kind: 'role', group: 'same', name: `role.${n}`, app: v, hub: v });
+  const prim = (n, v) => ({ id: `primitive:color:${v}`, kind: 'primitive', group: 'same', name: `primitive.color.${n}`, app: v, hub: v });
+  const items = [prim('c01', '#1a73e8'), prim('c02', '#ffffff'), same('color-primary', '#1a73e8'), same('color-surface', '#ffffff')];
+  const done = async (s) => {
+    writeChoices(join(s.d, CHOICES_FILE), { choices: Object.fromEntries(items.map((i) => [i.id, choiceRecord(i, 'shared')])) });
+    age(join(s.d, CHOICES_FILE), 2400);
+    age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: hubSig(s.hubDir), items, open: 0 }), 2500);
+    assert.equal(nextSteps(s.project()).next.id, 'components');
+  };
+  // A1 edits role.color-primary (used by A2): ds of A2 is out of date, the note names who changed it
+  const s = await sharedStage();
+  await done(s);
+  s.writeHub(s.hubDir, { 'tokens.json': JSON.stringify(hubTokens('#1565c0')) }, { expectSig: hubSig(s.hubDir), by: 'A1' });
+  let r = nextSteps(s.project());
+  assert.equal(r.next.id, 'ds', r.next.why);
+  assert.match(r.next.cmd, /ds\.mjs"? --project/);
+  assert.match(r.next.why, /the shared design system changed \(by A1\)/);
+  assert.match(r.next.why, /role\.color-primary/);
+  // the same edit seen by an app that uses only role.color-surface: up to date, nothing to do
+  const t = await sharedStage({ uses: ['primitive.color.c02', 'role.color-surface'] });
+  const own = hubTokens();
+  delete own.role['color-primary']; delete own.primitive.color.c01;
+  age(put(t.out, 'tokens.json', own), 2000);
+  await done(t);
+  t.writeHub(t.hubDir, { 'tokens.json': JSON.stringify(hubTokens('#1565c0')) }, { expectSig: hubSig(t.hubDir), by: 'A1' });
+  r = nextSteps(t.project());
+  assert.equal(r.steps.find((x) => x.id === 'ds').done, true, JSON.stringify(r));
+  assert.equal(r.steps.find((x) => x.id === 'shared').done, true);
+  assert.match(r.steps.find((x) => x.id === 'shared').note, /nothing this app uses/);
+  assert.equal(r.next.id, 'components');
+});
+
+test('fix round 1: the hub changed an item this app uses (themes): judged against the hub values of the last compare', async () => {
+  const { hubSig } = await import('../core/hub.mjs');
+  const { main: sharedMain } = await import('../core/shared.mjs');
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  // hub: role.color-primary with Dark #8ab4f8, role.color-surface; app A2 uses both, has its own Dark page with the
+  // same Dark value (ds writes no themes ext for a mode the app has itself)
+  const themed = (dark = '#8ab4f8', surface = '#ffffff') => {
+    const t = hubTokens();
+    t.primitive.color.c02 = hcol(surface);
+    t.role['color-primary'].$extensions[VDX].themes = { Dark: dark };
+    return t;
+  };
+  // the merged tokens.json ds writes: the used tokens shared, the others the app's own
+  const appToks = (uses) => {
+    const t = hubTokens();
+    for (const p of ['primitive.color.c01', 'primitive.color.c02', 'role.color-primary', 'role.color-surface']) if (!uses.includes(p)) p.split('.').reduce((g, k) => g[k], t).$extensions[VDX].src = 'A2';
+    return t;
+  };
+  const step = (r, id) => r.steps.find((x) => x.id === id);
+  const setup = async (uses) => {
+    const s = await sharedStage({ uses });
+    s.writeHub(s.hubDir, { 'tokens.json': JSON.stringify(themed()) }, { expectSig: hubSig(s.hubDir), by: 'A1' });
+    age(join(s.hubDir, 'hub.lock'), 1500);
+    put(s.d, 'dark.html', '<style>:root { --color-primary: #8ab4f8; }</style>');
+    age(join(s.d, 'dark.html'), 1000);
+    const pj = JSON.parse(readFileSync(s.path, 'utf8'));
+    put(s.d, 'ps.json', { ...pj, themes: { Dark: 'dark.html' } });
+    age(put(s.out, 'tokens.json', appToks(uses)), 2000);
+    put(s.out, 'token-map.json', {});
+    age(put(s.out, 'components.json', { components: [] }), 2100);
+    // the real compare (shared.mjs), every item recorded "shared"
+    const lines = [];
+    assert.equal(await sharedMain(['--project', s.path], { log: (x) => lines.push(x), err: (x) => lines.push(x) }), 0, lines.join('\n'));
+    const sj = JSON.parse(readFileSync(join(s.out, 'shared.json'), 'utf8'));
+    writeChoices(join(s.d, CHOICES_FILE), { choices: Object.fromEntries(sj.items.map((i) => [i.id, choiceRecord(i, uses.includes(i.name) ? 'shared' : 'private')])) });
+    age(join(s.d, CHOICES_FILE), 2400);
+    age(join(s.out, 'shared.json'), 2500);
+    const r0 = nextSteps(s.project());
+    assert.ok(step(r0, 'ds').done && step(r0, 'shared').done, JSON.stringify(r0.next));
+    return s;
+  };
+  const all = ['primitive.color.c01', 'primitive.color.c02', 'role.color-primary', 'role.color-surface'];
+  // (a) a hub write that changes nothing this app uses: up to date
+  let s = await setup(all);
+  s.writeHub(s.hubDir, { 'vd-shared.json': JSON.stringify({ version: 1, about: 'x', figma: { mode: 'file' } }) }, { expectSig: hubSig(s.hubDir), by: 'A3' });
+  let r = nextSteps(s.project());
+  assert.equal(step(r, 'ds').done, true, JSON.stringify(r.next));
+  assert.equal(step(r, 'shared').done, true, JSON.stringify(r.next));
+  // (b) another app edits only the Dark value of role.color-primary: ds again, naming that role
+  s = await setup(all);
+  s.writeHub(s.hubDir, { 'tokens.json': JSON.stringify(themed('#99ccff')) }, { expectSig: hubSig(s.hubDir), by: 'A3' });
+  r = nextSteps(s.project());
+  assert.equal(r.next.id, 'ds');
+  assert.match(r.next.why, /changed \(by A3\): role\.color-primary$/);
+  // (c) the hub changes a role this app does not use: up to date
+  s = await setup(['primitive.color.c01', 'role.color-primary']);
+  const t = themed();
+  t.role['color-surface'].$value = '{primitive.color.c03}';
+  t.primitive.color.c03 = hcol('#fafafa');
+  s.writeHub(s.hubDir, { 'tokens.json': JSON.stringify(t) }, { expectSig: hubSig(s.hubDir), by: 'A3' });
+  r = nextSteps(s.project());
+  assert.equal(step(r, 'ds').done, true, JSON.stringify(r.next));
+  assert.equal(step(r, 'shared').done, true, JSON.stringify(r.next));
+});
+
+test('final fix I6: the shared step waits for one Submit (the choices file) even with nothing to decide; then defaults are enough', async () => {
+  const { hubSig } = await import('../core/hub.mjs');
+  const { choiceRecord, writeChoices, CHOICES_FILE } = await import('../core/hub-choices.mjs');
+  const s = await sharedStage();
+  const same = { id: 'role:role.color-surface', kind: 'role', group: 'same', name: 'role.color-surface', app: '#ffffff', hub: '#ffffff' };
+  const neu = { id: 'role:role.ink', kind: 'role', group: 'new', name: 'role.ink', app: '#222222', hub: null };
+  age(put(s.out, 'shared.json', { v: 1, app: 'A2', hub: hubSig(s.hubDir), items: [same, neu], decide: 0, confirm: 2 }), 2500);
+  let r = nextSteps(s.project());
+  assert.equal(r.next.id, 'shared');
+  assert.match(r.next.cmd, /answer\.mjs"? --project .* --shared$/);
+  assert.match(r.next.why, /0 items to decide, 2 to confirm/);
+  assert.match(r.next.why, /Submit once/);
+  // saved once (only the Same item recorded): the New item keeps its default, the step is done
+  writeChoices(join(s.d, CHOICES_FILE), { choices: { [same.id]: choiceRecord(same, 'shared') } });
+  age(join(s.d, CHOICES_FILE), 2400);
+  r = nextSteps(s.project());
+  assert.equal(r.steps.find((x) => x.id === 'shared').done, true, JSON.stringify(r.next));
+  assert.match(r.steps.find((x) => x.id === 'shared').note, /1 to confirm/);
+});

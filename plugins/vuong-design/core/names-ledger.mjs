@@ -13,15 +13,20 @@
 //    c99 is written c100.
 //
 // emptyLedger() -> a ledger with nothing issued.
-// issueNames(ledger, cat, keys) -> { ledger (a new object; the input is not changed), numbers: [n per key], width }
+// issueNames(ledger, cat, keys, { by, at } = {}) -> { ledger (a new object; the input is not changed), numbers: [n per key], width }
 //   keys in the order new numbers are given (0.11.0: uses descending, then value). A key in the ledger keeps its
 //   number; a new key gets `next`. A key twice in `keys` gets a new number the second time (not recorded).
+//   With `by` (the app code that issues) each key that gets a new number also gets meta[cat][key] = { by, at } (the
+//   shared-DS hub ledger: who added a name and when; `at` is the caller's date text); a key already in the ledger keeps
+//   its meta. Without `by` the ledger has no `meta` key (an app ledger stays byte-equal to 0.11.1).
 // formatName(prefix, n, width) -> 'c07'
 // seedLedger(entries) -> ledger from earlier names: entries = [{ cat, key, name }] (name 'c07'). Width = the shortest
 //   digit count among the names of a category; next = the highest number + 1. Names that do not read as <prefix><digits>
 //   and a key or number met twice (the first in entry order wins) are skipped.
+// Optional meta: { color?: { <value key>: { by, at } }, shadow?: ... } (strings). A meta key without a number is an error.
 // checkLedger(x, where) -> the ledger, or throws an Error naming `where` and the fault.
-// ledgerJson(ledger) -> deterministic text (keys of each category by number, trailing newline).
+// ledgerJson(ledger) -> deterministic text (keys of each category by number, `meta` last and only
+//   when present, trailing newline).
 // readLedger(path) -> ledger | null (no file); throws on a bad file. writeLedger(path, ledger) -> true when written
 //   (a file whose bytes would not change is left alone).
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -35,12 +40,14 @@ export function emptyLedger() {
   return { v: 1, color: {}, shadow: {}, next: { color: 1, shadow: 1 }, width: {} };
 }
 
+const cloneMeta = (m) => Object.fromEntries(LEDGER_CATS.filter((c) => m[c]).map((c) =>
+  [c, Object.fromEntries(Object.entries(m[c]).map(([k, v]) => [k, { ...v }]))]));
 const clone = (l) => ({ v: 1, ...Object.fromEntries(LEDGER_CATS.map((c) => [c, { ...(l[c] || {}) }])),
-  next: { ...(l.next || {}) }, width: { ...(l.width || {}) } });
+  next: { ...(l.next || {}) }, width: { ...(l.width || {}) }, ...(l.meta ? { meta: cloneMeta(l.meta) } : {}) });
 
 export const formatName = (prefix, n, width) => `${prefix}${String(n).padStart(width, '0')}`;
 
-export function issueNames(ledger, cat, keys) {
+export function issueNames(ledger, cat, keys, { by, at } = {}) {
   const l = clone(ledger || emptyLedger());
   const book = l[cat] || (l[cat] = {});
   if (l.width[cat] === undefined && keys.length) l.width[cat] = Math.max(2, String(keys.length).length);
@@ -50,7 +57,13 @@ export function issueNames(ledger, cat, keys) {
     let n = book[k];
     if (n === undefined || used.has(n)) {
       n = next++;
-      if (book[k] === undefined) book[k] = n;
+      if (book[k] === undefined) {
+        book[k] = n;
+        if (by !== undefined) {
+          const m = l.meta || (l.meta = {});
+          (m[cat] || (m[cat] = {}))[k] = { by, at };
+        }
+      }
     }
     used.add(n); numbers.push(n);
   }
@@ -96,6 +109,17 @@ export function checkLedger(x, where = 'names ledger') {
     if (next !== undefined && (!isNum(next) || next <= Math.max(0, ...seen.keys()))) bad(`next.${cat} must be above every ${cat} number`);
     if (width !== undefined && (!isNum(width) || width > 9)) bad(`width.${cat} must be a whole number from 1 to 9`);
   }
+  if (x.meta !== undefined) {
+    if (!isObj(x.meta)) bad('"meta" must be an object');
+    for (const cat of LEDGER_CATS) {
+      const m = x.meta[cat] ?? {};
+      if (!isObj(m)) bad(`meta.${cat} must be an object of { value key: { by, at } }`);
+      for (const [k, v] of Object.entries(m)) {
+        if (!isObj(x[cat] ?? {}) || (x[cat] ?? {})[k] === undefined) bad(`meta.${cat} "${k}" has no number in ${cat}`);
+        if (!isObj(v) || typeof v.by !== 'string' || typeof v.at !== 'string') bad(`meta.${cat} "${k}" must be { by: string, at: string }`);
+      }
+    }
+  }
   return clone(x);
 }
 
@@ -105,6 +129,14 @@ export function ledgerJson(ledger) {
   for (const cat of LEDGER_CATS) out[cat] = Object.fromEntries(Object.entries(l[cat]).sort((a, b) => a[1] - b[1]));
   out.next = Object.fromEntries(LEDGER_CATS.filter((c) => l.next[c] !== undefined).map((c) => [c, l.next[c]]));
   out.width = Object.fromEntries(LEDGER_CATS.filter((c) => l.width[c] !== undefined).map((c) => [c, l.width[c]]));
+  if (l.meta) {
+    const meta = {};
+    for (const cat of LEDGER_CATS) {
+      const keys = Object.keys(l.meta[cat] || {}).sort((a, b) => (l[cat][a] ?? 0) - (l[cat][b] ?? 0));
+      if (keys.length) meta[cat] = Object.fromEntries(keys.map((k) => [k, l.meta[cat][k]]));
+    }
+    if (Object.keys(meta).length) out.meta = meta;
+  }
   return `${JSON.stringify(out, null, 1)}\n`;
 }
 

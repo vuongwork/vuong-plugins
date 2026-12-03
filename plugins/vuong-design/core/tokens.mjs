@@ -81,6 +81,17 @@
 //    name = the token path without its tier, '.' -> '-', camelCase -> kebab-case. Typography is a `font` shorthand
 //    of the primitive variables (letter spacing and transform are not part of it).
 //  - warnings: [{ code, path?, message }] sorted by code then path.
+//  - shared (plan 14, decision G, R14-5; only for an app with a shared design system; null = the 0.11.1 output):
+//    { app, paths: { [path after the names file]: hub path }, themes?: { [hub path]: { mode: hex } } }. A token in
+//    `paths` takes the hub path and $extensions src 'shared' (plus `themes` when given: the hub themes the app lacks);
+//    every other token is private, src = app: a primitive gets the app segment after the tier (primitive.color.c01 ->
+//    primitive.A2.color.c01, its app ledger number kept), a role keeps its path. Aliases, css and map follow. Two tokens
+//    on one path, or a token and a group on one path, throw. tokenMap takes the same option.
+//    values?: { [hub role path]: hub primitive path }: that role aliases the hub primitive instead of the app's (the hub
+//    value wins where no normalisation entry can apply it: typography, shadow); inject?: { [path]: hub token }: hub tokens
+//    added (src 'shared', css line with primitiveCss) unless a token of that path is already there. own?: { [hub role
+//    path]: { appValue?, appThemes? } }: a role the hub won keeps the app's own value (and own theme values) in its
+//    $extensions, so the shared step compares the same app side as ds (hub-compare.mjs).
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
 import { emptyLedger, issueNames, formatName, seedLedger } from './names-ledger.mjs';
@@ -232,8 +243,8 @@ const CAT_ORDER = ['color', 'space', 'size', 'radius', 'border', 'shadow', 'opac
   'font.lineHeight', 'font.letterSpacing', 'typography'];
 
 // per-node token map (see the header); `tokens` must be the tokens built from the same inv, entries and names
-export function tokenMap(inv, tokens, entries = [], names = {}, { ledger = null } = {}) {
-  const built = buildTokens(inv, entries, names, { ledger });
+export function tokenMap(inv, tokens, entries = [], names = {}, { ledger = null, shared = null } = {}) {
+  const built = buildTokens(inv, entries, names, { ledger, shared });
   if (JSON.stringify(built.tokens) !== JSON.stringify(tokens)) throw new Error('tokenMap: tokens do not come from this inventory, entries, names and name ledger');
   const ask = entryIndex(entries, ['ask']);
   const asked = (u) => {
@@ -322,7 +333,31 @@ export function ledgerFromTokens(tokens, names = {}) {
   return seedLedger(out);
 }
 
-export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {}) {
+// plan 14: the CSS value of a DTCG token as written in a tokens.json (hub-apply.mjs hubCss and the hub tokens of a merged
+// tokens.json); null when it has none. aliasPath('{a.b}') -> 'a.b' | null.
+const cssColorOf = (c) => (c && typeof c === 'object' && typeof c.hex === 'string' ? toHex({ ...parseColor(c.hex), a: c.alpha ?? 1 }) : String(c));
+const cssDimOf = (d) => (d && typeof d === 'object' ? `${d.value}${d.unit || 'px'}` : String(d));
+const cssShadowOf = (v) => (Array.isArray(v) ? v : [v]).map((l) => `${l.inset ? 'inset ' : ''}${cssDimOf(l.offsetX)} ${cssDimOf(l.offsetY)} ${cssDimOf(l.blur)} ${cssDimOf(l.spread)} ${cssColorOf(l.color)}`).join(', ');
+export const aliasPath = (v) => { const m = typeof v === 'string' ? /^\{([^}]+)\}$/.exec(v) : null; return m ? m[1] : null; };
+
+export function primitiveCss(path, t) {
+  const v = t.$value, e = (t.$extensions && t.$extensions[VD]) || {}, var_ = (p) => `var(${cssVarName(p)})`;
+  switch (t.$type) {
+    case 'color': return cssColorOf(v);
+    case 'dimension': return cssDimOf(v);
+    case 'number': case 'fontWeight': return String(v);
+    case 'fontFamily': return `"${String(v).replace(/"/g, '\\"')}"`;
+    case 'shadow': return typeof e.raw === 'string' ? e.raw : cssShadowOf(v);
+    case 'typography': {
+      const w = aliasPath(v.fontWeight), s = aliasPath(v.fontSize), f = aliasPath(v.fontFamily), lh = e.lineHeightToken;
+      if (!w || !s || !f || !lh) return null;
+      return `${e.fontStyle && e.fontStyle !== 'normal' ? `${e.fontStyle} ` : ''}${var_(w)} ${var_(s)}/${var_(lh)} ${var_(f)}`;
+    }
+    default: return typeof v === 'string' ? v : null;
+  }
+}
+
+export function buildTokens(inv, entries = [], names = {}, { ledger = null, shared = null } = {}) {
   let led = ledger || emptyLedger();
   const idx = entryIndex(entries);
   const warnings = [];
@@ -556,7 +591,22 @@ export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {
   const { rename, errors, warnings: nw } = validateNames(names || {}, reg.map((t) => ({ path: t.path, named: t.named })));
   if (errors.length) throw new Error(`names: ${errors.join('; ')}`);
   warnings.push(...nw);
-  const fin = (p) => rename.get(p) ?? p;
+  const finNames = (p) => rename.get(p) ?? p;
+  // plan 14 (decision G, R14-5): merged names of an app with a shared design system, on top of the names file
+  const priv = (p) => (p.startsWith('primitive.') ? `primitive.${shared.app}.${p.slice('primitive.'.length)}` : p);
+  const sharedTo = shared ? new Map(Object.entries(shared.paths || {})) : null;
+  const fin = shared ? (p) => { const q = finNames(p); return sharedTo.get(q) ?? priv(q); } : finNames;
+  if (shared) {
+    const owner = new Map();
+    for (const t of reg) {
+      const q = fin(t.path);
+      if (owner.has(q)) throw new Error(`shared: "${owner.get(q)}" and "${t.path}" would both be named "${q}"`);
+      owner.set(q, t.path);
+    }
+    const all = [...owner.keys()].sort(cmpStr);
+    for (let i = 0; i + 1 < all.length; i++) if (all[i + 1].startsWith(`${all[i]}.`)) throw new Error(`shared: "${all[i]}" would be both a token and the group of "${all[i + 1]}"`);
+  }
+  const sharedSet = shared ? new Set(sharedTo.values()) : null;
   const resolveAliases = (v) => {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       if (typeof v.alias === 'string' && Object.keys(v).length === 1) return `{${fin(v.alias)}}`;
@@ -575,8 +625,26 @@ export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {
     if (t.$type) o.$type = t.$type;
     o.$value = resolveAliases(t.$value);
     o.$description = t.$description;
-    o.$extensions = { [VD]: t.ext };
+    if (shared) {
+      const q = fin(t.path), th = shared.themes && shared.themes[q], own = (shared.own && shared.own[q]) || {};
+      if (shared.values && shared.values[q]) o.$value = `{${shared.values[q]}}`;
+      o.$extensions = { [VD]: { ...t.ext, ...(th && Object.keys(th).length ? { themes: { ...th } } : {}),
+        ...(own.appValue !== undefined ? { appValue: own.appValue } : {}), ...(own.appThemes ? { appThemes: { ...own.appThemes } } : {}),
+        src: sharedSet.has(q) ? 'shared' : shared.app } };
+    } else o.$extensions = { [VD]: t.ext };
     g[segs[segs.length - 1]] = o;
+  }
+  // plan 14: hub tokens a shared role now aliases (the hub value written into the merged token), when not there yet
+  const injected = [];
+  for (const [p, tok] of Object.entries((shared && shared.inject) || {}).sort((a, b) => cmpStr(a[0], b[0]))) {
+    const segs = p.split('.');
+    let g = tokens, clash = false;
+    for (const s of segs.slice(0, -1)) { g = (g[s] ||= {}); if ('$value' in g) clash = true; }
+    if (clash || (g[segs[segs.length - 1]] && '$value' in g[segs[segs.length - 1]])) { if (clash) throw new Error(`shared: hub token "${p}" lies under a token of this app`); continue; }
+    if (g[segs[segs.length - 1]]) throw new Error(`shared: hub token "${p}" would be a group of this app`);
+    const e = (tok.$extensions && tok.$extensions[VD]) || {};
+    g[segs[segs.length - 1]] = { ...JSON.parse(JSON.stringify(tok)), $extensions: { [VD]: { ...e, src: 'shared' } } };
+    injected.push(p);
   }
 
   // ---- map ----
@@ -597,9 +665,14 @@ export function buildTokens(inv, entries = [], names = {}, { ledger = null } = {
       lines.push(`  ${cssName(t.path)}: ${cp.style !== 'normal' ? cp.style + ' ' : ''}${v(cp.weight)} ${v(cp.size)}/${v(cp.lineHeight)} ${v(cp.family)};`);
     } else lines.push(`  ${cssName(t.path)}: ${t.css};`);
   }
+  for (const p of injected) {
+    const c = primitiveCss(p, p.split('.').reduce((g, k) => g[k], tokens));
+    if (c !== null) lines.push(`  ${cssVarName(p)}: ${c};`);
+  }
   for (const t of reg) {
     if (!t.path.startsWith('role.')) continue;
-    lines.push(`  --role-${cssName(t.path).slice(2)}: var(${cssName(t.$value.alias)});`);
+    const ov = shared && shared.values && shared.values[fin(t.path)];
+    lines.push(`  --role-${cssName(t.path).slice(2)}: var(${ov ? cssVarName(ov) : cssName(t.$value.alias)});`);
   }
   const css = `:root {\n${lines.join('\n')}\n}\n`;
 

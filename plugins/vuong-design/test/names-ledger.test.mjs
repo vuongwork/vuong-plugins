@@ -57,3 +57,35 @@ test('checkLedger / readLedger / writeLedger: faults named; deterministic text; 
   assert.throws(() => readLedger(p), /names ledger .*not valid JSON/);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('issueNames with by/at: meta only for the keys that got a new number', () => {
+  const l0 = issueNames(emptyLedger(), 'color', ['#1a73e8']).ledger;
+  const r = issueNames(l0, 'color', ['#1a73e8', '#000000'], { by: 'A2', at: '2026-12-03' });
+  assert.deepEqual(r.numbers, [1, 2]);
+  assert.deepEqual(r.ledger.meta, { color: { '#000000': { by: 'A2', at: '2026-12-03' } } });
+  assert.equal(l0.meta, undefined);
+  const r2 = issueNames(r.ledger, 'color', ['#000000', '#ffffff'], { by: 'A3', at: '2026-12-04' });
+  assert.deepEqual(r2.ledger.meta.color, { '#000000': { by: 'A2', at: '2026-12-03' }, '#ffffff': { by: 'A3', at: '2026-12-04' } });
+  assert.deepEqual(r.ledger.meta.color, { '#000000': { by: 'A2', at: '2026-12-03' } });
+});
+
+test('issueNames without by: no meta key; ledgerJson byte-equal to the 0.11.1 text', () => {
+  const l = issueNames(issueNames(emptyLedger(), 'color', ['#bb0000', '#0000bb']).ledger, 'shadow', ['s'], {}).ledger;
+  assert.equal('meta' in l, false);
+  assert.equal(ledgerJson(l), '{\n "v": 1,\n "color": {\n  "#bb0000": 1,\n  "#0000bb": 2\n },\n "shadow": {\n  "s": 1\n },\n "next": {\n  "color": 3,\n  "shadow": 2\n },\n "width": {\n  "color": 2,\n  "shadow": 2\n }\n}\n');
+});
+
+test('checkLedger: meta for a key without a number is an error naming the key', () => {
+  assert.throws(() => checkLedger({ v: 1, color: { a: 1 }, meta: { color: { zz: { by: 'A1', at: 'd' } } } }, 'f'), /f: .*meta.*color.*"zz"/);
+  assert.throws(() => checkLedger({ v: 1, color: { a: 1 }, meta: { color: { a: { by: 1, at: 'd' } } } }, 'f'), /meta/);
+  assert.doesNotThrow(() => checkLedger({ v: 1, color: { a: 1 }, meta: { color: { a: { by: 'A1', at: 'd' } } } }, 'f'));
+});
+
+test('ledgerJson with meta: deterministic, meta last, keys in number order', () => {
+  let l = issueNames(emptyLedger(), 'color', ['#b', '#a'], { by: 'A1', at: 'd1' }).ledger;
+  l = issueNames(l, 'color', ['#c'], { by: 'A2', at: 'd2' }).ledger;
+  const j = JSON.parse(ledgerJson(l));
+  assert.deepEqual(Object.keys(j), ['v', 'color', 'shadow', 'next', 'width', 'meta']);
+  assert.deepEqual(Object.keys(j.meta.color), ['#b', '#a', '#c']);
+  assert.equal(ledgerJson(checkLedger(j, 'f')), ledgerJson(l));
+});

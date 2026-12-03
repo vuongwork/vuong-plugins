@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>app1</title>
+<style>
+  :root { --color-primary: #1a73e8; --color-surface: #ffffff; --color-ink: #222222; --color-on-primary: #ffffff;
+    --space-2: 8px; --space-4: 16px; --radius-2: 8px; --font-size-body: 14px; --font-size-label: 12px; }
+  body { margin: 0; font-family: Georgia, serif; }
+  .scr { width: 360px; height: 480px; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); box-sizing: border-box; background: var(--color-surface); }
+  .card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border-radius: var(--radius-2); background: var(--color-surface); }
+  .title { margin: 0; font-size: var(--font-size-body); line-height: 20px; color: var(--color-ink); }
+  .note { margin: 0; font-size: var(--font-size-label); line-height: 16px; color: var(--color-ink); }
+  .btn { display: flex; align-self: flex-start; padding: var(--space-2) var(--space-4); border-radius: var(--radius-2); background: var(--color-primary); }
+  .lbl { font-size: var(--font-size-body); line-height: 20px; color: var(--color-on-primary); }
+</style>
+</head>
+<body>
+<div class="scr" data-vd-screen="A1-01" data-vd-name="Home">
+  <div class="card"><p class="title">Today</p><p class="note">Three tasks left.</p></div>
+  <div class="btn"><span class="lbl">OK</span></div>
+</div>
+<div class="scr" data-vd-screen="A1-02" data-vd-name="List">
+  <div class="card"><p class="title">Tasks</p><p class="note">Two tasks moved.</p></div>
+  <div class="btn"><span class="lbl">OK</span></div>
+</div>
+<div class="scr" data-vd-screen="A1-03" data-vd-name="Detail">
+  <div class="card"><p class="title">Task</p><p class="note">Due on Friday.</p></div>
+  <div class="btn"><span class="lbl">OK</span></div>
+</div>
+</body>
+</html>

@@ -59,13 +59,14 @@
 //   screen, node: <template root path> | null, fp: <structure hash>, next, status,
 //   pending: [{ node, parent, kind, fp, name, candidates }],
 //   nodes: [{ id: 'C-x-NN', kind, status, parent, fp, node: <template path> | null, name }] }],
-//   pending: [{ key, kind, screen, node, fp, nodes: [{ node, parent, kind, fp, name }], candidates }] }
+//   pending: [{ key, kind, screen, node, fp, nodes: [{ node, parent, kind, fp, name }], candidates, want? }] }
 // assignComponents matches components by key, then by structure hash (one old and one new with the same hash: a
 // rename keeps the ID, key updated; several -> top `pending`, no ID); template nodes (variants[0].template) match
 // in-parent as above, one number series, unclear ones in the component's `pending`. Every ID is issued once across the
 // components ledger: a new component ID skips every component and node ID ever issued (deleted ones too), a node number
 // skips an ID another component holds (issuedIds / nextNodeId). approveComponents resolves both
-// with { matches: { [key | template path]: id | 'new' } } and makes present IDs official.
+// with { matches: { [key | template path]: id | 'new' } } and makes present IDs official. A component with `hubId`
+// (components.json of an app with a shared design system) is issued that ID when it is free, else componentId().
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatId, sectionCode, componentId, IdError } from './ids-format.mjs';
@@ -554,8 +555,10 @@ function placeComponentNodes(c, recs, forced = {}, taken = new Set()) {
 }
 
 const setComponent = (e, p) => Object.assign(e, { key: p.key, kind: p.kind, screen: p.screen, node: p.node, fp: p.fp });
+// plan 14: a shared component takes the ID the hub file names (p.want = components.json hubId) when it is free
 const newComponent = (C, p) => {
-  const id = componentId(p.key, issuedIds(C));
+  const taken = issuedIds(C);
+  const id = p.want && /^C-[A-Za-z0-9-]+$/.test(p.want) && !taken.has(p.want) ? p.want : componentId(p.key, taken);
   const e = { id, key: p.key, kind: null, screen: null, node: null, fp: '', next: 1, status: 'proposed', pending: [], nodes: [] };
   C.components.push(e);
   return e;
@@ -574,7 +577,7 @@ export function assignComponents(components, old, irScreens = []) {
     const s = t && screens.get(String(t.screen));
     const root = s ? findIr(s.tree, t.node) : null;
     return { key: c.name, kind: c.kind && c.kind !== 'other' ? c.kind : 'instance', screen: t ? String(t.screen) : null,
-      node: root ? root.id : null, fp: root ? structFp(root) : '', nodes: root ? recordsOf(root) : [], e: null };
+      node: root ? root.id : null, fp: root ? structFp(root) : '', nodes: root ? recordsOf(root) : [], e: null, ...(c.hubId ? { want: c.hubId } : {}) };
   });
   for (const c of C.components) { c.node = null; resetComponent(c); }
   for (const p of plan) { const o = [...free].find((x) => x.key === p.key); if (o) { p.e = o; free.delete(o); } }
@@ -585,7 +588,8 @@ export function assignComponents(components, old, irScreens = []) {
     else if (os.length) p.ask = os.map((o) => o.id).sort(natCmp);
   }
   for (const p of plan) {
-    if (p.ask) { C.pending.push({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes']), candidates: p.ask }); continue; }
+    // final review M5: a shared component keeps the hub's ID (want) through the open question
+    if (p.ask) { C.pending.push({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes']), candidates: p.ask, ...(p.want ? { want: p.want } : {}) }); continue; }
     p.e ??= newComponent(C, p);
     setComponent(p.e, p);
     if (p.node != null) placeComponentNodes(p.e, p.nodes, {}, issuedIds(C));
@@ -636,7 +640,7 @@ export function approveComponents(ledger, answers = {}) {
 function normalizeComponents(C) {
   return { v: 1, components: C.components.map((c) => pick({ ...c, pending: (c.pending || []).map((p) => pick(p, [...CREC, 'candidates'])),
     nodes: c.nodes.map((k) => ({ ...pick(k, CNODE), ...(k.origin === 'figma' ? { origin: 'figma', figma: k.figma ?? null } : {}) })).sort((a, b) => natCmp(a.id, b.id)) }, COMP)).sort((a, b) => natCmp(a.id, b.id)),
-  pending: (C.pending || []).map((p) => pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes', 'candidates'])) };
+  pending: (C.pending || []).map((p) => ({ ...pick(p, ['key', 'kind', 'screen', 'node', 'fp', 'nodes', 'candidates']), ...(p.want ? { want: p.want } : {}) })) };
 }
 
 // ---- files ----

@@ -9,6 +9,11 @@
 // vd-rules.json in the current working directory when it exists (the same default as ds.mjs). Both are only read.
 // Writes into <ds>:
 //   components.json          findComponents() result (with overrides per use and detached uses, Task 5)
+//                            With a project that has "shared" and "app" (plan 14 Task 10, spec §9.1, R14-5): each component
+//                            carries `src`: a shared one (componentSources: Same, or promoted / edited) keeps its name, src
+//                            'shared' and hubId (the id of components/<name>.json in the hub, else componentId(name));
+//                            a private one is named <app>-<name> (ID C-<app>-<name>), src <app>. states.json follows. Without
+//                            "shared" no field is added: the output is byte-equal to 0.11.1.
 //   states.json              componentStates() result (proposed states listed even before approval; forFigma() filters)
 //   vd-components.draft.json componentsDraft() suggestions
 //   vd-rules.draft.json      ds.mjs's draft with a `states` section added (statesDraft) while the rules file has no
@@ -32,6 +37,10 @@ import { readRules } from './rules-file.mjs';
 import { renderComponents, componentsSummary } from './components-report.mjs';
 import { defaultFontMap } from './font-map.mjs';
 import { timed } from './runs.mjs';
+import { readHub } from './hub.mjs';
+import { readChoices, CHOICES_FILE } from './hub-choices.mjs';
+import { enrichComponents, componentSources } from './shared.mjs';
+import { componentId } from './ids-format.mjs';
 
 export const CMP_USAGE = 'usage: node core/cmp.mjs --ds <ds output dir> [--components <vd-components.json>] [--rules <vd-rules.json>]\n       node core/cmp.mjs --project <vd-project.json> [options]';
 class UsageError extends Error {}
@@ -66,13 +75,36 @@ export function withFigmaDecl(decl, figma) {
   return { ...base, classes: { ...JSON.parse(JSON.stringify(figma.classes)), ...base.classes } };
 }
 
-export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), generated = '', facts = loadFacts() } = {}) {
+// plan 14: names and src of the components of an app with a shared design system. shared = { app, hub, choices }.
+// Returns { cmps, states } with the private components renamed (also in nested references, states.json) and sorted again.
+export function withSources(cmps, states, specs, dsDir, shared) {
+  const mapPath = join(dsDir, 'token-map.json');
+  const map = existsSync(mapPath) ? readJson(mapPath) : {};
+  const src = componentSources(enrichComponents(cmps, { specs, map }), shared);
+  const { app, hub } = shared;
+  const rename = (n) => (src[n] === 'private' ? `${app}-${n}` : n);
+  const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const components = cmps.components.map((c) => {
+    const priv = src[c.name] === 'private';
+    const h = hub && hub.components && hub.components[c.name];
+    const out = { ...c, name: rename(c.name), src: priv ? app : 'shared' };
+    if (!priv && h) out.hubId = h.id || componentId(c.name, new Set());
+    out.variants = c.variants.map((v) => (v.nested ? { ...v, nested: Object.fromEntries(Object.entries(v.nested).map(([k, n]) => [k, rename(n)])) } : v));
+    return out;
+  }).sort(byName);
+  const sc = states.components.map((c) => ({ ...c, name: rename(c.name) })).sort(byName);
+  const missing = states.missing.map((m) => ({ ...m, component: rename(m.component) }));
+  return { cmps: { ...cmps, components }, states: { ...states, components: sc, missing } };
+}
+
+export function runComponents(dsDir, { decl, rules, fontMap = defaultFontMap(), generated = '', facts = loadFacts(), shared = null } = {}) {
   const { ir, screens, figmaDecl } = loadScreens(dsDir);
   decl = withFigmaDecl(decl, figmaDecl);
   const tokens = existsSync(join(dsDir, 'tokens.json')) ? readJson(join(dsDir, 'tokens.json')) : null;
   const specs = Object.fromEntries(screens.map((s) => [String(s.screen.id ?? s.screen.name), s.spec]));
-  const cmps = findComponents(screens, { decl, overridable: overridableFrom(facts && facts.cmp) });
-  const states = componentStates(cmps, { specs, tokens, rules, decl });
+  let cmps = findComponents(screens, { decl, overridable: overridableFrom(facts && facts.cmp) });
+  let states = componentStates(cmps, { specs, tokens, rules, decl });
+  if (shared) ({ cmps, states } = withSources(cmps, states, specs, dsDir, shared));
   const draft = componentsDraft(screens);
   const rulesDraft = statesDraft(rules);
   const html = renderComponents({
@@ -89,7 +121,14 @@ export async function main(argv, deps = {}) {
     let o;
     try { o = parseArgs({ args: argv, options: { ds: { type: 'string' }, components: { type: 'string' }, rules: { type: 'string' }, project: { type: 'string' } }, strict: true, allowPositionals: false }).values; } catch (e) { throw new UsageError(e.message); }
     // R91: --project gives ds (the project's out), components and rules (when those files exist)
-    if (o.project) { try { Object.assign(o, projectDefaults(readProject(resolve(deps.cwd || process.cwd(), o.project)), o, ['ds', 'components', 'rules'])); } catch (e) { throw new UsageError(e.message); } }
+    let shared = null;
+    if (o.project) {
+      try {
+        const project = readProject(resolve(deps.cwd || process.cwd(), o.project));
+        Object.assign(o, projectDefaults(project, o, ['ds', 'components', 'rules']));
+        if (project.shared && project.app) shared = { app: project.app, hub: readHub(project.shared), choices: readChoices(join(project.dir, CHOICES_FILE)) };
+      } catch (e) { throw new UsageError(e.message); }
+    }
     if (!o.ds) throw new UsageError('--ds is required');
     const cwd = deps.cwd || process.cwd();
     const pick = (given, file) => (given ? resolve(cwd, given) : existsSync(join(cwd, file)) ? join(cwd, file) : null);
@@ -100,7 +139,7 @@ export async function main(argv, deps = {}) {
     try { decl = readComponentsFile(declPath); rules = readRules(rulesPath); stateRules(rules); } catch (e) { throw new UsageError(e.message); }
     const ds = resolve(cwd, o.ds);
     let r;
-    try { r = runComponents(ds, { decl, rules, fontMap: deps.fontMap, generated: deps.generated ?? new Date().toISOString() }); } catch (e) { throw e instanceof UsageError ? e : new UsageError(e.message); }
+    try { r = runComponents(ds, { decl, rules, fontMap: deps.fontMap, generated: deps.generated ?? new Date().toISOString(), shared }); } catch (e) { throw e instanceof UsageError ? e : new UsageError(e.message); }
     const { cmps, states, draft, rulesDraft, html } = r;
     writeFileSync(join(ds, 'components.json'), json(cmps));
     writeFileSync(join(ds, 'states.json'), json(states));

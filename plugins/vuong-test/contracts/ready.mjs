@@ -123,15 +123,15 @@ export function ready(root, module, opts = {}) {
   // 7. Open questions
   {
     const rows = [];
-    const f = ctx.requirementsFile;
     for (const q of ctx.questions) {
+      const f = q._file;
       const ms = new Set(q.module ? [q.module] : []);
       for (const r of q.refs || []) { const x = ctx.ids.get(r); if (x?.module) ms.add(x.module); }
       if (!ms.has(module)) continue;
       if (q.status === 'open') rows.push(row(q.id, f, 'câu hỏi còn mở'));
       else if (q.status === 'assumed' && (!q.assumption || !q.signedBy)) rows.push(row(q.id, f, q.assumption ? 'đã ghi giả định nhưng người duyệt chưa ký (signedBy)' : 'trạng thái assumed nhưng chưa ghi giả định (assumption)'));
     }
-    G('Câu hỏi mở (vuong-intake, vuong-spec)', rows);
+    G('Câu hỏi mở (vuong-spec, vuong-arch)', rows);
   }
 
   const loadRows = loadErrorsAsRows(ctx).map((e) => ({ id: e.id, file: e.file, reason: e.reason }));

@@ -9,6 +9,7 @@ export const DEFAULT_PATHS = {
   adrDir: 'arch/adr',
   techSolution: 'arch/tech-solution.md',
   convention: 'arch/coding-convention.md',
+  archQuestions: 'arch/questions.json',
   requirements: 'spec/requirements.json',
   moduleDir: 'spec/modules/{module}',
   designMd: 'spec/modules/{module}/design.md',
@@ -199,8 +200,11 @@ export function loadProject(root, opts = {}) {
       for (const a of arr(r.acs)) { add(a.id, 'AC', P('requirements'), a, r.module); a._req = r.id; }
     }
     for (const n of arr(R.nfrs)) { add(n.id, 'NFR', P('requirements'), n); ctx.nfrs.push(n); }
-    for (const q of arr(R.questions)) { add(q.id, 'Q', P('requirements'), q, q.module); ctx.questions.push(q); }
+    for (const q of arr(R.questions)) { add(q.id, 'Q', P('requirements'), q, q.module); ctx.questions.push({ ...q, _file: P('requirements') }); }
   }
+  // questions of vuong-arch (Q-ARCH-<n>), optional file: same shape as the questions of requirements.v1
+  const AQ = readJson(ctx, P('archQuestions'), 'arch/questions.json');
+  for (const q of arr(AQ.data?.questions)) { add(q?.id, 'Q', P('archQuestions'), q, q?.module); ctx.questions.push({ ...q, _file: P('archQuestions') }); }
 
   // ADR
   ctx.adrs = [];

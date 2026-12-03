@@ -89,7 +89,7 @@ const statesOf = (c) => {
 // ---- token values --------------------------------------------------------------------------------------------------
 
 const colorHex = (hex, alpha) => toHex({ ...parseColor(hex), a: alpha ?? 1 });
-function valueOf(tok) {
+export function valueOf(tok) {
   const v = tok.$value;
   if (v && typeof v === 'object' && typeof v.hex === 'string') return colorHex(v.hex, v.alpha);
   if (typeof v === 'string' && tok.$type === 'color') { const c = parseColor(v); return c.unparsed !== undefined ? v : toHex(c); }
@@ -113,7 +113,7 @@ function flat(tokens) {
   return { all, resolve };
 }
 
-function primitives(tokens, app) {
+export function primitives(tokens, app) {
   const out = new Map();
   for (const [p, t] of leaves((tokens || {}).primitive, ['primitive'])) {
     const seg = p.split('.');
@@ -125,7 +125,7 @@ function primitives(tokens, app) {
   return out;
 }
 
-function roles(tokens, app, hubSide) {
+export function roles(tokens, app, hubSide) {
   const { all, resolve } = flat(tokens);
   const out = new Map();
   for (const [p, t] of all) {

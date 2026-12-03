@@ -139,3 +139,30 @@ Courier line of rounds 1-3: `courier: agent vd-figma-courier, fileKey <key>: scr
 - [ ] **Step 3:** Compare: every screen's `read.json` hash equal across routes; `ds` on both outs: same `tokens.json` and components (diff empty; shots differ in scale only). Any other difference written down with its cause.
 - [ ] **Step 4:** One read-only `use_figma` check: no `vd-result src-…` frame left; `_vd-carriers` gone unless it holds other frames.
 - [ ] **Step 5:** README measured table: courier row beside the bridge row; commit `docs(vuong-design): Figma source courier read measured on the test file`.
+
+### Task 6: batched courier read: list, reads and 1x shots in one call (user, 2026-12-03)
+
+Measured on Task 5: courier 161.3 s vs bridge 11.4 s for 6 screens; Figma itself worked ~11 s, the rest was per-call overhead (9 `use_figma`, 6 `get_screenshot`, 7 downloads, 4 rounds). Same remedy as the build (one 400 KB call: 71.8 s for 37 screens vs 133.1 s in 10 calls): fewer, bigger calls.
+
+**Files:**
+- Modify: `plugins/vuong-design/core/figma-read.mjs` (new export; the per-screen read body shared, not copied)
+- Modify: `plugins/vuong-design/core/source.mjs` (courier rounds), `README.md`, `agents/vd-figma-courier.md`, `skills/design-pipeline/SKILL.md` if it names the rounds
+- Test: `test/figma-read.test.mjs`, `test/source-cli.test.mjs`
+
+**Interfaces:**
+- Produces `readBatchPayload({ page, names, skip, ids, budgetMs = 90000, maxBytes = 400000, shotScale = 1 }) -> string` (use_figma code, read-only). Without `ids`: lists the page as `listScreensPayload(page, { file: true })` does (same `screens`, `file`, `notes`), then reads every listed screen whose name is in `names` (all when `names` is null) and whose id is not in `skip`, in list order. With `ids`: reads those nodes only, no list, no file block. Per screen: the read exactly as `readScreenPayload(node, { file: false })` returns it (same `sum`, so `checkedRead` and the bridge bytes still hold), and a PNG `exportAsync` at `shotScale` as base64; each screen in its own try/catch. Stops starting new screens when `budgetMs` is spent or the result passes `maxBytes`; a screen cut by the budget is not returned. Returns `{ v: 1, page?, screens?, file?, notes?, reads: { [id]: read }, shots: { [id]: base64 }, errors: { [id]: msg }, left: [id] }`.
+- One rule, one module: which screens to read stays in `source.mjs` (`pick`, `plan`); the script only gets the name filter, the skip ids and the ids. The per-screen read code is one function used by `readScreenPayload` and `readBatchPayload`.
+
+Rounds (courier):
+1. `--route courier`: `src-batch-1` = `readBatchPayload({ page, names: source.screens || null, skip })`, `skip` = node ids of old `read.json` screens that `plan` would keep (only with `--only` or failed screens; else empty).
+2. `--ingest`: `pick` / `plan` on the returned list; store the file block; every planned screen with a read and a shot is checked (`checkedRead`) and kept in state; planned screens in `left`, in `errors`, or missing are sent in `src-batch-2` (`ids`), and so on (`src-batch-<n>`); a screen that comes back in `left` twice is sent alone with the next `BUDGETS` step through the existing per-screen path (`src-read-<k>`), so a huge screen still gets 30 s / 120 s. A read returned without a shot gets the existing `get_screenshot` line for that screen only.
+3. When every planned screen is in: write `<out>/source/` as now (`withFile`), clean line, `read.json:` last.
+
+Expected cost on the 6-screen test file: 1 upload, 1 `use_figma` (+ `carrier.js` on a new file), 1 download, 1 clean call, no `get_screenshot`. Not measured until step 6.
+
+- [ ] **Step 1: tests (figma-read):** `readBatchPayload: list + reads + 1x shots in one result; each read equals readScreenPayload(node, { file: false }) byte for byte; names / skip filter; read-only (FORBIDDEN)`; `readBatchPayload: budget spent -> the rest in left; maxBytes -> the rest in left; a throwing screen -> errors, the others read`; `readBatchPayload({ ids }): no list, no file block`.
+- [ ] **Step 2: tests (source-cli):** `courier batched: one round reads all 6 and writes the same bytes as the bridge (read-NN.json, decl.json; shots from the batch)`; `courier batched: left screens go in src-batch-2 by ids`; `courier batched: a screen left twice falls back to src-read-<k> with the next budget`; `courier batched: a read without a shot gets one get_screenshot line`; existing courier tests updated to the new rounds; `--only` with an old read.json sends `skip`.
+- [ ] **Step 3: run** — expected FAIL.
+- [ ] **Step 4: implement.**
+- [ ] **Step 5: run** focused, then the full suite (0 fail). Docs: README courier bullet (rounds, call counts), agent doc (keys `src-batch-<n>`), and remove what no longer applies. Commit `perf(vuong-design): courier source read in one batched call (list, reads, 1x shots)`.
+- [ ] **Step 6 (controller, live):** re-run Task 5's comparison on vd-carrier-bench; README measured table: the batched courier row (wall time, calls, KB); reads byte-equal to the bridge; clean leaves nothing. Commit `docs(vuong-design): batched courier read measured`.

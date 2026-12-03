@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { runSource, BUDGETS } from '../core/source.mjs';
 import { carryPng } from '../core/figma-carrier.mjs';
 import { fnv } from '../core/figma-encode.mjs';
+import { FORBIDDEN } from './forbidden.mjs';
 
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/figma-read-mini.json', import.meta.url), 'utf8'));
 const LINK = 'https://www.figma.com/design/AbCdEf0123456789xyZ/Fake';
@@ -56,7 +57,6 @@ function fakeBridge({ seen = [], fail = {}, cut = {}, reads = READS(), list = LI
     return { port: 1, done: Promise.resolve({ ok, reason, jobs }) };
   };
 }
-const FORBIDDEN = /\bcreate[A-Z]\w*\(|\.set[A-Z]\w*\(|setPluginData|appendChild|\.remove\(/;
 
 test('usage: no --project, an HTML project, a bad route, an unknown --only name', async () => {
   assert.equal((await run([])).code, 2);

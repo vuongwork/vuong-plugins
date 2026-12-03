@@ -1,0 +1,8 @@
+{
+  "requirements": "spec/requirements.json",
+  "archDir": "arch",
+  "workDir": "arch-work",
+  "language": "vi",
+  "extraItems": [],
+  "constraints": []
+}

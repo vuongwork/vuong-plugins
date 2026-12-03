@@ -154,6 +154,61 @@ test('Field nhập chưa gắn API, RULE không được dùng, x-rule thiếu, 
   rmSync(dir, { recursive: true });
 });
 
+test('NFR ghi trong nfrWithoutAdr của code.config.json kèm lý do: nfr-adr không báo; thiếu lý do hoặc ID không phải NFR thì báo', () => {
+  const noAdr = (d) => editText(d, 'arch/adr/ADR-001-khoa-dong-khi-huy-don.md', (s) => s.replace('- Trỏ tới: NFR-001\n', ''));
+  let dir = copy((d) => { noAdr(d); editJson(d, 'arch/code.config.json', (j) => { j.nfrWithoutAdr = [{ id: 'NFR-001', reason: 'chờ khách nêu số tải' }]; }); });
+  assert.equal(traceJson(dir).ok, true, JSON.stringify(traceJson(dir).rows));
+  rmSync(dir, { recursive: true });
+  dir = copy((d) => { noAdr(d); editJson(d, 'arch/code.config.json', (j) => { j.nfrWithoutAdr = [{ id: 'NFR-001', reason: ' ' }, { id: 'REQ-001', reason: 'x' }]; }); });
+  const rows = traceJson(dir).rows;
+  assert.deepEqual(rows.map((x) => [x.rule, x.id]), [['NFR không có ADR', 'NFR-001'], ['NFR không có ADR', 'REQ-001']]);
+  assert.match(rows[0].reason, /thiếu lý do/);
+  assert.equal(rows[0].file, 'arch/code.config.json');
+  assert.match(rows[1].reason, /không phải NFR/);
+  rmSync(dir, { recursive: true });
+});
+
+const archQ = (d, questions) => writeFileSync(join(d, 'arch/questions.json'), JSON.stringify({ schemaVersion: 1, questions }, null, 2));
+
+test('arch/questions.json có câu Q-ARCH- còn mở: ready không đạt, chỉ đúng file và ID', () => {
+  const dir = copy((d) => archQ(d, [{ id: 'Q-ARCH-001', text: 'Tải đỉnh bao nhiêu người dùng?', module: 'order', refs: ['NFR-001'], status: 'open' }]));
+  const r = readyJson(dir);
+  assert.equal(r.ok, false);
+  const bad = r.groups.filter((g) => g.rows.length);
+  assert.deepEqual(bad.map((g) => g.name), ['Câu hỏi mở (vuong-spec, vuong-arch)']);
+  assert.deepEqual(bad[0].rows.map((x) => [x.id, x.file, x.reason]), [['Q-ARCH-001', 'arch/questions.json', 'câu hỏi còn mở']]);
+  assert.equal(trace(dir).code, 0, 'trace không có luật câu hỏi');
+  rmSync(dir, { recursive: true });
+});
+
+test('arch/questions.json: assumed thiếu chữ ký không đạt; answered và câu module khác thì đạt', () => {
+  const dir = copy((d) => archQ(d, [
+    { id: 'Q-ARCH-001', text: 'a', module: 'order', status: 'assumed', assumption: 'Giả định x' },
+    { id: 'Q-ARCH-002', text: 'b', module: 'order', status: 'answered', answer: 'y' },
+    { id: 'Q-ARCH-003', text: 'c', module: 'billing', status: 'open' },
+  ]));
+  const r = readyJson(dir);
+  const g = r.groups.find((x) => x.name.startsWith('Câu hỏi'));
+  assert.deepEqual(g.rows.map((x) => [x.id, x.file]), [['Q-ARCH-001', 'arch/questions.json']]);
+  assert.match(g.rows[0].reason, /signedBy/);
+  rmSync(dir, { recursive: true });
+});
+
+test('ID câu hỏi trùng giữa requirements.json và arch/questions.json: báo ID trùng', () => {
+  const dir = copy((d) => archQ(d, [{ id: 'Q-001', text: 'trùng', status: 'answered' }]));
+  const t = traceJson(dir);
+  assert.ok(t.rows.some((x) => x.id === 'Q-001' && x.file === 'arch/questions.json' && /ID trùng/.test(x.reason)), JSON.stringify(t.rows));
+  assert.equal(ready(dir).code, 1);
+  rmSync(dir, { recursive: true });
+});
+
+test('arch/questions.json không phải JSON: lỗi đọc file đúng tên file', () => {
+  const dir = copy((d) => writeFileSync(join(d, 'arch/questions.json'), '{ hỏng'));
+  const t = traceJson(dir);
+  assert.ok(t.rows.some((x) => x.rule === 'Đọc file' && x.file === 'arch/questions.json'), JSON.stringify(t.rows));
+  rmSync(dir, { recursive: true });
+});
+
 test('Kết quả gate của vuong-code: trace đọc lại API lệch', () => {
   const dir = copy((d) => {
     mkdirSync(join(d, 'code'));

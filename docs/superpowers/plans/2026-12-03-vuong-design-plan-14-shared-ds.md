@@ -330,6 +330,7 @@ Before: a typography / shadow hub win changes only the merged `tokens.json` (and
 - [ ] **Step 1: failing tests:** `hub typography win: spec-norm node, verify and design-data carry the hub size / weight / family / line height`; `hub shadow win: spec-norm node and design-data carry the hub shadow`; `design-data of an app with hub wins: every node value equals the value of the token it binds`; golden unchanged.
 - [ ] **Step 2-4:** implement (apply-norm gains the missing fields; only with `shared`), run the suite with the browser, 0 fail.
 - [ ] **Step 5: Commit** `feat(vuong-design): typography and shadow hub values reach spec-norm, verify and design data`.
+- [ ] **Step 6 (review I1, user 2026-12-03 "áp luôn"):** a hub typography whose font style (italic) or text transform differs from the app's also wins: apply-norm gains `fst` / `tt`, verify checks both, the item no longer goes to `hubPending` `no-field`. Failing tests first: `hub typography win with italic / uppercase: spec-norm node, verify and design-data carry the hub font style and text transform`; golden unchanged. Commit `fix(vuong-design): hub font style and text transform reach spec-norm and verify`.
 
 ### Task 13: re-ask when the app changes a theme value after a hub win (user 2026-12-03, spec §13)
 

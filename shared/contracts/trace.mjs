@@ -16,10 +16,23 @@ const USAGE = 'Cách dùng: node trace.mjs [--root <thư mục dự án>] [--mod
 const arr = (v) => (Array.isArray(v) ? v : []);
 const dropped = (x) => x && (x.status === 'dropped' || x['x-status'] === 'dropped');
 
+// An NFR that needs no architecture decision is listed in code.config.json "nfrWithoutAdr" with a reason
+// (docs/contracts.md section 5.1); the tech lead approves that list with the rest of code.config.json.
 function nfrAdr(ctx) {
   const used = new Set(ctx.adrs.flatMap((a) => a.refs));
-  return ctx.nfrs.filter((n) => !dropped(n) && !used.has(n.id))
-    .map((n) => ({ rule: 'NFR không có ADR', id: n.id, file: ctx.requirementsFile, reason: 'không ADR nào trỏ tới (dòng "Trỏ tới:" trong ADR)' }));
+  const cfgFile = ctx.P('codeConfig');
+  const out = [];
+  const exempt = new Set();
+  const listed = new Set();
+  for (const x of arr(ctx.codeConfig.data?.nfrWithoutAdr)) {
+    const reason = typeof x?.reason === 'string' ? x.reason.trim() : '';
+    if (ctx.requirements.data && !ctx.nfrs.some((n) => n.id === x?.id)) out.push({ rule: 'NFR không có ADR', id: x?.id ?? '-', file: cfgFile, reason: 'nfrWithoutAdr ghi ID không phải NFR có trong requirements.json' });
+    else if (!reason) { out.push({ rule: 'NFR không có ADR', id: x.id, file: cfgFile, reason: 'nfrWithoutAdr thiếu lý do (reason)' }); listed.add(x.id); }
+    else { exempt.add(x.id); listed.add(x.id); }
+  }
+  const missing = ctx.nfrs.filter((n) => !dropped(n) && !used.has(n.id) && !listed.has(n.id))
+    .map((n) => ({ rule: 'NFR không có ADR', id: n.id, file: ctx.requirementsFile, reason: 'không ADR nào trỏ tới (dòng "Trỏ tới:" trong ADR), và không có trong nfrWithoutAdr của code.config.json' }));
+  return [...out, ...missing];
 }
 
 function ruleUsed(ctx, module) {

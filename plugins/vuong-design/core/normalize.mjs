@@ -128,9 +128,12 @@
 //   buildTokens output of `entries`. Every use the map gives to the item's role token gets the hub value (it.hub): a use
 //   an applied entry moved has that entry retargeted (to = hub, source 'hub'); a use an 'ask' entry covers leaves it;
 //   the others make entries { id, cat, role, prop, nodes, from, to, code: 'HUB', status: 'answered', source: 'hub' },
-//   appended after `entries`. Only colour and number (space, size, radius, border, opacity) roles; any other kind, and
-//   every item when figma (a Figma-source app: the hub value is not applied to its nodes, §15.3), goes to pending
-//   [{ item, path?, from, to, reason: 'kind' | 'figma-source' }].
+//   appended after `entries`. Only colour and number (space, size, radius, border, opacity) roles get entries (apply-norm
+//   has no field for a shadow, a font family, weight or letter spacing): any other kind (typography, shadow) is returned
+//   in `override` (ds.mjs writes the hub value into the merged token instead). Every item when figma (a Figma-source app:
+//   the hub value is not applied to its nodes, §15.3) goes to pending [{ item, path?, from, to, reason: 'figma-source' }].
+//   retargeted = { [question key]: hub value } of the answered entries retargeted; settled = { [question key]: hub value } of the
+//   questions whose ask entries lost every node to the hub.
 // Before every code: R67, a use marked `noise` by inventory (space / size / radius under 0.5 px, a rounding residue
 // of the measured geometry) is skipped and counted as NOISE; it never takes part in a role majority.
 // Not normalised in plan 2: shadow, opacity, icon glyph font size, type family / weight / style / letter spacing /
@@ -542,22 +545,20 @@ export function hubEntries({ inv, entries = [], map = {}, tokens = {}, wins = []
   const out = entries.map((e) => ({ ...e, nodes: [...e.nodes] }));
   const idx = new Map();
   for (const e of out) for (const n of e.nodes) idx.set(JSON.stringify([n.screen, n.node, n.run ?? null, e.cat, e.prop, e.role, e.from]), e);
-  const groups = new Map(), pending = [];
+  const groups = new Map(), pending = [], override = [], retargeted = {}, emptied = new Map();
   for (const it of [...wins].sort((a, b) => cmpStr(a.id, b.id))) {
     const path = pathOf.get(it.id);
     const uses = path ? ((inv && inv.uses) || []).filter((u) => map[useKey(u)] === path).sort(cmpUse) : [];
     const kindOk = uses.length && uses.every((u) => (u.cat === 'color' && typeof u.value === 'string' && /^#[0-9a-f]{6,8}$/.test(String(it.hub)))
       || (HUB_NUM.has(u.cat) && typeof u.value === 'number' && Number.isFinite(Number(it.hub))));
-    if (figma || !kindOk) {
-      pending.push({ item: it.id, ...(path ? { path } : {}), from: it.app, to: it.hub, reason: figma ? 'figma-source' : 'kind' });
-      continue;
-    }
+    if (figma) { pending.push({ item: it.id, ...(path ? { path } : {}), from: it.app, to: it.hub, reason: 'figma-source' }); continue; }
+    if (!kindOk) { override.push(it); continue; }
     for (const u of uses) {
       const to = u.cat === 'color' ? String(it.hub) : Number(it.hub);
       const run = u.cat === 'color' ? u.run : undefined;
       const e = idx.get(JSON.stringify([u.screen, u.node, run ?? null, u.cat, u.prop, u.role, u.value]));
-      if (e && (e.status === 'auto' || e.status === 'answered')) { e.to = to; e.source = 'hub'; continue; }
-      if (e) e.nodes = e.nodes.filter((n) => !(n.screen === u.screen && n.node === u.node && (n.run ?? null) === (run ?? null)));
+      if (e && (e.status === 'auto' || e.status === 'answered')) { e.to = to; e.source = 'hub'; if (e.question) retargeted[e.question] = to; continue; }
+      if (e) { e.nodes = e.nodes.filter((n) => !(n.screen === u.screen && n.node === u.node && (n.run ?? null) === (run ?? null))); if (e.question) emptied.set(e.question, to); }
       const gk = JSON.stringify([u.cat, u.role, u.prop, u.value]);
       const g = groups.get(gk) || groups.set(gk, { cat: u.cat, role: u.role, prop: u.prop, nodes: [], from: u.value, to }).get(gk);
       const n = run !== undefined ? { screen: u.screen, node: u.node, run } : { screen: u.screen, node: u.node };
@@ -568,5 +569,8 @@ export function hubEntries({ inv, entries = [], map = {}, tokens = {}, wins = []
   const added = [...groups.values()].map((g) => ({ id: fnv(`hub|${g.cat}|${g.role}|${g.prop}|${g.from}`), cat: g.cat, role: g.role, prop: g.prop,
     nodes: g.nodes.sort(cmpNode), from: g.from, to: g.to, code: 'HUB', status: 'answered', source: 'hub' }))
     .sort((a, b) => cmpStr(a.cat, b.cat) || cmpStr(a.prop, b.prop) || cmpStr(a.role, b.role) || cmpStr(JSON.stringify(a.from), JSON.stringify(b.from)));
-  return { entries: [...out.filter((e) => e.nodes.length), ...added], pending };
+  const kept = out.filter((e) => e.nodes.length);
+  // a question whose ask entries the hub took over entirely is settled (no node waits for its answer any more)
+  const settled = Object.fromEntries([...emptied].filter(([k]) => !kept.some((e) => e.status === 'ask' && e.question === k)).sort((a, b) => cmpStr(a[0], b[0])));
+  return { entries: [...kept, ...added], pending, override, retargeted, settled };
 }

@@ -11,7 +11,8 @@ import { buildTokens, tokenMap } from '../core/tokens.mjs';
 import { sharedDesign } from '../core/ds.mjs';
 import { renderDsReport } from '../core/ds-report.mjs';
 import { emptyLedger, issueNames } from '../core/names-ledger.mjs';
-import { CHOICES_FILE } from '../core/hub-choices.mjs';
+import { CHOICES_FILE, openItems, valueSig } from '../core/hub-choices.mjs';
+import { compareHub } from '../core/hub-compare.mjs';
 
 const VD = 'vuong-design';
 let seq = 0;
@@ -43,12 +44,12 @@ function appUses() {
     use('space', 'paddingT', 16, 'div.card|div.p'), use('space', 'paddingT', 16, 'div.card|div.p'),
   ];
 }
-function design(uses, hub, { choices = {}, ledger = null, themes = {}, figma = false, names = {} } = {}) {
+function design(uses, hub, { choices = {}, ledger = null, themes = {}, figma = false, names = {}, answers = {} } = {}) {
   const I = inv(uses);
-  const n = normalize(I, { version: 1, answers: {} }, { hub: { colors: [] } });
-  const s = sharedDesign(I, n.entries, { names, ledger, app: 'A2', hub, choices, themes, figma });
+  const n = normalize(I, { version: 1, answers }, { hub: { colors: [] } });
+  const s = sharedDesign(I, n.entries, { names, ledger, app: 'A2', hub, choices, themes, figma, questions: n.questions });
   const built = buildTokens(I, s.entries, names, s.tokOpts);
-  return { I, s, built };
+  return { I, n, s, built };
 }
 
 test('mergedTokens: shared and private tokens with src; private primitive path primitive.A2.color.c01', () => {
@@ -165,6 +166,148 @@ test('a shared primitive takes the hub ledger name; a private one keeps its app 
   const { built: b0 } = design(appUses(), EMPTY_HUB, { ledger: app });
   assert.deepEqual(Object.keys(b0.tokens.primitive), ['A2']);
   assert.equal(at(b0.tokens, 'primitive.A2.color.c01').$value.hex, '#1a73e8');
+});
+
+// ---- fix round 1 ----------------------------------------------------------------------------------------------------
+
+const hubBuilt = (uses) => hubOf(buildTokens(inv(uses)).tokens);
+// the compare item of the app tokens built from `uses` (no hub entries), and a saved `shared` record made when it was Same
+const itemOf = (uses, hub, id, themes = {}) => compareHub({ app: 'A2', tokens: buildTokens(inv(uses)).tokens, components: [], themes }, hub).items.find((i) => i.id === id);
+
+test('I1: hub edit-shared changes only the Dark value of role.color-primary: the app (choice shared) keeps it shared with the hub Dark value', () => {
+  const themes = { Dark: { '--color-primary': '#8ab4f8' } };
+  const choices = { 'role:role.color-primary': { value: '#1a73e8', hub: '#1a73e8', choice: 'shared' } };
+  const hub = hubOf({
+    primitive: { color: { c01: col('#1a73e8') } },
+    role: { 'color-primary': roleTok('primitive.color.c01', { var: '--color-primary', themes: { Dark: '#99ccff' }, src: 'shared' }) },
+    component: {},
+  });
+  const { s, built } = design(appUses(), hub, { choices, themes });
+  const r = at(built.tokens, 'role.color-primary');
+  assert.equal(r.$extensions[VD].src, 'shared');
+  assert.equal(r.$value, '{primitive.color.c01}');
+  assert.deepEqual(r.$extensions[VD].themes, { Dark: '#99ccff' });
+  assert.deepEqual(s.pending, []);
+  // the base value changed in the hub too: the hub entry fixes the base, the theme still differs: still shared
+  const hub2 = hubOf({
+    primitive: { color: { c01: col('#1a73e8'), c02: col('#1565c0') } },
+    role: { 'color-primary': roleTok('primitive.color.c02', { var: '--color-primary', themes: { Dark: '#99ccff' }, src: 'shared' }) },
+    component: {},
+  });
+  const { s: s2, built: b2 } = design(appUses(), hub2, { choices, themes });
+  assert.equal(s2.entries.filter((e) => e.source === 'hub').length, 1);
+  const r2 = at(b2.tokens, 'role.color-primary');
+  assert.deepEqual([r2.$extensions[VD].src, r2.$value, r2.$extensions[VD].themes], ['shared', '{primitive.color.c02}', { Dark: '#99ccff' }]);
+});
+
+test('I2: hub wins only when the app value is unchanged since the choice and the hub changed', () => {
+  seq = 0;
+  const ink = (v) => [use('color', 'color', v, 'p.t|div.p', { token: '--ink' }), use('color', 'color', v, 'p.t|div.p', { token: '--ink' })];
+  const hub = hubOf({ primitive: { color: { c01: col('#222222') } }, role: { ink: roleTok('primitive.color.c01', { var: '--ink', src: 'shared' }) }, component: {} });
+  const choices = { 'role:role.ink': { value: '#222222', hub: '#222222', choice: 'shared' } };
+  // (b) the app changed its own value #222222 -> #333333: app value kept, the item is open again
+  const { s, built } = design(ink('#333333'), hub, { choices });
+  assert.equal(s.entries.filter((e) => e.source === 'hub').length, 0);
+  assert.equal(srcOf(built.tokens, 'role.ink'), 'A2');
+  assert.equal(at(built.tokens, at(built.tokens, 'role.ink').$value.slice(1, -1)).$value.hex, '#333333');
+  assert.ok(openItems(s.items, choices).some((i) => i.id === 'role:role.ink'));
+  // (a) app unchanged (#222222), hub changed to #111111: the hub value applies
+  const hubB = hubOf({ primitive: { color: { c01: col('#111111') } }, role: { ink: roleTok('primitive.color.c01', { var: '--ink', src: 'shared' }) }, component: {} });
+  const { s: sa, built: ba } = design(ink('#222222'), hubB, { choices });
+  assert.deepEqual(sa.entries.filter((e) => e.source === 'hub').map((e) => [e.from, e.to]), [['#222222', '#111111']]);
+  assert.equal(srcOf(ba.tokens, 'role.ink'), 'shared');
+});
+
+test('I3: a typography role and a shadow role changed in the hub: the merged token takes the hub value (shared)', () => {
+  seq = 0;
+  const tp = (size) => ({ family: 'Inter', size, weight: 500, style: 'normal', lineHeight: 24, letterSpacing: 0, transform: 'none' });
+  const sh = (v) => v;
+  const mk = (size, shadow) => [
+    use('type', 'text', tp(size), 'p.title|div.card', { run: 0, node: '0.1' }), use('type', 'text', tp(size), 'p.title|div.card', { run: 0, node: '0.2' }),
+    use('shadow', 'shadow', sh(shadow), 'div.card|div.in', { node: '0.3' }), use('shadow', 'shadow', sh(shadow), 'div.card|div.in', { node: '0.4' }),
+  ];
+  const APP = mk(16, '0px 1px 2px 0px rgba(0, 0, 0, 0.1)'), HUB = mk(18, '0px 2px 4px 0px rgba(0, 0, 0, 0.2)');
+  const hub = hubBuilt(HUB);
+  const appT = buildTokens(inv(APP)).tokens;
+  const roleIds = leaves(appT.role).map(([p]) => `role:role.${p}`);
+  assert.equal(roleIds.length, 2);
+  const choices = {};
+  for (const id of roleIds) { const it = itemOf(APP, hubOf(appT), id); choices[id] = { value: valueSig(it), hub: it.hub, choice: 'shared' }; }
+  const { I, s, built } = design(APP, hub, { choices });
+  assert.deepEqual(s.pending, []);
+  for (const id of roleIds) {
+    const p = id.slice(5), t = at(built.tokens, p), h = at(hub.tokens, p);
+    assert.equal(t.$extensions[VD].src, 'shared', p);
+    assert.equal(t.$value, h.$value, p);
+    const target = at(built.tokens, t.$value.slice(1, -1));
+    assert.ok(target && target.$extensions[VD].src === 'shared', `${p} -> ${t.$value}`);
+  }
+  assert.ok(at(built.tokens, 'primitive.font.size.18'));
+  // the css and the token map follow; a compare of the merged tokens with the hub finds both roles Same
+  for (const id of roleIds) assert.match(built.css, new RegExp(`--role-${id.slice(10)}: var\\(--(typography-t18-500|shadow-s01)\\);`));
+  tokenMap(I, built.tokens, s.entries, {}, s.tokOpts);
+  const after = compareHub({ app: 'A2', tokens: built.tokens, components: [] }, hub).items;
+  for (const id of roleIds) assert.equal(after.find((i) => i.id === id).group, 'same', id);
+});
+
+test('I4: hubEntries retargets entries of COLOR_NEAR and GRID4, takes nodes out of an ask entry, handles a number role', () => {
+  // role div.x: #1a73e8 x3 and #1f78ee (ΔE 1.92: COLOR_NEAR in the same role) answered into #1a73e8; padding 16 and 14
+  // (no majority: GRID4) answered to 16. The hub changed the role colour to #1565c0 and the padding to 20.
+  seq = 0;
+  const uses = [
+    use('color', 'bg', '#1a73e8', 'div.x|div.p'), use('color', 'bg', '#1a73e8', 'div.x|div.p'), use('color', 'bg', '#1a73e8', 'div.x|div.p'),
+    use('color', 'bg', '#1f78ee', 'div.x|div.p'),
+    use('space', 'paddingT', 16, 'div.card|div.p'), use('space', 'paddingT', 14, 'div.card|div.p'),
+  ];
+  const answers = { 'color|#1f78ee|#1a73e8': '#1a73e8', 'project.grid4': 'ask-each', 'grid4|space|14': 16 };
+  const base = buildTokens(inv(uses), normalize(inv(uses), { version: 1, answers }).entries).tokens;
+  const [cRole, sRole] = ['#1a73e8', 16].map((v) => leaves(base.role).find(([, t]) => {
+    const tg = at(base, t.$value.slice(1, -1)).$value; return typeof v === 'number' ? tg.value === v : tg.hex === v;
+  })[0]);
+  const hub = hubOf({
+    primitive: { color: { c01: col('#1565c0') }, space: { 20: { $type: 'dimension', $value: { value: 20, unit: 'px' } } } },
+    role: { [cRole]: roleTok('primitive.color.c01', {}), [sRole]: { $type: 'dimension', $value: '{primitive.space.20}', $extensions: { [VD]: {} } } },
+    component: {},
+  });
+  const choices = { [`role:role.${cRole}`]: { value: '#1a73e8', hub: '#1a73e8', choice: 'shared' }, [`role:role.${sRole}`]: { value: '16', hub: '16', choice: 'shared' } };
+  const { s, built } = design(uses, hub, { choices, answers });
+  const near = s.entries.find((e) => e.code === 'COLOR_NEAR');
+  assert.deepEqual([near.status, near.from, near.to, near.source], ['answered', '#1f78ee', '#1565c0', 'hub']);
+  const grid = s.entries.find((e) => e.code === 'GRID4');
+  assert.deepEqual([grid.from, grid.to, grid.source], [14, 20, 'hub']);
+  const hubE = s.entries.filter((e) => e.code === 'HUB').map((e) => [e.cat, e.from, e.to, e.nodes.length]).sort();
+  assert.deepEqual(hubE, [['color', '#1a73e8', '#1565c0', 3], ['space', 16, 20, 1]]);
+  // the answered questions no longer show a target that disagrees with their entries
+  const qn = s.questions.find((q) => q.key === 'color|#1f78ee|#1a73e8'), qg = s.questions.find((q) => q.key === 'grid4|space|14');
+  assert.equal(qn.hub, '#1565c0');
+  assert.equal(qg.hub, 20);
+  const html = renderDsReport({ tokens: built.tokens, entries: s.entries, questions: s.questions, title: 't', generated: 'x' });
+  assert.match(html, /color\|#1f78ee\|#1a73e8<\/code>: answered &quot;#1a73e8&quot;, then the shared design system applies #1565c0/);
+  assert.equal(srcOf(built.tokens, `role.${cRole}`), 'shared');
+  assert.equal(srcOf(built.tokens, `role.${sRole}`), 'shared');
+
+  // an ask entry: #1a73e8 x3 in role div.x (the role value) is near the more frequent #1f78ee (x5, role div.y): asked;
+  // the hub wins on role div.x, so its nodes leave the ask entry, the entry is dropped and its question is settled
+  seq = 0;
+  const u2 = [
+    use('color', 'bg', '#1a73e8', 'div.x|div.p'), use('color', 'bg', '#1a73e8', 'div.x|div.p'), use('color', 'bg', '#1a73e8', 'div.x|div.p'),
+    ...[0, 1, 2, 3, 4].map(() => use('color', 'bg', '#1f78ee', 'div.y|div.p')),
+  ];
+  const n2 = normalize(inv(u2), { version: 1, answers: {} });
+  const ask = n2.entries.find((e) => e.status === 'ask');
+  assert.ok(ask && ask.question === 'color|#1a73e8|#1f78ee', JSON.stringify(n2.entries));
+  const t2 = buildTokens(inv(u2), n2.entries).tokens;
+  const xRole = leaves(t2.role).find(([, t]) => at(t2, t.$value.slice(1, -1)).$value.hex === '#1a73e8')[0];
+  const hub2 = hubOf({ primitive: { color: { c01: col('#1565c0') } }, role: { [xRole]: roleTok('primitive.color.c01', {}) }, component: {} });
+  const { s: s2, built: b2 } = design(u2, hub2, { choices: { [`role:role.${xRole}`]: { value: '#1a73e8', hub: '#1a73e8', choice: 'shared' } } });
+  assert.equal(s2.entries.filter((e) => e.status === 'ask').length, 0);
+  assert.deepEqual(s2.entries.map((e) => [e.code, e.from, e.to, e.nodes.length]), [['HUB', '#1a73e8', '#1565c0', 3]]);
+  const q2 = s2.questions.find((q) => q.key === 'color|#1a73e8|#1f78ee');
+  assert.equal(q2.resolved, true);
+  assert.equal(q2.answered, undefined);
+  // token-map binds every node of the role (none is left out as asked)
+  const m2 = tokenMap(inv(u2), b2.tokens, s2.entries, {}, s2.tokOpts);
+  assert.equal(Object.values(m2.s1).filter((n) => n.bg === `role.${xRole}`).length, 3);
 });
 
 // ---- the ds run (browser) --------------------------------------------------------------------------------------------

@@ -50,7 +50,7 @@ import { normalize, hubEntries } from './normalize.mjs';
 import { applyNorm } from './apply-norm.mjs';
 import { readRules, rulesTemplate } from './rules-file.mjs';
 import { readNames } from './names-file.mjs';
-import { buildTokens, tokenMap, ledgerFromTokens } from './tokens.mjs';
+import { buildTokens, tokenMap, ledgerFromTokens, aliasPath } from './tokens.mjs';
 import { readLedger, writeLedger } from './names-ledger.mjs';
 import { coverage, loadChecklist, projectQuestions } from './coverage.mjs';
 import { renderDsReport, typeSamples } from './ds-report.mjs';
@@ -61,7 +61,8 @@ import { rulesDsKey } from './gates.mjs';
 import { readProject } from './project-file.mjs';
 import { readHub } from './hub.mjs';
 import { compareHub, primitives, roles, stripAppPrefix } from './hub-compare.mjs';
-import { readChoices, openItems, CHOICE_DEFAULT, CHOICES_FILE } from './hub-choices.mjs';
+import { readChoices, openItems, CHOICE_DEFAULT, CHOICES_FILE, valueSig } from './hub-choices.mjs';
+import { parseColor, toHex } from './color.mjs';
 import { appThemes } from './shared.mjs';
 
 export const DS_USAGE = `usage: node core/ds.mjs --html <file> --root <selector> --out <dir> [--rules <json>] [--names <json>] [layout options]
@@ -101,8 +102,8 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
   let norm = shared ? normalize(inv, rules, { hub: { colors: hubColors(shared.hub, shared.app) } }) : normalize(inv, rules);
   let tokOpts = { ledger }, hubPending = null;
   if (shared) {
-    const sd = sharedDesign(inv, norm.entries, { names, ledger, ...shared });
-    norm = { ...norm, entries: sd.entries };
+    const sd = sharedDesign(inv, norm.entries, { names, ledger, ...shared, questions: norm.questions });
+    norm = { ...norm, entries: sd.entries, questions: sd.questions };
     tokOpts = sd.tokOpts;
     hubPending = sd.pending;
   }
@@ -123,19 +124,28 @@ export function designSystem(items, { rules = { version: 1, answers: {} }, names
 const hubColors = (hub, app) => [...primitives(hub && hub.exists ? hub.tokens : null, app)].filter(([id]) => id.startsWith('primitive:color:')).map(([, p]) => p.value);
 
 // plan 14 (spec §13, decisions G and I, R14-5): the design system of an app with a shared design system. Pure.
-// sharedDesign(inv, entries, { names, ledger, app, hub, choices, themes, figma }) -> { entries, pending, tokOpts, items }
-//   entries = normalize() entries; hub = readHub(); choices = readChoices() (vd-shared-choices.json); themes = { mode:
-//   { '--var': value } } of the project's theme pages; figma = a Figma-source app.
-//   1. The app tokens are built and compared with the hub (compareHub). A role item that is Different (base value) and
-//      whose saved choice is `shared` (the app shared it, then another app changed the hub: edit-shared) gets the hub
-//      value: hubEntries (normalize.mjs) adds answered entries, source 'hub'; for a Figma-source app they are `pending`.
-//   2. The tokens are built again with those entries and compared again. An item is shared when it is Same and its
-//      choice is `shared` (a saved choice that still matches the item, else the group default: Same shared, New private;
-//      a Different item with no choice keeps the app value). tokOpts = { ledger, shared: { app, paths, themes } } for
-//      buildTokens / tokenMap: a shared primitive takes the hub's name (its number in the hub ledger), a shared role the
-//      hub's path and the hub themes the app lacks (item.hubThemes); every other token is private (tokens.mjs).
+// sharedDesign(inv, entries, { names, ledger, app, hub, choices, themes, figma, questions })
+//   -> { entries, pending, tokOpts, items, questions }
+//   entries / questions = normalize() output; hub = readHub(); choices = readChoices() (vd-shared-choices.json); themes =
+//   { mode: { '--var': value } } of the project's theme pages; figma = a Figma-source app.
+//   1. The app tokens are built and compared with the hub (compareHub). The hub wins for a role item that is Different
+//      and whose saved choice is `shared`, only when the app side is unchanged since that choice (record value =
+//      valueSig(item)) and the hub side changed (record hub != item.hub); a role Different only in a theme value
+//      (item.mode) wins when the record value is the app's base value. A changed app value is left to the review page
+//      (the item is open; ds keeps the app value). Base value: hubEntries (normalize.mjs) gives colour / number roles
+//      answered entries, source 'hub' (a retargeted answered question gets `hub` = the value now applied; a question
+//      whose ask entries the hub took over entirely gets resolved and `hub`); typography / shadow roles take the hub
+//      value in the merged token (tokOpts.shared.values / inject: the role aliases the hub primitive, copied in with the
+//      tokens it aliases; the nodes keep the HTML value, apply-norm has no field for them). A Figma-source app gets
+//      `pending` for every such item instead (§15.3).
+//   2. The tokens are built again with the entries and compared again. An item is shared when the hub won it (step 1),
+//      or when it is Same and its choice is `shared` (a saved choice that still matches the item, else the group default:
+//      Same shared, New private; a Different item with no choice keeps the app value). tokOpts = { ledger, shared: { app,
+//      paths, themes, values?, inject? } } for buildTokens / tokenMap: a shared primitive takes the hub's name (its number
+//      in the hub ledger), a shared role the hub's path and themes (Same: the hub themes the app lacks; hub won: every hub
+//      theme); every other token is private (tokens.mjs).
 //   items = the compare of step 2. A saved choice is looked up by the item id, for a role also by role:<hub path>.
-export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub, choices = {}, themes = {}, figma = false } = {}) {
+export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub, choices = {}, themes = {}, figma = false, questions = null } = {}) {
   const H = hub && hub.exists ? hub : { exists: false, tokens: null, components: {}, apps: [] };
   const saved = (choices && choices.choices) || choices || {};
   const hubRoles = roles(H.tokens, app, true);
@@ -161,9 +171,23 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
     return h ? saved[`role:${h.path}`] : undefined;
   };
   const b0 = buildTokens(inv, entries, names, { ledger });
-  const items0 = compare(b0.tokens), rt0 = roleTokens(b0.tokens);
-  const wins = items0.filter((it) => it.kind === 'role' && it.group === 'diff' && !it.mode && (recOf(it, rt0) || {}).choice === 'shared');
-  const he = hubEntries({ inv, entries, map: b0.map, tokens: b0.tokens, wins, app, figma });
+  const items0 = compare(b0.tokens), rt0 = roleTokens(b0.tokens), appRoles0 = roles(b0.tokens, app, false);
+  const hexish = (v) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? toHex(parseColor(v)) : v);
+  // the hub wins for a role shared before, only when this app's side is unchanged since that choice and the hub's changed
+  // (a value the app changed itself is asked again on the review page; ds keeps the app value meanwhile). A role that
+  // differs only in a theme value (base values equal: the record holds the base value) follows the hub's themes.
+  const wins = items0.filter((it) => {
+    if (it.kind !== 'role' || it.group !== 'diff' || it.states) return false;
+    const rec = recOf(it, rt0);
+    if (!rec || rec.choice !== 'shared') return false;
+    if (!it.mode) return rec.value === valueSig(it) && (rec.hub ?? null) !== (it.hub ?? null);
+    const t = rt0.get(it.id), a = t && appRoles0.get(t.key);
+    return !!a && rec.value === hexish(a.value);
+  });
+  const he = hubEntries({ inv, entries, map: b0.map, tokens: b0.tokens, wins: wins.filter((it) => !it.mode), app, figma });
+  const pending = [...he.pending];
+  if (figma) for (const it of wins.filter((x) => x.mode)) pending.push({ item: it.id, path: rt0.get(it.id).path, from: it.app, to: it.hub, mode: it.mode, reason: 'figma-source' });
+  const winIds = new Set(figma ? [] : wins.map((it) => it.id)), overrideIds = new Set(he.override.map((it) => it.id));
   const changed = JSON.stringify(he.entries) !== JSON.stringify(entries);
   const b1 = changed ? buildTokens(inv, he.entries, names, { ledger }) : b0;
   const items = changed ? compare(b1.tokens) : items0, rt = changed ? roleTokens(b1.tokens) : rt0;
@@ -172,19 +196,47 @@ export function sharedDesign(inv, entries, { names = {}, ledger = null, app, hub
   const open = new Set(openItems(items, resolved).map((i) => i.id));
   const choice = (it) => (open.has(it.id) ? CHOICE_DEFAULT(it) : resolved[it.id].choice);
   const hubPrims = primitives(H.tokens, app), appPrims = primitives(b1.tokens, app);
-  const paths = {}, themeOf = {};
+  const hubAt = (p) => { const t = String(p).split('.').reduce((g, k) => (g && typeof g === 'object' ? g[k] : undefined), H.tokens); return t && typeof t === 'object' && '$value' in t ? t : null; };
+  const paths = {}, themeOf = {}, values = {}, inject = {};
+  // a hub token and every token it aliases (typography parts, its line height token)
+  const take = (p) => {
+    const t = hubAt(p);
+    if (!t || inject[p]) return;
+    inject[p] = t;
+    const refs = (v) => { if (typeof v === 'string') { const a = aliasPath(v); if (a) take(a); } else if (v && typeof v === 'object') Object.values(v).forEach(refs); };
+    refs(t.$value);
+    const lh = t.$extensions && t.$extensions['vuong-design'] && t.$extensions['vuong-design'].lineHeightToken;
+    if (typeof lh === 'string') take(lh);
+  };
   for (const it of items) {
-    if (it.group !== 'same' || choice(it) !== 'shared') continue;
+    const win = winIds.has(it.id);
+    if (!win && (it.group !== 'same' || choice(it) !== 'shared')) continue;
     if (it.kind === 'primitive') paths[appPrims.get(it.id).name] = hubPrims.get(it.id).name;
     else if (it.kind === 'role') {
       const t = rt.get(it.id), h = t && hubRoles.get(t.key);
       if (!h) continue;
       paths[t.path] = h.path;
-      const th = Object.fromEntries((it.hubThemes || []).filter((m) => h.themes[m] !== undefined).map((m) => [m, h.themes[m]]));
+      // Same: the hub themes the app lacks; the hub won: every hub theme
+      const th = win ? { ...h.themes } : Object.fromEntries((it.hubThemes || []).filter((m) => h.themes[m] !== undefined).map((m) => [m, h.themes[m]]));
       if (Object.keys(th).length) themeOf[h.path] = th;
+      if (overrideIds.has(it.id)) {
+        const target = aliasPath(h.token.$value);
+        if (!target || !hubAt(target)) throw new Error(`shared: hub role ${h.path} does not alias a token of the shared design system (${JSON.stringify(h.token.$value)})`);
+        values[h.path] = target;
+        take(target);
+      }
     }
   }
-  return { entries: he.entries, pending: he.pending, tokOpts: { ledger, shared: { app, paths, themes: themeOf } }, items };
+  let qs = questions;
+  if (questions) {
+    qs = questions.map((q) => {
+      if (he.retargeted[q.key] !== undefined) return { ...q, hub: he.retargeted[q.key] };
+      if (he.settled[q.key] !== undefined && q.answered === undefined) return { ...q, resolved: true, hub: he.settled[q.key] };
+      return q;
+    });
+  }
+  const shared = { app, paths, themes: themeOf, ...(Object.keys(values).length ? { values, inject } : {}) };
+  return { entries: he.entries, pending, tokOpts: { ledger, shared }, items, questions: qs };
 }
 
 // 0.11.1: the name ledger of a ds output folder: <dir>/names.json; without it, seeded from the tokens.json an earlier

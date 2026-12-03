@@ -32,7 +32,7 @@ import { compareHub, cmpSignature, primitives, primCat, roles, valueOf, stripApp
 import { CHOICE_DEFAULT, CHOICE_OPTIONS, withDependencies, choiceRecord } from './hub-choices.mjs';
 import { emptyLedger, issueNames, formatName, ledgerJson } from './names-ledger.mjs';
 import { registerApp } from './hub-apps.mjs';
-import { cssVarName } from './tokens.mjs';
+import { cssVarName, primitiveCss, aliasPath } from './tokens.mjs';
 import { parseColor, toHex } from './color.mjs';
 
 const VD = 'vuong-design';
@@ -69,28 +69,6 @@ export function stateIds(c) {
 }
 
 // ---- tokens.css of the hub (same layout as ds tokens.css) -----------------------------------------------------------
-
-const colorCss = (c) => (c && typeof c === 'object' && typeof c.hex === 'string' ? toHex({ ...parseColor(c.hex), a: c.alpha ?? 1 }) : String(c));
-const dimCss = (d) => (d && typeof d === 'object' ? `${d.value}${d.unit || 'px'}` : String(d));
-const shadowCss = (v) => (Array.isArray(v) ? v : [v]).map((l) => `${l.inset ? 'inset ' : ''}${dimCss(l.offsetX)} ${dimCss(l.offsetY)} ${dimCss(l.blur)} ${dimCss(l.spread)} ${colorCss(l.color)}`).join(', ');
-const aliasPath = (v) => { const m = typeof v === 'string' ? /^\{([^}]+)\}$/.exec(v) : null; return m ? m[1] : null; };
-
-function primitiveCss(path, t) {
-  const v = t.$value, e = ext(t), var_ = (p) => `var(${cssVarName(p)})`;
-  switch (t.$type) {
-    case 'color': return colorCss(v);
-    case 'dimension': return dimCss(v);
-    case 'number': case 'fontWeight': return String(v);
-    case 'fontFamily': return `"${String(v).replace(/"/g, '\\"')}"`;
-    case 'shadow': return typeof e.raw === 'string' ? e.raw : shadowCss(v);
-    case 'typography': {
-      const w = aliasPath(v.fontWeight), s = aliasPath(v.fontSize), f = aliasPath(v.fontFamily), lh = e.lineHeightToken;
-      if (!w || !s || !f || !lh) return null;
-      return `${e.fontStyle && e.fontStyle !== 'normal' ? `${e.fontStyle} ` : ''}${var_(w)} ${var_(s)}/${var_(lh)} ${var_(f)}`;
-    }
-    default: return typeof v === 'string' ? v : null;
-  }
-}
 
 export function hubCss(tokens) {
   const lines = [];

@@ -50,6 +50,15 @@
 // are open. A bad answer -> 400 with the message, nothing written. Once the ledger is saved the reply is 200: when the
 // open questions cannot be counted (e.g. ids-report.json unreadable) open is null and openError the message; when the
 // next step cannot be worked out next is null; both are logged.
+// --shared (plan 14 Task 8): opens the review page of the shared design system (hub-page.mjs) at /shared; needs a project with
+// "shared" and "app" and <out>/shared.json (shared.mjs). GET /shared -> the page (the hub signature at compare, shared.json.hub,
+// is recorded in it). POST /shared/check -> body { picks: { [item id]: choice }, figmaMode? } -> { open, impact, added }, nothing
+// written. POST /shared/save -> body { sig, picks, figmaMode? }: refused 409 when sig is not shared.json.hub, or when the hub
+// folder changed since (HubLockError message: names the app that changed it); 400 { error, unanswered: [item id] } when an item
+// with no default (Different) has no pick, or the hub has no figma.mode and figmaMode (file | library) is missing, or the choices
+// are not allowed; nothing is written then. Otherwise hub.mjs writeHub(files, { expectSig, by: app }) (a missing figma.mode is
+// merged into vd-shared.json, other keys kept), the choices file next to the project (writeChoices), and the app ledger to
+// <out>/names.json only when that file exists and its content differs. Reply { saved: true, written: <hub files>, sig }.
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
@@ -144,7 +153,7 @@ export function pageContext(html) {
 // GET /ids/shot/<screen code>.png serves the screen picture of ids-shots.mjs (the Figma shot, else the ds image); GET /ids
 // gives the page that picture (shots), the list candidates of each screen (ids-ledger listCandidates), the official hand
 // IDs a rebuild removed (lost: <figma out>/figma/state.json lostHand, when readable) and the hand files
-export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, figmaOut = null, idsProject = null, port = 0, host = '127.0.0.1', log = () => {} }) {
+export function startAnswerServer({ dir, rulesPath, componentsPath = null, chooseCmd = null, idsDir = null, idsArgs = null, idsCmd = null, figmaOut = null, idsProject = null, sharedProject = null, sharedCmd = null, port = 0, host = '127.0.0.1', log = () => {} }) {
   let handCache = null;
   const fOut = figmaOut || (idsArgs && idsArgs.includes('--figma') ? idsArgs[idsArgs.indexOf('--figma') + 1] : null);
   // the ledger, the IR screens and the picture of each ledger screen (ids-shots.mjs), as the ID page and /ids/shot use them
@@ -190,6 +199,84 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
       return done(b);
     });
   };
+
+  // plan 14 Task 8: the shared design system review page
+  const shared = !sharedProject ? null : (() => {
+    const readReport = () => {
+      const f = join(dir, 'shared.json');
+      if (!existsSync(f)) throw Object.assign(new Error(`shared.json not found in ${dir} (run: node core/shared.mjs --project <project>)`), { status: 404 });
+      return JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, ''));
+    };
+    const ctx = async () => {
+      const { loadApp } = await import('./shared.mjs');
+      const { readHub } = await import('./hub.mjs');
+      const hub = readHub(sharedProject.shared);
+      const a = loadApp(sharedProject);
+      return { hub, components: Object.fromEntries((a.components || []).map((c) => [c.name, c])), app: a };
+    };
+    const cleanPicks = (items, picks) => {
+      const ok = {};
+      const byId = new Map(items.map((i) => [i.id, i]));
+      if (isObj(picks)) for (const [id, c] of Object.entries(picks)) { const it = byId.get(id); if (it && typeof c === 'string') ok[id] = c; }
+      return ok;
+    };
+    return {
+      async page() {
+        const { hubPage, reviewState } = await import('./hub-page.mjs');
+        const { readChoices, openItems, CHOICES_FILE } = await import('./hub-choices.mjs');
+        const report = readReport();
+        const { hub, components } = await ctx();
+        const choices = readChoices(join(sharedProject.dir, CHOICES_FILE)).choices;
+        const still = new Set(openItems(report.items, choices).map((i) => i.id));
+        const picks = Object.fromEntries(Object.entries(choices).filter(([id]) => !still.has(id)).map(([id, c]) => [id, c.choice]));
+        const st = reviewState({ items: report.items, picks, hub, app: report.app, components });
+        return hubPage({ report, choices, impact: st.impact, sig: report.hub, decl: hub.decl, cmd: sharedCmd || '' });
+      },
+      async check(body) {
+        const { reviewState, FIGMA_MODES } = await import('./hub-page.mjs');
+        const report = readReport();
+        const { hub, components } = await ctx();
+        const figmaOk = !!(hub.decl && hub.decl.figma && FIGMA_MODES.includes(hub.decl.figma.mode)) || FIGMA_MODES.includes(body.figmaMode);
+        const st = reviewState({ items: report.items, picks: cleanPicks(report.items, body.picks), hub, app: report.app, components, figmaOk });
+        return { open: st.open, impact: st.impact, added: st.added };
+      },
+      async save(body) {
+        const { FIGMA_MODES } = await import('./hub-page.mjs');
+        const { hubSig, writeHub, HubLockError } = await import('./hub.mjs');
+        const { applyChoices } = await import('./hub-apply.mjs');
+        const { CHOICE_DEFAULT, writeChoices, CHOICES_FILE } = await import('./hub-choices.mjs');
+        const { ledgerJson } = await import('./names-ledger.mjs');
+        const report = readReport();
+        const { hub, app } = await ctx();
+        const stale = (by) => ({ status: 409, body: { error: `the shared design system changed since this page opened (last change by ${by ?? 'unknown'}): run shared.mjs of this app again` } });
+        if (typeof body.sig === 'string' && body.sig !== report.hub) return { status: 409, body: { error: 'shared.json changed since this page opened: reload the page' } };
+        if (hubSig(sharedProject.shared) !== report.hub) return stale(hub.lock && hub.lock.by);
+        const picks = cleanPicks(report.items, body.picks);
+        const unanswered = report.items.filter((i) => picks[i.id] === undefined && CHOICE_DEFAULT(i) === undefined).map((i) => i.id);
+        const modeSet = hub.decl && hub.decl.figma && FIGMA_MODES.includes(hub.decl.figma.mode);
+        const needMode = !modeSet && !FIGMA_MODES.includes(body.figmaMode);
+        if (unanswered.length || needMode) {
+          const names = [...unanswered.map((id) => report.items.find((i) => i.id === id).name), ...(needMode ? ['Figma set-up'] : [])];
+          return { status: 400, body: { error: `${names.length} question${names.length === 1 ? '' : 's'} not answered (${names.join(', ')})`, unanswered: [...unanswered, ...(needMode ? ['figma-mode'] : [])] } };
+        }
+        let r;
+        try {
+          r = applyChoices({ hub, app: report.app, project: app, items: report.items, picks, today: new Date().toISOString().slice(0, 10) });
+        } catch (e) { return { status: 400, body: { error: e.message, unanswered: [] } }; }
+        const files = { ...r.files };
+        if (!modeSet) {
+          const base = hub.decl || (files['vd-shared.json'] ? JSON.parse(files['vd-shared.json']) : { version: 1 });
+          files['vd-shared.json'] = `${JSON.stringify({ ...base, figma: { ...(base.figma || {}), mode: body.figmaMode } }, null, 2)}\n`;
+        }
+        let w;
+        try { w = writeHub(sharedProject.shared, files, { expectSig: report.hub, by: report.app }); } catch (e) { if (e instanceof HubLockError) return { status: 409, body: { error: e.message } }; throw e; }
+        writeChoices(join(sharedProject.dir, CHOICES_FILE), { choices: r.app.choices });
+        const np = join(dir, 'names.json');
+        if (existsSync(np)) { const txt = ledgerJson(r.app.primLedger); if (readFileSync(np, 'utf8') !== txt) writeFileSync(np, txt); }
+        return { status: 200, body: { saved: true, written: Object.keys(files).length, sig: w.sig } };
+      },
+    };
+  })();
   const htmlPath = join(dir, 'design-system.html');
   const qPath = join(dir, 'questions.json');
   const reply = (res, code, body, type = 'application/json; charset=utf-8') => {
@@ -202,6 +289,17 @@ export function startAnswerServer({ dir, rulesPath, componentsPath = null, choos
     if (!allowed.has(String(req.headers.host))) return reply(res, 403, { error: 'wrong host' });
     if (req.headers.origin && !allowed.has(String(req.headers.origin).replace(/^https?:\/\//, ''))) return reply(res, 403, { error: 'wrong origin' });
     const path = new URL(req.url, 'http://x').pathname;
+    // the shared design system review page (plan 14 Task 8)
+    if (shared && req.method === 'GET' && (path === '/shared' || path === '/shared.html')) {
+      shared.page().then((html) => reply(res, 200, html, 'text/html; charset=utf-8'), (e) => reply(res, e.status || 500, { error: e.message }));
+      return;
+    }
+    if (shared && req.method === 'POST' && (path === '/shared/check' || path === '/shared/save')) {
+      jsonBody(req, res, (b) => shared[path === '/shared/check' ? 'check' : 'save'](isObj(b) ? b : {}).then(
+        (out) => (path === '/shared/check' ? reply(res, 200, out) : reply(res, out.status, out.body)),
+        (e) => reply(res, e.status || 500, { error: e.message })));
+      return;
+    }
     // the ID review page
     if (idsDir && req.method === 'GET' && (path === '/ids' || path === '/ids.html')) {
       (async () => {
@@ -391,12 +489,12 @@ export function openBrowser(url) {
   try { spawn(cmd, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' }).unref(); } catch { /* the URL is printed anyway */ }
 }
 
-const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>] | --ids [--ids-dir <folder>] [--figma <figma out folder>]] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
+const USAGE = 'usage: node core/answer.mjs --out <ds output folder> [--rules <vd-rules.json>] [--states | --components [--components-file <vd-components.json>] | --ids [--ids-dir <folder>] [--figma <figma out folder>] | --shared (needs --project)] [--port <n>] [--no-open]\n       node core/answer.mjs --project <vd-project.json> [options]';
 
 export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), cwd = process.cwd(), open = openBrowser } = {}) {
   let o;
   try {
-    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' }, ids: { type: 'boolean' }, 'ids-dir': { type: 'string' }, figma: { type: 'string' } } }).values;
+    o = parseArgs({ args: argv, options: { out: { type: 'string' }, rules: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, project: { type: 'string' }, states: { type: 'boolean' }, components: { type: 'boolean' }, 'components-file': { type: 'string' }, ids: { type: 'boolean' }, shared: { type: 'boolean' }, 'ids-dir': { type: 'string' }, figma: { type: 'string' } } }).values;
     o.choose = o.components; o.components = o['components-file'];
     if (o.project) {
       const project = readProject(resolve(cwd, o.project));
@@ -425,6 +523,22 @@ export async function main(argv, { log = (s) => process.stdout.write(`${s}\n`), 
     const url = `${srv.url}ids`;
     log(`the IDs of the ledger in ${idsDir} are made official on Submit`);
     log(`open ${url} : check the sections and the lists, answer the questions, Preview, then Submit; Ctrl+C to stop`);
+    if (!o['no-open']) open(url);
+    return { code: 0, ...srv, url };
+  }
+  if (o.shared) {
+    // the shared design system review page: the project, <out>/shared.json (shared.mjs), nothing else
+    if (!o.project) { log(`--shared needs --project <vd-project.json>\n${USAGE}`); return { code: 2 }; }
+    let sp;
+    try { sp = readProject(resolve(cwd, o.project)); } catch (e) { log(e.message); return { code: 2 }; }
+    if (!sp.shared || !sp.app) { log('the project needs "shared" (the shared design system folder) and "app" (its code)'); return { code: 2 }; }
+    if (!existsSync(join(dir, 'shared.json'))) { log(`shared.json not found in ${dir} (run: node core/shared.mjs --project ${resolve(cwd, o.project)})`); return { code: 2 }; }
+    const port0 = o.port === undefined ? 0 : Number(o.port);
+    if (!Number.isInteger(port0) || port0 < 0 || port0 > 65535) { log(`bad --port ${o.port}`); return { code: 2 }; }
+    const srv = await startAnswerServer({ dir, rulesPath: join(dir, 'vd-rules.json'), sharedProject: sp, sharedCmd: `node ${fileURLToPath(import.meta.url)} --project ${resolve(cwd, o.project)} --shared`, port: port0, log });
+    const url = `${srv.url}shared`;
+    log(`the answers go into the shared design system ${sp.shared} on Submit`);
+    log(`open ${url} : answer the Different items, check what changes, then Submit; Ctrl+C to stop`);
     if (!o['no-open']) open(url);
     return { code: 0, ...srv, url };
   }

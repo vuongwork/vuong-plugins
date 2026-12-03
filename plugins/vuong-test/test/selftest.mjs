@@ -15,7 +15,7 @@ import os from "node:os";
 import http from "node:http";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, deflateSync } from "node:zlib";
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const T = mkdtempSync(path.join(os.tmpdir(), "vt-selftest-"));
@@ -103,6 +103,36 @@ section("lint-cases");
   check("lint: text before the # title is an error (broken write)", r.code === 1 && /line 1 must be the "# Cases/.test(r.out), r.all);
   r = run("core/lint-cases.mjs", []);
   check("no args → exit 2", r.code === 2);
+
+  // UI column checked against design-data (fixture repo lc/ui: frame AUTH-01-M with nodes AUTH-01-M, AUTH-01-M-AU-06)
+  const node = (id, kind) => ({ id, kind, status: "official", parent: null, name: id, figma: null, box: { x: 0, y: 0, w: 10, h: 10 } });
+  j("lc/ui/design/design-data.json", { schemaVersion: 1, project: "demo", generatedAt: "2026-12-02", components: [], screens: [{ code: "AUTH-01-M", name: "Login", scr: "SCR-AUTH-01", source: "build", sections: [], loops: [], size: { w: 390, h: 800 }, image: "AUTH-01-M.png", nodes: [node("AUTH-01-M", "screen"), node("AUTH-01-M-AU-06", "button")] }] });
+  w("lc/ui/test.config.json", "{}");
+  j("lc/ui/contracts.config.json", { paths: { designData: "design/design-data.json" } });
+  const UI_HEAD = [...CASE_HEAD, "UI"];
+  const uiMd = (name, rows) => w(name, ["# Cases — demo", "- Flows: flows.md (commit abc)", "- Environment: local   ·   Writes data: Y", "- Approved by: Tester   ·   Date: 2026-11-03", "", table(UI_HEAD, rows), ""].join("\n"));
+  const row = (id, layer, ui) => [id, layer, "E1", "s", "3 rows", "SRS 1", "record R1", "N", ui];
+  const lint = (name, rows) => run("core/lint-cases.mjs", [uiMd(`lc/ui/${name}`, rows), "--no-next"]);
+  r = lint("clean.md", [row("TC-AUTH-01-M-01", "e2e", "AUTH-01-M-AU-06"), row("TC-API-ORD-CREATE-01", "api", ""), row("TC-PRICING-01", "ut", "")]);
+  check("new IDs + UI column: clean", r.code === 0 && !/ERROR|IDs not in the/.test(r.out), r.all);
+  r = lint("errs.md", [row("TC-AUTH-01-M-02", "e2e", "AUTH-01-M-ZZ-09"), row("TC-AUTH-09-M-01", "e2e", "AUTH-01-M"), row("TC-AUTH-01-M-03", "e2e", "—")]);
+  check("UI ID not in design-data → error", /ERROR case TC-AUTH-01-M-02: UI "AUTH-01-M-ZZ-09" is not in design-data\.json/.test(r.out) && r.code === 1, r.all);
+  check("frame anchor not in design-data → error", /case TC-AUTH-09-M-01: frame AUTH-09-M is not in design-data\.json \(if AUTH-09-M is a scope, not a frame, rename it\)/.test(r.out), r.all);
+  check("frame case with empty UI → error", /case TC-AUTH-01-M-03: UI empty — name the frame or the nodes the case uses/.test(r.out), r.all);
+  r = lint("old.md", [row("A-001", "e2e", ""), row("A-002", "e2e", ""), row("A-003", "e2e", ""), row("A-004", "e2e", ""), row("TC-AUTH-01-M-01", "e2e", "AUTH-01-M")]);
+  check("old IDs → one warning for the file (3 examples), exit 0", (r.out.match(/IDs not in the TC-<anchor>-<NN> form/g) || []).length === 1 && /\(A-001, A-002, A-003, …\)/.test(r.out) && r.code === 0, r.all);
+  // the shipped template (with its sample rows) lints clean against a design-data with frame AUTH-01-M
+  const tplText = readFileSync(path.join(PLUGIN, "templates/cases.md"), "utf8");
+  r = run("core/lint-cases.mjs", [w("lc/ui/tpl-cases.md", tplText), "--no-next"]);
+  check("template cases.md: 0 lint errors against design-data with frame AUTH-01-M", !/ERROR/.test(r.out), r.all);
+  check("template: UI explanation exempts the TC-<frame>-UI case", /except the `TC-<frame>-UI` case/.test(tplText), "");
+  const bare = uiMd("lc/nodesign/cases.md", [row("TC-AUTH-01-M-01", "e2e", "")]);
+  w("lc/nodesign/test.config.json", "{}");
+  r = run("core/lint-cases.mjs", [bare, "--no-next"]);
+  check("no design-data → one warning, no UI errors", /design-data\.json not found .* UI column not checked/.test(r.out) && !/ERROR/.test(r.out) && r.code === 0, r.all);
+  const { parseCases } = await import(pathToFileURL(path.join(PLUGIN, "core/parsers.mjs")).href);
+  const f = uiMd("lc/ui/cells.md", [row("TC-AUTH-01-M-01", "e2e", "`AUTH-01-M-AU-06`; AUTH-01-M")]);
+  check("UI cell separators", parseCases(f).cases[0].ui.join("|") === "AUTH-01-M-AU-06|AUTH-01-M" && parseCases(uiMd("lc/ui/dash.md", [row("TC-X-01", "ut", "—")])).cases[0].ui.length === 0);
 }
 
 // ── lint-tests ────────────────────────────────────────────────────────────────
@@ -252,6 +282,37 @@ let results; // used by render-html
   check("unknown argument → exit 2", r3.code === 2);
 }
 
+// ── report-parts ──────────────────────────────────────────────────────────────
+section("report-parts");
+{
+  const { notRunReason, runVerdict, expectedActual } = await import(pathToFileURL(path.join(PLUGIN, "core/report-parts.mjs")).href);
+  const c = (id, layer, status, tests = []) => ({ id, layer, status, tests });
+  const t = (status) => ({ status });
+  const ranUt = [c("A", "ut", "notrun"), c("B", "ut", "passed", [t("passed")])];
+  check("NOT RUN: layer ran, case has no test", /đã chạy nhưng không có test mang tag A/.test(notRunReason(ranUt[0], ranUt)), notRunReason(ranUt[0], ranUt));
+  const noUt = [c("A", "ut", "notrun"), c("B", "api", "passed", [t("passed")])];
+  check("NOT RUN: layer has no result at all → names the flag", /chưa có kết quả nào/.test(notRunReason(noUt[0], noUt)) && /--jest-json/.test(notRunReason(noUt[0], noUt)), notRunReason(noUt[0], noUt));
+  const noApi = [c("A", "api", "notrun")];
+  check("NOT RUN: api layer names --api-json", /--api-json/.test(notRunReason(noApi[0], noApi)), notRunReason(noApi[0], noApi));
+  const skipOnly = [c("A", "ut", "notrun", [t("skipped")])];
+  check("NOT RUN: a skipped test does not count as the layer having run", /bị skip/.test(notRunReason(skipOnly[0], skipOnly)) && !/đã chạy nhưng/.test(notRunReason(skipOnly[0], skipOnly)), notRunReason(skipOnly[0], skipOnly));
+  const ea1 = expectedActual("S1 › G433 — no access: expected 'SAB3004' to be '' // Object.is equality\n\nAssertionError: S1 › G433 — no access: expected 'SAB3004' to be ''");
+  check("expected/actual: chai 'expected <actual> to be <expected>' (value after 'expected' is the actual one)", ea1.length === 1 && ea1[0].label === "S1 › G433 — no access" && ea1[0].expected === "''" && ea1[0].actual === "'SAB3004'", JSON.stringify(ea1));
+  const ea2 = expectedActual("above avg 1: grid rows expected 1[A] got 0[] | below avg 1: grid rows expected 3[B,C] got 0[]");
+  check("expected/actual: 'expected X got Y', several parts split on ' | '", ea2.length === 2 && ea2[0].label === "above avg 1: grid rows" && ea2[0].expected === "1[A]" && ea2[0].actual === "0[]" && ea2[1].expected === "3[B,C]", JSON.stringify(ea2));
+  const ea3 = expectedActual("S4 D534; S1 G431: expected { role: 'HRM' } to deeply equal { role: 'PIC' }");
+  check("expected/actual: '; ' inside a label does not split it", ea3.length === 1 && ea3[0].label === "S4 D534; S1 G431" && ea3[0].expected === "{ role: 'PIC' }" && ea3[0].actual === "{ role: 'HRM' }", JSON.stringify(ea3));
+  const ea4 = expectedActual("above avg 310.38: values [1] exp 1 got 0, vm.dataFilter [x]");
+  check("expected/actual: 'exp X got Y, <context>' keeps the context apart", ea4.length === 1 && ea4[0].expected === "1" && ea4[0].actual === "0" && ea4[0].note === "vm.dataFilter [x]", JSON.stringify(ea4));
+  const ea5 = expectedActual("expect(received).toBe(expected)\n\nExpected: 5\nReceived: 4");
+  check("expected/actual: Jest 'Expected:' / 'Received:' lines", ea5.length === 1 && ea5[0].expected === "5" && ea5[0].actual === "4", JSON.stringify(ea5));
+  check("expected/actual: no pattern → empty (raw error shown)", expectedActual("page select still visible").length === 0 && expectedActual("").length === 0);
+  check("verdict: no cases → incomplete", runVerdict([], []) === "incomplete");
+  check("verdict: failed case → fail", runVerdict([c("A", "ut", "failed", [t("failed")])], [t("failed")]) === "fail");
+  check("verdict: all passed → pass", runVerdict([c("A", "ut", "passed", [t("passed")])], [t("passed")]) === "pass");
+  check("verdict: passed + not run → incomplete", runVerdict([c("A", "ut", "passed", [t("passed")]), c("B", "ut", "notrun")], [t("passed")]) === "incomplete");
+}
+
 // ── render-html ───────────────────────────────────────────────────────────────
 section("render-html");
 {
@@ -264,15 +325,30 @@ section("render-html");
   check("case FAIL", row("F-001").includes("✗ FAIL"), row("F-001"));
   check("case BLOCKED", row("X-001").includes("■ BLOCKED"), row("X-001"));
   check("case NOT RUN", row("N-001").includes("○ NOT RUN"), row("N-001"));
+  check("case table keeps its columns + Evidence; no case cards", /<th>ID<\/th><th>Layer<\/th><th>Flow<\/th><th>Expected<\/th><th>Source<\/th><th>Status<\/th><th>Tests<\/th><th>Evidence<\/th>/.test(html) && !/<article class="case/.test(html), html.slice(html.indexOf('id="cases"'), html.indexOf('id="cases"') + 500));
+  const detail = (id) => (html.match(new RegExp(`<tr class="detail"[^>]*id="d-${id}"[^>]*>[\\s\\S]*?</td></tr>`)) || [""])[0];
+  check("A: a case's tests sit in a detail row under it — open for FAIL, hidden for PASS", /^<tr class="detail" id="d-F-001">/.test(detail("F-001")) && /class="err"/.test(detail("F-001")) && /^<tr class="detail" hidden id="d-P-001">/.test(detail("P-001")), detail("F-001").slice(0, 300) + "\n" + detail("P-001").slice(0, 200));
+  check("scroll-spy uses the same offset as a menu click (scroll-padding-top)", /const spy = \(\) =>[\s\S]{0,200}scrollPaddingTop/.test(html));
+  check("menu underlines the section in view (scroll-spy)", /\.topbar nav a\.on\{/.test(html) && /const spy = \(\) =>/.test(html) && /addEventListener\("scroll", spy/.test(html));
+  check("case filters and the table header stay on top while the case table scrolls", /\.filters\{position:sticky;top:var\(--tb\)/.test(html) && /table\.cases thead th\{position:sticky;top:calc\(var\(--tb\) \+ var\(--fb\)\)/.test(html) && /setProperty\("--tb"/.test(html));
+  check("case table has fixed widths for the short columns", /<table class="cases"><colgroup><col class="w-id"><col class="w-layer"><col class="w-flow"><col class="w-exp"><col class="w-src"><col class="w-status"><col class="w-tests"><col class="w-ev"><\/colgroup>/.test(html));
+  check("A: no separate per-file test table", !/<table class="tests">/.test(html) && !/<th>Error \(expected \/ actual\)<\/th>/.test(html));
+  check("B: filter bar (status buttons, layer select, search box)", /<div class="filters">/.test(html) && /data-f="failed"/.test(html) && /data-f="notrun"/.test(html) && /<select[^>]*id="f-layer"/.test(html) && /<input[^>]*id="f-text"/.test(html));
+  check("B: case rows carry status / layer for the filter", /<tr id="c-F-001" class="case-row" data-status="failed" data-layer="ut">/.test(html), row("F-001").slice(0, 200));
+  check("NOT RUN table in Cần xử lý gives the layer reason", /<section id="attention">[\s\S]*href="#c-N-001"[\s\S]*Layer ut (đã chạy nhưng không có test mang tag N-001|chưa có kết quả nào)/.test(html));
+  check("D: failed cases in Cần xử lý are a short table linking to the case row", /<table class="att">[\s\S]*?<a href="#c-F-001">/.test(html.slice(html.indexOf('id="attention"'), html.indexOf('id="cases"'))));
   check("diff reproduced", row("D1").includes("✗ reproduced"), row("D1"));
   check("diff not reproduced", row("D2").includes("✓ not reproduced"), row("D2"));
   check("diff unverified", row("D3").includes("○ unverified"), row("D3"));
   check("data created + needs-be counts", html.includes("1 left in UI, 1 need BE/DB") && html.includes("E2E001-H"));
   check("write guard aborted / writes shown", html.includes("write guard aborted 1") && html.includes("POST http://x/api/save → 200") && html.includes("1 blocked by guard"));
   check("assumption count", html.includes("1 expected = assumption"));
-  check("summary rows labelled, chips link to sections", /<div class="stat-row"><div class="stat-label"><b>Cases /.test(html) && /<a href="#failed" class="chip failed">1 fail</.test(html) && /<h2 id="cases">/.test(html), html.slice(html.indexOf('class="stats"'), html.indexOf('class="stats"') + 900));
+  check("summary rows labelled, chips apply the case filter", /<div class="stat-row"><div class="stat-label"><b>Cases /.test(html) && /<a href="#cases" data-filter="failed" class="chip failed">1 fail\b/.test(html) && /id="cases"/.test(html), html.slice(html.indexOf('class="stats"'), html.indexOf('class="stats"') + 900));
+  check("report: nav with 4 anchors, verdict banner, meta folded", /<header class="topbar">[\s\S]*?<nav>(?=[\s\S]*href="#overview")(?=[\s\S]*href="#attention")(?=[\s\S]*href="#cases")(?=[\s\S]*href="#appendix")/.test(html) && /class="verdict verdict-fail"/.test(html) && /<details class="meta-box"><summary>[^<]*<\/summary>[\s\S]*?Scope/.test(html), html.slice(0, 1500));
+  const appendix = html.slice(html.indexOf('id="appendix"'));
+  check("report: not-covered / diff / data / coverage sit in the collapsed appendix", ["not-covered", "diff", "data"].every((id) => appendix.includes(`id="${id}"`)) && /<details[^>]*id="diff"/.test(appendix) && !/<details[^>]*\bopen\b/.test(appendix), appendix.slice(0, 800));
   check("Needs attention: failed tests grouped, blocked / not-run cases listed", /<div class="group-title failed" id="failed">/.test(html) && /id="blocked"/.test(html) && /id="notrun"/.test(html));
-  check("test results as table: error / API / evidence columns", /<th>Error \(expected \/ actual\)<\/th><th>API calls<\/th><th>Evidence<\/th>/.test(html));
+
   check("summary counts", html.includes("1 pass") || html.includes(">3 pass<"));
   check("untagged warning", html.includes("1 test(s) have no [ID] tag"));
   check("run notes embedded", html.includes("note from b"));
@@ -285,6 +361,90 @@ section("render-html");
   check("report has a fixed name (index.html), --keep copies to history/", r3.code === 0 && existsSync(path.join(T, "W2/report/index.html")) && readdirSync(path.join(T, "W2/report/history")).some((f) => /^report-\d{8}-\d{6}\.html$/.test(f)), r3.all);
   const r4 = run("core/render-html.mjs", [okFile, "--out", path.join(T, "W2/report")]);
   check("re-render replaces index.html, no new files", r4.code === 0 && readdirSync(path.join(T, "W2/report")).sort().join() === "fe.html,history,index.html", readdirSync(path.join(T, "W2/report")).join());
+  // evidence, escaping, untagged tests, empty run
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const shotPath = path.join(T, "ev/ok.png");
+  mkdirSync(path.dirname(shotPath), { recursive: true });
+  writeFileSync(shotPath, PNG);
+  const mk = (cases, tests) => ({ meta: { scope: "ev", generatedAt: "2026-12-03T00:00:00Z" }, cases, notCovered: [], diff: [], tests, coverage: null, notes: "", inputs: {}, dataCreated: [], triage: [] });
+  const cs = (id, layer = "e2e") => ({ id, layer, flow: "E1", expected: "x", source: "SRS 1" });
+  const tt = (name, ids, extra = {}) => ({ file: "e.mjs", name, ids, status: "passed", duration: 10, error: null, stack: "playwright", shots: [], ...extra });
+  const evFile = w("ev/results.json", JSON.stringify(mk([cs("A<1>"), cs("B-1"), cs("C-1"), cs("D-1", "ut")], [tt("[A<1>] with shot", ["A<1>"], { shots: [shotPath] }), tt("[B-1] no shot", ["B-1"]), tt("[C-1] missing shot", ["C-1"], { shots: [path.join(T, "ev/gone.png")] }), tt("loose test", [])])));
+  run("core/render-html.mjs", [evFile, "--out", path.join(T, "ev/report")]);
+  const ev = readFileSync(path.join(T, "ev/report/index.html"), "utf8");
+  const evRow = (id) => (ev.match(new RegExp(`<tr id="c-${id}"[^>]*>[\\s\\S]*?</tr>`)) || [""])[0];
+  check("A: Evidence column shows a thumbnail for a case with a shot", /class="thumb"/.test(evRow("A&lt;1&gt;")), evRow("A&lt;1&gt;"));
+  check("evidence: shot embedded; case with a shot has no 'thiếu evidence'", /<img /.test(ev) && !/thiếu evidence/.test(evRow("A&lt;1&gt;")), evRow("A&lt;1&gt;"));
+  check("evidence: e2e case without shot is labelled in the case table, not failed", /thiếu evidence/.test(evRow("B-1")) && /✓ PASS/.test(evRow("B-1")), evRow("B-1"));
+  check("evidence: missing shot file is shown and still counts as no evidence", /missing screenshot/.test(ev) && /thiếu evidence/.test(evRow("C-1")), evRow("C-1"));
+  check("ids are escaped in id= and href=", /id="c-A&lt;1&gt;"/.test(ev) && !/id="c-A<1>"/.test(ev) && !/href="#c-A<1>"/.test(ev));
+  check("tests without a case are listed apart", /<h3>Test không gắn case<\/h3>[\s\S]*loose test/.test(ev));
+  check("not-run ut case: its layer has no result → says so", /Layer ut chưa có kết quả nào/.test(ev), ev.slice(ev.indexOf('id="attention"'), ev.indexOf('id="attention"') + 600));
+  const dupFile = w("ev/dup.json", JSON.stringify(mk([cs("B")], [tt("[B] x [B]", ["B", "B"], { file: "b.spec.ts", stack: "playwright", status: "failed", error: "boom", exchanges: [{ method: "GET", url: "http://x/a", status: 500, ms: 3 }] })])));
+  run("core/render-html.mjs", [dupFile, "--out", path.join(T, "ev/report3")]);
+  const dup = readFileSync(path.join(T, "ev/report3/index.html"), "utf8");
+  check("test detail shows stack and file", /playwright · b\.spec\.ts/.test(dup));
+  const longFile = w("ev/long.json", JSON.stringify(mk([cs("L")], [tt("[L] long", ["L"], { status: "failed", error: Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n") })])));
+  run("core/render-html.mjs", [longFile, "--out", path.join(T, "ev/report4")]);
+  const lg = readFileSync(path.join(T, "ev/report4/index.html"), "utf8");
+  check("C: a long error shows 6 lines, the rest folded", /line 6\n?<\/div><details class="more"><summary>xem thêm \(6 dòng\)<\/summary>/.test(lg) && !/line 7[\s\S]*?<details class="more">/.test(lg.slice(0, lg.indexOf('details class="more"'))), lg.slice(lg.indexOf("line 1"), lg.indexOf("line 1") + 300));
+  check("failed test: error calls listed, the full call list folded", /<div class="err">GET \/a → 500<\/div><details class="calls"><summary>1 call\(s\)/.test(dup), dup.slice(dup.indexOf("GET /a"), dup.indexOf("GET /a") + 200));
+  check("report header: logo, title and menu in one top bar", /<header class="topbar"><div class="brandrow">[\s\S]*?<\/div><nav>(?=[\s\S]*href="#overview")(?=[\s\S]*href="#appendix")[\s\S]*?<\/nav><\/header>/.test(dup) && (dup.match(/class="brandrow"/g) || []).length === 1, dup.slice(dup.indexOf("<body>"), dup.indexOf("<body>") + 600));
+  const eaFile = w("ev/ea.json", JSON.stringify(mk([cs("E")], [tt("[E] grid", ["E"], { status: "failed", error: "rows: grid rows expected 625[a] got 626[b]" })])));
+  run("core/render-html.mjs", [eaFile, "--out", path.join(T, "ev/report5")]);
+  const eah = readFileSync(path.join(T, "ev/report5/index.html"), "utf8");
+  check("failed test: Expected and Actual in labelled columns, raw error folded", /<table class="ea"><thead><tr><th><\/th><th>Expected<\/th><th>Actual<\/th><\/tr><\/thead><tbody><tr><td class="lbl">rows: grid rows<\/td><td class="exp">625\[a\]<\/td><td class="act">626\[b\]<\/td><\/tr>/.test(eah) && /<details class="raw"><summary>Lỗi gốc<\/summary>/.test(eah), eah.slice(eah.indexOf('class="ea"'), eah.indexOf('class="ea"') + 400));
+  check("Cần xử lý: failed cases in a table with Expected / Actual", /<table class="att">[\s\S]*?<a href="#c-E">[\s\S]*?625\[a\][\s\S]*?626\[b\]/.test(eah.slice(eah.indexOf('id="attention"'), eah.indexOf('id="cases"'))));
+  const manyFile = w("ev/many.json", JSON.stringify(mk([cs("M")], [tt("[M] two shots", ["M"], { shots: [shotPath, shotPath] })])));
+  run("core/render-html.mjs", [manyFile, "--out", path.join(T, "ev/report6")]);
+  check("test with several shots: a gallery under the text, not one shot per line", /<div class="test-body many-shots"><div class="test-main">/.test(readFileSync(path.join(T, "ev/report6/index.html"), "utf8")));
+  check("test with a shot: error left, shot right", /<div class="test-body has-shots"><div class="test-main">[\s\S]*?<\/div><div class="test-ev"><div class="shots">/.test(ev), ev.slice(ev.indexOf("test-body"), ev.indexOf("test-body") + 300));
+  check("links into a closed fold open it", /hashchange/.test(dup));
+  const emptyFile = w("ev/empty.json", JSON.stringify(mk([], [])));
+  run("core/render-html.mjs", [emptyFile, "--out", path.join(T, "ev/report2")]);
+  check("empty run is INCOMPLETE, never PASS", /verdict-incomplete/.test(readFileSync(path.join(T, "ev/report2/index.html"), "utf8")));
+}
+
+// Design & code block of a failed case (core/report-design.mjs): crop of the frame image + file:line list
+section("render-html design block");
+{
+  // valid PNG (white, blue rect at 2x of the node box) built here: no binary in the repo
+  const crc = (buf) => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; };
+  const chunk = (type, data) => { const t = Buffer.concat([Buffer.from(type), data]); const o = Buffer.alloc(8 + data.length + 4); o.writeUInt32BE(data.length, 0); t.copy(o, 4); o.writeUInt32BE(crc(t), 8 + data.length); return o; };
+  const pw = 780, ph = 1600, row = 1 + pw * 3, raw = Buffer.alloc(row * ph, 255);
+  for (let y = 0; y < ph; y++) { raw[y * row] = 0; for (let x = 0; x < pw; x++) { const blue = x >= 80 && x < 680 && y >= 1000 && y < 1100; if (blue) { raw[y * row + 1 + x * 3] = 30; raw[y * row + 2 + x * 3] = 90; } } }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(pw, 0); ihdr.writeUInt32BE(ph, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  mkdirSync(path.join(T, "dg/out"), { recursive: true });
+  mkdirSync(path.join(T, "dg/design"), { recursive: true });
+  writeFileSync(path.join(T, "dg/design/AUTH-01-M.png"), png);
+  writeFileSync(path.join(T, "dg/design/bad.png"), "not a png at all, just text bytes");
+  const base = readJson(path.join(T, "W/results.json"));
+  const mk = (design) => ({ ...base, cases: base.cases.map((c) => (c.id === "F-001" ? { ...c, design } : c)) });
+  const ent = (id, box, extra = {}) => ({ id, frame: "AUTH-01-M", size: { w: 390, h: 800 }, box, image: "../design/AUTH-01-M.png", ...extra });
+  const full = { frame: "AUTH-01-M", ids: [ent("AUTH-01-M-AU-06", { x: 40, y: 500, w: 300, h: 50 }), ent("AUTH-01-M-AU-07", { x: 40, y: 500, w: 300, h: 50 })],
+    code: { "AUTH-01-M-AU-06": { refs: [{ file: "src/a.vue", line: 3 }], more: 2 }, "AUTH-01-M-AU-07": { refs: [], more: 0 }, "<ONLY-CODE>": { refs: [{ file: "src/<b>.vue", line: 9 }], more: 0 } } };
+  const render = (name, design) => {
+    const rf = path.join(T, "dg/out", `${name}.json`); writeFileSync(rf, JSON.stringify(mk(design)));
+    const o = path.join(T, "dg/out", name);
+    const r = run("core/render-html.mjs", [rf, "--out", o]);
+    return { r, html: existsSync(path.join(o, "index.html")) ? readFileSync(path.join(o, "index.html"), "utf8") : "" };
+  };
+  const a = render("full", full);
+  const n = (re, s) => (s.match(re) || []).length;
+  check("design block: title, IDs, file:line, +k more", a.html.includes("Design &amp; code") && a.html.includes("AUTH-01-M-AU-06") && a.html.includes("src/a.vue:3") && /\+2 more/.test(a.html), a.r.all);
+  check("design block: one PNG data URI for two IDs of one frame", n(/data:image\/png;base64,/g, a.html) === 1, String(n(/data:image\/png;base64,/g, a.html)));
+  check("design block: texts escaped, code-only ID still listed", a.html.includes("src/&lt;b&gt;.vue:9") && !a.html.includes("src/<b>.vue"), "");
+  // scale 2 (780/390): background-size = frame width in px, offset = -box x/y
+  check("design block: crop positioned from box and size.w, red outline, square", /class="dcrop fr-0" style="width:324px;height:74px;background-size:390px auto;background-position:-28px -488px"/.test(a.html), a.html.slice(a.html.indexOf("class=\"dcrop") - 100, a.html.indexOf("class=\"dcrop") + 400));
+  const out = render("outside", { ...full, ids: [ent("AUTH-01-M-AU-06", { x: 500, y: 900, w: 30, h: 30 })] });
+  check("design block: box outside the frame → no crop, no negative size, block kept", out.r.code === 1 && out.html.includes("src/a.vue:3") && !out.html.includes('class="dcrop') && !/-\d+(\.\d+)?px;height/.test(out.html), out.r.all);
+  for (const [name, d] of [["null", { ...full, ids: full.ids.map((e) => ({ ...e, image: null })) }], ["missing", { ...full, ids: full.ids.map((e) => ({ ...e, image: "../design/none.png" })) }], ["bad", { ...full, ids: full.ids.map((e) => ({ ...e, image: "../design/bad.png" })) }], ["nosize", { ...full, ids: full.ids.map((e) => ({ ...e, size: undefined })) }]]) {
+    const b = render(name, d);
+    check(`design block, image ${name}: block present, no crop, no crash`, b.r.code === 1 && b.html.includes("Design &amp; code") && b.html.includes("src/a.vue:3") && !b.html.includes("data:image/png") && !b.html.includes('class="dcrop'), b.r.all);
+  }
+  const none = render("nodesign", undefined);
+  check("no design → no block", none.r.code === 1 && !none.html.includes("Design &amp; code"), none.r.all);
 }
 
 // ── cleanup-list ──────────────────────────────────────────────────────────────
@@ -540,6 +700,67 @@ section("parsers backward compat");
   check("tagsOf: several tags, spaces inside", JSON.stringify(tagsOf("[A-1] and [QA 1.2] x")) === JSON.stringify(["A-1", "QA 1.2"]));
 }
 
+// ── code-ref + collect design block ──────────────────────────────────────────
+section("code-ref");
+{
+  const { codeRefs } = await import(pathToFileURL(path.join(PLUGIN, "core/code-ref.mjs")).href);
+  const ID = "AUTH-01-M-AU-06";
+  w("cr/src/a.vue", `<template>\n<div>\n<button data-vd-id="${ID}">Go</button>\n</div></template>`);
+  w("cr/src/node_modules/x.js", `h("b", { "data-vd-id": "${ID}" })`);
+  w("cr/src/deep/dist/y.js", `<b data-vd-id="${ID}">`);
+  w("cr/src/b.tsx", `const a = <i data-vd-id={'AUTH-01-M-X.1'} />; const o = { "data-vd-id": "${ID}" };`);
+  w("cr/src/notes.txt", `data-vd-id="${ID}"`);
+  const root = path.join(T, "cr");
+  let m = codeRefs([ID, "AUTH-01-M-X.1", "NOPE"], [path.join(root, "src")], { base: root });
+  check("code-ref finds every line, skips node_modules / dist / other extensions", m.get(ID).refs.map((r) => `${r.file}:${r.line}`).join() === "src/a.vue:3,src/b.tsx:1", JSON.stringify(m.get(ID)));
+  check("code-ref: attr={'ID'} form and escaped regex chars (.)", m.get("AUTH-01-M-X.1").refs.length === 1 && m.get("NOPE").refs.length === 0);
+  check("code-ref: missing root is skipped", codeRefs([ID], [path.join(root, "none")], { base: root }).get(ID).refs.length === 0);
+  w("cr7/src/l.js", Array.from({ length: 7 }, () => `<i data-vd-id="${ID}">`).join("\n"));
+  m = codeRefs([ID], [path.join(T, "cr7/src")], { base: path.join(T, "cr7") });
+  check("code-ref caps at 5 and counts the rest", m.get(ID).refs.length === 5 && m.get(ID).more === 2, JSON.stringify(m.get(ID)));
+  m = codeRefs([ID], [path.join(root, "src")], { attr: "data-x", base: root });
+  check("code-ref: custom attr", m.get(ID).refs.length === 0);
+
+  // collect: a failed case gets design + code, a passed case does not
+  const mk = (id, ui) => [id, "e2e", "E1", "go", "ok", "SRS 1", "none: pure function", "N", ui];
+  w("cc/test.config.json", JSON.stringify({ ui: { idAttr: "data-vd-id", sourceDirs: ["src", "missing"] } }));
+  w("cc/src/a.vue", `<template>\n<button data-vd-id="${ID}">Go</button>\n</template>`);
+  w("cc/src/b.vue", `<i data-vd-id="FROM-KIT-1"></i>`);
+  j("cc/design/design-data.json", { screens: [{ code: "AUTH-01-M", scr: "S1", size: { w: 390, h: 844 }, image: "AUTH-01-M.png", nodes: [{ id: ID, kind: "button", box: { x: 1, y: 2, w: 3, h: 4 } }] }, { code: "AUTH-02-M", size: { w: 10, h: 20 }, nodes: [] }] });
+  w("cc/design/AUTH-01-M.png", "png");
+  const head = casesMd([]).replace(/\|.*\n\|.*\n/, "");
+  w("cc/W/cases.md", head + table([...CASE_HEAD, "UI"], [mk("TC-AUTH-01-M-01", ID), mk("TC-AUTH-01-M-02", "AUTH-01-M"), mk("TC-AUTH-01-M-03", ID), mk("TC-PRICING-01", "—"), mk("TC-AUTH-02-M-UI", "AUTH-02-M")]) + "\n");
+  const bad = (n, extra = {}) => ({ file: "e.mjs", name: `[${n}] t`, ids: [n], status: "failed", error: "x", shots: [], ...extra });
+  j("cc/W/e2e/e2e-results.json", { tests: [bad("TC-AUTH-01-M-01"), bad("TC-AUTH-01-M-02", { uiIds: ["FROM-KIT-1"] }), { ...bad("TC-AUTH-01-M-03"), status: "passed" }, bad("TC-PRICING-01"), bad("TC-AUTH-02-M-UI")] });
+  const outR = path.join(T, "cc/W/out/results.json");
+  const r = run("core/collect.mjs", ["--cases", path.join(T, "cc/W/cases.md"), "--out", outR, "--e2e-dir", path.join(T, "cc/W/e2e"), "--root", path.join(T, "cc")]);
+  check("collect (design block) exits 0", r.code === 0, r.all);
+  const R = existsSync(outR) ? readJson(outR) : { cases: [] };
+  const cs = (id) => R.cases.find((c) => c.id === id) || {};
+  const d1 = cs("TC-AUTH-01-M-01").design || {};
+  check("collect: failed case gets design + code", d1.code?.[ID]?.refs.length === 1 && d1.code[ID].refs[0].file === "src/a.vue" && d1.code[ID].refs[0].line === 2, JSON.stringify(d1));
+  check("collect: design.frame from anchor; ids[] frame/box/image (relative to results.json)", d1.frame === "AUTH-01-M" && d1.ids?.[0]?.id === ID && d1.ids[0].box.w === 3 && d1.ids[0].size?.w === 390 && d1.ids[0].size?.h === 844 && d1.ids[0].image === "../../design/AUTH-01-M.png", JSON.stringify(d1));
+  const d2 = cs("TC-AUTH-01-M-02").design || {};
+  check("collect: frame code in UI column → frame entry with screen size; kit uiIds searched", d2.ids?.[0]?.box?.w === 390 && d2.code?.["FROM-KIT-1"]?.refs[0].file === "src/b.vue", JSON.stringify(d2));
+  check("collect: image null when the file is missing", cs("TC-AUTH-02-M-UI").design?.ids?.[0]?.image === null, JSON.stringify(cs("TC-AUTH-02-M-UI").design));
+  check("collect: passed case has no design block", !("design" in cs("TC-AUTH-01-M-03")));
+  check("collect: failed case with no ID has no design block", !("design" in cs("TC-PRICING-01")));
+
+  // ui.sourceDirs default: src when the repo has it, else the repo root
+  w("ns/test.config.json", "{}");
+  w("ns/app/views/a.vue", `<template>\n<button data-vd-id="${ID}">Go</button>\n</template>`);
+  j("ns/design/design-data.json", { screens: [{ code: "AUTH-01-M", size: { w: 390, h: 844 }, nodes: [{ id: ID, kind: "button", box: { x: 1, y: 2, w: 3, h: 4 } }] }] });
+  w("ns/W/cases.md", head + table([...CASE_HEAD, "UI"], [mk("TC-AUTH-01-M-01", ID)]) + "\n");
+  j("ns/W/e2e/e2e-results.json", { tests: [bad("TC-AUTH-01-M-01")] });
+  const outNs = path.join(T, "ns/W/out/results.json");
+  const rn = run("core/collect.mjs", ["--cases", path.join(T, "ns/W/cases.md"), "--out", outNs, "--e2e-dir", path.join(T, "ns/W/e2e"), "--root", path.join(T, "ns")]);
+  const refNs = rn.code === 0 ? readJson(outNs).cases[0].design?.code?.[ID]?.refs?.[0] : null;
+  check("collect: no src/ in the repo → ID found under another folder (default = repo root)", refNs?.file === "app/views/a.vue" && refNs.line === 2, rn.all + JSON.stringify(refNs));
+  // non-array screens / nodes in design-data must not break collect or the index
+  const { designIndex } = await import(pathToFileURL(path.join(PLUGIN, "core/design-data.mjs")).href);
+  check("designIndex: non-array screens / nodes → empty, no throw", designIndex({ screens: "x" }).frames.size === 0 && designIndex({ screens: [{ code: "A", nodes: {} }] }).ids.size === 0 && designIndex({ screens: [{ code: "A", nodes: {} }] }).frames.has("A") && designIndex(null).frames.size === 0);
+}
+
 // ── kit/e2e-kit.mjs (optional, needs Playwright) ─────────────────────────────
 section("kit/e2e-kit.mjs");
 {
@@ -607,6 +828,10 @@ await run.tc("K-004", "isolate with a request in flight", async ({ settle }) => 
   await run.isolate();
   await settle({ timeout: 2000 });
 });
+await run.tc("K-007", "missing design element", async ({ page }) => {
+  await page.goto(base);
+  await page.locator('[data-vd-id="AUTH-01-M-AU-06"]').click({ timeout: 300 });
+});
 const v1 = await run.cache("probe", async () => ({ n: Math.random() }));
 const v2 = await run.cache("probe", async () => ({ n: -1 }));
 console.log("cache hit:", v1.n === v2.n);
@@ -634,6 +859,9 @@ srv.close();
     check("kit: FE→BE trace — API calls recorded per case", (ro.by("K-001").exchanges || []).some((x) => /\/api\/list$/.test(x.url) && x.status === 200 && x.ms >= 300), JSON.stringify(ro.by("K-001").exchanges));
     check("kit: isolate() drops requests of the closed context (settle does not wait on them)", ro.by("K-004").status === "passed", JSON.stringify(ro.by("K-004")));
     check("kit: a route a case adds ends with the case", ro.by("K-006").note === "200", JSON.stringify(ro.by("K-006")));
+    check("e2e-kit: failing selector → uiIds", ro.by("K-007").status === "failed" && (ro.by("K-007").uiIds || []).join() === "AUTH-01-M-AU-06", JSON.stringify(ro.by("K-007")).slice(0, 400));
+    const ro2 = runKit(false, { VT_UI_ID_ATTR: "data-x-id" });
+    check("e2e-kit: VT_UI_ID_ATTR changes the attribute searched", !(ro2.by("K-007").uiIds || []).length, JSON.stringify(ro2.by("K-007").uiIds));
     check("kit: cache returns the stored value", /cache hit: true/.test(ro.r.stdout), ro.all);
     const wr = runKit(true);
     check("kit: writable env → writes:true case PASS with writes logged", wr.by("K-003").status === "passed" && (wr.by("K-003").writes || []).length >= 1, wr.all + JSON.stringify(wr.by("K-003")));
@@ -642,7 +870,7 @@ srv.close();
     check("kit: VT_CASES runs only those cases, the others' results kept", /0\/1 passed/.test(sub.r.stdout) && !/K-001/.test(sub.r.stdout) && sub.by("K-001").status === "passed" && sub.by("K-003").status === "blocked", sub.all);
 
     // core/page-map.mjs: a page served by a child process (page-map runs as its own process meanwhile)
-    const pmHtml = `<!doctype html><title>PM</title><body><button id="save">Save</button><button data-part="am">AM</button>
+    const pmHtml = `<!doctype html><title>PM</title><body><button id="save">Save</button><button data-vd-id="AUTH-01-M-AU-06" data-testid="go">Go</button><button data-part="am">AM</button>
 <button>Dup</button><button>Dup</button><label for="q">Query</label><input id="q" name="q"><select name="kind"><option value="a">A</option></select>
 <div id="dlg" hidden><div style="position:fixed;top:0;left:0;width:200px;height:100px"><button id="yes">Yes</button></div></div>
 <script>fetch('/api/x',{method:'POST'}).then(()=>document.title='WROTE').catch(()=>{})</script></body>`;
@@ -665,11 +893,19 @@ process.stdin.on("data", () => { console.log("WRITES " + writes.length); process
       c.stderr.on("data", (d) => (o += d));
       c.on("close", (code) => res({ code, o }));
     });
+    const pmOut2 = path.join(T, "kit", "page-map-attr.md");
+    await new Promise((res) => {
+      const c = spawnAsync(process.execPath, [path.join(PLUGIN, "core/page-map.mjs"), "--base", `http://127.0.0.1:${pmPort}`, "--out", pmOut2, "--id-attr", "data-x-id", "--from", path.resolve(from)], { stdio: "pipe" });
+      c.on("close", res);
+    });
     ps.stdin.write("x\n");
     await new Promise((r) => ps.on("close", r));
     const pmMd = existsSync(pmOut) ? readFileSync(pmOut, "utf8") : "";
-    check("page-map: id / data-* / name selectors, label, select options", pm.code === 0 && /\| #save \| button \| Save \|/.test(pmMd) && /button\[data-part="am"\]/.test(pmMd) && /#q \| input\[text\] \| Query/.test(pmMd) && /select\[name="kind"\].*options: a/.test(pmMd), pm.o + pmMd);
-    check("page-map: duplicate text marked (×n), hidden container with 0×0 box flagged", /button:has-text\("Dup"\) \(×2\)/.test(pmMd) && /#dlg \|.*hidden, 0×0 box when shown/.test(pmMd) && /#yes \| button \| Yes \| hidden \|/.test(pmMd), pmMd);
+    check("page-map: id / data-* / name selectors, label, select options", pm.code === 0 && /\| #save \|\s*\| button \| Save \|/.test(pmMd) && /button\[data-part="am"\]/.test(pmMd) && /#q \|\s*\| input\[text\] \| Query/.test(pmMd) && /select\[name="kind"\].*options: a/.test(pmMd), pm.o + pmMd);
+    check("page-map: duplicate text marked (×n), hidden container with 0×0 box flagged", /button:has-text\("Dup"\) \(×2\)/.test(pmMd) && /#dlg \|.*hidden, 0×0 box when shown/.test(pmMd) && /#yes \|\s*\| button \| Yes \| hidden \|/.test(pmMd), pmMd);
+    check("page-map: UI ID column; design ID selector wins over data-testid", /\| Selector \| UI ID \| Element \| Text \/ label \| State \|/.test(pmMd) && /\| \[data-vd-id="AUTH-01-M-AU-06"\] \| AUTH-01-M-AU-06 \|/.test(pmMd), pmMd);
+    const pmMd2 = existsSync(pmOut2) ? readFileSync(pmOut2, "utf8") : "";
+    check("page-map: header names the design ID attribute (default and --id-attr)", /UI ID = `data-vd-id` value/.test(pmMd) && /UI ID = `data-x-id` value/.test(pmMd2) && !/\$\{/.test(pmMd), pmMd2.slice(0, 300));
     check("page-map: read-only (POST aborted)", /WRITES 0/.test(psOut) && /## \. — PM/.test(pmMd), psOut + pmMd);
   }
 }
@@ -918,10 +1154,21 @@ section("import-cases / export-cases");
   const im = run("core/import-cases.mjs", [testerFile, "--scope", "SCR1", "--out", path.join(W3, "cases.md"), "--config", cfgFile]);
   const md = existsSync(path.join(W3, "cases.md")) ? readFileSync(path.join(W3, "cases.md"), "utf8") : "";
   check("import-cases: one case per numbered row, IDs with scope", im.code === 0 && /\| SCR1-1 \|/.test(md) && /\| SCR1-3 \|/.test(md) && !/\| SCR1-\* /.test(md), im.all + md);
-  check("import-cases: group row carries flow + context, origin kept", /\| SCR1-1 \| \? \| Open screen \| \[Display\] list shows rows \| 3 rows \| tester file \/ Cases!D4 \| \? \| \? \| Cases!4 \|/.test(md), md);
+  check("import-cases: group row carries flow + context, origin kept", /\| SCR1-1 \| \? \| {2}\| Open screen \| \[Display\] list shows rows \| 3 rows \| tester file \/ Cases!D4 \| \? \| \? \| Cases!4 \|/.test(md), md);
   check("import-cases: vague expected marked, data-sheet hint", /\| SCR1-2 \|[^\n]*⚠ not concrete/.test(md) && /\| SCR1-3 \|[^\n]*see test data/.test(md), md);
+  check("import-cases: header has an empty UI column after Layer, as the template", /\| ID \| Layer \| UI \| Flow \|/.test(md), md);
   const lc = run("core/lint-cases.mjs", [path.join(W3, "cases.md")]);
   check("lint-cases rejects ⚠ not concrete and Layer/Writes ?", lc.code === 1 && /SCR1-2: Expected from the tester's file is not concrete/.test(lc.out) && /SCR1-1: layer "\?"/.test(lc.out), lc.out);
+  // default idFormat (config has none): TC-<scope>-<NN>, all-digit no padded to 2 digits, valid for parseCaseId
+  const cfgDef = path.join(C, "test.config.def.json");
+  const tplDef = { ...JSON.parse(readFileSync(cfgFile, "utf8")).caseTemplates[0] };
+  delete tplDef.idFormat;
+  writeFileSync(cfgDef, JSON.stringify({ caseTemplates: [tplDef] }));
+  const imD = run("core/import-cases.mjs", [testerFile, "--scope", "AUTH-01-M", "--out", path.join(W3, "cases-def.md"), "--config", cfgDef]);
+  const mdD = existsSync(path.join(W3, "cases-def.md")) ? readFileSync(path.join(W3, "cases-def.md"), "utf8") : "";
+  const { parseCaseId } = await import(pathToFileURL(path.join(PLUGIN, "core/case-id.mjs")).href);
+  check("import-cases: default idFormat → TC-<scope>-<NN>, valid case ID", imD.code === 0 && /\| TC-AUTH-01-M-01 \|/.test(mdD) && /\| TC-AUTH-01-M-03 \|/.test(mdD) && parseCaseId("TC-AUTH-01-M-03")?.n === 3, imD.all + mdD);
+  check("import-cases: explicit idFormat keeps the old form", /\| SCR1-1 \|/.test(md) && !/\| TC-/.test(md), md);
   check("import-cases: refuses to overwrite without --force", run("core/import-cases.mjs", [testerFile, "--scope", "SCR1", "--out", path.join(W3, "cases.md"), "--config", cfgFile]).code === 2);
   check("import-cases: no template → exit 2 with hint", /no caseTemplates entry/.test(run("core/import-cases.mjs", [testerFile, "--scope", "SCR1", "--out", path.join(W3, "c2.md")]).err));
   j("tcf/W/e2e.json", { tests: [{ name: "[SCR1-1] list", status: "passed", shots: ["/x/SCR1-1-end.png"] }, { name: "[SCR1-3] save", status: "failed", error: "no toast" }] });
@@ -963,7 +1210,7 @@ section("manual runbook / collect --manual / Pre");
   ];
   const good = w("rb/cases.md", md(rows));
   let r = run("core/lint-cases.mjs", [good]);
-  check("lint: manual layer, Type/Priority/Pre accepted", r.code === 0 && !/^warn/m.test(r.out), r.all);
+  check("lint: manual layer, Type/Priority/Pre accepted", r.code === 0 && !/^warn {2}case /m.test(r.out), r.all);
   const bad = w(
     "rb/bad.md",
     md(
@@ -1194,7 +1441,7 @@ section("triage");
   check("collect reads triage.md next to cases.md", (res.triage || []).length === 2, c.all);
   run("core/render-html.mjs", [path.join(D, "results.json"), "--out", path.join(D, "report")]);
   const html = existsSync(path.join(D, "report")) ? readdirSync(path.join(D, "report")).map((f) => readFileSync(path.join(D, "report", f), "utf8")).join("") : "";
-  check("report: latest verdict next to the failure, not-reviewed count", /reviewed: <b>app correct — expected to fix<\/b> · Tester 2026-11-04 · BE right per BA → fix Expected/.test(html) && !/bug confirmed/.test(html) && /1 fail not reviewed/.test(html) && /reviewed 1 \/ not reviewed 1/.test(html), html.slice(html.indexOf("Needs attention"), html.indexOf("Needs attention") + 1500));
+  check("report: latest verdict next to the failure, not-reviewed count", /reviewed: <b>app correct — expected to fix<\/b> · Tester 2026-11-04 · BE right per BA → fix Expected/.test(html) && !/bug confirmed/.test(html) && /2 fail \(1 not reviewed\)/.test(html) && /reviewed 1 \/ not reviewed 1/.test(html), html.slice(html.indexOf("Needs attention"), html.indexOf("Needs attention") + 1500));
   const ex = run("core/export-cases.mjs", [path.join(D, "results.json"), "--out", path.join(D, "x")]);
   check("export-cases: verdict in evidence", ex.code === 0, ex.all);
 }
@@ -1342,7 +1589,7 @@ section("cases-page");
   html = await (await fetch(s.url)).text();
   r = await post(s.url, { name: "Tester", sha: /data-sha="([0-9a-f]+)"/.exec(html)?.[1] });
   jr = await r.json();
-  check("cases-page: lint warnings listed on the page", /1 warning\(s\)[^<]*<\/summary><ul><li>case P-2: assumption/.test(html), "");
+  check("cases-page: lint warnings listed on the page", /\d+ warning\(s\)[^<]*<\/summary><ul>(<li>[^<]*<\/li>)*<li>case P-2: assumption/.test(html), "");
   check("cases-page: POST with an assumption case → 400", r.status === 400 && jr.reasons.some((x) => /assumption/.test(x)), JSON.stringify(jr));
   await s.close();
 
@@ -1454,6 +1701,23 @@ section("cases-page");
   const areaOpt = /data-f="area" data-v="([^"]+)"/.exec(html)?.[1];
   const areaAttr = /data-area="([^"]*)"/.exec(html)?.[1];
   check("cases-page: area filter value is one whole token of data-area (Flow cells have spaces)", !!areaOpt && areaOpt.includes(" ") && areaAttr.split("|").includes(areaOpt) && /dataset\.area\.split\("\|"\)/.test(html), `${areaOpt} / ${areaAttr}`);
+  await s.close();
+
+  // the gate lints with design-data too (same as lint-cases.mjs): a UI ID that is not in the design blocks Approve
+  const nd = (id, kind) => ({ id, kind, status: "official", parent: null, name: id, figma: null, box: { x: 0, y: 0, w: 10, h: 10 } });
+  w("cpage/ui/test.config.json", "{}");
+  j("cpage/ui/design/design-data.json", { schemaVersion: 1, project: "demo", generatedAt: "2026-12-02", components: [], screens: [{ code: "AUTH-01-M", name: "Login", scr: "S1", source: "build", sections: [], loops: [], size: { w: 390, h: 800 }, image: "AUTH-01-M.png", nodes: [nd("AUTH-01-M", "screen")] }] });
+  const UIW = path.join(T, "cpage/ui/W");
+  mkdirSync(UIW, { recursive: true });
+  writeFileSync(path.join(UIW, "flows.md"), flows);
+  const uiCases = path.join(UIW, "cases.md");
+  writeFileSync(uiCases, casesMd([["TC-AUTH-01-M-01", "e2e", "E1/B1 name empty", "Save with empty name", "ERR-1 shown", "SRS.xlsx › Screen!E2", "none: empty form", "N", "AUTH-01-M-ZZ-09"], ["TC-AUTH-01-M-02", "e2e", "E2 Export", "export", "file written", "SRS.xlsx › Screen!E3", "none: form", "N", ""]], { approved: false }).replace("| Writes |\n|---|---|---|---|---|---|---|---|", "| Writes | UI |\n|---|---|---|---|---|---|---|---|---|"));
+  s = await start(uiCases, fixed);
+  html = await (await fetch(s.url)).text();
+  const shaUi = /data-sha="([0-9a-f]+)"/.exec(html)?.[1];
+  r = await post(s.url, { name: "Tester", sha: shaUi });
+  jr = await r.json();
+  check("cases-page: gate reports the UI ID error and the empty UI of a frame case → 400", r.status === 400 && jr.reasons.some((x) => /UI "AUTH-01-M-ZZ-09" is not in design-data/.test(x)) && jr.reasons.some((x) => /TC-AUTH-01-M-02: UI empty/.test(x)), JSON.stringify(jr));
   await s.close();
 }
 
@@ -1634,6 +1898,89 @@ section("run");
   j("runrepo/test.config.parnoport.json", noPort);
   const pn = run("core/run.mjs", ["S3", "--config", "test.config.parnoport.json", "--dry"], { cwd: R });
   check("run: server without portEnv → one after another (one shared port)", /runs one after another/.test(pn.out), pn.all);
+}
+
+// ── case IDs (core/case-id.mjs) ───────────────────────────────────────────────
+section("case-id");
+{
+  const { parseCaseId, anchorKind, nextCaseId } = await import(pathToFileURL(path.join(PLUGIN, "core/case-id.mjs")).href);
+  check("frame case", JSON.stringify(parseCaseId("TC-AUTH-01-M-03")) === JSON.stringify({ anchor: "AUTH-01-M", n: 3, ui: false }));
+  check("api case", parseCaseId("TC-API-ORD-CREATE-02").anchor === "API-ORD-CREATE");
+  check("3 digits above 99", parseCaseId("TC-PRICING-105").n === 105);
+  check("ui case", JSON.stringify(parseCaseId("TC-AUTH-01-M-UI")) === JSON.stringify({ anchor: "AUTH-01-M", n: null, ui: true }));
+  check("old / bad forms", ["X-001", "TC-AUTH", "TC-AUTH-1", "TC-AUTH-0001", "tc-AUTH-01"].every((x) => parseCaseId(x) === null));
+  check("anchor chars outside ids.v1 TC are not valid", ["TC-ORDER_LIST-01", "TC-A B-01", "TC-x.y-02"].every((x) => parseCaseId(x) === null));
+  check("3 digits below 100 is not valid (TC-X-005)", parseCaseId("TC-X-005") === null);
+  const F = new Set(["AUTH-01-M"]);
+  check("anchor kinds", anchorKind("AUTH-01-M", F) === "frame" && anchorKind("API-ORD-CREATE", F) === "api" && anchorKind("PRICING", F) === "scope" && anchorKind("AUTH-01-M", null) === "scope");
+  check("next number never reuses", nextCaseId("AUTH-01-M", ["TC-AUTH-01-M-01", "TC-AUTH-01-M-03", "TC-AUTH-01-M-UI"]) === "TC-AUTH-01-M-04");
+  check("first number", nextCaseId("PRICING", []) === "TC-PRICING-01");
+  check("next ignores other anchors and UI tail", nextCaseId("AUTH-01-M", ["TC-AUTH-01-M-UI", "TC-AUTH-01-M-02", "TC-AUTH-01-02-M-09", "TC-AUTH-01-M-105"]) === "TC-AUTH-01-M-106");
+  check("next after 99 uses 3 digits", nextCaseId("PRICING", ["TC-PRICING-99"]) === "TC-PRICING-100");
+}
+
+// ── test-cases.json (core/test-cases-json.mjs) ────────────────────────────────
+section("test-cases-json");
+{
+  const REPO = "tj";
+  const node = (id, kind) => ({ id, kind, status: "official", parent: null, name: id, figma: null, box: { x: 0, y: 0, w: 10, h: 10 } });
+  j(`${REPO}/design/design-data.json`, { schemaVersion: 1, project: "demo", generatedAt: "2026-12-02", components: [], screens: [{ code: "AUTH-01-M", name: "Login", scr: "SCR-AUTH-01", source: "build", sections: [], loops: [], size: { w: 390, h: 800 }, image: "AUTH-01-M.png", nodes: [node("AUTH-01-M", "screen")] }] });
+  w(`${REPO}/test.config.json`, "{}");
+  j(`${REPO}/spec/requirements.json`, { schemaVersion: 1, reqs: [{ id: "REQ-1", title: "Login", module: "auth", acs: [{ id: "AC-1", text: "ok" }] }], nfrs: [] });
+  const md = (rows, name, approved = true) => w(`${REPO}/work/${name}`, ["# Cases — auth", "- Flows: flows.md (commit abc)", "- Environment: local   ·   Writes data: Y", approved ? "- Approved by: Tester   ·   Date: 2026-11-03" : "- Approved by: <name>   ·   Date: <YYYY-MM-DD>", "", table(CASE_HEAD, rows), "", "## Not covered", "", table(["Flow ref", "Reason"], [["F9", "out of scope"]]), ""].join("\n"));
+  const row = (id, flow, source) => [id, "api", flow, "s", "ok", source, "record R1", "N"];
+  const rows = [
+    row("TC-AUTH-01-M-01", "Login ok", "SRS 1 AC-1, NFR-9, REQ-1"),
+    row("TC-API-ORD-CREATE-01", "Create order", "AC-1 AC-1"),
+    row("TC-PRICING-01", "Price", "REQ-1"),
+    row("TC-PRICING-02", "Price b", "SRS 2 only"),
+  ];
+  const outFile = path.join(T, REPO, "test/test-cases.json");
+  const casesFile = md(rows, "cases.md");
+  let r = run("core/test-cases-json.mjs", [casesFile]);
+  const d = existsSync(outFile) ? readJson(outFile) : { cases: [] };
+  const by = Object.fromEntries(d.cases.map((c) => [c.id, c]));
+  check("tcj: exit 0 and writes the contract path", r.code === 0 && d.schemaVersion === 1, r.all);
+  check("tcj: frame case refs = scr, then Source AC/REQ (deduped, NFR ignored)", JSON.stringify(by["TC-AUTH-01-M-01"]?.refs) === JSON.stringify(["SCR-AUTH-01", "AC-1", "REQ-1"]), JSON.stringify(by["TC-AUTH-01-M-01"]));
+  check("tcj: api case refs = anchor then Source IDs", JSON.stringify(by["TC-API-ORD-CREATE-01"]?.refs) === JSON.stringify(["API-ORD-CREATE", "AC-1"]), JSON.stringify(by["TC-API-ORD-CREATE-01"]));
+  check("tcj: scope case refs = Source IDs; module = scope, title = Flow", JSON.stringify(by["TC-PRICING-01"]?.refs) === JSON.stringify(["REQ-1"]) && by["TC-PRICING-01"].module === "auth" && by["TC-PRICING-01"].title === "Price");
+  check("tcj: case without ref is listed, not written, exit 0", /no ref: TC-PRICING-02 — add AC-\/REQ- to Source/.test(r.out) && !by["TC-PRICING-02"]);
+  const text = existsSync(outFile) ? readFileSync(outFile, "utf8") : "";
+  check("tcj: sorted by id, 2-space JSON, trailing newline", d.cases.map((c) => c.id).join() === d.cases.map((c) => c.id).sort().join() && text.startsWith('{\n  "schemaVersion": 1,') && text.endsWith("}\n"));
+  const tr = run("contracts/trace.mjs", ["--root", path.join(T, REPO), "--only", "tc-ref"]);
+  const tcRows = tr.out.split("\n").filter((l) => /TC trỏ/.test(l));
+  check("tcj: trace tc-ref flags only the API that does not exist in the fixture", tcRows.length === 1 && /API-ORD-CREATE/.test(tcRows[0]), tr.all);
+  const rd = run("contracts/ready.mjs", ["auth", "--root", path.join(T, REPO)]);
+  check("tcj: ready.mjs reports no TC row for the frame case", !/TC-AUTH-01-M-01/.test(rd.out), rd.all);
+  // merge: this scope's entries are rebuilt from cases.md, other modules stay, an id owned by another module is refused
+  const cur = readJson(outFile);
+  cur.cases.push({ id: "TC-OTHER-01", module: "billing", title: "x", refs: ["REQ-7"] }, { id: "TC-PRICING-01", module: "auth", title: "old", refs: ["REQ-9"] }, { id: "TC-GONE-01", module: "auth", title: "removed from cases.md", refs: ["REQ-9"] });
+  j(`${REPO}/test/test-cases.json`, cur);
+  r = run("core/test-cases-json.mjs", [casesFile]);
+  const d2 = readJson(outFile);
+  check("tcj: merge keeps another module's case and replaces the same id", r.code === 0 && d2.cases.some((c) => c.id === "TC-OTHER-01" && c.module === "billing") && d2.cases.filter((c) => c.id === "TC-PRICING-01").length === 1 && d2.cases.find((c) => c.id === "TC-PRICING-01").title === "Price");
+  check("tcj: a case removed from cases.md leaves the file (same module)", !d2.cases.some((c) => c.id === "TC-GONE-01"), JSON.stringify(d2.cases.map((c) => c.id)));
+  const own = readJson(outFile);
+  own.cases.push({ id: "TC-AUTH-01-M-01", module: "billing", title: "other scope", refs: ["REQ-7"] });
+  own.cases = own.cases.filter((c) => !(c.id === "TC-AUTH-01-M-01" && c.module === "auth"));
+  j(`${REPO}/test/test-cases.json`, own);
+  const beforeClash = readFileSync(outFile, "utf8");
+  r = run("core/test-cases-json.mjs", [casesFile]);
+  check("tcj: id owned by another module → clash lines, exit 1, nothing written", r.code === 1 && /id clash: TC-AUTH-01-M-01 belongs to module billing/.test(r.out + r.err) && readFileSync(outFile, "utf8") === beforeClash, r.all);
+  j(`${REPO}/test/test-cases.json`, d2);
+  r = run("core/test-cases-json.mjs", [casesFile, "--out", path.join(T, REPO, "sub/dir/tc.json")]);
+  check("tcj: --out creates the parent dir", r.code === 0 && existsSync(path.join(T, REPO, "sub/dir/tc.json")), r.all);
+  const before = readFileSync(outFile, "utf8");
+  r = run("core/test-cases-json.mjs", [md(rows, "pending.md", false)]);
+  check("tcj: not approved → one line, exit 1, nothing written", r.code === 1 && r.err.trim() === "cases.md is not approved: approve it before writing test-cases.json" && readFileSync(outFile, "utf8") === before, r.all);
+  w(`${REPO}/bad/tc.json`, "{ nope");
+  r = run("core/test-cases-json.mjs", [casesFile, "--out", path.join(T, REPO, "bad/tc.json")]);
+  check("tcj: malformed existing file → error, exit 1, not overwritten", r.code === 1 && /not a valid test-cases\.json/.test(r.err) && readFileSync(path.join(T, REPO, "bad/tc.json"), "utf8") === "{ nope", r.all);
+  j(`${REPO}/contracts.config.json`, { paths: { testCases: "qa/tc.json" } });
+  r = run("core/test-cases-json.mjs", [casesFile]);
+  check("tcj: default path follows contracts.config.json", r.code === 0 && existsSync(path.join(T, REPO, "qa/tc.json")), r.all);
+  r = run("core/test-cases-json.mjs", []);
+  check("tcj: no args → exit 2", r.code === 2);
 }
 
 // ── node --check every script ─────────────────────────────────────────────────

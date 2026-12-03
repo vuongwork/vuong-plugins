@@ -57,7 +57,7 @@
 //               acted on"); an unreadable file is named. Fix-in-Figma only: shots / scan /
 //               check as before),
 //               export (only offered when export.mjs would not refuse; done when design-data.json is newer
-//               than the state, the ledger, the hand files and the shots).
+//               than the state, the ledger, the hand files, the shots, the ds tokens.json and the allowlist).
 //
 // nextSteps(project) -> { steps: [{ id, done, note }], next: { id, why, cmd } | null } (pure but for file reads).
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -384,7 +384,9 @@ export function nextSteps(p) {
   }
   if (block) { step('export', false, `not ready: ${block.why}`, null, `export would refuse: ${block.why}`); return { steps, next }; }
   const dd = join(FD, 'export', 'design-data.json');
-  const inputs2 = [join(FD, 'state.json'), ...filesIn(idsDir, /\.json$/), ...filesIn(FD, /^(hand-.+\.json|shot-.+\.png)$/)];
+  // plan 11: export also reads tokens.json (export/tokens.json, ds.hash) and the allowlist (node tol)
+  const inputs2 = [join(FD, 'state.json'), ...filesIn(idsDir, /\.json$/), ...filesIn(FD, /^(hand-.+\.json|shot-.+\.png)$/),
+    ...(ctx.dsDir ? [join(ctx.dsDir, 'tokens.json')] : []), ...(p.allowlist && existsSync(p.allowlist) ? [p.allowlist] : [])];
   const fresh2 = existsSync(dd) && mtime(dd) >= Math.max(...inputs2.map(mtime));
   step('export', fresh2, fresh2 ? `${dd} (${new Date(mtime(dd)).toLocaleString()})` : existsSync(dd) ? 'out of date' : 'not exported yet',
     tool('export.mjs', proj), 'write design-data.json and the numbered screen images (the images need Playwright)');

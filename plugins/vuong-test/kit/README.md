@@ -32,6 +32,10 @@ page · `file` (name in results) · `merge`.
 context (clean storage), returns the page · `cache(key, fn, { ttlHours = 24 })` · `tc(id, title, fn, { writes })` ·
 `finish()`.
 
+A failed case records `uiIds` in its result record: the design IDs named by a failing `[attr="ID"]` selector in the error text (attr = `VT_UI_ID_ATTR`, set by
+`core/run.mjs` from `test.config.json` `ui.idAttr`, default `data-vd-id`); the report resolves them to the design crop and `file:line`.
+Use `[data-vd-id="…"]` selectors so a failure points back to the design.
+
 Case args: `page`, `ctx` (browser context), `expect(cond, msg)`, `verify(what, expected, actual[, ok])`, `blocked(msg)`,
 `shot(suffix)` (a screenshot is taken at the end of every case anyway), `settle`.
 

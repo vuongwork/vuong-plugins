@@ -276,7 +276,7 @@ export function fingerprint(tree, id) {
   }
   return fp;
 }
-const sameFp = (a, b) => !!a && !!b && ['tag', 'cls', 'text', 'ref', 'kids', 'sibs', 'th'].every((k) => (a[k] ?? null) === (b[k] ?? null));
+export const sameFp = (a, b) => !!a && !!b && ['tag', 'cls', 'text', 'ref', 'kids', 'sibs', 'th'].every((k) => (a[k] ?? null) === (b[k] ?? null));
 // R56: the finding's axes are a subset of the approved ones, and every delta component keeps the approved sign (or is
 // within the slack) and is no larger than approved + slack
 const sameAxes = (e, x) => Array.isArray(e.why) && (x.why || []).every((w) => e.why.includes(w));

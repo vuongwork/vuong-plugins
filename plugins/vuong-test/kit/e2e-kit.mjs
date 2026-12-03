@@ -11,7 +11,9 @@
 // Env: E2E_HEADED=1 (show browser), E2E_SLOWMO=<ms> (only to watch), E2E_MERGE=1 (rerun of a subset:
 // replace those cases in e2e-results.json, keep the rest), VT_CASES=ID,ID (run only those, merged; set by
 // core/run.mjs --failed / --cases), E2E_TIMEOUT=<ms> (action / wait timeout; default
-// 5000 when BASE_URL is localhost, else 30000; opts.timeout too).
+// 5000 when BASE_URL is localhost, else 30000; opts.timeout too), VT_UI_ID_ATTR (design ID attribute, default
+// data-vd-id; set by core/run.mjs from test.config.json ui.idAttr). A failed case records `uiIds`: the design IDs
+// named by `[<attr>="ID"]` in the error text.
 //
 // Options (all optional):
 //   api:      RegExp of requests `settle` waits for (default /\/api\//)
@@ -210,6 +212,10 @@ export async function createRun(opts = {}) {
       } catch (e) {
         rec.status = e instanceof Blocked ? "blocked" : "failed";
         rec.error = e.message;
+        // design IDs named by the failing selector (`[data-vd-id="X"]` in Playwright's message): collect.mjs maps them to file:line
+        const attr = (process.env.VT_UI_ID_ATTR || "data-vd-id").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const ids = [...String(e.message).matchAll(new RegExp(`\\[${attr}=["']([^"']+)["']\\]`, "g"))].map((m) => m[1]);
+        if (ids.length) rec.uiIds = [...new Set(ids)];
       }
       await shot("end");
       untrack.forEach((f) => f());

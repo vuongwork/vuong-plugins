@@ -6,11 +6,11 @@
 // How the file is read comes from test.config.json `caseTemplates` (one per file layout a project uses):
 //   { "name": "acceptance", "match": "*Acceptance*", "sheet": "Test cases", "headerRow": 1,
 //     "columns": { "no": "B", "flow": "C", "steps": "D", "expected": "E", "result": "F", "evidence": "G" },
-//     "groupMarker": "*", "idFormat": "{scope}-{no}", "vagueExpected": ["^TBD"], "dataRef": "Data sheet" }
+//     "groupMarker": "*", "idFormat": "{scope}-{no}" (optional; default "TC-{scope}-{no}", a one-digit number padded to 2), "vagueExpected": ["^TBD"], "dataRef": "Data sheet" }
 // A row whose `no` cell equals groupMarker is a group heading: its flow / steps text carries to the cases
 // below. A row whose `no` is a number (or any other value) is a case. Rows without `no` are skipped.
 // Each case keeps its origin (`Sheet!row`) so export-cases.mjs can write the result back into the same row.
-// Layer and Writes are left "?" (decided in step 4); an Expected that is not concrete is marked
+// Layer and Writes are left "?" (decided in step 4); the UI column (as templates/cases.md) is left empty (step 4 fills it); an Expected that is not concrete is marked
 // "⚠ not concrete" (lint-cases fails until it is replaced by a value with a spec source, or set to assumption).
 // Never writes next to the source.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
@@ -77,7 +77,11 @@ if (!sheets.length) {
 const marker = tpl.groupMarker ?? "*";
 const vague = [/^$/, ...(tpl.vagueExpected || []).map((r) => new RegExp(r, "i"))];
 const dataRef = tpl.dataRef ? new RegExp(tpl.dataRef, "i") : null;
-const idFormat = tpl.idFormat || "{scope}-{no}";
+// default: TC-<scope>-<NN> (case ID rule, core/case-id.mjs); an all-digit {no} below 10 is padded to 2 digits
+// there. A format the template sets is used as written (old IDs stay valid, lint warns once per file).
+const defaultFormat = !tpl.idFormat;
+const idFormat = tpl.idFormat || "TC-{scope}-{no}";
+const noText = (no) => (defaultFormat && /^\d$/.test(no) ? `0${no}` : no);
 const firstRow = tpl.firstRow || (tpl.headerRow ? tpl.headerRow + 1 : 1);
 const one = (s) => String(s || "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 
@@ -107,7 +111,7 @@ for (const sh of sheets) {
     const ref = (k) => `${sh.name}!${col[k]}${n}`;
     const needsData = dataRef && dataRef.test(`${context} ${steps} ${expected}`);
     cases.push({
-      id: idFormat.replaceAll("{scope}", opt.scope).replaceAll("{no}", no).replaceAll("{sheet}", sh.name).replace(/\s+/g, "_"),
+      id: idFormat.replaceAll("{scope}", opt.scope).replaceAll("{no}", noText(no)).replaceAll("{sheet}", sh.name).replace(/\s+/g, "_"),
       flow: one(flow) || one(context) || "?",
       steps: one([context && context !== flow ? `[${context}]` : "", steps].filter(Boolean).join(" ")),
       expected: isVague ? `⚠ not concrete: "${one(expected)}" — find the value in the spec` : one(expected),
@@ -118,7 +122,7 @@ for (const sh of sheets) {
   }
 }
 
-const head = ["ID", "Layer", "Flow", "Steps", "Expected", "Source", "Data", "Writes", "Origin"];
+const head = ["ID", "Layer", "UI", "Flow", "Steps", "Expected", "Source", "Data", "Writes", "Origin"];
 const md = [
   `# Cases — ${opt.scope}`,
   "",
@@ -134,7 +138,7 @@ const md = [
   "",
   `| ${head.join(" | ")} |`,
   `|${head.map(() => "---").join("|")}|`,
-  ...cases.map((c) => `| ${c.id} | ? | ${c.flow} | ${c.steps} | ${c.expected} | ${c.source} | ${c.data} | ? | ${c.origin} |`),
+  ...cases.map((c) => `| ${c.id} | ? |  | ${c.flow} | ${c.steps} | ${c.expected} | ${c.source} | ${c.data} | ? | ${c.origin} |`),
   "",
   "## Not covered",
   "",

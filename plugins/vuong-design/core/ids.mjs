@@ -35,7 +35,8 @@ import { fileURLToPath } from 'node:url';
 import { readProject, projectDefaults } from './project-file.mjs';
 import { proposeScreen } from './ids-infer.mjs';
 import { assign, assignComponents, approve, readLedger, writeLedger } from './ids-ledger.mjs';
-import { screenCode, IdError } from './ids-format.mjs';
+import { screenCode, IdError, contractPrefixes, contractPrefixOf } from './ids-format.mjs';
+import { loadSchema } from './schema-check.mjs';
 import { classifyScan, applyHand, applyHandComponents, handCounts, notInFigma } from './figma-ids.mjs';
 import { timed } from './runs.mjs';
 import { applyIdsAnswers } from './ids-page.mjs';
@@ -101,9 +102,12 @@ export function runIds({ ir, components, dir, hand = null }) {
 export function runIdsOn({ ir, components, old, hand = null }) {
   const screens = ir.screens || [];
   const seen = new Map();
+  const prefixes = contractPrefixes(loadSchema('ids'));
   for (const s of screens) {
     const raw = String(s.id ?? s.name);
     const code = screenCode(raw);
+    const p = contractPrefixOf(code, prefixes);
+    if (p) throw new IdError(`screen '${raw}' gives the code '${code}', which starts with the contract prefix '${p}-' (docs/contracts.md §1): rename the screen`);
     if (seen.has(code)) throw new IdError(`screens '${seen.get(code)}' and '${raw}' both give the screen code '${code}'; rename one of them`);
     seen.set(code, raw);
   }

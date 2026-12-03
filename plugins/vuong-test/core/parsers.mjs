@@ -94,6 +94,8 @@ export function parseCases(file) {
     data: r.data || "",
     writes: r.writes || "",
     origin: r.origin || "",
+    // UI column: design-data IDs (frame code or node IDs) the case uses; cell split on , ; whitespace, backticks removed, — / - = none
+    ui: (r.ui ?? "").split(/[,;\s]+/).map((x) => x.replace(/`/g, "").trim()).filter((x) => x && !/^[—–-]$/.test(x)),
     // optional columns: Type (positive/negative/edge/security/regression), Priority (high/medium/low),
     // Pre (IDs that must pass first; a case whose Pre failed is reported BLOCKED)
     type: r.type || "",
@@ -241,6 +243,7 @@ export function parseE2eJson(file) {
     shots: t.shots || [],
     exchanges: t.exchanges || [],
     dataCreated: t.dataCreated || [],
+    uiIds: t.uiIds || [],
   }));
 }
 

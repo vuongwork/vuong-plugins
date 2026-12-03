@@ -295,7 +295,8 @@ const pre = async () => {
     for (const p of F.root.children) {
       if (!(D.pg || []).includes(p.name)) continue;
       await p.loadAsync();
-      for (const c of p.children) for (const n of c.type === 'COMPONENT_SET' ? c.children : [c]) {
+      const roots = (par) => par.children.flatMap((c) => c.type === 'SECTION' ? roots(c) : c.type === 'COMPONENT_SET' ? c.children : [c]);
+      for (const n of roots(p)) {
         const g = n.getSharedPluginData(NS, 'sig');
         if (!g) continue;
         PRE.n++;

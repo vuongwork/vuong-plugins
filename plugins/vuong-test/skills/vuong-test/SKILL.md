@@ -133,10 +133,10 @@ items they are (`W/_split4/groups.json`, SendMessage); never edit cases.md / dat
 Tester's file given in step 1 → start from it: `node $PLUGIN/core/import-cases.mjs <file> --scope <scope> --out W/cases.md`
 (layout from `cfg.caseTemplates`; no matching entry → read the file with `read-spec.mjs`, ask the user which
 sheet / header row / columns hold No., operation, check, expected, result, evidence, and add the entry to
-`test.config.json` — never hard-code a layout). Keep the tester's IDs and the `Origin` column. Then: set Layer
+`test.config.json` — never hard-code a layout). Keep the tester's IDs (default format `TC-<scope>-<NN>`) and the `Origin` column. Then: set Layer
 and Writes, replace each `⚠ not concrete` Expected with the value from the spec (cite it) or mark assumption,
 map Flow to `flows.md` refs, and **add cases for flow items the tester's file misses** (Origin empty). Tester
-rows that match no flow item → ask the user. No tester file → copy `$PLUGIN/templates/cases.md`. One row per case: ID, layer, flow (flow ref), steps, expected,
+rows that match no flow item → ask the user. No tester file → copy `$PLUGIN/templates/cases.md`. IDs follow `TC-<anchor>-<NN>`: anchor = the frame code of the screen (from design-data: `contracts.config.json` `paths.designData`, default `design/design-data.json`), `API-…` for an API, else the scope; next number per anchor, never reused. Screen cases fill the `UI` column with the design IDs they check (frame / node IDs from design-data; frame code when the whole screen) — `W/page-map.md` only exists from step 6, which completes or corrects the UI column from its `UI ID` column; an old ID stays (one lint warning). One row per case: ID, layer, UI, flow (flow ref), steps, expected,
 source, data, writes data (Y/N); optional Type, Priority and Pre (IDs that must pass first — lint checks they exist
 and come earlier; a case whose Pre failed is reported BLOCKED). Layer: read `$PLUGIN/references/layers.md` — the lowest layer that can
 observe the expected result; screen logic with no backend truth is `mount` (fake API), not `e2e`;
@@ -170,7 +170,7 @@ case, the cases by layer, and the **gaps** (flow items with no case and not in N
 judges coverage from this alone; list each gap and ask: add a case, or move it to Not covered with a reason.
 Then show the "Cần đọc tiếp" block (lint-cases prints it: what to read for approval, with the IDs). **The person who runs the tests approves.**
 Approval is allowed only when every expected result has a source; assumption rows must be answered by BA
-first or set to BLOCKED (Source `assumption — BLOCKED: <reason>`). Record approver + date in the `cases.md` header. Do not write test code before this.
+first or set to BLOCKED (Source `assumption — BLOCKED: <reason>`). Record approver + date in the `cases.md` header. Do not write test code before this. Then run `node $PLUGIN/core/test-cases-json.mjs W/cases.md` (writes the contract `test-cases.json`; lists cases without a ref).
 Also show the data-plan rows marked `user-provides` or `cannot` with their cases, so the user can supply
 the data now; cases whose data is still missing at run time are BLOCKED, not improvised.
 
@@ -182,7 +182,7 @@ Follow `$PLUGIN/references/stacks/<stack>.md` and `$PLUGIN/references/review-tes
 `$PLUGIN/kit/README.md` is the complete API — do not read the kit source.
 - Test names start with the case tag: `[<ID>] ...` (any language) — this links results to cases.
 - E2E selectors: run `node $PLUGIN/core/run.mjs <scope> --page-map [paths]` first (paths relative to baseUrl,
-  comma-separated, no leading `/`: `.,edit?id=1` — the pages / modes your cases open) and take selectors and
+  comma-separated, no leading `/`: `.,edit?id=1` — the pages / modes your cases open) and take selectors (the `[data-vd-id="…"]` one when the `UI ID` column has it) and
   states from `W/page-map.md` (a parallel group adds `--files W/e2e-<g>.mjs` → `W/page-map-e2e-<g>.md`), not
   from the page source. A row flagged `0×0 box` is never "visible" to
   Playwright: wait on its child.

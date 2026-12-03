@@ -326,3 +326,129 @@ test('F4 (plan 10 Task 8 fix): a Figma variable role/<name> is role.<name>; a co
   assert.deepEqual(bg.map((t) => t && ext(t).var).sort(), ['color-bg', 'role/color-bg']);
   assert.equal(warnings.filter((w) => w.code === 'FIGMA_VAR_RENAMED').length, 1);
 });
+
+// plan 11 A1-A2: a role token lists every CSS variable it stands for (vars: typography; aliases: outvoted variables)
+const vdExt = (t) => t.$extensions['vuong-design'];
+const allRoles = (g, out = []) => {
+  for (const v of Object.values(g)) if (v && v.$extensions) out.push(v); else if (v && typeof v === 'object') allRoles(v, out);
+  return out;
+};
+
+test('a typography role keeps every variable that builds it (vars)', () => {
+  seq = 0;
+  const tk = { size: '--size-md', family: '--font-sans', lineHeight: '--size-md-lh', weight: '--w-medium' };
+  const inv = { vars: {}, uses: [type(16, 500, 24, 'p.t|div', { node: '0.0', tokens: tk }), type(16, 500, 24, 'p.t|div', { node: '0.1', tokens: tk })] };
+  const ext = vdExt(buildTokens(inv).tokens.role['size-md']);
+  assert.equal(ext.var, '--size-md');
+  assert.deepEqual(ext.vars, { size: '--size-md', family: '--font-sans', lineHeight: '--size-md-lh', weight: '--w-medium' });
+  assert.equal(ext.aliases, undefined);
+});
+
+test('vars: per key the variable most uses carry (ties: name order); an outvoted one becomes an alias', () => {
+  seq = 0;
+  const t = (n, tokens) => type(16, 500, 24, 'p.t|div', { node: `0.${n}`, tokens });
+  const inv = { vars: {}, uses: [
+    t(0, { size: '--size-md', family: '--font-b', letterSpacing: '--ls-0' }),
+    t(1, { size: '--size-md', family: '--font-a' }),
+    t(2, { size: '--size-md', family: '--font-c' }),
+    t(3, { size: '--size-md', family: '--font-c' }),
+    t(4, { size: '--size-md', family: '--font-a' }),
+  ] };
+  const ext = vdExt(buildTokens(inv).tokens.role['size-md']);
+  // --font-a and --font-c both 2 uses: --font-a by name; --font-b (1) and --font-c are aliases
+  assert.deepEqual(ext.vars, { size: '--size-md', family: '--font-a', letterSpacing: '--ls-0' });
+  assert.deepEqual(ext.aliases, ['--font-b', '--font-c']);
+});
+
+test('a variable outvoted inside a role becomes an alias of that role token', () => {
+  seq = 0;
+  const inv = { vars: {}, uses: [
+    use('color', 'color', '#e0a020', 'i.star|span', { node: '0.0', token: '--color-accent' }),
+    use('color', 'color', '#e0a020', 'i.star|span', { node: '0.1', token: '--color-accent' }),
+    use('color', 'color', '#e0a020', 'i.star|span', { node: '0.2', token: '--color-star' }),
+  ] };
+  const ext = vdExt(buildTokens(inv).tokens.role['color-accent']);
+  assert.equal(ext.var, '--color-accent');
+  assert.deepEqual(ext.aliases, ['--color-star']);
+  assert.equal(ext.vars, undefined); // not a typography role
+});
+
+test('aliases come from every use of the role, also uses of another value than the token', () => {
+  seq = 0;
+  const inv = { vars: {}, uses: [
+    use('color', 'bg', '#111111', 'div.a|div', { node: '0.0', token: '--x' }),
+    use('color', 'bg', '#111111', 'div.a|div', { node: '0.1', token: '--x' }),
+    use('color', 'bg', '#222222', 'div.a|div', { node: '0.2', token: '--y' }),
+  ] };
+  assert.deepEqual(vdExt(buildTokens(inv).tokens.role.x).aliases, ['--y']);
+});
+
+test('a variable with a role token of its own is never an alias elsewhere', () => {
+  const inv = fixture();
+  // role div.x: --other twice, --line once (same value as --line's own role), --stray once
+  inv.uses.push(
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.7', token: '--other' }),
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.8', token: '--other' }),
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.9', token: '--line' }),
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.10', token: '--stray' }),
+  );
+  const { tokens } = buildTokens(inv, entries);
+  assert.equal(vdExt(tokens.role.line).var, '--line');
+  assert.equal(vdExt(tokens.role.other).var, '--other');
+  assert.deepEqual(vdExt(tokens.role.other).aliases, ['--stray']);
+  for (const t of allRoles(tokens.role)) {
+    const e = vdExt(t);
+    assert.ok(!(e.aliases || []).includes('--line'), `${t.$description} lists --line`);
+    if (e.aliases) {
+      assert.ok(!e.aliases.includes(e.var));
+      assert.deepEqual(e.aliases, [...e.aliases].sort());
+    }
+  }
+  // deterministic: same input in another order -> same bytes
+  const again = { ...inv, uses: [...inv.uses].reverse() };
+  assert.equal(JSON.stringify(buildTokens(again, entries).tokens), JSON.stringify(tokens));
+});
+
+test('vars / aliases do not change the bytes of tokens without variables', () => {
+  const inv = fixture();
+  inv.uses = inv.uses.map(({ token, tokens, ...u }) => u);
+  const s = JSON.stringify(buildTokens(inv, entries).tokens);
+  assert.ok(!s.includes('"vars"') && !s.includes('"aliases"'), s);
+  // the fixture with its variables (one per role, none outvoted) has no aliases and no vars either
+  const s2 = JSON.stringify(buildTokens(fixture(), entries).tokens);
+  assert.ok(!s2.includes('"vars"') && !s2.includes('"aliases"'));
+});
+
+test('plan 11 fix: untokenised lists every variable seen on a use with no token (value + reason), never one with a token', () => {
+  seq = 0;
+  const inv = {
+    uses: [
+      use('color', 'bg', '#dce6e0', 'div.rule|div.in', { node: '0.1', token: '--line' }),
+      use('radius', 'radiusTL', null, 'div.av|div.in', { node: '0.2', raw: '50%', unparsed: true, tokenMismatch: '--round' }),
+      use('space', 'gap', undefined, 'div.row|div.in', { node: '0.3', flex: 'sb', tokenMismatch: '--gap-auto' }),
+      use('space', 'paddingT', 0.3, 'div.x|div.in', { node: '0.4', noise: true, tokenMismatch: '--hair' }),
+      use('space', 'paddingL', 12, 'div.x|div.in', { node: '0.4', tokenMismatch: '--pad-rem' }),
+    ],
+    vars: { '--line': { value: 'rgb(220, 230, 224)' }, '--round': { value: '50%' }, '--gap-auto': { value: '8px' }, '--hair': { value: '' }, '--pad-rem': { value: '0.75rem' }, '--space-0': { value: '0px' } },
+    dropped: [
+      { screen: 's1', node: '0.5', prop: 'paddingT', var: '--space-0', raw: '0px', reason: 'zero' },
+      { screen: 's1', node: '0.5', prop: 'borderB', var: '--edge', raw: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+      { screen: 's1', node: '0.5', prop: 'borderT', var: '--line', raw: '#dce6e0', reason: 'zero-width-border' }, // has a token elsewhere
+    ],
+  };
+  const { tokens } = buildTokens(inv);
+  assert.deepEqual(tokens.$extensions, { 'vuong-design': { untokenised: {
+    '--edge': { value: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+    '--gap-auto': { value: '8px', reason: 'space-between' },
+    '--hair': { value: '0.3px', reason: 'noise' },
+    '--pad-rem': { value: '0.75rem', reason: 'mismatch' },
+    '--round': { value: '50%', reason: 'unparsed' },
+    '--space-0': { value: '0px', reason: 'zero' },
+  } } });
+  assert.deepEqual(Object.keys(tokens.$extensions['vuong-design'].untokenised), Object.keys(tokens.$extensions['vuong-design'].untokenised).sort());
+  // deterministic: another order of uses and drops gives the same bytes
+  const again = buildTokens({ ...inv, uses: [...inv.uses].reverse(), dropped: [...inv.dropped].reverse() }).tokens;
+  assert.equal(JSON.stringify(again), JSON.stringify(tokens));
+  // nothing untokenised: no $extensions at the root
+  assert.equal('$extensions' in buildTokens({ uses: inv.uses.slice(0, 1), vars: inv.vars }).tokens, false);
+});

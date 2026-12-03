@@ -2,6 +2,7 @@
 // from an inventory and the normalisation entries. Pure and deterministic: same inventory + entries + names -> the
 // same bytes (no clock; every list is sorted; the order of uses and screens does not matter).
 //
+// cssVarName(path) -> the CSS variable name of a token path (the rule of the css layer; token-vars.mjs uses it too)
 // buildTokens(inv, entries = [], names = {}) -> { tokens, css, map, warnings }
 //  - Values are the values AFTER normalisation: a use covered by an entry with status 'auto' or 'answered' takes the
 //    entry's `to` (type entries: fontSize -> size, lineHeight -> lineHeight); 'ask' entries keep `from`. Uses with no
@@ -30,6 +31,12 @@
 //      class is named <parent element>-<tag>; sides and corners collapse: padding, border-width, border-color,
 //      radius). Role keys with the same name and the same primitive share one token; other collisions get -2, -3 ...
 //      in sorted order (named first, then uses descending, then primitive path, then role key).
+//      Plan 11 (A1-A2): $extensions var = the variable that named the token (one); besides it a role token lists
+//      every CSS variable it stands for: vars (typography roles only) = { size?, family?, lineHeight?, weight?,
+//      letterSpacing? }, per key of the type uses' `tokens` the variable most of the token's uses carry (ties: name
+//      order), omitted when no use has `tokens`; aliases = the other variables seen in ALL uses of the token's role
+//      keys (also uses of another value), minus var, the vars values and every variable that is the var of a role
+//      token, sorted; omitted when empty. Task 3 (export) resolves a node's variable through var, vars and aliases.
 //      R4 (plan 10, Figma source): a role whose variable is a Figma variable (inv.vars[name].figma = { id, collection })
 //      is one token per variable (never merged with another), path = the variable name split on '/', each segment
 //      sanitised (color/primary -> role.color.primary; a leading `role` segment dropped: role/color-bg ->
@@ -37,6 +44,15 @@
 //      that collides (same path, a token / group overlap, or the same CSS variable name) gets -2 ... on its last
 //      segment and a FIGMA_VAR_RENAMED warning; it stays that variable (figma-vars.mjs reads var / collection / id).
 //    component: empty (plan 3 fills it).
+//    untokenised (plan 11 fix): tokens.$extensions['vuong-design'].untokenised = { '--var': { value, reason } }, sorted
+//      by name, omitted when empty: every CSS variable seen on a use that got no token (token / tokenMismatch / type
+//      tokens of the uses, and inventory `dropped`) that no token stands for (token-vars.mjs varIndex of these tokens;
+//      a variable with a token anywhere is never listed). value = the variable at :root (inventory vars, a string),
+//      else the CSS of the use / drop; reason (the first of): 'zero' (padding / gap / radius / size 0),
+//      'zero-width-border', 'space-between', 'noise', 'unparsed' (50%, color-mix() ...), 'mismatch' (the variable's
+//      value is not the use's: rem, calc ...), 'no-use' (a node variable no use carries), 'no-token'. varIndex knows
+//      them (path 'untokenised'), so export does not refuse a variable the design system saw; vuong-test compares the
+//      app's CSS with value.
 //  - map: { [useKey]: token path } for every use with a token: the role token when the use's role has one and the
 //    use's value is the role's value, else the primitive (a use never resolves to a token of another value).
 //    useKey = `${screen}|${node}|${cat}|${prop}` plus `|${run}` when the use has a run.
@@ -62,12 +78,17 @@
 //  - warnings: [{ code, path?, message }] sorted by code then path.
 import { parseColor, toHex } from './color.mjs';
 import { validateNames } from './names-file.mjs';
+import { varIndex } from './token-vars.mjs'; // a cycle (token-vars imports cssVarName): both only call each other in functions
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const r2 = (v) => Math.round(v * 100) / 100;
 const r4 = (v) => Math.round(v * 10000) / 10000;
 const VD = 'vuong-design';
+// CSS variable name of a token path: the path without its tier, '.' -> '-', camelCase -> kebab-case
+// ('primitive.color.c01' -> '--color-c01'; a role's own variable is '--role-' + the same rule on the part after 'role.').
+export const cssVarName = (p) => '--' + p.split('.').slice(1).join('-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
 export const PILL_PX = 9999; // R70: radius.full
+const TYPE_VAR_KEYS = ['size', 'family', 'lineHeight', 'weight', 'letterSpacing']; // inventory type use `tokens` keys
 
 const fmtNum = (v, d) => (d <= 2 ? String(r2(v)) : String(Number(v.toFixed(d))));
 export const numName = (v, d = 2) => fmtNum(v, d).replace('-', 'm').replace('.', '_');
@@ -232,6 +253,35 @@ export function tokenMap(inv, tokens, entries = [], names = {}) {
   // sorted at every level
   const sort = (o) => Object.fromEntries(Object.keys(o).sort(cmpStr).map((k) => [k, typeof o[k] === 'object' ? sort(o[k]) : o[k]]));
   return sort(out);
+}
+
+// the CSS variables of uses (token / tokenMismatch / tokens) and of inventory drops that `known` (varIndex of the built
+// tokens) lacks -> { [name]: { value, reason } }, sorted by name. value = the variable at :root (inv.vars), else the CSS
+// of the use or drop; reason = the first of UNTOK_REASONS among the variable's uses and drops.
+const UNTOK_REASONS = ['zero', 'zero-width-border', 'space-between', 'noise', 'unparsed', 'mismatch', 'no-use', 'no-token'];
+function untokenised(inv, uses, known) {
+  const seen = new Map(); // name -> { reasons: Set, raws: [] }
+  const note = (name, reason, raw) => {
+    if (!name || known.has(name)) return;
+    const e = seen.get(name) || { reasons: new Set(), raws: [] };
+    e.reasons.add(reason);
+    if (raw !== undefined && raw !== null && raw !== '') e.raws.push(String(raw));
+    seen.set(name, e);
+  };
+  for (const u of uses) {
+    const reason = u.unparsed ? 'unparsed' : u.flex ? 'space-between' : u.noise ? 'noise' : null;
+    if (u.tokenMismatch) note(u.tokenMismatch, reason || 'mismatch', u.raw);
+    for (const name of [u.token, ...Object.values(u.tokens || {})]) note(name, reason || 'no-token', u.raw);
+  }
+  for (const d of (inv && inv.dropped) || []) note(d.var, d.reason, d.raw);
+  const vars = (inv && inv.vars) || {};
+  const out = {};
+  for (const name of [...seen.keys()].sort(cmpStr)) {
+    const e = seen.get(name), v = vars[name] && vars[name].value;
+    const reason = UNTOK_REASONS.find((r) => e.reasons.has(r)) || [...e.reasons].sort(cmpStr)[0];
+    out[name] = { value: typeof v === 'string' && v.trim() !== '' ? v : [...e.raws].sort(cmpStr)[0] ?? '', reason };
+  }
+  return out;
 }
 
 export function buildTokens(inv, entries = [], names = {}) {
@@ -419,11 +469,39 @@ export function buildTokens(inv, entries = [], names = {}) {
     reg.push(t);
   }
   const primByPath = new Map(reg.map((t) => [t.path, t]));
+  // plan 11 A1-A2: every CSS variable a role token stands for. vars (typography): per key the variable most of the
+  // token's uses carry; aliases: the other variables seen in the role's uses that are no role token's own `var`
+  const roleVars = new Set(roleList.map((c) => c.var).filter(Boolean));
+  const topVar = (list) => {
+    const m = new Map();
+    for (const v of list) m.set(v, (m.get(v) || 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]))[0]?.[0];
+  };
+  const varsOf = (c) => {
+    const out = {};
+    for (const k of TYPE_VAR_KEYS) {
+      const v = topVar(c.uses.map((u) => u.tokens && u.tokens[k]).filter(Boolean));
+      if (v) out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const aliasesOf = (c, vars) => {
+    const seen = new Set();
+    for (const role of c.roles) for (const u of byRole.get(role)) {
+      if (u.cat === 'type') { for (const v of Object.values(u.tokens || {})) if (v) seen.add(v); } else if (u.token) seen.add(u.token);
+    }
+    const own = new Set(Object.values(vars || {}));
+    return [...seen].filter((v) => v !== c.var && !own.has(v) && !roleVars.has(v)).sort(cmpStr);
+  };
   for (const c of roleList) {
     const target = primByPath.get(c.primPath);
     const ns = nodesScreens(c.uses);
     const ext = { uses: c.uses.length, nodes: ns.nodes, screens: ns.screens, roles: [...c.roles].sort(cmpStr) };
     if (c.var) ext.var = c.var;
+    const vars = c.uses[0].cat === 'type' ? varsOf(c) : null;
+    if (vars) ext.vars = vars;
+    const aliases = aliasesOf(c, vars);
+    if (aliases.length) ext.aliases = aliases;
     if (c.figma) Object.assign(ext, { collection: c.figma.collection, id: c.figma.id });
     const t = { path: c.path, named: !!c.var, ext, $description: describe(c.uses, c.figma ? ` (Figma variable ${c.var})` : c.var ? ` (CSS variable ${c.var})` : '') };
     if (target.$type) t.$type = target.$type;
@@ -467,7 +545,7 @@ export function buildTokens(inv, entries = [], names = {}) {
   }
 
   // ---- css ----
-  const cssName = (p) => '--' + fin(p).split('.').slice(1).join('-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const cssName = (p) => cssVarName(fin(p));
   const lines = [];
   for (const t of reg) {
     if (t.path.startsWith('role.')) continue;
@@ -481,6 +559,10 @@ export function buildTokens(inv, entries = [], names = {}) {
     lines.push(`  --role-${cssName(t.path).slice(2)}: var(${cssName(t.$value.alias)});`);
   }
   const css = `:root {\n${lines.join('\n')}\n}\n`;
+
+  // ---- untokenised (plan 11 fix): variables seen on uses that got no token ----
+  const untok = untokenised(inv, uses, varIndex(tokens));
+  if (Object.keys(untok).length) tokens.$extensions = { [VD]: { untokenised: untok } };
 
   warnings.sort((a, b) => cmpStr(a.code, b.code) || cmpStr(a.path || '', b.path || ''));
   return { tokens, css, map, warnings };

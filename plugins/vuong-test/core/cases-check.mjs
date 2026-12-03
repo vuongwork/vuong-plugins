@@ -1,7 +1,9 @@
 // Checks of cases.md shared by lint-cases.mjs, cases-summary.mjs and the step-5 page (cases-page.mjs):
-// lintCases = the lint rules (no printing), coverage = which flow items have a case, which are gaps.
+// lintCases = the lint rules (no printing; the UI column is checked against design-data when `design` is passed), coverage = which flow items have a case, which are gaps.
 import { readFileSync, existsSync } from "node:fs";
 import { parseCases, isApproved, tablesStartingWith } from "./parsers.mjs";
+import { parseCaseId, anchorKind } from "./case-id.mjs";
+import { designIndex, isMissingFrame } from "./design-data.mjs";
 
 export const LAYERS = ["ut", "mount", "it", "api", "e2e", "manual"];
 // optional columns (cases.md Type / Priority); Vietnamese labels of the manual runbook are accepted too
@@ -18,8 +20,12 @@ export const isBlocked = (c) => isAssumption(c) && /BLOCKED:/.test(c.source);
 /** an assumption case that still blocks approval: BA has not answered and it is not marked BLOCKED */
 export const isOpenAssumption = (c) => isAssumption(c) && !isBlocked(c);
 
-/** Lint cases.md: { spec, errors, warns }. Errors block approval and running; warnings do not. */
-export function lintCases(file, { requireApproval = false } = {}) {
+/**
+ * Lint cases.md: { spec, errors, warns }. Errors block approval and running; warnings do not.
+ * design: findDesignData() result checks the UI column and frame anchors; null = design-data not found (one warning);
+ * undefined = not asked (no design checks, no warning).
+ */
+export function lintCases(file, { requireApproval = false, design } = {}) {
   const spec = parseCases(file);
   const errors = [];
   const warns = [];
@@ -28,8 +34,18 @@ export function lintCases(file, { requireApproval = false } = {}) {
   if (!/^# /.test(first)) errors.push(`line 1 must be the "# Cases — <scope>" title, found: ${first.slice(0, 80)} — a write went wrong; check the rows it came from`);
   if (!spec.cases.length) errors.push("no case table found (header row must start with `| ID |`)");
   const seen = new Set();
+  const index = design ? designIndex(design.data) : null;
+  const oldIds = [];
   for (const c of spec.cases) {
     const at = `case ${c.id || "(no id)"}`;
+    const pid = parseCaseId(c.id || "");
+    if (c.id && !pid) oldIds.push(c.id);
+    if (index && pid) {
+      if (isMissingFrame(pid.anchor, index)) errors.push(`${at}: frame ${pid.anchor} is not in design-data.json (if ${pid.anchor} is a scope, not a frame, rename it)`);
+      else if (anchorKind(pid.anchor, index.frames) === "frame" && !pid.ui && !c.ui.length)
+        errors.push(`${at}: UI empty — name the frame or the nodes the case uses`);
+    }
+    if (index) for (const u of c.ui) if (!index.ids.has(u)) errors.push(`${at}: UI "${u}" is not in design-data.json`);
     if (!c.id) errors.push(`${at}: empty ID`);
     else if (!/^[A-Za-z][\w.\- ]*$/.test(c.id)) errors.push(`${at}: ID must start with a letter and use letters, digits, . - _`);
     if (seen.has(c.id)) errors.push(`${at}: duplicate ID`);
@@ -54,6 +70,9 @@ export function lintCases(file, { requireApproval = false } = {}) {
     if (c.layer.toLowerCase() === "manual" && !/(^|<br>\s*)1[.)]\s/.test(c.steps.trim()))
       warns.push(`${at}: manual case — number the steps (1. … 2. …) so the person running it can follow and report the step that failed`);
   }
+  if (oldIds.length)
+    warns.push(`IDs not in the TC-<anchor>-<NN> form (${oldIds.slice(0, 3).join(", ")}${oldIds.length > 3 ? ", …" : ""}): kept as they are; new cases use the new form`);
+  if (design === null) warns.push("design-data.json not found (contracts.config.json paths.designData, default design/design-data.json) — UI column not checked");
   // Pre: every ID must exist, and run before the case that needs it
   const order = new Map(spec.cases.map((c, i) => [c.id, i]));
   for (const c of spec.cases) {

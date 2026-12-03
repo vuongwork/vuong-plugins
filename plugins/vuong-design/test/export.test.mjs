@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fingerprint } from '../core/pipeline.mjs';
 import { designData, checkRefs, labelsFor, placeLabels, numberedShot, screenSource, tokensOf, main as exportMain } from '../core/export.mjs';
 import { checkSchema, loadSchema } from '../core/schema-check.mjs';
 import { runIds, readHandFiles } from '../core/ids.mjs';
@@ -11,6 +12,8 @@ import { approve, approveComponents, readLedger, writeLedger } from '../core/ids
 import { main as figma } from '../core/figma.mjs';
 import { launchBrowser, SetupError } from '../core/browser.mjs';
 import { makeFakeFigma } from './fake-figma.mjs';
+import { inventory } from '../core/inventory.mjs';
+import { buildTokens } from '../core/tokens.mjs';
 
 const SCHEMA = loadSchema('design-data');
 const IR = JSON.parse(readFileSync(new URL('./fixtures/ids-screen.json', import.meta.url), 'utf8'));
@@ -287,7 +290,7 @@ async function built({ approveAll = true, screens = SCREENS } = {}) {
   const src = screens();
   writeFileSync(join(ds, 'ir.json'), JSON.stringify({ file: 'f.html', root: '.sc', widen: null, screens: src.map((s) => ({ id: s.screen.id, name: 'Fake screen', W: [320, 420], svgDefs: {}, tree: s.screen.tree })) }));
   for (const s of src) writeFileSync(join(ds, `spec-norm-${s.screen.id}.json`), JSON.stringify(s.spec));
-  writeFileSync(join(ds, 'tokens.json'), JSON.stringify({ primitive: { color: { c01: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } } } } }));
+  writeFileSync(join(ds, 'tokens.json'), JSON.stringify({ primitive: { color: { c01: { $type: 'color', $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } } } }, role: { 'size-body': { $type: 'dimension', $value: { alias: 'primitive.color.c01' }, $extensions: { 'vuong-design': { var: '--size-body' } } } } }));
   writeFileSync(join(ds, 'token-map.json'), '{}');
   const h = { d, ds, out: join(d, 'out'), F: join(d, 'out', 'figma'), ids: join(ds, 'ids'), fig: makeFakeFigma(), src };
   assert.equal(await figma(['plan', '--ds', ds, '--out', h.out, '--no-components'], { log: () => {} }), 0);
@@ -436,7 +439,7 @@ test('export writes the numbered screen image from shot-<screen>.png', { skip: P
   assert.equal(d.screens[0].image, 's3.png');
   assert.ok(existsSync(join(h.F, 'export', 's3.png')));
   assert.deepEqual(pngWH(readFileSync(join(h.F, 'export', 's3.png'))), [640, 400]);
-  assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['design-data.json', 's3.png']);
+  assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['design-data.json', 's3.png', 'tokens.json']);
 });
 
 test('export: design-data.json is written before the images (a failing image step keeps it); crowded section images are reported on stdout and in imagesCrowded; a screen never edited by hand is not warned about its scan', async () => {
@@ -456,7 +459,6 @@ test('export: design-data.json is written before the images (a failing image ste
   assert.deepEqual([d.screens[0].image, d.screens[0].images, d.screens[0].imagesCrowded], ['s3.png', ['s3.HE.png', 's3.LI.1.png', 's3.LI.2.png'], ['s3.LI.2.png']]);
   for (const f of ['s3.png', ...d.screens[0].images]) assert.ok(existsSync(join(h.F, 'export', f)), f);
   // the image step fails (not a setup error): design-data.json of this run is there
-  rmSync(join(h.F, 'export'), { recursive: true });
   await assert.rejects(exportRun(h, { launchBrowser: fakeBrowser, numberedShot: async () => { throw new Error('canvas lost'); } }), /canvas lost/);
   const d2 = rj(h.F, 'export', 'design-data.json');
   assert.deepEqual(checkSchema(SCHEMA, d2), []);
@@ -477,6 +479,155 @@ test('export: screens A and A-2 keep their own images; the previous export\'s im
     assert.equal(code, 0, lines.join('\n'));
     const d = rj(h.F, 'export', 'design-data.json');
     assert.deepEqual(d.screens.map((s) => s.image), ['A.png', 'A-2.png']);
-    assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['A-2.png', 'A.png', 'design-data.json'], 'both images, the old section image gone');
+    assert.deepEqual(readdirSync(join(h.F, 'export')).sort(), ['A-2.png', 'A.png', 'design-data.json', 'tokens.json'], 'both images, the old section image gone');
   }
+});
+
+// ---- plan 11 Task 3: variables must resolve in tokens.json; tokens.json ships in export/ ----
+const readyBuilt = async () => { const h = await built(); await plan(h); await sendAll(h); return h; };
+const usedVars = async (h) => { rmSync(join(h.ds, 'tokens.json')); const r = await exportRun(h); assert.equal(r.code, 0, r.lines.join("\n")); const v = [...new Set(rj(h.F, 'export', 'design-data.json').screens.flatMap((s) => s.nodes.flatMap((n) => Object.values(n.tokens || {}).flat())))]; rmSync(join(h.F, 'export'), { recursive: true }); return v; };
+const roleTokens = (vars) => ({ role: Object.fromEntries(vars.map((v) => [v.slice(2), { $type: 'color', $value: 'x', $extensions: { 'vuong-design': { var: v } } }])) });
+
+test('export refuses when a node uses a variable tokens.json does not have', async () => {
+  const h = await readyBuilt();
+  const vars = await usedVars(h);
+  assert.ok(vars.length > 0);
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify(roleTokens(vars.slice(1))));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 1, lines.join('\n'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], new RegExp(`^export: not ready: 1 CSS variable not in tokens\\.json: ${vars[0]} \\(\\d+ nodes?\\): run node core/ds\\.mjs`), lines[0]);
+  assert.ok(!existsSync(join(h.F, 'export', 'design-data.json')));
+});
+
+test('export names at most 6 missing variables, then ...', async () => {
+  const h = await readyBuilt();
+  const vars = await usedVars(h);
+  assert.equal(vars.length, 1);
+  // 8 variables on the nodes: the fixture IR gets 7 more `tok` entries on its text nodes
+  const ir = rj(h.ds, 'ir.json');
+  const walk2 = (n, f) => { f(n); for (const k of n.kids || []) walk2(k, f); };
+  walk2(ir.screens[0].tree, (n) => { if (n.kind === 'text') n.tok = { ...n.tok, color: '--c1', bg: '--c2', radius: '--c3', shadow: '--c4', gap: '--c5', paddingL: '--c6', borderB: '--c7' }; });
+  writeFileSync(join(h.ds, 'ir.json'), JSON.stringify(ir));
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify({ primitive: {} }));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 1, lines.join('\n'));
+  assert.match(lines[0], /^export: not ready: 8 CSS variables not in tokens\.json: .*, \.\.\.: run node core\/ds\.mjs/, lines[0]);
+  assert.equal((lines[0].match(/--[a-z0-9-]+ \(/g) || []).length, 6);
+});
+
+test('export copies tokens.json next to design-data.json and points ds.file at it', async () => {
+  const h = await readyBuilt();
+  const vars = await usedVars(h);
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify(roleTokens(vars)));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 0, lines.join('\n'));
+  const d = rj(h.F, 'export', 'design-data.json');
+  assert.equal(d.ds.file, 'tokens.json');
+  assert.deepEqual(readFileSync(join(h.F, 'export', 'tokens.json')), readFileSync(join(h.ds, 'tokens.json')));
+  assert.match(d.ds.hash, /^[0-9a-f]{16}$/);
+});
+
+test('no tokens.json: export writes design-data without ds and does not refuse', async () => {
+  const h = await readyBuilt();
+  rmSync(join(h.ds, 'tokens.json'));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(!('ds' in rj(h.F, 'export', 'design-data.json')));
+  assert.ok(!existsSync(join(h.F, 'export', 'tokens.json')));
+});
+
+test('export writes copies[k].tol for an entry on a list copy, nothing on the template, and the schema accepts it', async () => {
+  const h = await readyBuilt();
+  const ir = rj(h.ds, 'ir.json'), tree = ir.screens[0].tree;
+  const led = readLedger(h.ids), L = led.screens[Object.keys(led.screens)[0]];
+  const tpl = L.nodes.find((n) => n.status === 'official' && (n.copies || []).some((c) => c.node));
+  assert.ok(tpl, 'fixture has a list template with copies');
+  const cp = tpl.copies.find((c) => c.node);
+  const al = join(h.d, 'allow-copy.json');
+  writeFileSync(al, JSON.stringify([{ file: ir.file, screen: String(ir.screens[0].id), node: cp.node, width: 'A', kind: 'approval', stage: 'figma', approved: true, why: ['w'], delta: [0, 1.5, -2, 0], fingerprint: fingerprint(tree, cp.node), reason: 'r' }]));
+  const lines = [];
+  assert.equal(await exportMain(['--out', h.out, '--ids', h.ids, '--allowlist', al], { log: (m) => lines.push(m), now: () => NOW, launchBrowser: noPw }), 0, lines.join('\n'));
+  const data = rj(h.F, 'export', 'design-data.json');
+  assert.deepEqual(checkSchema(SCHEMA, data), []);
+  const x = data.screens[0].nodes.find((n) => n.id === tpl.id);
+  assert.deepEqual(x.copies.find((c) => c.i === String(cp.i)).tol, [0, 1.5, 2, 0]);
+  assert.equal(x.copies.filter((c) => c.tol).length, 1);
+  assert.equal(x.tol, undefined);
+  assert.ok(data.screens[0].loops.every((l) => l.copies.every((c) => c.tol === undefined)));
+});
+
+test('export writes node.tol from approved figma-stage allowlist entries (--allowlist) and the schema accepts it', async () => {
+  const h = await readyBuilt();
+  const ir = rj(h.ds, 'ir.json'), tree = ir.screens[0].tree;
+  const led = readLedger(h.ids), L = led.screens[Object.keys(led.screens)[0]];
+  const pick = L.nodes.find((n) => n.status === 'official' && n.node && n.node !== tree.id);
+  const al = join(h.d, 'allow.json');
+  const entry = (o) => ({ file: ir.file, screen: String(ir.screens[0].id), node: pick.node, width: 'A', kind: 'approval', stage: 'figma', approved: true, why: ['w'], delta: [-3.13, 0, 1.94, 0], fingerprint: fingerprint(tree, pick.node), reason: 'r', ...o });
+  writeFileSync(al, JSON.stringify([entry(), entry({ stage: 'ds', delta: [9, 9, 9, 9] })]));
+  const lines = [];
+  assert.equal(await exportMain(['--out', h.out, '--ids', h.ids, '--allowlist', al], { log: (m) => lines.push(m), now: () => NOW, launchBrowser: noPw }), 0, lines.join('\n'));
+  const data = rj(h.F, 'export', 'design-data.json');
+  assert.deepEqual(checkSchema(SCHEMA, data), []);
+  const nodes = data.screens[0].nodes;
+  assert.deepEqual(nodes.find((n) => n.id === pick.id).tol, [3.13, 0, 1.94, 0]);
+  assert.equal(nodes.filter((n) => n.tol).length, 1);
+  assert.equal(await exportMain(['--out', h.out, '--ids', h.ids], { log: () => {}, now: () => NOW, launchBrowser: noPw }), 0);
+  assert.ok(rj(h.F, 'export', 'design-data.json').screens[0].nodes.every((n) => n.tol === undefined));
+});
+
+// ---- plan 11 final fix wave ----
+test('variables the ds saw on dropped uses (padding 0, radius 50%, a 0-width border colour) are untokenised: export does not refuse; a variable seen nowhere still refuses', async () => {
+  const h = await readyBuilt();
+  const TOK = { paddingT: '--space-0', radius: '--round', borderB: '--line-c' };
+  const ir = rj(h.ds, 'ir.json');
+  const head = ir.screens[0].tree.kids[0];
+  head.tok = { ...head.tok, ...TOK };
+  writeFileSync(join(h.ds, 'ir.json'), JSON.stringify(ir));
+  const used = await usedVars(h);
+  for (const v of Object.values(TOK)) assert.ok(used.includes(v), `${v} on an exported node (${used})`);
+  // the ds inputs: the same screen, its modelled spec with those dropped uses
+  const src = clone(h.src);
+  const sc = src[0];
+  sc.screen.vars = { '--space-0': { value: '0px', uses: 1 }, '--round': { value: '50%', uses: 1 }, '--line-c': { value: 'rgb(1, 2, 3)', uses: 1 }, '--size-body': { value: '14px', uses: 1 } };
+  sc.screen.tree.kids[0].tok = { ...sc.screen.tree.kids[0].tok, ...TOK };
+  const hs = sc.spec.kids[0];
+  hs.lay = { ...hs.lay, p: [0, 8, 4, 8] };
+  hs.paint = { ...hs.paint, radius: ['50%', '50%', '50%', '50%'], border: [null, null, { w: 0, style: 'none', color: 'rgb(1, 2, 3)' }, null] };
+  writeFileSync(join(h.ds, 'tokens.json'), JSON.stringify(buildTokens(inventory([sc])).tokens));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 0, lines.join('\n'));
+  const un = rj(h.F, 'export', 'tokens.json').$extensions['vuong-design'].untokenised;
+  assert.deepEqual(un, { '--line-c': { value: 'rgb(1, 2, 3)', reason: 'zero-width-border' }, '--round': { value: '50%', reason: 'unparsed' }, '--space-0': { value: '0px', reason: 'zero' } });
+  // a variable the inventory never saw (ir.json changed after ds): refused as before
+  head.tok.bg = '--nowhere';
+  writeFileSync(join(h.ds, 'ir.json'), JSON.stringify(ir));
+  const r = await exportRun(h);
+  assert.equal(r.code, 1, r.lines.join('\n'));
+  assert.match(r.lines[0], /^export: not ready: 1 CSS variable not in tokens\.json: --nowhere \(1 node\): run node core\/ds\.mjs/, r.lines[0]);
+});
+
+test('--allowlist that does not exist or is not valid JSON: one usage line, exit 2, no stack trace', async () => {
+  const h = await readyBuilt();
+  const bad = join(h.d, 'broken-allow.json');
+  writeFileSync(bad, '{ not json');
+  for (const [p, re] of [[join(h.d, 'missing-allow.json'), /missing-allow\.json: .*ENOENT/], [bad, /broken-allow\.json: .*JSON/]]) {
+    const lines = [];
+    let code;
+    try { code = await exportMain(['--out', h.out, '--ids', h.ids, '--allowlist', p], { log: (m) => lines.push(m), now: () => NOW, launchBrowser: noPw }); } catch (e) { assert.fail(`threw: ${e.stack}`); }
+    assert.equal(code, 2, lines.join('\n'));
+    assert.match(lines.join('\n'), re);
+    assert.ok(!/\n\s+at /.test(lines.join('\n')), lines.join('\n'));
+  }
+});
+
+test('export without tokens.json removes the export/tokens.json of an earlier export', async () => {
+  const h = await readyBuilt();
+  assert.equal((await exportRun(h)).code, 0);
+  assert.ok(existsSync(join(h.F, 'export', 'tokens.json')));
+  rmSync(join(h.ds, 'tokens.json'));
+  const { code, lines } = await exportRun(h);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(!('ds' in rj(h.F, 'export', 'design-data.json')));
+  assert.ok(!existsSync(join(h.F, 'export', 'tokens.json')), 'the old tokens.json is gone');
 });

@@ -14,7 +14,8 @@
 //                     Not covered with a reason, the Source of an assumption case, or that case run as BLOCKED. Same sha
 //                     check and .bak / .tmp write as Approve; refused once the file is approved.
 //   POST /approve  -> body { name, sha }. sha = the cases.md sha256 the page was made from: another one → 409, nothing
-//                     written. The gate is checked again on the file (400 + reasons). Then only the line
+//                     written. The gate is checked again on the file (400 + reasons; the gate lints the UI column and
+//                     frame anchors against design-data.json as lint-cases.mjs does). Then only the line
 //                     `- Approved by: <name>   ·   Date: <today>` is written (inserted after the header lines when
 //                     missing); the old file → cases.md.bak; written through a .tmp that must parse as approved.
 //                     Reply { ok, path, backup, next } (next = what next.mjs prints for the work folder).
@@ -31,6 +32,7 @@ import { lintCases, coverage, isOpenAssumption } from "./cases-check.mjs";
 import { casesPageHtml } from "./cases-page-html.mjs";
 import { addNotCovered, setSource, badValue, BLOCKED_PREFIX } from "./cases-fix.mjs";
 import { sourcePaths } from "./source-paths.mjs";
+import { findDesignData } from "./design-data.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
@@ -52,7 +54,7 @@ export function openBrowser(url) {
 /** What blocks approval now: lint errors, gaps, assumption cases. */
 export function gate(casesFile, flows) {
   const text = readFileSync(casesFile, "utf8");
-  const { spec, errors, warns } = lintCases(casesFile);
+  const { spec, errors, warns } = lintCases(casesFile, { design: findDesignData(path.dirname(path.resolve(casesFile))) }); // as lint-cases.mjs: UI column + frame anchors
   const cov = coverage(spec, flows);
   const assumptions = spec.cases.filter(isOpenAssumption);
   const reasons = [...errors];

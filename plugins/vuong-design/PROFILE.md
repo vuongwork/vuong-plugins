@@ -137,14 +137,14 @@ groups per code, merged by code + screen + message):
 
 | File | Screens | Time | E | W |
 |---|---|---|---|---|
-| planora-ui-screens.html | 18 | 1.5-1.8 s | 0 | 26: W1 x11, W3 x7, W7 x4, W11 x4 |
+| sample-a-ui-screens.html | 18 | 1.5-1.8 s | 0 | 26: W1 x11, W3 x7, W7 x4, W11 x4 |
 | 2026-11-05-ui-redesign-entry-mockup.html | 2 | 1.0 s | 0 | 8: W1 x2, W6 x2, W7 x4 |
 | calendar-layout.html | 2 | 0.9 s | 0 | 5: W8 x2 (Times New Roman, the browser default), W7 x3 |
 | calendar-layout-v2.html | 2 | 0.6 s | 0 | 8: W1 x2, W7 x4, W8 x2 |
 | calendar-layout-v3.html | 1 | 0.6 s | 0 | 6: W1 x1, W7 x4, W8 x1 |
 | templates/starter.html | 3 | 1.2 s | 0 | 0 |
 
-Planora: no errors; W3 fires on the `.say` rows (the avatar svg and the bubble shrink; s3 and s4 by capture ids), W7 shows
+Sample A: no errors; W3 fires on the `.say` rows (the avatar svg and the bubble shrink; s3 and s4 by capture ids), W7 shows
 the token gap (color 73 % on `var()`, spacing, radius and font-size 0 %). W11 fires on s2, s4, s9, s11 (rows that re-wrap when widened); s4's is the chip row behind its
 2.28 px drift, the other three still pass layout, so W11 is a risk, not a certain failure. `layout.mjs --html templates/starter.html`
 (no `--root`): 3 of 3 screens pass.

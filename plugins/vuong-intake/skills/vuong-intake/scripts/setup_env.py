@@ -1,35 +1,30 @@
-"""One-time setup of the private venv (nothing goes into the user's own Python). Linux, macOS, Windows.
+"""Step 0: check the folders this plugin writes, then the private venv (nothing goes into the user's own Python).
+Linux, macOS, Windows.
 
-Usage:  python3 setup_env.py          venv with openpyxl + PyMuPDF              hosts: pypi.org, files.pythonhosted.org
-        python3 setup_env.py --face   also opencv-python-headless 4.x: offline face detection in triage.py (optional)
-The LAST line printed is the venv's python: use it as $PY for every other script.
-Folder: $VINTAKE_HOME, else <system temp>/vintake. Re-running reuses what is installed.
+Usage:  python3 setup_env.py          venv with PyMuPDF, openpyxl, python-pptx     hosts: pypi.org, files.pythonhosted.org
+The LAST line printed is the venv's python: use it as $PY for read.py.
+
+First it checks that ~/.vuong-docread ($DOCREAD_HOME) can be written (_shared/docread_common.check_writable). In a Claude
+Code sandbox that is not set up it prints the one setting to add to ~/.claude/settings.json and goes on: the venv is
+then built in <system temp>/vintake/<profile> instead (a restart may clear it; run this again then).
+Folder: the shared venv of _shared/docread_env.py (~/.vuong-docread/env/<hash>, profile "read"; vuong-trans
+uses the same folder for the same requirements), or $VINTAKE_HOME/<profile> when set. Re-running reuses what is
+installed.
 """
-import os, subprocess, sys, venv
+import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import intake_home, venv_python
-
-
-def has(py, module):
-    return subprocess.run([py, '-c', f'import {module}'], capture_output=True).returncode == 0
-
-
-def pip(py, *args):
-    subprocess.run([py, '-m', 'pip', 'install', '-q', *args], check=True)
+from common import fallback_home, intake_home
+from docread_common import check_writable
+import docread_env
 
 
 def main():
+    profile = 'read'
     base = intake_home()
-    py = venv_python(base)
-    if not os.path.exists(py):
-        venv.EnvBuilder(with_pip=True).create(os.path.join(base, 'venv'))
-    for mod, pkg in (('openpyxl', 'openpyxl'), ('pymupdf', 'pymupdf')):
-        if not has(py, mod):
-            pip(py, pkg)
-    # OpenCV 5 moved the Haar cascade classifier out of the main package, so pin 4.x
-    if '--face' in sys.argv[1:] and not has(py, 'cv2; cv2.CascadeClassifier'):
-        pip(py, 'opencv-python-headless<5')
-    print(py)
+    if not base and check_writable():                   # printed the sandbox setting; go on in the temp folder
+        base = fallback_home()
+        print(f'venv goes to {base} meanwhile (a restart may clear it)', file=sys.stderr)
+    print(docread_env.setup(profile, base=os.path.join(base, profile) if base else None))
 
 
 if __name__ == '__main__':

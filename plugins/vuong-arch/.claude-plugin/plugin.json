@@ -1,0 +1,14 @@
+{
+  "name": "vuong-arch",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/vuongwork/vuong-plugins/tree/main/plugins/vuong-arch",
+  "repository": "https://github.com/vuongwork/vuong-plugins",
+  "documentationUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-arch/README.md",
+  "supportUrl": "https://github.com/vuongwork/vuong-plugins/issues",
+  "privacyPolicyUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-arch/PRIVACY.md",
+  "description": "requirements.json → giải pháp kỹ thuật theo 17 hạng mục, ADR, coding convention, code.config.json (profile, module) cho vuong-code, câu hỏi Q-ARCH-. Script kiểm input, cấp ID, render, chạy gate; một agent writer (Sonnet) viết nháp.",
+  "author": {
+    "name": "vuongwork", "email": "vuongpq.work@gmail.com"
+  }
+}

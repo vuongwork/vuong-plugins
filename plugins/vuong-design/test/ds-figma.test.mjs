@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { runSource } from '../core/source.mjs';
 import { fnv } from '../core/figma-encode.mjs';
@@ -263,4 +263,43 @@ test('figma-vars on a Figma source: the payload finds the Figma variables (id, e
   const code = varsPayload(html).join('\n');
   assert.ok(!code.includes('getVariableByIdAsync') && !code.includes('"x":'));
   assert.equal(varsPlan(html).existing, undefined);
+});
+
+// 0.11.1: primitive colour / shadow names are kept in <out>/names.json (core/names-ledger.mjs)
+test('ds names ledger: names.json is written beside tokens.json; a later run follows it; without it a tokens.json seeds it', async () => {
+  const fp = await figmaProject();
+  let r = await ds(fp);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  const led = json(join(fp.out, 'names.json'));
+  const tok = json(join(fp.out, 'tokens.json'));
+  const colors = Object.keys(tok.primitive.color);
+  assert.ok(colors.length >= 2, colors.join());
+  assert.deepEqual(Object.values(led.color).sort((a, b) => a - b), colors.map((c) => Number(c.slice(1))));
+  assert.equal(led.next.color, colors.length + 1);
+  const hexOf = (t, c) => t.primitive.color[c].$value.hex;
+  const [c1, c2] = colors;
+  // a ledger that gives the first two values each other's numbers: the run follows it, role aliases too
+  const swapped = { ...led, color: Object.fromEntries(Object.entries(led.color).map(([k, n]) => [k, n === 1 ? 2 : n === 2 ? 1 : n])) };
+  writeFileSync(join(fp.out, 'names.json'), JSON.stringify(swapped));
+  r = await ds(fp);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  const tok2 = json(join(fp.out, 'tokens.json'));
+  assert.deepEqual([hexOf(tok2, c1), hexOf(tok2, c2)], [hexOf(tok, c2), hexOf(tok, c1)]);
+  const aliasOf = (t) => JSON.stringify(t.role).match(/\{primitive\.color\.c0[12]\}/g) || [];
+  assert.deepEqual(aliasOf(tok2), aliasOf(tok).map((a) => (a.includes('c01') ? a.replace('c01', 'c02') : a.replace('c02', 'c01'))));
+  assert.match(readFileSync(join(fp.out, 'tokens.css'), 'utf8'), new RegExp(`--color-c01: ${hexOf(tok, c2)};`));
+  assert.deepEqual(json(join(fp.out, 'names.json')).color, Object.fromEntries(Object.entries(swapped.color).sort((a, b) => a[1] - b[1])));
+  // no names.json, a tokens.json of an earlier version: its names are kept (seeded), names.json is written
+  rmSync(join(fp.out, 'names.json'));
+  r = await ds(fp);
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.deepEqual(json(join(fp.out, 'tokens.json')).primitive.color, tok2.primitive.color);
+  assert.equal(json(join(fp.out, 'names.json')).color[Object.keys(swapped.color).find((k) => swapped.color[k] === 1)], 1);
+  // a names.json that does not read is a setup error: exit 2, tokens.json untouched
+  const before = readFileSync(join(fp.out, 'tokens.json'), 'utf8');
+  writeFileSync(join(fp.out, 'names.json'), JSON.stringify({ v: 1, color: { a: 1, b: 1 } }));
+  r = await ds(fp);
+  assert.equal(r.code, 2);
+  assert.match(r.lines.join('\n'), /names ledger .*number 1 is given to both/);
+  assert.equal(readFileSync(join(fp.out, 'tokens.json'), 'utf8'), before);
 });

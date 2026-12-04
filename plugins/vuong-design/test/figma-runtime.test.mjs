@@ -443,19 +443,19 @@ test('a failed root keeps the old frame; extra copies of a screen are reported a
   assert.deepEqual([page(fig).children[1].x, page(fig).children[1].y], [old.x, old.y]);
 });
 
-// ---- smoke: one real Planora batch on the fake ----
-const planora = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/figma-encode-planora.json.gz', import.meta.url))).toString('utf8'));
+// ---- smoke: one real Sample A batch on the fake ----
+const sampleA = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/figma-encode-sample-a.json.gz', import.meta.url))).toString('utf8'));
 
-test('Planora: the first batch builds on the fake with no errors and every encoded node comes back', async (t) => {
-  const tables = newTables(planora.V);
-  const encs = planora.screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: planora.file, W: s.W, map: planora.map, svgDefs: s.svgDefs, tables, tokens: planora.tokens }));
+test('Sample A: the first batch builds on the fake with no errors and every encoded node comes back', async (t) => {
+  const tables = newTables(sampleA.V);
+  const encs = sampleA.screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: sampleA.file, W: s.W, map: sampleA.map, svgDefs: s.svgDefs, tables, tokens: sampleA.tokens }));
   const batches = planBatches(encs, { runtime: RUNTIME });
   for (const b of batches) assert.ok(b.bytes <= 50000, `batch ${b.n} ${b.bytes} B`);
   const D = dataOf(batches[0]);
   // the text styles as figma-vars.mjs makes them (token styles and the variants the screens use), with decoration and case
-  const plan = varsPlan(planora.tokens, encs.flatMap((e) => e.variants));
+  const plan = varsPlan(sampleA.tokens, encs.flatMap((e) => e.variants));
   const textStyles = plan.textStyles.filter((x) => D.S.includes(x.name)).map((x) => ({ name: x.name, textDecoration: x.td || 'NONE', textCase: x.tc || 'ORIGINAL' }));
-  assert.ok(textStyles.some((x) => x.textDecoration === 'STRIKETHROUGH'), 'Planora batch 1 has a struck-through styled text (a done item)');
+  assert.ok(textStyles.some((x) => x.textDecoration === 'STRIKETHROUGH'), 'Sample A batch 1 has a struck-through styled text (a done item)');
   const fig = makeFakeFigma({ idPrefix: '2077', idStart: 31000, variables: D.V, textStyles, effectStyles: D.S.filter((x) => x.startsWith('shadow/')),
     fonts: [...DEFAULT_FONTS, 'Be Vietnam Pro|Light'] });
   const res = decode(await run(batches[0].code, fig), D);
@@ -476,7 +476,7 @@ test('Planora: the first batch builds on the fake with no errors and every encod
   // the fake does no layout, so B = A; worst case on real Figma: every node also carries a dB as long as its A
   const worst = bytes + res.screens.reduce((m, s) => m + s.nodes.reduce((k, t) => k + (t && t.length === 2 ? JSON.stringify(t[1]).length + 1 : 0), 0), 0);
   t.diagnostic(`batch 1 result: ${bytes} B; with a dB on every node (upper bound for real Figma): ${worst} B`);
-  t.diagnostic(`Planora: ${batches.length} batches (${batches.map((b) => b.bytes).join(' / ')} B); batch 1 result ${bytes} B for ${res.screens.length} screens`);
+  t.diagnostic(`Sample A: ${batches.length} batches (${batches.map((b) => b.bytes).join(' / ')} B); batch 1 result ${bytes} B for ${res.screens.length} screens`);
 });
 
 // T8 item A: an absolute HUG frame with a MAX constraint keeps its bottom edge when its height changes, so nothing

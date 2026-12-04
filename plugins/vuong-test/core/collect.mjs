@@ -11,6 +11,8 @@
 // Parallel agents: --e2e-dir W picks up every W/e2e*/e2e-results.json (and W/e2e-results.json);
 // --api-dir W every W/api*/api-results.json (kit/api-kit.mjs); --jest-dir D every *.json Jest output in D; --notes-dir W every W/run-notes*.md.
 // --manual: a runbook from manual-runbook.mjs filled by a person; each row with a status becomes a test (stack "manual").
+// Failed cases with design IDs (UI column, tests' uiIds) get `design`: frame, IDs with box / image, file:line of each ID in
+// the source dirs of test.config.json `ui` (core/code-ref.mjs).
 // Pre (cases.md): a case whose Pre case failed or is blocked is reported BLOCKED (own result kept as detail), along the whole chain.
 import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { execSync } from "node:child_process";
@@ -19,6 +21,7 @@ import { parseCases, parseDiff, parseDataCreated, parseTriage, parseJunit, parse
 import { isBlocked } from "./cases-check.mjs";
 import { readZip, sheetList, sheetCells, sharedStrings } from "./ooxml.mjs";
 import { readCoverage, mergeCoverage } from "./coverage.mjs";
+import { addDesign } from "./code-ref.mjs";
 
 const argv = process.argv.slice(2);
 const opt = { junit: [], jest: [], e2e: [], cov: [], notes: [], manual: [] };
@@ -172,7 +175,7 @@ const results = {
     flows: spec.flows,
   },
   // status per case (passed / failed / blocked / notrun), so a script reading results.json needs no other logic
-  cases: casesWithStatus({ cases: spec.cases, tests }).map(({ tests: _t, ...c }) => c),
+  cases: addDesign(casesWithStatus({ cases: spec.cases, tests }).map(({ tests: _t, ...c }) => c), tests, path.dirname(path.resolve(opt.cases)), path.dirname(path.resolve(opt.out))),
   notCovered: spec.notCovered,
   diff: opt.diff && existsSync(opt.diff) ? parseDiff(opt.diff) : [],
   tests,

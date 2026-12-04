@@ -8,7 +8,8 @@ import { tablesStartingWith } from "./parsers.mjs";
 
 const clean = (s = "") => s.replace(/`/g, "").trim();
 
-function repoRoot(dir) {
+/** The repo root of a folder: the nearest folder up with test.config.json or .git (else the folder itself). */
+export function repoRoot(dir) {
   for (let d = path.resolve(dir); ; d = path.dirname(d)) {
     if (existsSync(path.join(d, "test.config.json")) || existsSync(path.join(d, ".git"))) return d;
     if (path.dirname(d) === d) return path.resolve(dir);

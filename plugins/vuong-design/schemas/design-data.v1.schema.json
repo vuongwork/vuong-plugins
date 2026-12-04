@@ -259,6 +259,9 @@
         "optional": {
           "type": "boolean"
         },
+        "tol": {
+          "$ref": "#/$defs/tol"
+        },
         "origin": {
           "enum": [
             "html",
@@ -292,6 +295,9 @@
               },
               "figma": {
                 "$ref": "#/$defs/figmaId"
+              },
+              "tol": {
+                "$ref": "#/$defs/tol"
               }
             }
           }
@@ -505,7 +511,19 @@
         },
         "figma": {
           "$ref": "#/$defs/figmaId"
+        },
+        "src": {
+          "type": "string",
+          "pattern": "^(shared|[A-Za-z][A-Za-z0-9]{0,7})$"
         }
+      }
+    },
+    "tol": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "number",
+        "minimum": 0
       }
     }
   },

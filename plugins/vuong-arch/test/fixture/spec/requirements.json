@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "modules": [
+    { "id": "order", "name": "Đặt hàng", "text": "Tạo, sửa, huỷ đơn" },
+    { "id": "report", "name": "Báo cáo", "text": "Báo cáo doanh số" }
+  ],
+  "reqs": [
+    { "id": "REQ-001", "title": "Tạo đơn", "module": "order", "text": "Nhân viên bán hàng phải tạo được đơn gồm mã khách và số lượng.", "roles": ["Nhân viên bán hàng"], "priority": "Should", "source": "SRC-aa-S01-1", "sources": ["SRC-aa-S01-1"],
+      "acs": [ { "id": "AC-001", "kind": "normal", "text": "Given đủ dữ liệu When tạo Then đơn ở trạng thái NEW" }, { "id": "AC-002", "kind": "abnormal", "text": "Given thiếu mã khách When tạo Then báo lỗi" } ] },
+    { "id": "REQ-002", "title": "Gửi đơn sang hệ thống kế toán", "module": "order", "text": "Đơn đã duyệt phải được gửi sang hệ thống kế toán bên ngoài mỗi 15 phút.", "roles": ["Job định kỳ"], "priority": "Should", "source": "SRC-aa-S01-2", "sources": ["SRC-aa-S01-2"],
+      "acs": [ { "id": "AC-003", "kind": "normal", "text": "Given đơn đã duyệt When đến lịch Then đơn được gửi" }, { "id": "AC-004", "kind": "abnormal", "text": "Given hệ thống kế toán lỗi When gửi Then thử lại" } ] },
+    { "id": "REQ-003", "title": "Báo cáo doanh số tháng", "module": "report", "text": "Quản lý phải xuất được báo cáo doanh số tháng ra Excel.", "roles": ["Quản lý"], "priority": "Should", "source": "SRC-aa-S01-3", "sources": ["SRC-aa-S01-3"],
+      "acs": [ { "id": "AC-005", "kind": "normal", "text": "Given có dữ liệu When xuất Then có file" }, { "id": "AC-006", "kind": "abnormal", "text": "Given không có dữ liệu When xuất Then báo trống" } ] },
+    { "id": "REQ-004", "title": "Yêu cầu cũ đã bỏ", "module": "report", "status": "dropped", "text": "Đã bỏ.", "roles": ["Quản lý"], "acs": [] }
+  ],
+  "nfrs": [
+    { "id": "NFR-001", "title": "Thời gian phản hồi", "category": "performance", "target": "95% request dưới 500 ms với 50 người dùng cùng lúc", "source": "SRC-aa-S02-1", "sources": ["SRC-aa-S02-1"] },
+    { "id": "NFR-002", "title": "Sẵn sàng", "category": "availability", "text": "Hệ thống chạy giờ hành chính; tài liệu không nêu RTO, RPO.", "source": "SRC-aa-S02-2", "sources": ["SRC-aa-S02-2"] },
+    { "id": "NFR-003", "title": "Đăng nhập", "category": "security", "text": "Người dùng đăng nhập bằng tài khoản công ty.", "source": "SRC-aa-S02-3", "sources": ["SRC-aa-S02-3"] },
+    { "id": "NFR-004", "title": "Tài liệu hướng dẫn", "category": "operability", "text": "Có tài liệu hướng dẫn sử dụng cho người dùng cuối.", "source": "SRC-aa-S02-4", "sources": ["SRC-aa-S02-4"] }
+  ],
+  "questions": [
+    { "id": "Q-001", "text": "Hệ thống kế toán nhận dữ liệu bằng API hay file?", "refs": ["REQ-002"], "status": "open", "module": "order" }
+  ],
+  "designNotes": [
+    { "text": "Tài liệu gợi ý 2 máy chủ ứng dụng.", "source": "SRC-aa-S03-1", "sources": ["SRC-aa-S03-1"] }
+  ]
+}

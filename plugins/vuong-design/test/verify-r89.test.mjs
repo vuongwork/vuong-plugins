@@ -1,5 +1,5 @@
 // R89: the norm predictions for wrapping rows, SCALE children, a centre-constrained frame that resizes itself and a
-// FILL item held at its max width (Planora with every question answered, 2026-11-27: 28 unexplained norm roots, 4
+// FILL item held at its max width (Sample A with every question answered, 2026-11-27: 28 unexplained norm roots, 4
 // after R89 before the max-width case).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

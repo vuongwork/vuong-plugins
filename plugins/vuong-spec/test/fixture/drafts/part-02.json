@@ -1,0 +1,40 @@
+{
+  "part": "part-02",
+  "summary": "Questions and answers about order search and response time.",
+  "modules": [{ "key": "order", "name": "Orders", "text": "Create, search and cancel orders" }],
+  "reqs": [
+    {
+      "tmp": "R1", "module": "order", "title": "Search orders by customer code",
+      "text": "Sales staff must search orders by customer code.",
+      "roles": ["Sales staff"], "priority": "Must", "source": ["SRC-bbbb2222-S01-6"],
+      "acs": [
+        { "kind": "normal", "text": "Given orders O-1 and O-2 of customer C-10 When sales staff search customer code C-10 Then the list shows O-1 and O-2" },
+        { "kind": "abnormal", "text": "Given no order of customer C-99 When sales staff search customer code C-99 Then the list is empty and says no order found" }
+      ]
+    }
+  ],
+  "nfrs": [
+    { "tmp": "N1", "title": "Response time of order screens", "category": "performance", "target": "", "text": "The answer says it must be fast, without a number.", "source": ["SRC-bbbb2222-S01-9"], "questions": ["Q1"] }
+  ],
+  "questions": [
+    {
+      "tmp": "Q1", "context": "Q&A row 2 says the system must be fast but gives no number.",
+      "options": ["95% of screens open under 2 s with 50 users", "95% under 1 s with 200 users"],
+      "impact": "Too low a target: users wait; too high: server sizing costs more than needed.",
+      "source": ["SRC-bbbb2222-S01-9"], "refs": ["N1"]
+    }
+  ],
+  "designNotes": [],
+  "glossary": [{ "term": "customer code", "meaning": "ID of a customer", "source": "SRC-bbbb2222-S01-6" }],
+  "units": [
+    { "id": "SRC-bbbb2222-S01-1", "class": "heading" },
+    { "id": "SRC-bbbb2222-S01-2", "class": "heading" },
+    { "id": "SRC-bbbb2222-S01-3", "class": "heading" },
+    { "id": "SRC-bbbb2222-S01-4", "class": "heading" },
+    { "id": "SRC-bbbb2222-S01-5", "class": "requirement", "refs": ["R1"] },
+    { "id": "SRC-bbbb2222-S01-6", "class": "requirement", "refs": ["R1"] },
+    { "id": "SRC-bbbb2222-S01-7", "class": "heading" },
+    { "id": "SRC-bbbb2222-S01-8", "class": "nfr", "refs": ["N1"] },
+    { "id": "SRC-bbbb2222-S01-9", "class": "question", "refs": ["Q1"] }
+  ]
+}

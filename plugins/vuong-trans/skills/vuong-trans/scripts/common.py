@@ -7,13 +7,14 @@
   searched first), instead of hard-coded Linux paths.
 - env_python(kind) / env_folder(kind): the private venv for 'pdf' | 'ocr' (setup_env.py -> _shared/docread_env.py:
   ~/.vuong-docread/env/<hash>, shared with the other plugins); the venvs vuong-trans made before in
-  ~/.vuong-trans/env/<kind> are still used while the shared one does not exist.
+  ~/.vuong-trans/env/<kind> are still used while the shared one does not exist. _shared/render.py (renderers, words
+  of a PDF) uses this lookup too.
 """
 import functools, os, sys
 _SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shared')
 if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
-from docread_common import utf8_stdio, on_white  # noqa: E402,F401  (UTF-8 stdout on import; on_white for callers)
+from docread_common import utf8_stdio, on_white, sandbox_fix  # noqa: E402,F401  (UTF-8 stdout on import; on_white for callers)
 import docread_env  # noqa: E402
 
 
@@ -38,6 +39,10 @@ def env_python(kind):
     """Python of the venv for `kind`, or None when setup_env.py has not made one: the chosen folder, else the shared
     venv, else the old ~/.vuong-trans/env/<kind> one."""
     return docread_env.find_python(kind, base=env_folder(kind), legacy=[vt_home(kind)])
+
+
+import render  # noqa: E402  (_shared/render.py reads PDF words with this plugin's PDF venv, older folders included)
+render.env_python = env_python
 
 
 def chunk_strings(data):
@@ -72,8 +77,8 @@ def ensure_writable(path):
         raise SystemExit(
             f'vuong-trans: cannot write {path} ({e.strerror}).\n'
             f'In a Claude Code sandbox (/sandbox cannot add folders): run once outside the sandbox `mkdir -p {vt_data()}`, '
-            f'then add to ~/.claude/settings.json\n'
-            f'  "sandbox": {{"filesystem": {{"allowWrite": ["{vt_data()}"]}}}}\n'
+            f'then add once per machine to ~/.claude/settings.json\n'
+            f'{sandbox_fix([vt_data()])}\n'
             f'Or set VTRANS_DATA to a folder that survives restarts and can be written (not a temp folder).')
     return path
 

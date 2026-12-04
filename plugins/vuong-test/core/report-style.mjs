@@ -136,4 +136,7 @@ tr:target>td{background:var(--warn-soft)}
 
 @media(max-width:1000px){.test-body.has-shots{grid-template-columns:1fr}.topbar{flex-wrap:wrap;gap:8px}}
 @media(max-width:700px){.stat-row{flex-direction:column;align-items:flex-start}.stat-label{width:auto}main{padding:16px}}
+
+/* Design & code block of a failed case */
+.design{margin:8px 0 16px;padding:8px 12px;border:1px solid var(--line,#ccc);border-radius:0}.ditems{display:flex;flex-wrap:wrap;gap:16px;margin-top:8px}.ditem{max-width:380px}.did{font-family:ui-monospace,Consolas,monospace;font-weight:600}.dcrop{position:relative;background-repeat:no-repeat;margin:6px 0;border-radius:0;border:1px solid var(--line,#ccc)}.dcrop i{position:absolute;outline:2px solid #e5484d;border-radius:0}.dcode code{margin-right:6px}
 ${BRAND_CSS}`;

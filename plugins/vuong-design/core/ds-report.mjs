@@ -4,6 +4,10 @@
 //
 // renderDsReport({ tokens, entries, questions, coverage, counts?, samples?, crops?, title, generated }) -> HTML string
 //  - tokens: buildTokens().tokens (DTCG, $extensions['vuong-design'] = { uses, nodes, screens, merged?, var?, ... }).
+//  - hubPending (plan 14): hub values not applied yet (sharedDesign pending), listed under Changes applied; a typography /
+//    shadow value written 'key: value, ...' (final review M3).
+//  - hubThemes (final review M8): theme values of the app a theme-only hub win replaced (sharedDesign themeWins), listed
+//    under Changes applied (HUB-THEME: token, mode, this app → shared).
 //  - entries / counts: normalize() entries and counts (counts = kept decisions per code, optional).
 //  - questions: normalize() questions, plus coverage projectQuestions() (code PROJECT, the §8.4 confirmations).
 //  - coverage: coverage() result { items, contrast, touch, summary, vars } (R79: vars gives one line on CSS variable
@@ -18,7 +22,7 @@
 // radius.full drawn as a pill); Type (specimens); Shadows; Changes applied (auto / answered entries); Coverage.
 // Every value is shown with its unit (px, %, ΔE, :1, nodes, uses); colours as hex and oklch(L C H). Value cells
 // carry class "v" (tested: no bare number in them except inside hex / oklch / font weight / token names).
-// Size (Planora: ~500 tokens, ~90 questions): role tokens sit in the right column of their section (open, full
+// Size (Sample A: ~500 tokens, ~90 questions): role tokens sit in the right column of their section (open, full
 // height), with fixed sizes / borders / opacity and font primitives; the group
 // questions are collapsed when there are more than 20 (the project questions above settle them); a change group with
 // more than 30 rows is collapsed. A primitive whose value still waits for an answer (an `ask` entry's from) is tagged
@@ -227,20 +231,22 @@ const CODE_SENTENCE = {
   LINE_HEIGHT_INT: 'The line height was a fraction of a pixel; your answer rounded it to whole px.',
   ICON_FRAME: 'The icon was not on a 16, 20 or 24 px frame; your answer moved it to the nearest frame.',
   SRC_SQUASH: 'The icon or image was squashed by the layout at one width; your answer keeps its declared size at both widths.',
+  HUB: 'Source: shared design system. This app chose to share the value and the shared design system changed it since; the shared value wins (the HTML keeps the old one).',
+  HUB_NEAR: 'The colour is close (ΔE2000 below 3) to a colour of the shared design system; your answer uses the shared colour.',
 };
 const KEPT_SENTENCE = {
   IN_SCALE: 'already on the scale', TOKEN: 'named by a CSS variable', FLEX: 'flexible (fill, hug, space-between)',
   NOISE: 'sub-pixel measuring noise (under 0.5 px), ignored', PILL: 'pill radii (half the smaller side or more)',
   ILLUSTRATION: 'illustrations (svg over 32 px), not icons', GRID4: 'off-grid values you chose to keep', COLOR_NEAR: 'near colours you chose to keep',
   TYPE_SCALE: 'font sizes you chose to keep', LINE_HEIGHT_INT: 'line heights you chose to keep', ICON_FRAME: 'icon sizes you chose to keep',
-  SRC_SQUASH: 'squashed sizes you chose to keep',
+  SRC_SQUASH: 'squashed sizes you chose to keep', HUB_NEAR: 'colours near the shared design system you chose to keep',
   DERIVED: 'paddings and gaps the layout produced, not written in the CSS (centring, auto margins, absolute children)',
   BORDER_INSET: 'paddings that hold a border (CSS padding on the 4 px grid + border width)',
   HAIRLINE: 'hairline sizes (a width or height of 2 px or less: rules, dividers)',
 };
 
 function fmtOption(q, o) {
-  if (q.code === 'COLOR_NEAR') { const c = colorParts(String(o)); if (c) return `${chip(c)}${esc(c.hex)}`; }
+  if (q.code === 'COLOR_NEAR' || q.code === 'HUB_NEAR') { const c = colorParts(String(o)); if (c) return `${chip(c)}${esc(c.hex)}`; }
   if (typeof o === 'number') return esc(px(o));
   return esc(o);
 }
@@ -280,7 +286,7 @@ function renderQuestions(questions) {
   const broken = questions.filter((q) => q.breaks);
   if (broken.length) parts.splice(1, 0, `<div class="breaks-box"><b>${plural(broken.length, 'answer')} spoil the layout.</b> The layout report names them as the cause of failing findings. Answer the question again with the value kept (the default), then run ds again:<ul>${broken.map((q) => `<li><code>${esc(q.key)}</code> = ${esc(JSON.stringify(q.answered))}${breaks(q)}</li>`).join('')}</ul></div>`);
   if (settled.length) {
-    parts.push(`<details class="qextra"${broken.length ? ' open' : ''}><summary><h3 class="qh">Already settled (${settled.length}) <span class="muted small">answered before, or settled by a project answer</span></h3></summary><ul>${settled.map((q) => `<li><code>${esc(q.key)}</code>: ${q.answered !== undefined ? `answered ${esc(JSON.stringify(q.answered))}` : 'settled by a project or per-role answer'}${breaks(q)}</li>`).join('')}</ul></details>`);
+    parts.push(`<details class="qextra"${broken.length ? ' open' : ''}><summary><h3 class="qh">Already settled (${settled.length}) <span class="muted small">answered before, or settled by a project answer</span></h3></summary><ul>${settled.map((q) => `<li><code>${esc(q.key)}</code>: ${q.answered !== undefined ? `answered ${esc(JSON.stringify(q.answered))}${q.hub !== undefined ? `, then the shared design system applies ${esc(String(q.hub))}` : ''}` : q.hub !== undefined ? `settled: the shared design system applies ${esc(String(q.hub))}` : 'settled by a project or per-role answer'}${breaks(q)}</li>`).join('')}</ul></details>`);
   }
   if (open.length) {
     parts.push(`<details class="qextra"><summary><h3 class="qh">All open questions in one <code>vd-rules.json</code> draft <span class="muted small">to answer by hand instead of the buttons</span></h3></summary><p class="muted">Every question answered with its default (the value kept; project questions stay <code>ask-each</code>). Edit, then save as <code>vd-rules.json</code> at the project root.</p><pre class="json-all">${esc(JSON.stringify(rulesTemplate(open), null, 2))}</pre></details>`);
@@ -416,7 +422,15 @@ const imgSrc = (s) => {
   return `data:${mime};base64,${readFileSync(s).toString('base64')}`;
 };
 
-function renderChanges(entries, counts, crops) {
+// final review M3: a typography / shadow value (an object, a list, or its JSON text) as 'key: value, ...'
+function hubValue(v) {
+  if (typeof v === 'string' && /^[[{]/.test(v.trim())) { try { return hubValue(JSON.parse(v)); } catch { return v; } }
+  if (Array.isArray(v)) return v.map(hubValue).join('; ');
+  if (v && typeof v === 'object') return Object.entries(v).map(([k, x]) => `${k}: ${hubValue(x)}`).join(', ');
+  return String(v ?? '');
+}
+
+function renderChanges(entries, counts, crops, hubPending = [], hubThemes = []) {
   const applied = entries.filter((e) => e.status === 'auto' || e.status === 'answered');
   const cropOf = new Map();
   for (const c of crops || []) if (c && c.entry) cropOf.set(c.entry, c);
@@ -430,10 +444,20 @@ function renderChanges(entries, counts, crops) {
       const pair = c ? `<tr class="crop"><td colspan="3"><div class="pair"><figure><img src="${esc(imgSrc(c.src))}" alt="source ${esc(e.id)}"><figcaption>source page</figcaption></figure>` +
         `<figure><img src="${esc(imgSrc(c.norm))}" alt="normalised ${esc(e.id)}"><figcaption>normalised rebuild</figcaption></figure></div></td></tr>` : '';
       return `<tr id="e-${esc(e.id)}"><td>${esc(e.cat)} <code>${esc(e.prop)}</code><div class="muted small">${esc(roleWords(e.role))} · entry <code>${esc(e.id)}</code></div></td>` +
-        `<td class="v"><span class="nw">${entryValue(e, e.from)} →</span> <span class="nw">${entryValue(e, e.to)}</span></td><td><span class="v nw">${esc(plural(e.nodes.length, 'node'))}</span><div class="muted small">${esc(e.status)}</div></td></tr>${pair}`;
+        `<td class="v"><span class="nw">${entryValue(e, e.from)} →</span> <span class="nw">${entryValue(e, e.to)}</span></td><td><span class="v nw">${esc(plural(e.nodes.length, 'node'))}</span><div class="muted small">${esc(e.status)}${e.source === 'hub' ? ' · source shared design system' : ''}</div></td></tr>${pair}`;
     }).join('');
     parts.push(`<details class="code-group"${list.length <= 30 ? ' open' : ''}><summary><h3><span class="code">${esc(code)}</span> ${plural(list.length, 'change')}</h3></summary>` +
       `<p>${esc(CODE_SENTENCE[code] || code)}</p><div class="wrap"><table><tr><th>property (where, entry)</th><th>old → new</th><th>nodes, status</th></tr>${rows}</table></div></details>`);
+  }
+  if (hubPending && hubPending.length) {
+    parts.push(`<details class="code-group" open><summary><h3><span class="code">HUB</span> ${plural(hubPending.length, 'value')} of the shared design system not applied yet</h3></summary>` +
+      `<p>Source: shared design system. ${hubPending.some((x) => x.reason === 'figma-source') ? 'The screens of this app are in Figma: the shared value is applied by editing their nodes (a later part of the plugin), not by this run.' : 'This kind of value is not applied by this run.'}</p>` +
+      `<div class="wrap"><table><tr><th>token</th><th>this app → shared</th></tr>${hubPending.map((x) => `<tr><td><code>${esc(x.path || x.item)}</code></td><td class="v">${esc(hubValue(x.from))} → ${esc(hubValue(x.to))}</td></tr>`).join('')}</table></div></details>`);
+  }
+  if (hubThemes && hubThemes.length) {
+    parts.push(`<details class="code-group" open><summary><h3><span class="code">HUB-THEME</span> ${plural(hubThemes.length, 'theme value')} of the shared design system applied</h3></summary>` +
+      '<p>Source: shared design system. This app chose to share these roles; the shared design system changed only their theme values, so they replace this app\'s own.</p>' +
+      `<div class="wrap"><table><tr><th>token</th><th>mode</th><th>this app → shared</th></tr>${hubThemes.map((x) => `<tr><td><code>${esc(x.path)}</code></td><td>${esc(x.mode)}</td><td class="v">${esc(x.from)} → ${esc(x.to)}</td></tr>`).join('')}</table></div></details>`);
   }
   const kept = Object.entries(counts || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]));
   if (kept.length) {
@@ -662,7 +686,7 @@ ${NAV_JS}</script>` +
     fileLock('node core/answer.mjs --project <vd-project.json>', '#answerbar button,#questions input');
 }
 
-export function renderDsReport({ tokens = {}, entries = [], questions = [], coverage = null, counts = null, samples = {}, crops = [], title = 'Design system proposal', generated = '', answer = null } = {}) {
+export function renderDsReport({ tokens = {}, entries = [], questions = [], coverage = null, counts = null, samples = {}, crops = [], title = 'Design system proposal', generated = '', answer = null, hubPending = [], hubThemes = [] } = {}) {
   const ix = { ...indexTokens(tokens), open: openSet(entries) };
   const toc = [['questions', 'Questions'], ['colours', 'Colours'], ['spacing', 'Spacing'], ['radius', 'Radius'], ['type', 'Type'], ['shadows', 'Shadows'], ['changes', 'Changes'], ['coverage', 'Coverage']]
     .map(([id, l]) => `<a href="#${id}">${l}</a>`).join('');
@@ -685,7 +709,7 @@ ${renderSpacing(ix)}
 ${renderRadius(ix)}
 ${renderType(ix, samples || {})}
 ${renderShadows(ix)}
-${renderChanges(entries, counts, crops)}
+${renderChanges(entries, counts, crops, hubPending, hubThemes)}
 ${renderCoverage(coverage)}
 ${BRAND_FOOT}
 ${answerBar(questions, answer) || `<script>${NAV_JS}</script>`}

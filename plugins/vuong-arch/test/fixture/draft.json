@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "impactReqs": [ { "id": "REQ-002", "why": "nhắc hệ thống kế toán bên ngoài và tần suất gửi" } ],
+  "items": [
+    { "key": "deployment", "answer": "proposal", "text": "Triển khai on-premise trên máy chủ của khách, đội vận hành của khách vận hành.", "refs": ["NFR-002", "CST-1"], "required": "on-premise", "provided": "on-premise", "adrs": ["ha-backup"] },
+    { "key": "environments", "answer": "proposal", "text": "Ba môi trường dev, UAT, production.", "refs": ["NFR-002"], "required": "NFR không nêu số", "provided": "dev, UAT, production" },
+    { "key": "sizing", "answer": "question", "text": "Chưa có số tải đỉnh ngoài NFR-001.", "questions": ["peak-load"] },
+    { "key": "database", "answer": "proposal", "text": "PostgreSQL theo profile.", "refs": ["NFR-001", "profile"], "required": "95% request dưới 500 ms với 50 người dùng", "provided": "PostgreSQL, index theo truy vấn của module", "adrs": ["stack-profile"] },
+    { "key": "ha", "answer": "proposal", "text": "Một máy chủ ứng dụng, khởi động lại thủ công trong giờ hành chính; tài liệu gợi ý 2 máy chủ, chờ RTO.", "refs": ["NFR-002", "DN-1"], "required": "NFR không nêu RTO", "provided": "khởi động lại thủ công", "adrs": ["ha-backup"] },
+    { "key": "backup", "answer": "question", "text": "Chưa có RPO.", "questions": ["rpo"] },
+    { "key": "authn", "answer": "proposal", "text": "Đăng nhập bằng tài khoản công ty qua OIDC.", "refs": ["NFR-003"], "required": "tài khoản công ty", "provided": "OIDC với provider của khách", "adrs": ["auth"] },
+    { "key": "authz", "answer": "proposal", "text": "Phân quyền theo vai Nhân viên bán hàng, Quản lý.", "refs": ["REQ-001", "REQ-003"], "required": "REQ không nêu số", "provided": "guard theo role" },
+    { "key": "integration", "answer": "proposal", "text": "Gửi đơn sang hệ thống kế toán theo lịch.", "refs": ["REQ-002"], "required": "mỗi 15 phút", "provided": "job mỗi 15 phút",
+      "rows": [ { "system": "Hệ thống kế toán", "direction": "ra", "method": "chờ Q-001 (API hay file)", "frequency": "mỗi 15 phút", "idempotency": "mã đơn làm khoá", "onError": "thử lại ở lần chạy sau", "refs": ["REQ-002"] } ] },
+    { "key": "files", "answer": "na", "text": "Không áp dụng vì không REQ nào cần lưu file đính kèm." },
+    { "key": "jobs", "answer": "proposal", "text": "Job gửi đơn chạy qua hàng đợi trong PostgreSQL.", "refs": ["REQ-002"], "required": "mỗi 15 phút", "provided": "job theo lịch mỗi 15 phút" },
+    { "key": "reports", "answer": "proposal", "text": "Xuất Excel đồng bộ khi người dùng bấm.", "refs": ["REQ-003"], "required": "REQ không nêu khối lượng", "provided": "xuất theo yêu cầu" },
+    { "key": "monitoring", "answer": "proposal", "text": "Log JSON và /health theo profile.", "refs": ["NFR-002", "profile"], "required": "NFR không nêu số", "provided": "health check, log JSON" },
+    { "key": "security", "answer": "proposal", "text": "Chỉ mạng nội bộ, HTTPS, tài khoản DB riêng cho ứng dụng.", "refs": ["NFR-003"], "required": "NFR không nêu số", "provided": "HTTPS, mạng nội bộ" },
+    { "key": "i18n", "answer": "na", "text": "Không áp dụng vì không REQ hay NFR nào nêu nhiều ngôn ngữ hay múi giờ." },
+    { "key": "stack", "answer": "proposal", "text": "Dùng profile nestjs-drizzle-postgres.", "refs": ["NFR-001", "profile"], "required": "95% request dưới 500 ms", "provided": "backend TypeScript, PostgreSQL", "adrs": ["stack-profile"] },
+    { "key": "modules", "answer": "proposal", "text": "Giữ nguyên các module nghiệp vụ, thêm module platform.", "refs": ["REQ-001", "REQ-003", "NFR-003"], "required": "REQ không nêu số", "provided": "module nghiệp vụ giữ nguyên ID" },
+    { "key": "printing", "answer": "na", "text": "Không áp dụng vì không REQ nào cần in." }
+  ],
+  "adrs": [
+    { "key": "stack-profile", "title": "Chọn profile nestjs-drizzle-postgres", "context": "NFR-001 đòi 95% request dưới 500 ms với 50 người dùng cùng lúc.", "decision": "Dùng profile nestjs-drizzle-postgres cho backend.", "rejected": [ { "option": "Stack khác ngoài danh sách profile", "reason": "vuong-code chưa có bộ khung" } ], "consequences": "Đội dev cần biết TypeScript.", "refs": ["NFR-001", "REQ-001"] },
+    { "key": "ha-backup", "title": "Không HA ở giai đoạn đầu", "context": "NFR-002 chỉ nêu giờ hành chính, không có RTO; tài liệu gợi ý 2 máy chủ.", "decision": "Chạy một máy chủ ứng dụng, chưa dựng HA.", "rejected": [ { "option": "2 máy chủ ứng dụng", "reason": "chưa có RTO để biện minh" } ], "consequences": "Máy chủ hỏng thì dừng đến khi khôi phục.", "refs": ["NFR-002", "DN-1"] },
+    { "key": "auth", "title": "Xác thực qua OIDC", "context": "NFR-003 đòi đăng nhập bằng tài khoản công ty.", "decision": "Ứng dụng kiểm JWT do provider OIDC của khách cấp.", "rejected": [ { "option": "Tài khoản riêng trong ứng dụng", "reason": "trái NFR-003" } ], "consequences": "Phụ thuộc provider của khách.", "refs": ["NFR-003"] }
+  ],
+  "questions": [
+    { "key": "peak-load", "item": "sizing", "context": "NFR-001 nêu 50 người dùng cùng lúc nhưng không nêu dữ liệu tăng bao nhiêu mỗi năm.", "options": ["Dữ liệu nhỏ, một máy chủ đủ", "Dữ liệu lớn, cần tách DB"], "impact": "Chọn sai thì thiếu hoặc thừa máy chủ.", "refs": ["NFR-001"], "module": "order" },
+    { "key": "rpo", "item": "backup", "context": "NFR-002 không nêu RPO.", "options": ["Backup hằng ngày", "Backup liên tục"], "impact": "Chọn sai thì mất dữ liệu nhiều hơn khách chấp nhận.", "refs": ["NFR-002"] },
+    { "key": "ci", "item": "environments", "config": "ci", "context": "Không REQ nào nêu nơi chạy CI.", "options": ["GitHub Actions", "GitLab CI"], "impact": "Chọn sai thì phải viết lại pipeline.", "refs": ["NFR-002"] }
+  ],
+  "profile": { "id": "nestjs-drizzle-postgres", "reason": "Ứng dụng web nghiệp vụ, dữ liệu quan hệ.", "refs": ["NFR-001", "REQ-001"] },
+  "config": { "queue": "pg", "ci": null, "services": ["postgres"], "auth": { "provider": "oidc-khach", "protocol": "oidc" } },
+  "moduleLayers": { "order": ["be", "fe"], "report": ["be", "fe"] },
+  "techModules": [ { "id": "platform", "name": "Nền dùng chung", "text": "Xác thực, log, hàng đợi", "layers": ["be"], "refs": ["NFR-003"] } ],
+  "convention": [ { "text": "Mã đơn là khoá chống trùng khi gửi sang hệ thống kế toán.", "refs": ["REQ-002"] } ],
+  "outOfScope": [ { "text": "HA nhiều máy chủ", "revisit": "khi khách nêu RTO", "refs": ["NFR-002"] } ],
+  "risks": [ { "text": "Phương thức tích hợp kế toán chưa chốt (Q-001).", "refs": ["REQ-002"] } ],
+  "nfrNoAdr": [ { "id": "NFR-004", "reason": "tài liệu hướng dẫn không ảnh hưởng kiến trúc" } ]
+}

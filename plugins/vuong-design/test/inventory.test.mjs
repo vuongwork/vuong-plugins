@@ -281,8 +281,59 @@ test('M2-a: an svg root fill that is the initial black and reaches no shape give
   assert.deepEqual(mk({ ...black, svg: '<svg><path d="M1 1" fill="inherit"></path></svg>' }), [['fill', '#000000'], ['stroke', '#26335c']]);
   // a sprite whose markup is missing, or no markup at all: kept (cannot tell)
   assert.deepEqual(mk({ ...black, ref: 'gone' }), [['fill', '#000000'], ['stroke', '#26335c']]);
+  // an unresolved <use> inherits: kept; one that sets its own fill does not take the root's
+  assert.deepEqual(mk({ ...black, svg: '<svg><use href="#gone"></use></svg>' }), [['fill', '#000000'], ['stroke', '#26335c']]);
+  assert.deepEqual(mk({ ...black, svg: '<svg><use href="#gone" fill="#123456"></use></svg>' }), [['stroke', '#26335c']]);
   // a root fill that is not the initial black is always listed
   assert.deepEqual(mk({ ...black, fill: 'rgb(37, 99, 235)', svg: '<svg><g fill="none"><path d="M1 1"></path></g></svg>' }), [['fill', '#2563eb'], ['stroke', '#26335c']]);
+});
+
+test('an svg icon whose shapes paint with currentColor gives a colour use of the root `color` (and its variable)', () => {
+  const mk = (icon, svgDefs, tok = { color: '--star' }) => {
+    const fx = fixture();
+    fx.screen.vars['--star'] = { value: '#f5a623', uses: 1 };
+    fx.screen.tree.kids[1].kids[2].icon = icon;
+    fx.screen.tree.kids[1].kids[2].tok = tok;
+    fx.spec.kids[1].kids[2].icon = icon;
+    if (svgDefs) fx.screen.svgDefs = svgDefs;
+    return of(inventory([fx]), '0.1.2', 'color').map((u) => [u.prop, u.value, u.token]);
+  };
+  const star = { ref: 'i-star', color: 'rgb(245, 166, 35)', fill: 'rgb(0, 0, 0)', stroke: 'none', sw: '1px' };
+  // a sprite (the measured --color-star case): the symbol's path fills with currentColor; the root's black fill
+  // reaches no shape (M2-a) and the root stroke is none, so before this rule the icon had no colour use at all
+  const defs = { 'i-star': '<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6z" fill="currentColor"></path></symbol>' };
+  assert.deepEqual(mk(star, defs), [['color', '#f5a623', '--star']]);
+  // stroke="currentColor" (inlined style, any case) and an inline svg
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><path d="M1 1" fill="none" style="stroke: CurrentColor"></path></svg>' }),
+    [['color', '#f5a623', '--star']]);
+  // reached through <use> into svgDefs
+  assert.deepEqual(mk({ ...star, ref: 'i-a' }, { 'i-a': '<symbol id="i-a"><use href="#i-b"></use></symbol>', 'i-b': '<symbol id="i-b"><path d="M1 1" fill="currentColor"></path></symbol>' }),
+    [['color', '#f5a623', '--star']]);
+  // no variable on the node: the use is still listed, without a token
+  assert.deepEqual(mk(star, defs, {}), [['color', '#f5a623', undefined]]);
+  // currentColor only inside defs / gradients that nothing uses, or no currentColor at all: no colour use
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><defs><linearGradient id="g"><stop stop-color="currentColor"></stop></linearGradient></defs><path d="M1 1" fill="#123456"></path></svg>' }), []);
+  assert.deepEqual(mk({ ...star, ref: 'i-x' }, { 'i-x': '<symbol id="i-x"><path d="M1 1" fill="#123456"></path></symbol>' }), []);
+  // a sprite whose markup was not captured: cannot tell, no colour use (the black root fill stays, M2-a)
+  assert.deepEqual(mk(star), [['fill', '#000000', undefined]]);
+  // root written currentColor (Heroicons): the root stroke IS the colour paint: one stroke use carrying the color
+  // variable, no second `color` use for the same stroke
+  const hero = { color: 'rgb(245, 166, 35)', fill: 'none', stroke: 'rgb(245, 166, 35)', sw: '2px', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 6h16"></path></svg>' };
+  assert.deepEqual(mk(hero), [['stroke', '#f5a623', '--star']]);
+  // ... but a node's own stroke variable wins over the color variable
+  assert.deepEqual(mk(hero, undefined, { color: '--star', stroke: '--other' }).map((u) => u[0]), ['stroke']);
+  // currentColor on a group, overridden by every shape below: no shape paints with `color`
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><g fill="currentColor"><path d="M1 1" fill="#ff0000"></path></g></svg>' }), []);
+  // ... inherited by one shape: listed once
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><g fill="currentColor"><path d="M1 1" fill="#ff0000"></path><path d="M2 2"></path></g></svg>' }),
+    [['color', '#f5a623', '--star']]);
+  // a line has no fill: fill currentColor on it paints nothing; stroke currentColor does
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><line x1="0" y1="0" x2="1" y2="1" fill="currentColor"></line></svg>' }), []);
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><line x1="0" y1="0" x2="1" y2="1" stroke="currentColor"></line></svg>' }),
+    [['color', '#f5a623', '--star']]);
+  // an unresolved <use> is a shape with no paint of its own: it inherits currentColor from its group
+  assert.deepEqual(mk({ ...star, ref: undefined, svg: '<svg><g fill="currentColor"><use href="#gone"></use></g></svg>' }),
+    [['color', '#f5a623', '--star']]);
 });
 
 test('R70 / R71: radius uses carry the node box at A and pill when radius >= half the smaller side; icon uses carry the box', () => {
@@ -297,7 +348,7 @@ test('R70 / R71: radius uses carry the node box at A and pill when radius >= hal
 test('R74: an icon axis the spec made FILL carries the flex item natural size (capture flex.n) when it may only shrink', () => {
   const fx = fixture();
   const row = fx.screen.tree.kids[1];
-  // the Planora .say avatar: svg width 34 squashed to 26 at A by flex-shrink, 34 at B
+  // the Sample A .say avatar: svg width 34 squashed to 26 at A by flex-shrink, 34 at B
   Object.assign(row.kids[2], { rA: [0, 0, 26, 34], rB: [0, 0, 34, 34], flex: { g: 0, s: 1, b: 'auto', ax: 'x', n: 34 } });
   fx.spec.kids[1].kids[2] = { ...fx.spec.kids[1].kids[2], w: 26, h: 34, sz: ['FILL', 'FIXED'] };
   let inv = inventory([fx]);
@@ -365,4 +416,22 @@ test('R84: with authored insets (screen.ins) a padding none of them is derived; 
   // a synthetic frame has no authored insets: its padding is derived; without screen.ins (older IR) nothing is
   assert.equal(of(inventory([f]), '0.3.g0', 'space', 'paddingR')[0].derived, true);
   assert.equal(of(inventory([fixture()]), '0.0', 'space', 'paddingR')[0].derived, undefined);
+});
+
+test('plan 11 fix: a variable on a use the inventory drops is listed in dropped with the CSS it stood for and why', () => {
+  const fx = fixture();
+  Object.assign(fx.screen.vars, { '--space-0': { value: '0px', uses: 1 }, '--gap-0': { value: '0', uses: 1 }, '--r0': { value: '0px', uses: 1 }, '--edge': { value: 'rgb(1, 2, 3)', uses: 1 } });
+  fx.screen.tree.kids[3].tok = { paddingT: '--space-0', gap: '--gap-0' }; // 0.3: padding 0, gap 0
+  fx.screen.tree.kids[2].tok = { radius: '--r0', borderB: '--edge', fill: '--ghost' }; // 0.2: radius 0, a 0-width border, a fill it does not have
+  fx.spec.kids[2].paint = { ...fx.spec.kids[2].paint, radius: ['0px', '0px', '0px', '0px'], border: [null, null, { w: 0, style: 'none', color: 'rgb(1, 2, 3)' }, null] };
+  const inv = inventory([fx]);
+  assert.deepEqual(inv.dropped, [
+    { screen: 'home', node: '0.2', prop: 'borderB', var: '--edge', raw: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+    { screen: 'home', node: '0.2', prop: 'fill', var: '--ghost', reason: 'no-use' },
+    { screen: 'home', node: '0.2', prop: 'radius', var: '--r0', raw: '0px', reason: 'zero' },
+    { screen: 'home', node: '0.3', prop: 'gap', var: '--gap-0', raw: '0px', reason: 'zero' },
+    { screen: 'home', node: '0.3', prop: 'paddingT', var: '--space-0', raw: '0px', reason: 'zero' },
+  ]);
+  // nothing dropped: no key
+  assert.equal('dropped' in inventory([fixture()]), false);
 });

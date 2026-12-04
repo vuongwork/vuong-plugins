@@ -1,0 +1,11 @@
+{
+  "intake": "<thư mục gói intake của vuong-intake>",
+  "out": "spec/requirements.json",
+  "workDir": "spec-work",
+  "language": "vi",
+  "glossary": null,
+  "modulePrefix": "",
+  "modules": [],
+  "moduleMap": {},
+  "maxPartTokens": 6000
+}

@@ -743,23 +743,23 @@ test('plan --no-components: the plan 3 batches, byte for byte', async () => {
   assert.ok(!a.order.some((k) => /cmp/.test(k)));
 });
 
-// ---- Planora: the 18 screens with their 14 components (components.json of cmp.mjs on the same spec-norm files) ----
+// ---- Sample A: the 18 screens with their 14 components (components.json of cmp.mjs on the same spec-norm files) ----
 import { gunzipSync } from 'node:zlib';
 import { varsPlan } from '../core/figma-vars.mjs';
 const gz = (f) => JSON.parse(gunzipSync(readFileSync(new URL(`./fixtures/${f}`, import.meta.url))).toString('utf8'));
 
-test('Planora with components: batches under 50 000 bytes, everything builds on the fake, every node read back as encoded', async (t) => {
-  const planora = gz('figma-encode-planora.json.gz'), comps = gz('figma-cmp-planora.json.gz');
-  const tables = newTables(planora.V);
-  const ctx = { file: planora.file, map: planora.map, tables, tokens: planora.tokens };
-  const encs = planora.screens.map((s) => encodeScreen(s.spec, { ...ctx, screen: s.id, W: s.W, svgDefs: s.svgDefs }));
-  const cmp = cmpEncode(comps, planora.screens, ctx);
+test('Sample A with components: batches under 50 000 bytes, everything builds on the fake, every node read back as encoded', async (t) => {
+  const sampleA = gz('figma-encode-sample-a.json.gz'), comps = gz('figma-cmp-sample-a.json.gz');
+  const tables = newTables(sampleA.V);
+  const ctx = { file: sampleA.file, map: sampleA.map, tables, tokens: sampleA.tokens };
+  const encs = sampleA.screens.map((s) => encodeScreen(s.spec, { ...ctx, screen: s.id, W: s.W, svgDefs: s.svgDefs }));
+  const cmp = cmpEncode(comps, sampleA.screens, ctx);
   for (const e of encs) cmp.mark(e);
   const cb = planBatches(cmp.items, { wrap: loaderCode, page: 'Components', extra: { cm: 1 }, unit: (x) => x.cm.n });
   const sb = planBatches(encs, { wrap: loaderCode, extra: { cp: 'Components' } });
   for (const b of [...cb, ...sb]) assert.ok(b.bytes <= 50000, `${b.n} ${b.bytes} B`);
-  const plan = varsPlan(planora.tokens, encs.flatMap((e) => e.variants));
-  const fig = makeFakeFigma({ idPrefix: '2077', idStart: 31000, variables: planora.V,
+  const plan = varsPlan(sampleA.tokens, encs.flatMap((e) => e.variants));
+  const fig = makeFakeFigma({ idPrefix: '2077', idStart: 31000, variables: sampleA.V,
     textStyles: plan.textStyles.map((x) => ({ name: x.name, textDecoration: x.td || 'NONE', textCase: x.tc || 'ORIGINAL' })),
     effectStyles: (plan.effectStyles || []).map((x) => x.name), fonts: [...DEFAULT_FONTS, 'Be Vietnam Pro|Light'] });
   await run(runtimeInstallCode(), fig);

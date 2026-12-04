@@ -1,5 +1,5 @@
 // Corpus: which files, which elements are "screen roots", and which element to widen for the 2nd measurement.
-// widen: 'parent' = widen root.parentElement (Planora: .ph frame around .sc), 'self' = widen the root itself.
+// widen: 'parent' = widen root.parentElement (Sample A: .ph frame around .sc), 'self' = widen the root itself.
 const path = require('path');
 const FC = 'E:/tools/finance-controller';
 const BR = FC + '/.superpowers/brainstorm/3866-1794041777/content';

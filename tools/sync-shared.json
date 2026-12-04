@@ -1,7 +1,7 @@
 {
   "docread": {
     "source": "shared/docread",
-    "plugins": ["vuong-trans"]
+    "plugins": ["vuong-trans", "vuong-intake"]
   },
   "contracts": {
     "source": "shared/contracts",
@@ -13,6 +13,6 @@
       "schemas/design-data.v1.schema.json"
     ],
     "pluginDest": "contracts",
-    "plugins": ["vuong-test"]
+    "plugins": ["vuong-test", "vuong-spec", "vuong-arch"]
   }
 }

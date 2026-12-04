@@ -1,0 +1,4 @@
+{
+  "h2": { "action": "ocr", "note": "", "pii": true },
+  "h3": { "action": "skip", "note": "decoration" }
+}

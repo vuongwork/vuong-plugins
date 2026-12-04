@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ID_RE, IdError, screenCode, sectionCode, formatId, componentId } from '../core/ids-format.mjs';
+import { ID_RE, IdError, screenCode, sectionCode, formatId, componentId, contractPrefixes, contractPrefixOf } from '../core/ids-format.mjs';
+import { loadSchema } from '../core/schema-check.mjs';
+
+test('contractPrefixes reads the prefixes from ids.v1', () => {
+  assert.deepEqual(contractPrefixes(loadSchema('ids')).sort(), ['AC','ADR','API','MSG','NFR','Q','REQ','RULE','SCR','TBL','TC']);
+});
+test('contractPrefixOf: a code starting <PREFIX>- in any case', () => {
+  const P = contractPrefixes(loadSchema('ids'));
+  assert.equal(contractPrefixOf('API-01', P), 'API');
+  assert.equal(contractPrefixOf('api-01', P), 'API');
+  assert.equal(contractPrefixOf('Tc-02-M', P), 'TC');
+  assert.equal(contractPrefixOf('APIX-01', P), null);   // no '-' right after the prefix
+  assert.equal(contractPrefixOf('AUTH-01-M', P), null);
+  assert.equal(contractPrefixOf('QUIZ-01', P), null);
+});
 
 test('screenCode: sanitises and prefixes digits', () => {
   assert.equal(screenCode('A1'), 'A1');

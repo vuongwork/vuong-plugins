@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildTokens, tokenMap, parseShadow, roleBase } from '../core/tokens.mjs';
+import { buildTokens, tokenMap, parseShadow, roleBase, ledgerFromTokens } from '../core/tokens.mjs';
 import { readNames, checkPath } from '../core/names-file.mjs';
 
 // Hand-built inventory uses (the shape inventory.mjs produces).
@@ -325,4 +325,212 @@ test('F4 (plan 10 Task 8 fix): a Figma variable role/<name> is role.<name>; a co
   const bg = [tokens.role['color-bg'], tokens.role['color-bg-2']];
   assert.deepEqual(bg.map((t) => t && ext(t).var).sort(), ['color-bg', 'role/color-bg']);
   assert.equal(warnings.filter((w) => w.code === 'FIGMA_VAR_RENAMED').length, 1);
+});
+
+// plan 11 A1-A2: a role token lists every CSS variable it stands for (vars: typography; aliases: outvoted variables)
+const vdExt = (t) => t.$extensions['vuong-design'];
+const allRoles = (g, out = []) => {
+  for (const v of Object.values(g)) if (v && v.$extensions) out.push(v); else if (v && typeof v === 'object') allRoles(v, out);
+  return out;
+};
+
+test('a typography role keeps every variable that builds it (vars)', () => {
+  seq = 0;
+  const tk = { size: '--size-md', family: '--font-sans', lineHeight: '--size-md-lh', weight: '--w-medium' };
+  const inv = { vars: {}, uses: [type(16, 500, 24, 'p.t|div', { node: '0.0', tokens: tk }), type(16, 500, 24, 'p.t|div', { node: '0.1', tokens: tk })] };
+  const ext = vdExt(buildTokens(inv).tokens.role['size-md']);
+  assert.equal(ext.var, '--size-md');
+  assert.deepEqual(ext.vars, { size: '--size-md', family: '--font-sans', lineHeight: '--size-md-lh', weight: '--w-medium' });
+  assert.equal(ext.aliases, undefined);
+});
+
+test('vars: per key the variable most uses carry (ties: name order); an outvoted one becomes an alias', () => {
+  seq = 0;
+  const t = (n, tokens) => type(16, 500, 24, 'p.t|div', { node: `0.${n}`, tokens });
+  const inv = { vars: {}, uses: [
+    t(0, { size: '--size-md', family: '--font-b', letterSpacing: '--ls-0' }),
+    t(1, { size: '--size-md', family: '--font-a' }),
+    t(2, { size: '--size-md', family: '--font-c' }),
+    t(3, { size: '--size-md', family: '--font-c' }),
+    t(4, { size: '--size-md', family: '--font-a' }),
+  ] };
+  const ext = vdExt(buildTokens(inv).tokens.role['size-md']);
+  // --font-a and --font-c both 2 uses: --font-a by name; --font-b (1) and --font-c are aliases
+  assert.deepEqual(ext.vars, { size: '--size-md', family: '--font-a', letterSpacing: '--ls-0' });
+  assert.deepEqual(ext.aliases, ['--font-b', '--font-c']);
+});
+
+test('a variable outvoted inside a role becomes an alias of that role token', () => {
+  seq = 0;
+  const inv = { vars: {}, uses: [
+    use('color', 'color', '#e0a020', 'i.star|span', { node: '0.0', token: '--color-accent' }),
+    use('color', 'color', '#e0a020', 'i.star|span', { node: '0.1', token: '--color-accent' }),
+    use('color', 'color', '#e0a020', 'i.star|span', { node: '0.2', token: '--color-star' }),
+  ] };
+  const ext = vdExt(buildTokens(inv).tokens.role['color-accent']);
+  assert.equal(ext.var, '--color-accent');
+  assert.deepEqual(ext.aliases, ['--color-star']);
+  assert.equal(ext.vars, undefined); // not a typography role
+});
+
+test('aliases come from every use of the role, also uses of another value than the token', () => {
+  seq = 0;
+  const inv = { vars: {}, uses: [
+    use('color', 'bg', '#111111', 'div.a|div', { node: '0.0', token: '--x' }),
+    use('color', 'bg', '#111111', 'div.a|div', { node: '0.1', token: '--x' }),
+    use('color', 'bg', '#222222', 'div.a|div', { node: '0.2', token: '--y' }),
+  ] };
+  assert.deepEqual(vdExt(buildTokens(inv).tokens.role.x).aliases, ['--y']);
+});
+
+test('a variable with a role token of its own is never an alias elsewhere', () => {
+  const inv = fixture();
+  // role div.x: --other twice, --line once (same value as --line's own role), --stray once
+  inv.uses.push(
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.7', token: '--other' }),
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.8', token: '--other' }),
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.9', token: '--line' }),
+    use('color', 'bg', '#dce6e0', 'div.x|div.in', { node: '0.10', token: '--stray' }),
+  );
+  const { tokens } = buildTokens(inv, entries);
+  assert.equal(vdExt(tokens.role.line).var, '--line');
+  assert.equal(vdExt(tokens.role.other).var, '--other');
+  assert.deepEqual(vdExt(tokens.role.other).aliases, ['--stray']);
+  for (const t of allRoles(tokens.role)) {
+    const e = vdExt(t);
+    assert.ok(!(e.aliases || []).includes('--line'), `${t.$description} lists --line`);
+    if (e.aliases) {
+      assert.ok(!e.aliases.includes(e.var));
+      assert.deepEqual(e.aliases, [...e.aliases].sort());
+    }
+  }
+  // deterministic: same input in another order -> same bytes
+  const again = { ...inv, uses: [...inv.uses].reverse() };
+  assert.equal(JSON.stringify(buildTokens(again, entries).tokens), JSON.stringify(tokens));
+});
+
+test('vars / aliases do not change the bytes of tokens without variables', () => {
+  const inv = fixture();
+  inv.uses = inv.uses.map(({ token, tokens, ...u }) => u);
+  const s = JSON.stringify(buildTokens(inv, entries).tokens);
+  assert.ok(!s.includes('"vars"') && !s.includes('"aliases"'), s);
+  // the fixture with its variables (one per role, none outvoted) has no aliases and no vars either
+  const s2 = JSON.stringify(buildTokens(fixture(), entries).tokens);
+  assert.ok(!s2.includes('"vars"') && !s2.includes('"aliases"'));
+});
+
+test('plan 11 fix: untokenised lists every variable seen on a use with no token (value + reason), never one with a token', () => {
+  seq = 0;
+  const inv = {
+    uses: [
+      use('color', 'bg', '#dce6e0', 'div.rule|div.in', { node: '0.1', token: '--line' }),
+      use('radius', 'radiusTL', null, 'div.av|div.in', { node: '0.2', raw: '50%', unparsed: true, tokenMismatch: '--round' }),
+      use('space', 'gap', undefined, 'div.row|div.in', { node: '0.3', flex: 'sb', tokenMismatch: '--gap-auto' }),
+      use('space', 'paddingT', 0.3, 'div.x|div.in', { node: '0.4', noise: true, tokenMismatch: '--hair' }),
+      use('space', 'paddingL', 12, 'div.x|div.in', { node: '0.4', tokenMismatch: '--pad-rem' }),
+    ],
+    vars: { '--line': { value: 'rgb(220, 230, 224)' }, '--round': { value: '50%' }, '--gap-auto': { value: '8px' }, '--hair': { value: '' }, '--pad-rem': { value: '0.75rem' }, '--space-0': { value: '0px' } },
+    dropped: [
+      { screen: 's1', node: '0.5', prop: 'paddingT', var: '--space-0', raw: '0px', reason: 'zero' },
+      { screen: 's1', node: '0.5', prop: 'borderB', var: '--edge', raw: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+      { screen: 's1', node: '0.5', prop: 'borderT', var: '--line', raw: '#dce6e0', reason: 'zero-width-border' }, // has a token elsewhere
+    ],
+  };
+  const { tokens } = buildTokens(inv);
+  assert.deepEqual(tokens.$extensions, { 'vuong-design': { untokenised: {
+    '--edge': { value: 'rgb(1, 2, 3)', reason: 'zero-width-border' },
+    '--gap-auto': { value: '8px', reason: 'space-between' },
+    '--hair': { value: '0.3px', reason: 'noise' },
+    '--pad-rem': { value: '0.75rem', reason: 'mismatch' },
+    '--round': { value: '50%', reason: 'unparsed' },
+    '--space-0': { value: '0px', reason: 'zero' },
+  } } });
+  assert.deepEqual(Object.keys(tokens.$extensions['vuong-design'].untokenised), Object.keys(tokens.$extensions['vuong-design'].untokenised).sort());
+  // deterministic: another order of uses and drops gives the same bytes
+  const again = buildTokens({ ...inv, uses: [...inv.uses].reverse(), dropped: [...inv.dropped].reverse() }).tokens;
+  assert.equal(JSON.stringify(again), JSON.stringify(tokens));
+  // nothing untokenised: no $extensions at the root
+  assert.equal('$extensions' in buildTokens({ uses: inv.uses.slice(0, 1), vars: inv.vars }).tokens, false);
+});
+
+// ---------------- 0.11.1: primitive colour / shadow names are stable (names-ledger.mjs) ----------------
+// colours with use counts: n uses of each value, one role per value (2 uses => a role token)
+const SH1 = 'rgba(0, 0, 0, 0.1) 0px 1px 2px 0px', SH2 = 'rgba(0, 0, 0, 0.2) 0px 4px 8px 0px';
+function counted(counts, shadows = {}) {
+  seq = 0;
+  const uses = [];
+  for (const [hex, n] of Object.entries(counts)) for (let i = 0; i < n; i++) uses.push(use('color', 'bg', hex, `div.k${hex.slice(1)}|div.in`));
+  for (const [sh, n] of Object.entries(shadows)) for (let i = 0; i < n; i++) uses.push(use('shadow', 'shadow', sh, `div.s${n}|div.in`));
+  return { uses, vars: {} };
+}
+const prims = (tokens, cat) => Object.fromEntries(Object.entries(tokens.primitive[cat] || {}).map(([k, t]) => [k, cat === 'color' ? t.$value.hex + (t.$value.alpha !== undefined ? `@${t.$value.alpha}` : '') : JSON.stringify(t.$value)]));
+
+test('ledger (a): no ledger gives the same tokens as before and returns a ledger of the names issued', () => {
+  const plain = buildTokens(fixture(), entries);
+  const withEmpty = buildTokens(fixture(), entries, {}, { ledger: null });
+  assert.equal(JSON.stringify(withEmpty.tokens), JSON.stringify(plain.tokens));
+  assert.equal(withEmpty.css, plain.css);
+  assert.deepEqual(plain.ledger.next, { color: 5, shadow: 3 });
+  assert.equal(plain.ledger.color['#dce6e0'], 1);
+  assert.deepEqual(plain.ledger.width, { color: 2, shadow: 2 });
+});
+
+test('ledger (b): a run after the use counts flip keeps every colour and shadow name', () => {
+  const a = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc': 2 }, { [SH1]: 3, [SH2]: 1 }));
+  assert.deepEqual(prims(a.tokens, 'color'), { c01: '#101010', c02: '#fafafa', c03: '#3366cc' });
+  const b = buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc': 4 }, { [SH1]: 1, [SH2]: 5 }), [], {}, { ledger: a.ledger });
+  assert.deepEqual(prims(b.tokens, 'color'), prims(a.tokens, 'color'));
+  assert.deepEqual(prims(b.tokens, 'shadow'), prims(a.tokens, 'shadow'));
+  // without the ledger the order would flip (the 0.11.0 behaviour)
+  assert.deepEqual(prims(buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc': 4 })).tokens, 'color'), { c01: '#fafafa', c02: '#3366cc', c03: '#101010' });
+  assert.deepEqual(b.ledger, a.ledger);
+});
+
+test('ledger (c): a new value gets the next number; a value gone and back gets its old number; numbers are never reused', () => {
+  const a = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc': 2 }));
+  const b = buildTokens(counted({ '#101010': 5, '#3366cc': 2, '#e0a030': 9, '#00aa66': 1 }), [], {}, { ledger: a.ledger });
+  assert.deepEqual(prims(b.tokens, 'color'), { c01: '#101010', c03: '#3366cc', c04: '#e0a030', c05: '#00aa66' });
+  assert.deepEqual(Object.keys(b.tokens.primitive.color), ['c01', 'c03', 'c04', 'c05']); // in number order
+  const c = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#7a7a7a': 1 }), [], {}, { ledger: b.ledger });
+  assert.deepEqual(prims(c.tokens, 'color'), { c01: '#101010', c02: '#fafafa', c06: '#7a7a7a' });
+  assert.equal(c.ledger.next.color, 7);
+  assert.match(c.css, /--color-c06: #7a7a7a;/);
+});
+
+test('ledger: the zero padding of issued names never changes (c100 after c99, no c001)', () => {
+  const many = Object.fromEntries(Array.from({ length: 99 }, (_, i) => [`#0000${(i + 1).toString(16).padStart(2, '0')}`, 200 - i]));
+  const a = buildTokens(counted(many));
+  assert.ok(a.tokens.primitive.color.c01 && a.tokens.primitive.color.c99);
+  const b = buildTokens(counted({ ...many, '#ff00ff': 1000 }), [], {}, { ledger: a.ledger });
+  assert.equal(b.tokens.primitive.color.c100.$value.hex, '#ff00ff');
+  assert.equal(b.tokens.primitive.color.c01.$value.hex, a.tokens.primitive.color.c01.$value.hex);
+  // a fresh project of 100 values is padded to 3 digits, as before
+  assert.ok(buildTokens(counted({ ...many, '#ff00ff': 1000 })).tokens.primitive.color.c001);
+});
+
+test('ledger (d): seeding from an earlier tokens.json keeps its names (renames of vd-names.json followed back)', () => {
+  const old = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc80': 2 }, { [SH1]: 3, [SH2]: 1 }));
+  const seeded = ledgerFromTokens(old.tokens);
+  const b = buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc80': 4, '#e0a030': 2 }, { [SH1]: 1, [SH2]: 5 }), [], {}, { ledger: seeded });
+  assert.deepEqual(prims(b.tokens, 'color'), { ...prims(old.tokens, 'color'), c04: '#e0a030' });
+  assert.deepEqual(prims(b.tokens, 'shadow'), prims(old.tokens, 'shadow'));
+  // a primitive renamed by vd-names.json is seeded under its old name
+  const names = { 'primitive.color.c02': 'primitive.color.paper' };
+  const renamed = buildTokens(counted({ '#101010': 5, '#fafafa': 3, '#3366cc80': 2 }), [], names);
+  const l = ledgerFromTokens(renamed.tokens, names);
+  const c = buildTokens(counted({ '#101010': 1, '#fafafa': 9, '#3366cc80': 4 }), [], names, { ledger: l });
+  assert.equal(c.tokens.primitive.color.paper.$value.hex, '#fafafa');
+  assert.equal(c.tokens.primitive.color.c03.$value.hex, '#3366cc');
+});
+
+test('ledger (e): role tokens alias the stable names; tokenMap takes the same ledger', () => {
+  const inv1 = counted({ '#101010': 5, '#fafafa': 3 });
+  const a = buildTokens(inv1);
+  const inv2 = counted({ '#101010': 2, '#fafafa': 8 });
+  const b = buildTokens(inv2, [], {}, { ledger: a.ledger });
+  assert.equal(b.tokens.role['k101010-bg'].$value, '{primitive.color.c01}');
+  assert.equal(b.tokens.role['kfafafa-bg'].$value, '{primitive.color.c02}');
+  const tm = tokenMap(inv2, b.tokens, [], {}, { ledger: a.ledger });
+  assert.ok(Object.values(tm.s1).some((m) => m.bg === 'role.kfafafa-bg'));
+  assert.throws(() => tokenMap(inv2, b.tokens, []), /tokens do not come from/);
 });

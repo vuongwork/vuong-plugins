@@ -1050,7 +1050,7 @@ test('R30b/R31: a 1px line on the edge of a text box and a removed solid box fai
 });
 
 // ---- Task 7 fix round 2 (R32, R33) ----
-// n.m: an end-anchored HUG row (lay H, gap 4) of nine FIXED 8x8 dots whose right edge sits at x 300 (planora `.mini`)
+// n.m: an end-anchored HUG row (lay H, gap 4) of nine FIXED 8x8 dots whose right edge sits at x 300 (sample-a `.mini`)
 function miniRow() {
   const kids = Array.from({ length: 9 }, (_, i) => ({ id: `n.m.${i}`, kind: 'frame', rA: [196 + i * 12, 4, 8, 8], rB: [196 + i * 12, 4, 8, 8] }));
   const tree = { id: 'n', kind: 'frame', rA: [0, 0, 300, 20], rB: [0, 0, 300, 20], kids: [{ id: 'n.m', kind: 'frame', rA: [196, 4, 104, 8], rB: [196, 4, 104, 8], kids }] };
@@ -1557,7 +1557,7 @@ test('R57: in a space-between row the first FILL item is judged by its near edge
   const spec = Fl('n', ['FIXED', 'FIXED'], 'V', [Fl('n.0', ['FIXED', 'FIXED'], 'H', [F('n.0.0', ['FILL', 'FIXED']), F('n.0.1', ['FILL', 'FIXED'])], true)]);
   const fl = [{ id: 'n.0.0', kind: 'shrink' }];
   const x = (r, id) => r.roots.filter((q) => q.id === id && q.why.includes('x'));
-  // legit (corpus planora s11): a squeezed 40px, the spacing gone, b starts 50px earlier and keeps its far edge
+  // legit (corpus sample-a s11): a squeezed 40px, the spacing gone, b starts 50px earlier and keeps its far edge
   let r = probe(tree, both((b) => { b['n.0.0'][2] -= 40; b['n.0.1'][0] -= 50; b['n.0.1'][2] += 50; }), fl, spec);
   assert.deepEqual([...x(r, 'n.0.0'), ...x(r, 'n.0.1')], [], JSON.stringify(r.roots));
   // a padding-left error absorbed by the first item, a padding-right error absorbed by the last: position roots
@@ -1837,7 +1837,7 @@ test('R66 record check: a line-height record that lies (20.25 -> 20 claimed as 2
 // ---- R72: the crop window of a text sits where its alignment anchors the glyphs ----
 test('R72: a right / centre aligned text in a wider proxy box is cropped at its alignment edge, not its left edge', { skip }, async () => {
   const txt = (l, w, ta, s = '5') => `<div style="position:absolute;left:${l}px;top:10px;width:${w}px;text-align:${ta};font:800 24px/30px sans-serif;color:#26335c">${s}</div>`;
-  // Planora s11: the source column shrank to its content (CSS flex-shrink), the proxy splits it equally (FILL), so
+  // Sample A s11: the source column shrank to its content (CSS flex-shrink), the proxy splits it equally (FILL), so
   // the box starts 30px further left; the right aligned glyph is drawn at the same place on both pages
   const src = await shot(txt(60, 30, 'right')), prx = await shot(txt(30, 60, 'right'));
   const run = (ta, png = prx, b = [30, 10, 60, 30]) => {
@@ -1862,7 +1862,7 @@ test('R72: a right / centre aligned text in a wider proxy box is cropped at its 
   assert.deepEqual(at(c).filter(fails), []);
 });
 
-// ---- R74: SRC_SQUASH restores a FIXED size on a FILL axis (Planora `.say` avatar) ----
+// ---- R74: SRC_SQUASH restores a FIXED size on a FILL axis (Sample A `.say` avatar) ----
 // Row n.0 (H, gap 9) holds the avatar n.0.0 (svg 34 px, flex-shrink squashed to 26 px in the source) and the bubble
 // n.0.1. The spec made both FILL: the modelled and layout proxies split the row equally (135.5 px each), a plan-1 root
 // explained by the shrink flags. The target spec restores the avatar to FIXED 34 px: the norm proxy draws it 34 px wide
@@ -2189,7 +2189,7 @@ test('R77: measureCrops can compare two proxies (opts.base) and only some nodes 
   assert.ok(fails(diff.find((c) => c.width === 'A')) && !fails(diff.find((c) => c.width === 'B')), JSON.stringify(diff));
 });
 
-// R77 for a resize record (Planora s3 / s4 avatar, acceptance (b)): the plain layout proxy cannot pass the avatar crop
+// R77 for a resize record (Sample A s3 / s4 avatar, acceptance (b)): the plain layout proxy cannot pass the avatar crop
 // (it draws the FILL avatar 135.5 px wide, the R61 open crop), so (i) is replaced for the node's own ICON_FRAME /
 // SRC_SQUASH record by: the norm layout proxy draws the node at the record's `to` on its axis and the source size
 // differs from `to` beyond the crop search (the crop difference is the declared resize itself)

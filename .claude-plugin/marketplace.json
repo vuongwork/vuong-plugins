@@ -17,6 +17,21 @@
       "description": "Translate pptx, xlsx, docx, pdf and txt/md/csv between Japanese, Vietnamese and English, keeping the layout, including text inside images"
     },
     {
+      "name": "vuong-intake",
+      "source": "./plugins/vuong-intake",
+      "description": "Read raw customer documents (xlsx, pptx, pdf, docx; Japanese or English) into an intake package: every text and picture with its place and a stable ID, pictures sorted, checked by a gate. Scripts only, no model"
+    },
+    {
+      "name": "vuong-spec",
+      "source": "./plugins/vuong-spec",
+      "description": "Intake package → requirements.json (REQ, AC, NFR, open questions) traced to source units, plus a review file. Scripts give IDs, merge, check every source unit and run the gate; Sonnet writer agents write per part"
+    },
+    {
+      "name": "vuong-arch",
+      "source": "./plugins/vuong-arch",
+      "description": "requirements.json → technical solution (17 items, each a proposal traced to REQ/NFR, not applicable with a reason, or a question), ADR, coding convention, code.config.json (profile, modules) for vuong-code, Q-ARCH questions. Scripts check, give IDs, render and gate; one Sonnet writer agent drafts"
+    },
+    {
       "name": "vuong-design",
       "source": "./plugins/vuong-design",
       "description": "HTML tĩnh → design system → Figma có biến, component, ID; kiểm tra từng node"

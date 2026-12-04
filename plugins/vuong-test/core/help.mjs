@@ -31,6 +31,7 @@ const GROUPS = [
     [`node ${P}/core/merge-cases.mjs W`, "Gộp W/_cases/<writer>.md → cases.md (đánh lại ID theo layer, Pre theo ID mới), data-plan.md (gộp nhu cầu trùng), câu hỏi BA mới → spec-sources.md; rồi sync-tables + lint + cases-summary"],
     [`node ${P}/core/fill-rows.mjs <file.md> <fill.md>`, "Điền nhiều ô của một bảng từ một bảng nhỏ (cột đầu = khoá, vd # / ID): thay cho sửa từng dòng hay sed -i, vd Case / Matches Expected? của existing-tests.md"],
     [`node ${P}/core/lint-cases.mjs W/cases.md [--require-approval]`, "Kiểm tra cases.md: thiếu nguồn, thiếu data, layer, ID trùng, Pre sai thứ tự, chưa duyệt"],
+    [`node ${P}/core/test-cases-json.mjs W/cases.md [--out <file>]`, "Ghi test-cases.json (hợp đồng 5.3: id, module, title, refs) từ cases.md ĐÃ DUYỆT; refs = SCR của frame + API-… + AC-/REQ- ở cột Source; gộp theo ID, giữ ca của module khác; ca không có ref được liệt kê"],
   ]],
   ["Viết test (bước 6)", [
     [`import { createRun } from "${P}/kit/e2e-kit.mjs"`, "E2E Playwright: settle (không chờ cứng), chặn ghi, chặn theo môi trường, ảnh, trace API FE→BE"],
@@ -63,7 +64,7 @@ const GROUPS = [
     ["hooks/guard-bash.mjs (tự bật)", "Chặn DROP/DELETE FROM, DB client, git reset --hard/clean/push -f, rm -r /, curl ghi"],
   ]],
   ["Thư viện nội bộ (không gọi trực tiếp)", [
-    ["core/parsers.mjs, core/cases-check.mjs, core/cases-page-html.mjs, core/cases-fix.mjs, core/source-paths.mjs, core/report-style.mjs, core/report-parts.mjs, core/page-tokens.mjs, core/brand.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, lint + độ phủ của cases.md, HTML trang duyệt case, sửa cases.md từ trang (Not covered / Source / BLOCKED), đường dẫn tài liệu từ spec-sources.md, CSS báo cáo, lý do NOT RUN + kết luận run của báo cáo, màu + logo vuong-test (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
+    ["core/parsers.mjs, core/case-id.mjs, core/design-data.mjs, core/code-ref.mjs, core/cases-check.mjs, core/cases-page-html.mjs, core/cases-fix.mjs, core/source-paths.mjs, core/report-style.mjs, core/report-parts.mjs, core/report-design.mjs, core/page-tokens.mjs, core/brand.mjs, core/coverage.mjs, core/ooxml.mjs, kit/env.mjs", "Đọc cases/diff/junit/jest/e2e, quy tắc ID case TC-<anchor>-<NN>, đọc design-data.json của vuong-design (frame, ID node), tìm ID thiết kế → file:dòng trong mã nguồn cho ca Fail, lint + độ phủ của cases.md, HTML trang duyệt case, sửa cases.md từ trang (Not covered / Source / BLOCKED), đường dẫn tài liệu từ spec-sources.md, CSS báo cáo, lý do NOT RUN + kết luận run của báo cáo, khối Design & code của ca Fail trong báo cáo (crop thiết kế + file:dòng), màu + logo vuong-test (dùng chung), coverage istanbul/JaCoCo, đọc/ghi xlsx/docx, guard môi trường + che secret, verify() (Expected/Actual)"],
   ]],
 ];
 

@@ -44,6 +44,8 @@
 //     data-below ('skip' sends them to deleted too; 'tpl' retires them through copyRows),
 //     pick (Figma node id; each radio and its own button.show carry data-fid; copies named by place from the scan),
 //     cmatch (C-ID | 'new'). None: p.none "Nothing to decide."
+//   - section#renamed "IDs renamed by the shared design system" (plan 14 Task 14), only when a component of the ledger has
+//     formerId: one li per pair "<code>C-Card</code> → <code>C-A2-Card</code>", before the screens.
 //   - section.scr[data-screen][data-nids][data-keep-dropped][data-keep-added] per screen (nids = IDs on a node, as the
 //     preview counts them; keep-* = loops entries no card shows, sent back unchanged): h2 (code, span.count: IDs and the
 //     last preview, span.left: "N to answer" (todo, warn colour; click: scroll to its first open card) | "Nothing left"
@@ -668,6 +670,17 @@ export function openQuestions({ ledger, report = null, hand = null }) {
   return { screens, components: keys(componentQuestions((ledger && ledger.components) || {}).out) };
 }
 
+// plan 14 Task 14 (spec §13, choice a): the component IDs a shared design system renamed (ledger formerId), one line
+// each "C-Card → C-A2-Card"; '' (no byte) when there is none, so a project without shared gets the page as before.
+function renamedSection(C) {
+  const rows = (C.components || []).filter((c) => c.formerId).map((c) => `<li><code>${esc(c.formerId)}</code> → <code>${esc(c.id)}</code></li>`);
+  if (!rows.length) return '';
+  return `<section id="renamed"><h2>IDs renamed by the shared design system</h2>
+<p class="small">These components are private to this app, so the shared design system names them &lt;app&gt;-&lt;name&gt; and their IDs changed. The old ID is retired and never given again; screen node IDs do not change.</p>
+<ul>${rows.join('')}</ul></section>
+`;
+}
+
 export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates = null, hand = null, lost = null, cmd, title = 'Review the IDs' }) {
   qn = 0;
   const rep = (report && report.screens) || {};
@@ -691,7 +704,7 @@ export function idsPage({ ledger, report, irScreens = [], shots = {}, candidates
 <section id="todo"><h2>Needs your decision (<span id="todo-n">${nq}</span>)</h2>
 ${groups.length ? groups.join('\n') : '<p class="none">Nothing to decide.</p>'}
 </section>
-${blocks || '<p class="err">No screen in the ledger: run ids.mjs first.</p>'}
+${renamedSection(ledger.components || {})}${blocks || '<p class="err">No screen in the ledger: run ids.mjs first.</p>'}
 ${fileLock(cmd)}
 <script>${JS}</script>
 ${BRAND_FOOT}

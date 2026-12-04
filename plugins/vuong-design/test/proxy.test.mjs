@@ -95,7 +95,7 @@ test('FILL with minWidth/maxWidth: 150/98/40 at 300, 184/184/40 at 420', { skip 
 });
 
 // plan 3 Task 2 (shrinkFill, probe case (a) ok): FILL + maxWidth fills the rest of the row when space is short and
-// stops at the max; the leftover goes to the packing. Planora s3 .say row: avatar FIXED at its A size, bubble capped
+// stops at the max; the leftover goes to the packing. Sample A s3 .say row: avatar FIXED at its A size, bubble capped
 test('FILL + maxWidth beside a FIXED sibling: 26/237 at 272; capped 302.5 and centred at 368', { skip }, async () => {
   const spec = { id: 'n', t: 'F', w: 272, h: 34, sz: ['FIXED', 'FIXED'], lay: { d: 'H', p: [0, 0, 0, 0], g: 9, pa: 'C', ca: 'S' }, kids: [
     { id: 'n.0', t: 'F', w: 26, h: 34, sz: ['FIXED', 'FIXED'] },

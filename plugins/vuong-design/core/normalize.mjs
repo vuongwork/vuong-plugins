@@ -103,7 +103,7 @@
 //                  shrinks; usually B, the wider) -> question `squash|<cat>|<from>|<proposal>` (options declared /
 //                  keep), proposal the larger size at both widths. An icon off 16/20/24 px reaches ICON_FRAME first.
 //                  R74: an icon axis the spec made flexible (infer saw its size change between A and B and made it
-//                  FILL; the Planora `.say` avatar: an svg of width 34 squashed to 26 px at A) is the same case when
+//                  FILL; the Sample A `.say` avatar: an svg of width 34 squashed to 26 px at A) is the same case when
 //                  inventory gives it a `natural` size (a flex item that cannot grow, may shrink: capture's flex.n),
 //                  its sizes at A and B differ by more than 0.75 px and the smaller one is more than 0.75 px under
 //                  the natural size: the same question, proposal = the natural size, tried before FLEX (a token
@@ -119,6 +119,28 @@
 // R71: ICON_FRAME and icon ROLE_MAJORITY apply only to icons whose larger side (inventory box, else the value) is at
 // most 32 px. A larger svg is an illustration: kept, counted ILLUSTRATION, no question; SRC_SQUASH still applies
 // when its size differs between widths A and B.
+//  HUB_NEAR        plan 14, only with opts.hub.colors (the colours of the shared design system): an unnamed-use colour
+//                  within ΔE2000 < 3 of a hub colour with the same alpha that it is not -> question
+//                  `hub|color|<from>|<hub>`, options [hub, from], default and `recommended` the hub colour. Tried after
+//                  COLOR_DE1, before COLOR_NEAR; answered to the hub colour, the colour is no merge target.
+// hubEntries({ inv, entries, map, tokens, wins, app, figma }) -> { entries, pending } (plan 14, spec §13 "the hub wins"):
+//   wins = compareHub role items whose hub value must apply (Different, saved choice `shared`); tokens / map = the
+//   buildTokens output of `entries`. Every use the map gives to the item's role token gets the hub value (it.hub): a use
+//   an applied entry moved has that entry retargeted (to = hub, source 'hub'); a use an 'ask' entry covers leaves it;
+//   the others make entries { id, cat, role, prop, nodes, from, to, code: 'HUB', status: 'answered', source: 'hub' },
+//   appended after `entries`. Colour and number (space, size, radius, border, opacity) roles take it.hub; Task 12 (user
+//   2026-12-03): typography and shadow roles take it.hubValue (ds.mjs: the hub value resolved from the hub tokens; type
+//   { family, size, weight, style, lineHeight, letterSpacing, transform }, shadow: box-shadow CSS in Chrome's computed
+//   form): a type use gets one entry per field that differs (props fontFamily, fontSize, fontWeight, letterSpacing,
+//   fontStyle, textTransform per run, lineHeight per node; an applied entry on that field is retargeted even when the
+//   hub value is the source one; review I1, user 2026-12-03 "áp luôn": font style and text transform are applied like
+//   the rest, no exception keeps the app value), a shadow use one entry (prop shadow). A typography / shadow win whose
+//   hub value does not read (no hubValue) goes to pending with reason 'unreadable' (listed, never silent); any other role
+//   whose uses cannot take the value is returned in `override` (ds.mjs writes the hub value into the merged token
+//   instead). Every item when figma (a Figma-source app: the hub value is not applied to its nodes, §15.3) goes to
+//   pending [{ item, path?, from, to, reason: 'figma-source' }].
+//   retargeted = { [question key]: hub value } of the answered entries retargeted; settled = { [question key]: hub value } of the
+//   questions whose ask entries lost every node to the hub.
 // Before every code: R67, a use marked `noise` by inventory (space / size / radius under 0.5 px, a rounding residue
 // of the measured geometry) is skipped and counted as NOISE; it never takes part in a role majority.
 // Not normalised in plan 2: shadow, opacity, icon glyph font size, type family / weight / style / letter spacing /
@@ -128,6 +150,8 @@
 // COLOR_NEAR question at most.
 import { parseColor, deltaE2000 } from './color.mjs';
 import { cmpNodeId } from './inventory.mjs';
+import { useKey } from './tokens.mjs';
+import { stripAppPrefix } from './hub-compare.mjs';
 
 const EPS = 0.01;
 const SQUASH_PX = 0.75;
@@ -163,8 +187,10 @@ const nodeSig = (role) => String(role).split('|').slice(2).join('|');
 const cmpUse = (a, b) => cmpStr(String(a.screen), String(b.screen)) || cmpNodeId(a.node, b.node) || cmpStr(a.cat, b.cat) ||
   cmpStr(a.prop, b.prop) || (a.run ?? -1) - (b.run ?? -1) || cmpStr(JSON.stringify(a.value ?? null), JSON.stringify(b.value ?? null));
 
-export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) { // eslint-disable-line no-unused-vars
+export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
   const answers = (rules && rules.answers) || {};
+  // plan 14: colours of the shared design system (only with --shared); none: the 0.11.1 run
+  const hubColors = [...new Set(((opts && opts.hub && opts.hub.colors) || []).filter((h) => typeof h === 'string'))].sort(cmpStr);
   const uses = [...((inv && inv.uses) || [])].sort(cmpUse);
   const counts = {};
   let unparsed = 0;
@@ -386,6 +412,12 @@ export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
     }
     const near = best(cands.filter((c) => c.de < 3));
     if (near) fate.near = { to: near.Y.hex, de: near.de, named: X.named || near.Y.named };
+    // plan 14 HUB_NEAR: a colour near (ΔE2000 < 3, same alpha) a colour of the shared design system it is not
+    if (hubColors.length && !hubColors.includes(X.hex)) {
+      const hb = hubColors.map((h, j) => ({ h, j, c: parseColor(h) })).filter((x) => x.c.unparsed === undefined && (x.h.length === 9 ? x.h.slice(7) : 'ff') === X.alpha)
+        .map((x) => ({ ...x, de: deltaE2000(parsed.get(X.hex), x.c) })).filter((x) => x.de < 3).sort((a, b) => a.de - b.de || a.j - b.j)[0];
+      if (hb) fate.hub = { to: hb.h, de: hb.de };
+    }
     colorFate.set(X.hex, fate);
     const untok = colors.filter((u) => u.value === X.hex && !u.token);
     const autoMoves = fate.de1 && untok.some((u) => fate.de1.roles.has(u.role));
@@ -393,7 +425,9 @@ export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
     const nearKey = nearRest ? `color|${X.hex}|${fate.near.to}` : null;
     const nearAnswer = nearKey ? answers[nearKey] : undefined;
     const nearMoves = nearKey && (nearAnswer !== undefined ? String(nearAnswer) === fate.near.to : answers[BULK.COLOR_NEAR] === 'accept-all');
-    if (autoMoves || nearMoves) moved.add(X.hex);
+    const hubKey = fate.hub && untok.some((u) => !(fate.de1 && fate.de1.roles.has(u.role))) ? `hub|color|${X.hex}|${fate.hub.to}` : null;
+    const hubMoves = hubKey && answers[hubKey] !== undefined && String(answers[hubKey]) === fate.hub.to;
+    if (autoMoves || nearMoves || hubMoves) moved.add(X.hex);
   });
   for (const u of colors) {
     if (typeof u.value !== 'string') { unparsed++; continue; }
@@ -401,6 +435,14 @@ export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
     const fate = colorFate.get(u.value) || {};
     const base = { u, cat: 'color', role: u.role, prop: u.prop, from: u.value, node: nodeOf(u, true) };
     if (fate.de1 && fate.de1.roles.has(u.role)) { decide({ ...base, code: 'COLOR_DE1', target: fate.de1.to, auto: true }); continue; }
+    if (fate.hub) {
+      const { to, de } = fate.hub;
+      const key = ask(`hub|color|${u.value}|${to}`, 'color', 'HUB_NEAR',
+        `${u.value} is ${de.toFixed(2)} ΔE from ${to} of the shared design system: use the shared colour (recommended) or keep ${u.value}?`, [to, u.value], to);
+      questions.get(key).recommended = to;
+      decide({ ...base, code: 'HUB_NEAR', target: to, qkey: key, keepOpt: u.value, map: (a) => String(a) });
+      continue;
+    }
     if (fate.near) {
       const { to, de, named } = fate.near;
       const why = named ? ' (a named colour is involved)' : ' in another role';
@@ -486,10 +528,74 @@ export function normalize(inv, rules = { version: 1, answers: {} }, opts = {}) {
     const text = typeof q.text === 'function' ? q.text(q) : q.text;
     const o = { key: q.key, cat: q.cat, code: q.code, text, options: q.options, default: q.default, affects: q.nodes.size };
     if (q.roles) o.roles = [...q.roles].sort(cmpStr);
+    if (q.recommended !== undefined) o.recommended = q.recommended;
     if (q.answered !== undefined) o.answered = q.answered;
     else if (!q.open && !q.project) o.resolved = true;
     return o;
   });
   const sortedCounts = Object.fromEntries(Object.keys(counts).sort(cmpStr).map((k) => [k, counts[k]]));
   return { entries: out, questions: qs, counts: sortedCounts, unparsed, stale };
+}
+
+// plan 14 (spec §13 "the hub wins"): normalisation entries that give the uses of an app role token the value of the
+// shared design system. See hubEntries in the header.
+const HUB_NUM = new Set(['space', 'size', 'radius', 'border', 'opacity']);
+// type entry prop, type value key, per run (else per node, as the line height entries of TYPE)
+const TYPE_FIELDS = [['fontFamily', 'family', true], ['fontSize', 'size', true], ['fontWeight', 'weight', true], ['letterSpacing', 'letterSpacing', true], ['fontStyle', 'style', true],
+  ['textTransform', 'transform', true], ['lineHeight', 'lineHeight', false]];
+const TYPE_UNSET = { letterSpacing: 0, style: 'normal', transform: 'none' }; // inventory's value of an unset field
+export function hubEntries({ inv, entries = [], map = {}, tokens = {}, wins = [], app, figma = false } = {}) {
+  const pathOf = new Map();
+  const walk = (g, p) => {
+    for (const [k, v] of Object.entries(g || {})) {
+      if (k.startsWith('$') || !v || typeof v !== 'object') continue;
+      if ('$value' in v) { const path = `${p}.${k}`; const id = `role:${stripAppPrefix(path, app)}`; if (!pathOf.has(id)) pathOf.set(id, path); } else walk(v, `${p}.${k}`);
+    }
+  };
+  walk(tokens.role, 'role');
+  const out = entries.map((e) => ({ ...e, nodes: [...e.nodes] }));
+  const idx = new Map();
+  for (const e of out) for (const n of e.nodes) idx.set(JSON.stringify([n.screen, n.node, n.run ?? null, e.cat, e.prop, e.role, e.from]), e);
+  const groups = new Map(), pending = [], override = [], retargeted = {}, emptied = new Map();
+  // one field of one use to the hub value (always: colour / number; type fields only when they differ or an applied
+  // entry moved them)
+  const take = (u, prop, run, from, to, always) => {
+    const e = idx.get(JSON.stringify([u.screen, u.node, run ?? null, u.cat, prop, u.role, from]));
+    if (e && (e.status === 'auto' || e.status === 'answered')) { e.to = to; e.source = 'hub'; if (e.question) retargeted[e.question] = to; return; }
+    if (e) { e.nodes = e.nodes.filter((n) => !(n.screen === u.screen && n.node === u.node && (n.run ?? null) === (run ?? null))); if (e.question) emptied.set(e.question, to); }
+    if (!always && from === to) return;
+    const gk = JSON.stringify([u.cat, u.role, prop, from]);
+    const g = groups.get(gk) || groups.set(gk, { cat: u.cat, role: u.role, prop, nodes: [], from, to }).get(gk);
+    const n = run !== undefined ? { screen: u.screen, node: u.node, run } : { screen: u.screen, node: u.node };
+    if (!g.nodes.some((x) => x.screen === n.screen && x.node === n.node && x.run === n.run)) g.nodes.push(n);
+  };
+  for (const it of [...wins].sort((a, b) => cmpStr(a.id, b.id))) {
+    const path = pathOf.get(it.id);
+    const uses = path ? ((inv && inv.uses) || []).filter((u) => map[useKey(u)] === path).sort(cmpUse) : [];
+    if (figma) { pending.push({ item: it.id, ...(path ? { path } : {}), from: it.app, to: it.hub, reason: 'figma-source' }); continue; }
+    const hv = it.hubValue;
+    const isType = uses.length && uses.every((u) => u.cat === 'type'), isShadow = uses.length && uses.every((u) => u.cat === 'shadow');
+    if (isType || isShadow) {
+      const ok = isShadow ? typeof hv === 'string' && uses.every((u) => typeof u.value === 'string')
+        : !!hv && typeof hv === 'object' && uses.every((u) => u.value && typeof u.value === 'object');
+      if (!ok) { pending.push({ item: it.id, path, from: it.app, to: it.hub, reason: 'unreadable' }); continue; }
+      for (const u of uses) {
+        if (isShadow) { take(u, 'shadow', undefined, u.value, hv, false); continue; }
+        for (const [prop, key, perRun] of TYPE_FIELDS) take(u, prop, perRun ? u.run : undefined, u.value[key] ?? TYPE_UNSET[key], hv[key], false);
+      }
+      continue;
+    }
+    const kindOk = uses.length && uses.every((u) => (u.cat === 'color' && typeof u.value === 'string' && /^#[0-9a-f]{6,8}$/.test(String(it.hub)))
+      || (HUB_NUM.has(u.cat) && typeof u.value === 'number' && Number.isFinite(Number(it.hub))));
+    if (!kindOk) { override.push(it); continue; }
+    for (const u of uses) take(u, u.prop, u.cat === 'color' ? u.run : undefined, u.value, u.cat === 'color' ? String(it.hub) : Number(it.hub), true);
+  }
+  const cmpNode = (a, b) => cmpStr(String(a.screen), String(b.screen)) || cmpNodeId(a.node, b.node) || (a.run ?? -1) - (b.run ?? -1);
+  const added = [...groups.values()].map((g) => ({ id: fnv(`hub|${g.cat}|${g.role}|${g.prop}|${g.from}`), cat: g.cat, role: g.role, prop: g.prop,
+    nodes: g.nodes.sort(cmpNode), from: g.from, to: g.to, code: 'HUB', status: 'answered', source: 'hub' }))
+    .sort((a, b) => cmpStr(a.cat, b.cat) || cmpStr(a.prop, b.prop) || cmpStr(a.role, b.role) || cmpStr(JSON.stringify(a.from), JSON.stringify(b.from)));
+  const kept = out.filter((e) => e.nodes.length);
+  // a question whose ask entries the hub took over entirely is settled (no node waits for its answer any more)
+  const settled = Object.fromEntries([...emptied].filter(([k]) => !kept.some((e) => e.status === 'ask' && e.question === k)).sort((a, b) => cmpStr(a[0], b[0])));
+  return { entries: [...kept, ...added], pending, override, retargeted, settled };
 }

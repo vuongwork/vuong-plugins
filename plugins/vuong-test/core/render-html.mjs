@@ -2,6 +2,7 @@
 // results.json → one self-contained HTML report (screenshots embedded) (layout of a standard UT report).
 //
 //   node render-html.mjs W/results.json --out W/report/ [--name <label>] [--keep] [--no-next]
+// A failed case with `design` (collect.mjs) gets a "Design & code" block under the failed tests (report-design.mjs).
 // Then prints what to read now (next.mjs) for the work folder of results.json.
 //
 // Writes <out>/index.html (or <out>/<label>.html with --name), replaced on every run, so the latest report always
@@ -10,6 +11,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from
 import path from "node:path";
 import { casesWithStatus, printNext, isApproved } from "./parsers.mjs";
 import { STYLE } from "./report-style.mjs";
+import { designBlocks } from "./report-design.mjs";
 import { BRAND_HEAD, BRAND_FOOT, brandTitle } from "./brand.mjs";
 import { notRunReason, runVerdict, expectedActual } from "./report-parts.mjs";
 
@@ -51,6 +53,7 @@ const img = (p, k = "") => {
   return `<a class="shot"><img${k ? ` data-k="${k}"` : ""} alt="${esc(path.basename(f))}" src="data:image/${ext};base64,${readFileSync(f).toString("base64")}"><span>${esc(path.basename(f))}</span></a>`;
 };
 
+const dgn = designBlocks(baseDir, esc);
 const m = R.meta;
 const metaRows = [
   ["Scope", m.scope],
@@ -220,7 +223,8 @@ const attention =
             : `<td colspan="2" class="act"><div class="clip">${firstLine(x.err) || "failed"}</div></td>`;
           return `<tr><td><a href="#${esc(x.href)}"><b>${esc(x.id)}</b></a></td><td>${esc(x.flow)}</td>${ea}<td>${x.tri ? esc(x.tri) : '<span class="muted">chưa review</span>'}</td></tr>`;
         })
-        .join("")}</tbody></table>`
+        .join("")}</tbody></table>` +
+      cases.filter((c) => c.status === "failed").map((c) => dgn.html(c)).join("")
     : "") +
   ["blocked", "notrun"]
     .map((k) => {
@@ -291,7 +295,7 @@ const filters = `<div class="filters">${fbtn("all", "Tất cả", cases.length)}
 const casesSection = `<section id="cases"><h2>Cases</h2><div class="case-list">${filters}<p class="muted hint">Bấm một dòng để xem test, lỗi, API calls và ảnh của case. Case fail mở sẵn.</p><table class="cases"><colgroup><col class="w-id"><col class="w-layer"><col class="w-flow"><col class="w-exp"><col class="w-src"><col class="w-status"><col class="w-tests"><col class="w-ev"></colgroup><thead><tr><th>ID</th><th>Layer</th><th>Flow</th><th>Expected</th><th>Source</th><th>Status</th><th>Tests</th><th>Evidence</th></tr></thead><tbody>${caseTable}</tbody></table></div>${looseHtml}</section>`;
 
 const html = `<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Report${label ? ` — ${esc(label)}` : ""}</title>${BRAND_HEAD}<style>${STYLE}</style></head><body>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Report${label ? ` — ${esc(label)}` : ""}</title>${BRAND_HEAD}<style>${STYLE}${dgn.css()}</style></head><body>
 <header class="topbar">${brandTitle(`Test Report <span class="muted">${esc(m.scope)}</span>`)}<nav><a href="#overview">Tổng quan</a><a href="#attention">Cần xử lý</a><a href="#cases">Case</a><a href="#appendix">Phụ lục</a></nav></header>
 <main>
 <section id="overview">${verdictBanner}${warnings}${statsHtml}<details class="meta-box"><summary>Thông tin run</summary><table class="meta">${metaRows}</table></details></section>

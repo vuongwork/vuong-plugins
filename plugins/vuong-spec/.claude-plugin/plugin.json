@@ -1,0 +1,14 @@
+{
+  "name": "vuong-spec",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/vuongwork/vuong-plugins/tree/main/plugins/vuong-spec",
+  "repository": "https://github.com/vuongwork/vuong-plugins",
+  "documentationUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-spec/README.md",
+  "supportUrl": "https://github.com/vuongwork/vuong-plugins/issues",
+  "privacyPolicyUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-spec/PRIVACY.md",
+  "description": "Gói intake → requirements.json (REQ, AC, NFR, câu hỏi mở) truy về từng đoạn nguồn, kèm requirements.md cho người duyệt. Script cấp ID, ghép, đối chiếu mục nguồn, chạy gate; agent writer (Sonnet) viết theo từng phần.",
+  "author": {
+    "name": "vuongwork", "email": "vuongpq.work@gmail.com"
+  }
+}

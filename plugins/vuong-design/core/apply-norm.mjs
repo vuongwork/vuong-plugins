@@ -35,6 +35,15 @@
 //   color  color   (text node)   runs[run].s.c, or font.c when that run has no own colour (see text runs)
 //   type   fontSize              runs[run].s.fs, or font.fs when that run has no own size / the entry has no run
 //   type   lineHeight            font.lh                       per node; a number stays a number, a string 'Npx'
+//   plan 14 Task 12 (only hub entries of an app with a shared design system carry these; source 'hub'):
+//   type   fontFamily            runs[run].s.ff, or font.ff    the family string, compared exactly
+//   type   fontWeight            runs[run].s.fw, or font.fw    number (a string weight stays a string)
+//   type   letterSpacing         runs[run].s.ls, or font.ls    px; unset and 'normal' read as 0; written 'Npx'
+//   type   fontStyle             runs[run].s.fst, or font.fst  'normal' | 'italic' ...; unset reads as 'normal'
+//   type   textTransform         runs[run].s.tt, or font.tt    'none' | 'uppercase' ...; unset reads as 'none'
+//   shadow shadow                paint.shadow                  the box-shadow CSS, compared with runs of spaces folded
+//   A family, weight, letter spacing, font style or text transform change sets font.remeasure as a size change does
+//   (text-transform changes the drawn glyphs, never the run text).
 //
 // Text runs. inventory lists a run colour / run style once per text node (the first run that has it), so one
 // explicit run can stand for several. For an entry on a text node: an explicit run with its own value changes that
@@ -113,10 +122,21 @@ export function applyNorm(spec, entries, screenId) {
 // a slot = { get, set } on one SNode field
 const field = (obj, key) => ({ obj, get: () => (obj ? obj[key] : undefined), set: (v) => { obj[key] = v; } });
 
+// plan 14 Task 12: the value kinds of hub typography / shadow entries (null for every other entry: the 0.11.1 rules)
+const ws = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+const lsNum = (v) => (v === undefined || v === null || v === 'normal' ? 0 : pxNum(v));
+const HUB_KIND = { 'type|fontFamily': 'str', 'type|fontWeight': 'weight', 'type|letterSpacing': 'ls', 'type|fontStyle': 'str', 'type|textTransform': 'str', 'shadow|shadow': 'css' };
+const UNSET = { fontStyle: 'normal', textTransform: 'none' }; // an unset font style / text transform
+
 function applyToNode(e, sn, runs, where) {
   const isColor = e.cat === 'color';
-  const matches = (v) => (isColor ? hexOf(v) === String(e.from).toLowerCase() : (() => { const n = pxNum(v); return n !== null && Math.abs(n - e.from) <= EPS; })());
-  const same = isColor ? String(e.to).toLowerCase() === String(e.from).toLowerCase() : Math.abs(e.to - e.from) <= EPS;
+  const kind = HUB_KIND[`${e.cat}|${e.prop}`] || null;
+  const num = (v) => (kind === 'ls' ? lsNum(v) : pxNum(v));
+  const matches = (v) => (isColor ? hexOf(v) === String(e.from).toLowerCase()
+    : kind === 'str' ? (v ?? UNSET[e.prop]) === e.from : kind === 'css' ? ws(v) === ws(e.from)
+      : (() => { const n = num(v); return n !== null && Math.abs(n - e.from) <= EPS; })());
+  const same = isColor ? String(e.to).toLowerCase() === String(e.from).toLowerCase()
+    : kind === 'str' || kind === 'css' ? ws(e.to) === ws(e.from) : Math.abs(e.to - e.from) <= EPS;
   const check = (slot, run) => {
     const v = slot.get();
     if (!matches(v)) throw new Error(`${where(run)}: expected ${JSON.stringify(e.from)}, found ${JSON.stringify(v ?? null)}`);
@@ -124,6 +144,9 @@ function applyToNode(e, sn, runs, where) {
   // new value in the representation of the old one
   const conv = (old) => {
     if (isColor) return writeColor(old, e.to);
+    if (kind === 'str' || kind === 'css') return e.to;
+    if (kind === 'weight') return typeof old === 'string' ? String(e.to) : e.to;
+    if (kind === 'ls') return `${e.to}px`;
     return typeof old === 'number' ? e.to : `${e.to}px`;
   };
   const write = (slots) => {
@@ -172,6 +195,10 @@ function applyToNode(e, sn, runs, where) {
   } else if (cat === 'type') {
     if (prop === 'fontSize') { runLevel(sn, 'fs', runs); if (!same) sn.font.remeasure = true; return; }
     if (prop === 'lineHeight') { one(field(need(sn.font, 'font'), 'lh')); if (!same) sn.font.remeasure = true; return; }
+    const key = { fontFamily: 'ff', fontWeight: 'fw', letterSpacing: 'ls', fontStyle: 'fst', textTransform: 'tt' }[prop];
+    if (key && sn.t === 'T') { runLevel(sn, key, runs); if (!same) sn.font.remeasure = true; return; }
+  } else if (cat === 'shadow' && prop === 'shadow') {
+    return one(field(need(sn.paint, 'paint'), 'shadow'));
   }
   throw new Error(`${where()}: no SNode field for cat ${cat} prop ${prop} on a node of type ${sn.t}`);
 

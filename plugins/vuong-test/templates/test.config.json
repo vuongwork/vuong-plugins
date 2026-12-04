@@ -125,6 +125,7 @@
       "API_BASE"
     ]
   },
+  "ui": { "idAttr": "data-vd-id", "sourceDirs": ["src"] },
   "dataRules": "Prefix created records with E2E + timestamp; list them in the report for cleanup.",
   "uploader": null,
   "caseTemplates": [
@@ -144,7 +145,6 @@
         "date": null
       },
       "groupMarker": "*",
-      "idFormat": "{scope}-{no}",
       "vagueExpected": [
         "<regex of expected texts that are not values>"
       ],

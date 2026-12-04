@@ -9,6 +9,9 @@
 //  - componentId(name, taken) -> 'C-<name>' (part before the first '/', sanitised like screenCode, case kept);
 //    if taken, 'C-<name>-2', '-3', ... The caller passes every ID already issued (component nodes included: 'col-12'
 //    must not become C-col-12, the 12th node of C-col).
+//  - contractPrefixes(schema) -> the contract ID prefixes of ids.v1 (keys of $defs whose pattern starts '^<KEY>-'; SCRField
+//    and anyId are not prefixes). The caller loads the schema (file access stays outside this module).
+//  - contractPrefixOf(code, prefixes) -> the prefix the code starts with ('<PREFIX>-', any case), else null.
 export const ID_RE = /^[A-Za-z][A-Za-z0-9-]*$/;
 
 export class IdError extends Error {}
@@ -43,4 +46,13 @@ export function componentId(name, taken) {
   let id = base;
   for (let k = 2; taken.has(id); k++) id = `${base}-${k}`;
   return id;
+}
+
+export function contractPrefixes(schema) {
+  return Object.entries(schema?.$defs || {}).filter(([k, v]) => typeof v?.pattern === 'string' && v.pattern.startsWith(`^${k}-`)).map(([k]) => k);
+}
+
+export function contractPrefixOf(code, prefixes) {
+  const up = String(code).toUpperCase();
+  return prefixes.find((p) => up.startsWith(p + '-')) ?? null;
 }

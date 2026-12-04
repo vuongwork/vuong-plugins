@@ -252,29 +252,29 @@ test('misuse the real API rejects is rejected by the fake', async () => {
   assert.throws(() => { e.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0 }, offset: { x: 0, y: 0 }, radius: 1 }]; }, /r, g, b, a/);
 });
 
-// ---- Planora (fixture: the tokens of the real ds run the encoder fixture was made from) ----
-const planora = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/figma-encode-planora.json.gz', import.meta.url))).toString('utf8'));
+// ---- Sample A (fixture: the tokens of the real ds run the encoder fixture was made from) ----
+const sampleA = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/figma-encode-sample-a.json.gz', import.meta.url))).toString('utf8'));
 
-test('Planora: varNames equals the encoder table V, same order', () => {
-  assert.deepEqual(varNames(planora.tokens), planora.V);
-  assert.deepEqual(varsPlan(planora.tokens).skipped, []);
+test('Sample A: varNames equals the encoder table V, same order', () => {
+  assert.deepEqual(varNames(sampleA.tokens), sampleA.V);
+  assert.deepEqual(varsPlan(sampleA.tokens).skipped, []);
 });
 
-test('Planora: payload batches <= 50 000 B, creates every variable and every style the encoder can emit, rerun is a no-op', async () => {
+test('Sample A: payload batches <= 50 000 B, creates every variable and every style the encoder can emit, rerun is a no-op', async () => {
   // every style name the encoder emits for the 18 screens, style variants included
-  const tables = newTables(planora.V);
-  const encs = planora.screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: planora.file, W: s.W, map: planora.map, svgDefs: s.svgDefs, tables, tokens: planora.tokens }));
+  const tables = newTables(sampleA.V);
+  const encs = sampleA.screens.map((s) => encodeScreen(s.spec, { screen: s.id, file: sampleA.file, W: s.W, map: sampleA.map, svgDefs: s.svgDefs, tables, tokens: sampleA.tokens }));
   const variants = encs.flatMap((e) => e.variants);
   assert.ok(variants.some((v) => v[0] === 'type/t14-600/strike'), 'done shopping items: t14-600 struck through');
-  const codes = varsPayload(planora.tokens, { variants });
+  const codes = varsPayload(sampleA.tokens, { variants });
   assert.ok(codes.every((c) => bytes(c) <= 50000));
   const f = makeFakeFigma({ fonts });
   const rs = await runAll(codes, f);
   assert.deepEqual(rs.flatMap((r) => r.errors), []);
-  assert.deepEqual(rs.flatMap((r) => r.fontMissing), [], 'every Planora face exists in the fake font list');
+  assert.deepEqual(rs.flatMap((r) => r.fontMissing), [], 'every Sample A face exists in the fake font list');
   const names = new Set((await f.variables.getLocalVariablesAsync()).map((v) => v.name));
-  assert.equal(names.size, planora.V.length);
-  for (const n of planora.V) assert.ok(names.has(n), n);
+  assert.equal(names.size, sampleA.V.length);
+  for (const n of sampleA.V) assert.ok(names.has(n), n);
   assert.ok((await f.variables.getLocalVariablesAsync()).every((v) => v.scopes.length && !v.scopes.includes('ALL_SCOPES')));
   assert.ok(tables.S.length > 0);
   const styles = new Set([...(await f.getLocalTextStylesAsync()), ...(await f.getLocalEffectStylesAsync())].map((s) => s.name));
@@ -282,14 +282,14 @@ test('Planora: payload batches <= 50 000 B, creates every variable and every sty
   // rerun
   const counts = [(await f.variables.getLocalVariablesAsync()).length, styles.size];
   const r2 = await runAll(codes, f);
-  assert.deepEqual(sum(r2, 'variables'), { created: 0, updated: 0, unchanged: planora.V.length });
+  assert.deepEqual(sum(r2, 'variables'), { created: 0, updated: 0, unchanged: sampleA.V.length });
   assert.equal(sum(r2, 'textStyles').created + sum(r2, 'textStyles').updated + sum(r2, 'effectStyles').created + sum(r2, 'effectStyles').updated, 0);
   assert.deepEqual([(await f.variables.getLocalVariablesAsync()).length, (await f.getLocalTextStylesAsync()).length + (await f.getLocalEffectStylesAsync()).length], counts);
 });
 
-test('the full Planora tokens.json (about 210 KB) is split into batches <= 50 000 B', async () => {
+test('the full Sample A tokens.json (about 210 KB) is split into batches <= 50 000 B', async () => {
   // the fixture is trimmed to what the encoder uses: scale it up with extra tokens of the same kinds
-  const t = clone(planora.tokens);
+  const t = clone(sampleA.tokens);
   for (let i = 0; i < 1200; i++) {
     t.primitive.color['x' + i] = col('#' + ((i * 2654435 + 1193046) & 0xffffff).toString(16).padStart(6, '0'));
     t.role['x-role-' + i] = { $type: 'color', $value: `{primitive.color.x${i}}`, $description: 'generated token with a description of average length' };

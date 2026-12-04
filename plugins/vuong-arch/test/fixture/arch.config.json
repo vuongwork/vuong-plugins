@@ -1,0 +1,8 @@
+{
+  "requirements": "spec/requirements.json",
+  "archDir": "arch",
+  "workDir": "arch-work",
+  "language": "vi",
+  "extraItems": [ { "key": "printing", "title": "In ấn", "text": "máy in, khổ giấy" } ],
+  "constraints": [ { "id": "CST-1", "text": "Triển khai trên máy chủ của khách (on-premise)." } ]
+}

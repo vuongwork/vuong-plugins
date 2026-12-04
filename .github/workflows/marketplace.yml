@@ -1,18 +1,21 @@
 # The marketplace and every plugin in it pass `claude plugin validate --strict` (manifests, marketplace.json entries,
-# skills / commands / agents / hooks frontmatter). Runs for any plugin change; each plugin's own tests are in its own
+# skills / commands / agents / hooks frontmatter), and every plugin's copy of shared/ code matches its source
+# (tools/sync-shared.py --check). Runs for any plugin or shared change; each plugin's own tests are in its own
 # workflow (vuong-design.yml, vuong-test.yml). Needs no login: validate only reads the files.
 name: marketplace
 on:
   push:
-    paths: ['.claude-plugin/**', 'plugins/**', '.github/workflows/marketplace.yml']
+    paths: ['.claude-plugin/**', 'plugins/**', 'shared/**', 'tools/sync-shared.*', '.github/workflows/marketplace.yml']
   pull_request:
-    paths: ['.claude-plugin/**', 'plugins/**', '.github/workflows/marketplace.yml']
+    paths: ['.claude-plugin/**', 'plugins/**', 'shared/**', 'tools/sync-shared.*', '.github/workflows/marketplace.yml']
   workflow_dispatch:
 jobs:
   validate:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Shared code copies match their source
+        run: python3 tools/sync-shared.py --check
       - uses: actions/setup-node@v4
         with:
           node-version: 20

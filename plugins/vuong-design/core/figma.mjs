@@ -1395,7 +1395,7 @@ async function check(argv, log, deps) {
     const oneScreen = async (x, browser) => {
       const sc = capById.get(x.id);
       // a screen with no readback (never sent, failed): fails without the local model, proxy and report view (about 6 s
-      // each on Planora)
+      // each on Sample A)
       if (!x.sres || !x.sres.nodes) {
         return { out: { summary: { file: inp.ir.file, screen: x.id, pass: false, notBuilt: x.state.status }, notBuilt: true, figma: { status: x.state.status, batch: x.state.batch || null } },
           line: `  ${x.id}: fail (no readback: ${x.state.status}; not checked)` };

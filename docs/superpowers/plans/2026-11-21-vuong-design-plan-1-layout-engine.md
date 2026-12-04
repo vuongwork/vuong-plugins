@@ -215,7 +215,7 @@ Các kế hoạch tiếp theo: 2 design system + chuẩn hoá, 3 ghi Figma (bi�
   - File ghi ra: `<out>/ir.json`, `<out>/spec-<id>.json`, `<out>/report.json`, `<out>/report.html`. Trang HTML liệt kê từng màn với các cột: checked/total, root chưa giải thích, ảnh cắt nguồn và mô phỏng đặt cạnh nhau cho từng node lỗi, các flag, `specBytes`, `payloadOver50k`.
   - Mã thoát 0 khi mọi màn `pass`, 1 khi không đạt.
 - `corpus.json` liệt kê bộ nghiệm thu (đường dẫn lấy từ biến `VD_CORPUS_DIR`):
-  - Planora: `planora-ui-screens.html`, lấy bằng `git show a4a0967:docs/design/planora-ui-screens.html` trong repo Planora, root `.cell .sc`, widen `.ph`.
+  - Sample A: `sample-a-ui-screens.html`, lấy bằng `git show a4a0967:docs/design/sample-a-ui-screens.html` trong repo Sample A, root `.cell .sc`, widen `.ph`.
   - finance-controller: `2026-11-05-ui-redesign-entry-mockup.html` root `.ph`; các `calendar-layout*.html` root `.ph` hoặc `.mockup` với `width: 420`. Chọn root như báo cáo bản thử 2.
 
 - [ ] **Step 1: Viết test nghiệm thu** (bỏ qua có thông báo khi thiếu `VD_CORPUS_DIR`):

@@ -14,11 +14,26 @@
 //               always says to read the Figma screens again when they changed. Part 1 ends after the ids step: a Figma
 //               source prints FIGMA_PART2 (project-file.mjs) as the last step and no figma.mjs command
 //   ds          <out>/report.json and design-system.html exist and are newer than the page, the rules, names and
-//               allowlist files (else: ds.mjs --project)
+//               allowlist files (else: ds.mjs --project). Plan 14, a project with "shared": also out of date when
+//               <hub>/hub.lock is newer than report.json and an item this app uses changed in the hub (sharedChanges: a
+//               used token whose hub value / theme values differ from those of the last compare (shared.json), a used component whose hub
+//               signature or states changed since the last compare; note "the shared design system changed (by <app>)",
+//               <app> = hub.lock by), or the hub changed while this app's review was not finished (never submitted,
+//               or an item left to decide: the page refuses its Submit then, spec §8); or when vd-shared-choices.json is newer than report.json and a saved choice
+//               disagrees with the src ds / cmp wrote (shared vs this app). An app none of whose items changed is up to
+//               date (spec §13).
 //   questions   no open question in <out>/questions.json (else: answer.mjs --project, then ds again)
 //   approve     every screen passes (report.json pass). Open findings with a draft entry the gate can allowlist:
 //               approve.mjs --project, then ds again. Others (an unexplained norm root, a data finding, an unchecked
 //               node) cannot be approved: the HTML or the plugin must change; next.mjs stops there.
+//   shared      (plan 14, only with "shared" in the project) <out>/shared.json newer than report.json and than
+//               vd-shared-choices.json (else: shared.mjs --project; the review page saves the choices and the hub but not
+//               shared.json), the review page submitted once (vd-shared-choices.json exists: Submit registers the app
+//               in apps.json) and no item left to decide (final review I6; else: answer.mjs --project --shared; the note
+//               and shared.mjs say "<d> to decide, <c> to confirm": d = Different items with no answer, c = items with
+//               a default never saved, which do not hold the step; a hub changed since the compare: ds.mjs first with
+//               hub.mjs hubChangedMessage, the page would refuse the Submit), and no item this app uses changed in the
+//               hub since (else: ds.mjs --project). A project without "shared" has no such step (same steps as 0.11.1)
 //   states      (R101) proposed states (states.json) with no decision in the rules file: answer.mjs --states opens
 //               the preview's form (approve or do not draw); then cmp again (components.json older than the rules)
 //   components  <out>/components.json newer than the ds report, the components and the rules file (else: cmp.mjs). Always a
@@ -57,8 +72,9 @@
 //               acted on"); an unreadable file is named. Fix-in-Figma only: shots / scan /
 //               check as before),
 //               export (only offered when export.mjs would not refuse; done when design-data.json is newer
-//               than the state, the ledger, the hand files and the shots).
+//               than the state, the ledger, the hand files, the shots, the ds tokens.json and the allowlist).
 //
+// sharedChanges(project, sharedJson) -> { changed: [token path | component name], by, hub } (plan 14; see the ds step).
 // nextSteps(project) -> { steps: [{ id, done, note }], next: { id, why, cmd } | null } (pure but for file reads).
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -74,6 +90,11 @@ import { idsJobs } from './figma.mjs';
 import { exportContext, idsWaiting, handWaiting, scanState, blocker } from './export.mjs';
 import { planIdsBatches } from './figma-ids.mjs';
 import { findPlaywright } from './browser.mjs';
+import { readHub, hubSig, hubChangedMessage } from './hub.mjs';
+import { CHOICES_FILE, readChoices, openCounts } from './hub-choices.mjs';
+import { primitives, roles } from './hub-compare.mjs';
+import { stateIds } from './hub-apply.mjs';
+import { SHARED_CHOICES, unprefixed } from './shared.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const mtime = (p) => (p && existsSync(p) ? statSync(p).mtimeMs : 0);
@@ -144,6 +165,95 @@ function gateState(rep) {
   return { failing: failing.length, total: rep.screens.length, approvable, plugin, data };
 }
 
+// ---- plan 14 Task 11: the shared design system (only for a project with "shared") ------------------------------------
+
+const VD = 'vuong-design';
+const extOf = (t) => (t && t.$extensions && t.$extensions[VD]) || {};
+const atPath = (o, p) => String(p).split('.').reduce((g, s) => (g && typeof g === 'object' ? g[s] : undefined), o);
+const lc = (v) => (v === undefined || v === null ? null : String(v).toLowerCase());
+
+// token path -> { id, value, themes, src } of a tokens.json (roles resolved through their aliases)
+function tokenView(tokens, app) {
+  const out = new Map();
+  for (const [id, x] of primitives(tokens, app)) out.set(x.name, { id, value: x.value, themes: {}, src: extOf(atPath(tokens, x.name)).src });
+  for (const r of roles(tokens, app, true).values()) if (!out.has(r.path)) out.set(r.path, { id: `role:${r.path}`, value: r.value, themes: r.themes || {}, src: extOf(r.token).src });
+  return out;
+}
+
+// sharedChanges(p, sj) -> { changed: [name], by, hub } : the shared items this app uses (apps.json `uses`, and every token
+//   / component its ds or cmp marked src 'shared') that the hub now holds otherwise than at this app's last compare
+//   (sj = shared.json): a token whose hub value or hub theme values differ from the item's `hub` / `hubModes` (or that
+//   the hub did not have then), a component whose hub signature differs from the item's `hub` or whose states changed
+//   since. by = hub.lock by.
+export function sharedChanges(p, sj) {
+  const hub = readHub(p.shared);
+  const tokens = readJson(join(p.out, 'tokens.json')) || {};
+  const entry = (hub.apps || []).find((a) => a.app === p.app);
+  const uses = (entry && entry.uses) || {};
+  const H = tokenView(hub.tokens || {}, p.app), A = tokenView(tokens, p.app);
+  const changed = [];
+  const tpaths = new Set([...(uses.tokens || []), ...[...A].filter(([, a]) => a.src === 'shared').map(([k]) => k)]);
+  // fix round 1: judged against the hub values recorded at the last compare (shared.json items: `hub`, `hubModes`), which
+  // hold every theme of the hub, also the modes the app has itself (ds writes only the modes it takes from the hub)
+  const items = new Map(((sj && sj.items) || []).map((i) => [i.id, i]));
+  const modes = (o) => JSON.stringify(Object.entries(o || {}).map(([m, v]) => [m, lc(v)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
+  for (const path of [...tpaths].sort()) {
+    const h = H.get(path);
+    const it = h && items.get(h.id);
+    // a role: same id, compare the values; a primitive: its id is its value, so the hub had it at the compare or not
+    if (!h || !it || it.hub === null || it.hub === undefined || lc(it.hub) !== lc(h.value) || (path.startsWith('role.') && modes(it.hubModes) !== modes(h.themes))) changed.push(path);
+  }
+  const cj = p.components === false ? null : readJson(join(p.out, 'components.json'));
+  const mine = new Map(((cj && cj.components) || []).map((c) => [unprefixed(c.name, p.app), c]));
+  const cnames = new Set([...(uses.components || []), ...[...mine].filter(([, c]) => c.src === 'shared').map(([n]) => n)]);
+  for (const name of [...cnames].sort()) {
+    const h = (hub.components || {})[name];
+    const it = sj && (sj.items || []).find((i) => i.id === `component:${name}`);
+    if (!h || (it && it.hub !== h.sig)) { changed.push(name); continue; }
+    const c = mine.get(name);
+    if (!it || !c) continue;
+    // the hub states at the last compare: the app's, less those only it had, plus those only the hub had
+    const appS = stateIds(c), st = it.states || { appOnly: [], hubOnly: [] };
+    const then = [...new Set([...appS.filter((x) => !(st.appOnly || []).includes(x)), ...(st.hubOnly || [])])].sort();
+    if (JSON.stringify([...(h.states || [])].sort()) !== JSON.stringify(then)) changed.push(name);
+  }
+  return { changed, by: (hub.lock && hub.lock.by) || 'unknown', hub };
+}
+
+// choiceChanges(p) -> [item id] whose saved choice (vd-shared-choices.json) says shared and the ds / cmp output says
+//   private, or the other way round
+function choiceChanges(p) {
+  const saved = readChoices(join(p.dir, CHOICES_FILE)).choices;
+  const src = new Map();
+  for (const a of tokenView(readJson(join(p.out, 'tokens.json')) || {}, p.app).values()) if (a.src !== undefined && !src.has(a.id)) src.set(a.id, a.src);
+  const cj = p.components === false ? null : readJson(join(p.out, 'components.json'));
+  for (const c of (cj && cj.components) || []) if (c.src !== undefined) src.set(`component:${unprefixed(c.name, p.app)}`, c.src);
+  return Object.entries(saved).filter(([id, r]) => src.has(id) && SHARED_CHOICES.has(r && r.choice) !== (src.get(id) === 'shared')).map(([id]) => id).sort();
+}
+
+const listed = (xs) => `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ', ...' : ''}`;
+
+// why ds is out of date because of the hub or the saved choices (null: it is not). Only when hub.lock or the choices
+// file is newer than report.json, and only when an item this app uses changed (spec §13: an app none of whose items
+// changed is up to date), or the hub changed while this app's review was not finished (spec §8: the page refuses then)
+function sharedDsWhy(p, repPath) {
+  const lockT = mtime(join(p.shared, 'hub.lock')), choT = mtime(join(p.dir, CHOICES_FILE)), repT = mtime(repPath);
+  if (lockT <= repT && choT <= repT) return null;
+  const why = [];
+  try {
+    if (lockT > repT) {
+      const sj = readJson(join(p.out, 'shared.json'));
+      const { changed, by } = sharedChanges(p, sj);
+      if (changed.length) why.push(`the shared design system changed (by ${by}): ${listed(changed)}`);
+      else if (!sj || (sj.hub !== hubSig(p.shared) && (!existsSync(join(p.dir, CHOICES_FILE)) || openCounts(sj.items || [], readChoices(join(p.dir, CHOICES_FILE)).choices).decide))) {
+        why.push(`the shared design system changed (by ${by}) while this app's review was not finished`);
+      }
+    }
+    if (choT > repT) { const ch = choiceChanges(p); if (ch.length) why.push(`the shared choices changed: ${listed(ch)}`); }
+  } catch (e) { why.push(`the shared design system cannot be read (${e.message})`); }
+  return why.length ? why.join('; ') : null;
+}
+
 export function nextSteps(p) {
   const tool = (f, args) => `node ${q(join(HERE, f))} ${args}`;
   const proj = `--project ${q(p.path)}`;
@@ -177,7 +287,10 @@ export function nextSteps(p) {
   const repPath = join(p.out, 'report.json');
   const rep = readJson(repPath);
   const dsHtml = join(p.out, 'design-system.html');
-  const inputs = [isFigma ? ['the Figma read', readPath] : ['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist]].filter(([, f]) => f && existsSync(f));
+  // plan 14 Task 13 (fix I1): with `shared`, the theme pages are ds inputs too (a hub theme win holds only while the app's
+  // own theme values are those saved with its choice)
+  const themeIn = p.shared && p.themes ? Object.entries(p.themes).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([m, f]) => [`the theme page ${m}`, f]) : [];
+  const inputs = [isFigma ? ['the Figma read', readPath] : ['the page', p.html], ['the rules', p.rules], ['the names', p.names], ['the allowlist', p.allowlist], ...themeIn].filter(([, f]) => f && existsSync(f));
   // R101: a rules file changed only in its states section (answer.mjs --states) is not a ds input change
   const sameForDs = (n, f) => (n === 'the rules' && rep.args && rep.args.rulesKey && rep.args.rulesKey === rulesDsKey(f)) ||
     (n === 'the allowlist' && allowlistSameForDs(rep, f));
@@ -185,6 +298,9 @@ export function nextSteps(p) {
   const dsCmd = tool('ds.mjs', proj);
   if (!rep || !existsSync(dsHtml)) { step('ds', false, `not run yet${reread}`, dsCmd, 'build the design system (about 10 s per screen)'); return { steps, next }; }
   if (newer.length) { step('ds', false, `${newer.join(', ')} changed since the last run${reread}`, dsCmd, `run ds again: ${newer.join(', ')} changed since the last run`); return { steps, next }; }
+  // plan 14 Task 11: the hub or the saved choices changed something this app uses
+  const shDs = p.shared ? sharedDsWhy(p, repPath) : null;
+  if (shDs) { step('ds', false, `${shDs}${reread}`, dsCmd, `run ds again: ${shDs}`); return { steps, next }; }
   const g = gateState(rep);
   step('ds', true, `${g.total - g.failing}/${plural(g.total, 'screen', 'screens')} pass (${new Date(mtime(repPath)).toLocaleString()})${reread}`);
 
@@ -205,6 +321,37 @@ export function nextSteps(p) {
     return { steps, next };
   }
   step('approve', true, 'every screen passes');
+
+  // plan 14 Task 11: compare with the shared design system (shared.mjs), then decide on the review page (answer.mjs --shared)
+  if (p.shared) {
+    const sp = join(p.out, 'shared.json');
+    const sj = readJson(sp);
+    const shCmd = tool('shared.mjs', proj);
+    const chPath = join(p.dir, CHOICES_FILE);
+    if (!sj || mtime(sp) < mtime(repPath)) {
+      step('shared', false, sj ? 'out of date (ds ran since the last compare)' : 'not compared yet', shCmd,
+        `compare this app's design system with the shared one ${p.shared} (same / new / different; nothing is written to it)`);
+      return { steps, next };
+    }
+    if (mtime(chPath) > mtime(sp)) { step('shared', false, 'choices saved on the review page since the last compare', shCmd, 'compare again: the choices saved on the review page are applied by the compare'); return { steps, next }; }
+    // final review I6: the page must be submitted once (the app is registered in apps.json then) and nothing left to
+    // decide (a Different item with no answer); items with a default (to confirm) do not hold the step
+    let cnt, saved, sig, ch = { changed: [], by: 'unknown' };
+    try {
+      saved = existsSync(chPath);
+      cnt = openCounts(sj.items || [], readChoices(chPath).choices);
+      sig = hubSig(p.shared);
+      if (sig !== sj.hub) ch = sharedChanges(p, sj);
+    } catch (e) { step('shared', false, `cannot read the shared design system: ${e.message}`, shCmd, `the shared design system or shared.json cannot be read (${e.message}): compare again`); return { steps, next }; }
+    const pend = !saved || cnt.decide > 0;
+    if (ch.changed.length) { step('shared', false, `the shared design system changed (by ${ch.by}): ${listed(ch.changed)}`, dsCmd, `run ds again: the shared design system changed (by ${ch.by}): ${listed(ch.changed)}`); return { steps, next }; }
+    if (sig !== sj.hub && pend) { step('shared', false, `the shared design system changed since the last compare (by ${ch.by})`, dsCmd, `${hubChangedMessage(ch.by)} (the review page would refuse the Submit)`); return { steps, next }; }
+    const n = (g) => (sj.items || []).filter((i) => i.group === g).length;
+    const counts = `${n('same')} same, ${n('new')} new, ${n('diff')} different`;
+    const left = `${plural(cnt.decide, 'item', 'items')} to decide, ${cnt.confirm} to confirm`;
+    if (!step('shared', !pend, pend ? `${left} (${counts})${saved ? '' : ', not submitted yet'}` : `${counts}: ${cnt.decide || cnt.confirm ? left : 'all decided'}${sig !== sj.hub ? `; the shared design system changed since (by ${ch.by}): nothing this app uses` : ''}`,
+      tool('answer.mjs', `${proj} --shared`), `${left} (${counts}): choose on the review page and Submit${saved ? '' : ' once (Submit registers this app in the shared design system; the defaults are enough)'}, then run what next.mjs prints`)) return { steps, next };
+  }
 
   if (p.components === false) step('components', true, 'off ("components": false in the project): the screens go to Figma as plain layers');
   else {
@@ -258,7 +405,7 @@ export function nextSteps(p) {
   const idsArg = ` --ids ${q(idsDir)}`;
   const themes = Object.entries(p.themes || {});
   // every plan command next.mjs prints (plain, a rebuild, --force) carries the same page, ID folder, components and themes
-  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${p.figma.route === 'courier' ? ' --batch-kb 400' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
+  const planArgs = `plan --ds ${q(p.out)} --out ${q(F)}${p.figma.page ? ` --page ${q(p.figma.page)}` : ''}${p.figma.cmpPage ? ` --cmp-page ${q(p.figma.cmpPage)}` : ''}${idsArg}${p.components === false ? ' --no-components' : ''}${p.figma.route === 'courier' ? ' --batch-kb 400' : ''}${themes.map(([n, f]) => ` --theme ${q(`${n}=${f}`)}`).join('')}`;
   const planCmd = fig(planArgs);
   if (!st) { step('figma-plan', false, 'not planned yet', planCmd, 'split the design system into Figma batches'); return { steps, next }; }
   // state.json is rewritten by plan and by every ingest: older than the ds report = planned before the last ds run
@@ -384,7 +531,9 @@ export function nextSteps(p) {
   }
   if (block) { step('export', false, `not ready: ${block.why}`, null, `export would refuse: ${block.why}`); return { steps, next }; }
   const dd = join(FD, 'export', 'design-data.json');
-  const inputs2 = [join(FD, 'state.json'), ...filesIn(idsDir, /\.json$/), ...filesIn(FD, /^(hand-.+\.json|shot-.+\.png)$/)];
+  // plan 11: export also reads tokens.json (export/tokens.json, ds.hash) and the allowlist (node tol)
+  const inputs2 = [join(FD, 'state.json'), ...filesIn(idsDir, /\.json$/), ...filesIn(FD, /^(hand-.+\.json|shot-.+\.png)$/),
+    ...(ctx.dsDir ? [join(ctx.dsDir, 'tokens.json')] : []), ...(p.allowlist && existsSync(p.allowlist) ? [p.allowlist] : [])];
   const fresh2 = existsSync(dd) && mtime(dd) >= Math.max(...inputs2.map(mtime));
   step('export', fresh2, fresh2 ? `${dd} (${new Date(mtime(dd)).toLocaleString()})` : existsSync(dd) ? 'out of date' : 'not exported yet',
     tool('export.mjs', proj), 'write design-data.json and the numbered screen images (the images need Playwright)');

@@ -1,6 +1,6 @@
 ---
-description: Ai sửa từng ô của một sheet, lúc nào (lọc theo chữ trong ô)
-argument-hint: "\"<tài liệu>\" \"<sheet>\" [chữ cần tìm]"
+description: Who last changed each cell of a sheet, and when (filter by text in the cell)
+argument-hint: "\"<document>\" \"<sheet>\" [text]"
 ---
 
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/docs.py" blame $ARGUMENTS` (Windows: `py -3` instead of `python3`, or

@@ -1,5 +1,5 @@
 ---
-description: Mirror tài liệu (REQ/BD/DD) có đang cũ so với GitLab / SharePoint không, và ai vừa sửa gì
+description: Is my copy of the document mirror (REQ/BD/DD) behind the shared mirror or SharePoint, and who changed what last
 ---
 
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/docs.py" status` (Windows: `py -3` instead of `python3`, or `python` if

@@ -9,8 +9,9 @@ Team commands (work on the mirror, no Microsoft account needed):
   docs baseline <name> [message]      tag the current state (e.g. REQ-v1.2-approved)
 
 Sync operator (needs the Microsoft login):
-  docs setup [--client-id ID --tenant TENANT --folder LINK | --local FOLDER] [--mirror DIR] [--remote GIT_URL]
-                                      write docsync.json here (asks for what is missing), sign in, check the folder
+  docs init [--client-id ID --tenant TENANT --folder LINK | --local FOLDER] [--mirror DIR] [--remote GIT_URL]
+                                      set up a project A to Z: writes docsync.json here (never overwrites), signs in,
+                                      checks folder / mirror / push, and says what is next. Run again any time.
   docs sync [--watch SECONDS] [--open] [--push]   fetch new versions -> convert -> commit;
                                       --open: open the new change report(s) in the browser
                                       --push: push the mirror to its git remote (GitLab) afterwards
@@ -353,67 +354,113 @@ def cmd_baseline(name: str, *msg: str) -> None:
 
 
 # ------------------------------------------------------------------ low level
-SETUP_FLAGS = {"--client-id": "client_id", "--tenant": "authority", "--folder": "folder", "--local": "local",
-               "--mirror": "mirror"}
+INIT_FLAGS = {"--client-id": "client_id", "--tenant": "authority", "--folder": "folder", "--local": "local",
+              "--mirror": "mirror"}
 
 
-def cmd_setup(*args: str) -> None:
-    """Write docsync.json here (never over an existing one), then check every piece the sync needs."""
+def _step(ok: bool | None, text: str, todo: str = "") -> bool:
+    """One line of the init checklist: ✓ done, ✗ to do (with how), · not needed."""
+    mark = "✓" if ok else "·" if ok is None else "✗"
+    print(f"  {mark} {text}" + (f"\n      → {todo}" if todo and not ok else ""))
+    return bool(ok) or ok is None
+
+
+def cmd_init(*args: str) -> None:
+    """Set up docsync for a project, A to Z, and show what is done and what is next. Safe to run again:
+    it never overwrites docsync.json. A team member (inside a mirror clone) has nothing to set up."""
     import shutil
+    from .settings import find_mirror
     vals: dict[str, str] = {}
     it = iter(args)
     for a in it:
-        if a not in SETUP_FLAGS and a != "--remote":
-            sys.exit(f"setup: unknown option {a}. Options: {', '.join([*SETUP_FLAGS, '--remote'])}")
+        if a not in INIT_FLAGS and a != "--remote":
+            sys.exit(f"init: unknown option {a}. Options: {', '.join([*INIT_FLAGS, '--remote'])}")
         v = next(it, None)
         if v is None:
-            sys.exit(f"setup: {a} needs a value")
-        vals[SETUP_FLAGS.get(a, "remote")] = v
+            sys.exit(f"init: {a} needs a value")
+        vals[INIT_FLAGS.get(a, "remote")] = v
     remote = vals.pop("remote", None)
     target = Path(os.environ.get("DOCSYNC_CONFIG") or Path.cwd() / "docsync.json").expanduser()
-    if target.exists():
-        print(f"✓ {target} exists: kept as it is (edit it by hand to change it).")
-    else:
+    clone = find_mirror()
+    if clone and not target.exists() and not vals:
+        print(f"This folder is a docsync mirror ({clone}): you are a reader, nothing to set up.\n"
+              "Ask about the documents, or run: docs status   (git pull when it says the copy is behind)")
+        return
+    print("docsync init — set up the sync of a project's Excel documents (the operator, once per project)\n")
+    if not target.exists():
         if sys.stdin.isatty() and not ({"client_id", "folder"} <= vals.keys() or "local" in vals):
-            print("Values from IT (Enter to skip: you can still use a local folder):")
+            print("From IT (the app registered for docsync in the company tenant). Enter to skip if not yet:")
             for key, q in (("client_id", "  Application (client) ID: "), ("authority", "  Directory (tenant) ID: "),
                            ("folder", "  SharePoint folder link: ")):
                 if key not in vals and (ans := input(q).strip()):
                     vals[key] = ans
-            if "folder" not in vals and "local" not in vals and (ans := input("  Local folder instead: ").strip()):
+            if "folder" not in vals and "local" not in vals and \
+                    (ans := input("  No IT app yet: folder with the Excel files on this machine: ").strip()):
                 vals["local"] = ans
+            if remote is None and (ans := input("  Git URL of the mirror repo (Enter: later): ").strip()):
+                remote = ans
         if "client_id" in vals:
             vals.setdefault("authority", "organizations")
-        if not ({"client_id", "folder"} <= vals.keys() or "local" in vals):
-            sys.exit("setup: give --client-id, --tenant and --folder (from IT), or --local <folder>")
-        vals.setdefault("mirror", "mirror")
-        target.write_text(json.dumps(vals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"✓ wrote {target}")
+        if {"client_id", "folder"} <= vals.keys() or "local" in vals:
+            vals.setdefault("mirror", "mirror")
+            target.write_text(json.dumps(vals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(f"  wrote {target}\n")
     os.environ["DOCSYNC_CONFIG"] = str(target.resolve())
-    ok = True
-    for tool in ("git",):
-        if not shutil.which(tool):
-            print(f"✗ {tool} not found: install it first"); ok = False
-    if sys.version_info < (3, 10):
-        print("✗ Python 3.10+ needed"); ok = False
+    from .settings import raw_config
+    raw = raw_config()
+    done = True
+    print("Checklist:")
+    done &= _step(bool(shutil.which("git")), "git installed", "install git")
+    done &= _step(sys.version_info >= (3, 10), "Python 3.10+", "install Python 3.10 or newer")
+    done &= _step(target.exists(), f"settings: {target}",
+                  "ask IT for an app (see 'What to ask IT' in the plugin README), then: "
+                  "docs init --client-id <ID> --tenant <tenant ID> --folder \"<SharePoint folder link>\"\n"
+                  "        or, until then: docs init --local <folder with the Excel files>")
+    if not target.exists():
+        print("\nNext: the ✗ line above.")
+        sys.exit(1)
     from .mirror import git, init
     cfg = config()
-    init(cfg["mirror"])
-    print(f"✓ mirror: {cfg['mirror']}")
-    if remote and not git(cfg["mirror"], "remote", check=False).split():
-        git(cfg["mirror"], "remote", "add", "origin", remote)
-        print(f"✓ mirror remote: {remote}")
+    repo = cfg["mirror"]
+    init(repo)
+    if cfg.get("client_id"):
+        try:
+            from .graph import Graph
+            g = Graph()                                   # first time: prints the device-login message
+            who = g.me().get("displayName")
+            n = len(g.list_files(cfg["folder"]))
+            done &= _step(n > 0, f"SharePoint: signed in as {who}, {n} Excel file(s) in the folder",
+                          "check the folder link in docsync.json and that this account can open it")
+        except SystemExit as e:
+            done &= _step(False, "SharePoint sign-in", str(e))
+    else:
+        _step(None, "SharePoint: no IT app yet (local folder mode)")
     if cfg.get("local"):
         from .local import list_files
-        print(f"✓ local folder: {len(list_files(cfg['local']))} Excel file(s) in {cfg['local']}")
-    if cfg.get("client_id"):
-        from .graph import Graph
-        g = Graph()                                   # first time: prints the device-login message
-        print(f"✓ signed in as: {g.me().get('displayName')}")
-        print(f"✓ SharePoint folder: {len(g.list_files(cfg['folder']))} Excel file(s)")
-    if not ok:
+        n = len(list_files(Path(cfg["local"]))) if Path(cfg["local"]).is_dir() else 0
+        done &= _step(n > 0, f"local folder: {n} Excel file(s) in {cfg['local']}",
+                      "download the Excel files there (from the file list: select → Download), same sub-folders")
+    if remote and not git(repo, "remote", check=False).split():
+        git(repo, "remote", "add", "origin", remote)
+    url = git(repo, "remote", "get-url", "origin", check=False).strip()
+    done &= _step(bool(url), f"mirror: {repo}" + (f" → {url}" if url else ""),
+                  "create an empty repo for the mirror (team: read access only), then "
+                  "docs init --remote <git url>")
+    if url:
+        reach = subprocess.run(["git", "-C", str(repo), "ls-remote", "-q", "origin"], capture_output=True, text=True)
+        done &= _step(reach.returncode == 0, "mirror repo reachable",
+                      "add this machine's SSH key to the mirror repo as a deploy key WITH write access "
+                      "(or set core.sshCommand of the mirror to use that key): " + reach.stderr.strip()[:120])
+    versions = len(git(repo, "log", "--format=%H", "--", "*/source.xlsx", check=False).split())
+    done &= _step(versions > 0, f"first sync: {versions} version(s) in the mirror", "docs sync --open")
+    if url and versions:
+        ahead = git(repo, "rev-list", "--count", "@{u}..HEAD", check=False).strip()
+        done &= _step(ahead == "0", "mirror pushed", "docs sync --push   (protect main: only the deploy key pushes)")
+    _step(None, "scheduled sync (optional): a CI runner, see 'Scheduled sync' in the plugin README")
+    if not done:
+        print("\nNext: the first ✗ line above, then run docs init again.")
         sys.exit(1)
-    print("Next: docs sync --open   (then add --push once the mirror has its GitLab remote)")
+    print("\nAll set. Team members: clone the mirror, open Claude Code in it, ask.")
 
 
 def cmd_whoami() -> None:
@@ -454,7 +501,7 @@ def cmd_diff(old: str, new: str) -> None:
     print(diff_files(Path(old), Path(new)))
 
 
-COMMANDS = {"setup": cmd_setup, "sync": cmd_sync, "status": cmd_status, "changes": cmd_changes, "blame": cmd_blame,
+COMMANDS = {"init": cmd_init, "sync": cmd_sync, "status": cmd_status, "changes": cmd_changes, "blame": cmd_blame,
             "open": cmd_open, "view": cmd_view, "report": cmd_report,
             "baseline": cmd_baseline, "whoami": cmd_whoami, "ls": cmd_ls, "versions": cmd_versions,
             "logout": cmd_logout, "convert": cmd_convert, "diff": cmd_diff}

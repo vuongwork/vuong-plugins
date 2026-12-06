@@ -6,7 +6,7 @@ description: Read and follow Excel design documents (REQ / BD / DD) kept on Shar
 # vuong-docsync
 
 `$DOCS` = `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/docs.py"` (Windows: `py -3` instead of `python3`; `python` if there is no `py`).
-The first run creates a private venv `~/.vuong-docsync/venv` (msal, requests, openpyxl, lxml; needs pypi.org). Nothing is installed into the user's Python.
+The first run creates a private venv `~/.vuong-docsync/venv` (msal, requests, openpyxl, lxml, pypdfium2; needs pypi.org). Nothing is installed into the user's Python.
 Answer in the user's language.
 
 ## 1. Find the mirror

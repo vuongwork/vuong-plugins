@@ -28,7 +28,7 @@ from lxml import etree
 from openpyxl.cell.rich_text import CellRichText
 
 from .numfmt import display as numfmt_display
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 warnings.filterwarnings("ignore", module="openpyxl")
 
@@ -464,7 +464,10 @@ def raw_drawing_count(z, sheet_part) -> int:
 
 
 # ---------------------------------------------------------------- main
-def convert(xlsx: Path, dest: Path) -> list[Sheet]:
+def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Sheet]:
+    """render_pdf: the same version rendered by SharePoint; charts / SmartArt get a picture cut from it."""
+    from .pdfcrop import Cutter
+    cutter = Cutter(render_pdf)
     wb = openpyxl.load_workbook(xlsx, rich_text=True)    # formulas + rich text runs
     wbv = openpyxl.load_workbook(xlsx, data_only=True)   # cached values
     z = zipfile.ZipFile(xlsx)
@@ -595,8 +598,14 @@ def convert(xlsx: Path, dest: Path) -> list[Sheet]:
             sh.warnings.append(f"cell mismatch: missing={sorted(missing)[:20]} extra={sorted(extra)[:20]}")
         if raw_dr != len(sh.drawings):
             sh.warnings.append(f"drawing mismatch: raw={raw_dr} out={len(sh.drawings)}")
-        for d in sh.drawings:
-            if d.kind == "chart":
+        for n, d in enumerate(sh.drawings):
+            if d.kind == "chart" and cutter.doc and (png := _cut_anchor(cutter, ws, d.anchor)):
+                rel = f"assets/pdf-{safe_name(ws.title)}-{n}.png"
+                (dest / "assets").mkdir(parents=True, exist_ok=True)
+                (dest / rel).write_bytes(png)
+                d.text, d.extra = "picture cut from render.pdf (as SharePoint renders it); its data is not text", rel
+                sh.warnings.append(f"chart as a picture only: {d.name} at {d.anchor}")
+            elif d.kind == "chart":
                 sh.warnings.append(f"not converted: {d.name} at {d.anchor}")
             if d.kind == "connector" and "'-'" in d.extra:
                 sh.warnings.append(f"connector {d.name} not attached to shapes: arrow meaning only visible in rendered page")
@@ -605,6 +614,15 @@ def convert(xlsx: Path, dest: Path) -> list[Sheet]:
 
     _write_coverage(sheets, xlsx, dest, z)
     return sheets
+
+
+def _cut_anchor(cutter, ws, anchor: str) -> bytes | None:
+    """'E2:M16' -> picture of that range in render.pdf (to the top-left of the end cell, as anchored)."""
+    m = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", anchor)
+    if not m:
+        return None
+    c1, r1, c2, r2 = column_index_from_string(m[1]), int(m[2]), column_index_from_string(m[3]), int(m[4])
+    return cutter.cut(ws, (c1 - 1, r1 - 1, 0, 0), (c2 - 1, r2 - 1, 0, 0))
 
 
 def _note(comment) -> str:
@@ -729,7 +747,7 @@ def _write_sheet(sh: Sheet, dest: Path) -> None:
     if sh.drawings:
         md += ["", "## Drawings", ""]
         for d in sh.drawings:
-            target = f"![{d.name}]({'../' + d.extra})" if d.kind == "picture" and d.extra.startswith("assets/") else d.extra
+            target = f"![{d.name}]({'../' + d.extra})" if d.kind in ("picture", "chart") and d.extra.startswith("assets/") else d.extra
             md.append(f"- **{d.kind}** `{d.name}` at {d.anchor}: {d.text} {target}".rstrip())
     (dest / "view" / f"{fn}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 

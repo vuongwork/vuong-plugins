@@ -100,10 +100,11 @@ def _commit_version(repo: Path, doc: str, xlsx: Path, meta: dict, source_url: st
         prev_copy = repo / ".git" / "docsync_prev.xlsx"
         prev_copy.write_bytes(blob.stdout)
 
-    sheets = convert(xlsx, doc_dir)
-    shutil.copy(xlsx, doc_dir / "source.xlsx")
     if render_pdf:
+        doc_dir.mkdir(parents=True, exist_ok=True)
         (doc_dir / "render.pdf").write_bytes(render_pdf)
+    sheets = convert(xlsx, doc_dir, doc_dir / "render.pdf" if render_pdf else None)
+    shutil.copy(xlsx, doc_dir / "source.xlsx")
     warn = sum(len(s.warnings) for s in sheets)
     coverage_head = (doc_dir / "_coverage.txt").read_text(encoding="utf-8").splitlines()[3]
 
@@ -117,7 +118,8 @@ def _commit_version(repo: Path, doc: str, xlsx: Path, meta: dict, source_url: st
                           {"author": author, "when": when.replace("T", " ").rstrip("Z") + " UTC",
                            "version": vid, "url": source_url, "file": "source.xlsx",
                            "warnings": meta.get("warnings", [])},
-                          precomputed=(sa, sb) if prev_copy else None)
+                          precomputed=(sa, sb) if prev_copy else None,
+                          render_pdf=doc_dir / "render.pdf" if render_pdf else None)
     (doc_dir / "CHANGES.html").write_text(report, encoding="utf-8")
     if prev_copy:
         prev_copy.unlink()

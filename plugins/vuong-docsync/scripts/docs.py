@@ -1,7 +1,7 @@
 """Run docsync from the plugin:   python3 docs.py <command> [args]      (Windows: py -3 docs.py ...)
 
 The first run makes a private venv, so nothing goes into the user's own Python:
-  ~/.vuong-docsync/venv  (or $VUONG_DOCSYNC_HOME/venv)  with msal, requests, openpyxl, lxml
+  ~/.vuong-docsync/venv  (or $VUONG_DOCSYNC_HOME/venv)  with msal, requests, openpyxl, lxml, pypdfium2
   hosts: pypi.org, files.pythonhosted.org. Later runs reuse it.
 The docsync code itself is the copy in docsync/ next to this file (made by tools/build_plugin.py).
 """
@@ -11,12 +11,12 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEPS = ["msal>=1.24", "requests>=2.31", "openpyxl>=3.1", "lxml>=5.0"]
+DEPS = ["msal>=1.24", "requests>=2.31", "openpyxl>=3.1", "lxml>=5.0", "pypdfium2>=4.20"]
 
 
 def _have_deps() -> bool:
     try:
-        import lxml, msal, openpyxl, requests  # noqa: F401,E401
+        import lxml, msal, openpyxl, pypdfium2, requests  # noqa: F401,E401
         return True
     except ImportError:
         return False
@@ -36,7 +36,7 @@ def main() -> None:
             home = Path(os.environ.get("VUONG_DOCSYNC_HOME") or Path.home() / ".vuong-docsync")
             py = _venv_python(home / "venv")
             if not py.exists():
-                print(f"docsync: first run, installing msal, requests, openpyxl, lxml into {home / 'venv'} ...",
+                print(f"docsync: first run, installing msal, requests, openpyxl, lxml, pypdfium2 into {home / 'venv'} ...",
                       file=sys.stderr, flush=True)
                 import venv
                 venv.create(home / "venv", with_pip=True)

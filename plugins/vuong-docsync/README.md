@@ -72,7 +72,7 @@ Once it runs on a schedule, only that machine pushes the mirror.
 **Short commands** (like `scripts` in `package.json`): add `"scripts": { "up": "sync --open --push" }` to `docsync.json`, then `docs up`.
 
 ## Requirements
-- **Python 3.10+** and **git**. The first run creates a private venv `~/.vuong-docsync/venv` with `msal`, `requests`, `openpyxl`, `lxml` from pypi.org.
+- **Python 3.10+** and **git**. The first run creates a private venv `~/.vuong-docsync/venv` with `msal`, `requests`, `openpyxl`, `lxml`, `pypdfium2` from pypi.org (an older venv gets `pypdfium2` added on its next run).
 - Team members: read access to the mirror repo. Operator: the IT app, or the local folder mode.
 - Run for real on Linux. Windows and macOS not tested yet; please report problems in [Issues](https://github.com/vuongwork/vuong-plugins/issues).
 
@@ -81,7 +81,7 @@ Once it runs on a schedule, only that machine pushes the mirror.
 
 ## Limits
 - The change report is in Vietnamese for now.
-- Charts, SmartArt and OLE objects are not drawn in the report: a box says "open the original".
+- Charts and SmartArt: shown as a picture cut from `render.pdf` (the version as SharePoint renders it), in the report and in `view/` for the AI; the chart's settings are not compared, its data is (it lives in cells). Without a PDF (local folder mode) a box says "open the original". A chart split over two printed pages shows the larger part.
 - Rows are paired by an ID column when the table has one, else by likeness. A pair made on likeness alone and below 70% is flagged "check" in the report.
 - SharePoint: tested for real with a personal OneDrive; with a company SharePoint, only the folder-link reading was tested (offline).
 

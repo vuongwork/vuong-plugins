@@ -39,6 +39,7 @@ class _Ctx:
         self.z, self.rels = z, rels
         self.palette = theme_palette(z)
         self.gaps: Counter = Counter()
+        self.picture: str | None = None    # data URI cut from render.pdf for the current anchor
 
     # ------------------------------------------------------------ colour
     def color(self, el) -> str | None:
@@ -192,6 +193,9 @@ class _Ctx:
                         kx = _q(src, "xdr:grpSpPr/a:xfrm")
                 kids.append(self.obj(k, _child_box(kx, ch)))
             return f'<div class="dg" style="{box}">{"".join(kids)}</div>'
+        if tag == "graphicFrame" and self.picture:
+            return (f'<img class="dpdf" style="{box}object-fit:fill" src="{self.picture}" '
+                    f'alt="biểu đồ" title="Ảnh cắt từ bản PDF SharePoint xuất (render.pdf)">')
         if tag == "graphicFrame":
             self.gaps["biểu đồ / SmartArt"] += 1
             return f'<div class="dx" style="{box}"><span>Biểu đồ — mở file gốc để xem</span></div>'
@@ -286,8 +290,9 @@ def _cell_pos(p) -> tuple[int, int, int, int]:
             int(p.find("xdr:colOff", NS).text), int(p.find("xdr:rowOff", NS).text))
 
 
-def sheet_drawings(z, sheet_part) -> tuple[str, Counter, tuple[int, int]]:
-    """-> (html of the drawing layer, gaps, (max row, max col) reached, 1-based)."""
+def sheet_drawings(z, sheet_part, cut=None) -> tuple[str, Counter, tuple[int, int]]:
+    """-> (html of the drawing layer, gaps, (max row, max col) reached, 1-based).
+    cut(from, to, ext) -> data URI or None: a picture of a chart / SmartArt from render.pdf (pdfcrop)."""
     out, gaps, reach = [], Counter(), (0, 0)
     srels = _rels(z, sheet_part)
     root = etree.fromstring(z.read(sheet_part))
@@ -302,6 +307,7 @@ def sheet_drawings(z, sheet_part) -> tuple[str, Counter, tuple[int, int]]:
             kind = etree.QName(anc).localname
             if kind not in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"):
                 continue
+            ctx.picture = None
             if kind == "absoluteAnchor":
                 pos, ext = _q(anc, "xdr:pos"), _q(anc, "xdr:ext")
                 a = f'data-abs="{int(pos.get("x")) / EMU_PX:.1f},{int(pos.get("y")) / EMU_PX:.1f},' \
@@ -311,9 +317,13 @@ def sheet_drawings(z, sheet_part) -> tuple[str, Counter, tuple[int, int]]:
                 if kind == "twoCellAnchor":
                     t = _cell_pos(_q(anc, "xdr:to"))
                     a = f'data-a="{",".join(map(str, f + t))}"'
+                    if cut and _q(anc, "xdr:graphicFrame") is not None:
+                        ctx.picture = cut(f, t, None)
                     reach = (max(reach[0], t[1] + 1), max(reach[1], t[0] + 1))
                 else:
                     ext = _q(anc, "xdr:ext")
+                    if cut and _q(anc, "xdr:graphicFrame") is not None:
+                        ctx.picture = cut(f, None, (int(ext.get("cx")), int(ext.get("cy"))))
                     a = f'data-a="{",".join(map(str, f))}" data-wh="{int(ext.get("cx")) / EMU_PX:.1f},{int(ext.get("cy")) / EMU_PX:.1f}"'
                     reach = (max(reach[0], f[1] + 1), max(reach[1], f[0] + 1))
             for el in anc:

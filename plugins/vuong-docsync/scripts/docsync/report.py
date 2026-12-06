@@ -20,6 +20,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter, range_bo
 
 from .convert import StyleReader, _rich_images, _sheet_parts, cell_images, column_labels
 from .drawing_html import sheet_drawings
+from .pdfcrop import Cutter
 from .diff import NONE, _split_style, alignment, compare, moved_aware_changes
 from .numfmt import display as numfmt_display
 
@@ -839,8 +840,10 @@ if(H.has('z')) setZoom(+H.get('z'));
 
 
 def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict | None = None,
-                 precomputed: tuple | None = None) -> str:
+                 precomputed: tuple | None = None, render_pdf: Path | None = None) -> str:
+    """render_pdf: the version as SharePoint renders it; charts / SmartArt are shown cut from it."""
     meta = meta or {}
+    cutter = Cutter(render_pdf)
     if precomputed is not None:
         sa, sb = precomputed
     elif old_xlsx is not None:
@@ -899,7 +902,8 @@ def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict |
                    + ('<i class="dot"></i>' if items else "")
                    + f'<span class="nm">{esc(ws.title)}</span>'
                    + (f'<span class="c">{len(items)}</span>' if items else "") + "</div>")
-        drawings, gaps, reach = sheet_drawings(zx, parts[ws.title]) if ws.title in parts else ("", {}, (0, 0))
+        cut = (lambda f, t, ext, ws=ws: cutter.data_uri(ws, f, t, ext)) if cutter.doc else None
+        drawings, gaps, reach = sheet_drawings(zx, parts[ws.title], cut) if ws.title in parts else ("", {}, (0, 0))
         cf = sum(len(r.rules) for r in ws.conditional_formatting)
         if cf:
             gaps["định dạng có điều kiện"] = cf

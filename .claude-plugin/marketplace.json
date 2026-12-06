@@ -35,6 +35,11 @@
       "name": "vuong-design",
       "source": "./plugins/vuong-design",
       "description": "HTML tĩnh → design system → Figma có biến, component, ID; kiểm tra từng node"
+    },
+    {
+      "name": "vuong-docsync",
+      "source": "./plugins/vuong-docsync",
+      "description": "Excel design documents (REQ/BD/DD) on SharePoint → read-only git mirror: one commit per version, cell-level diff and blame, Excel-like visual report, text for AI"
     }
   ]
 }

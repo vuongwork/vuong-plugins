@@ -1,0 +1,14 @@
+{
+  "name": "vuong-docsync",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/vuongwork/vuong-plugins/tree/main/plugins/vuong-docsync",
+  "repository": "https://github.com/vuongwork/vuong-plugins",
+  "documentationUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-docsync/README.md",
+  "supportUrl": "https://github.com/vuongwork/vuong-plugins/issues",
+  "privacyPolicyUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-docsync/PRIVACY.md",
+  "description": "Tài liệu thiết kế Excel (REQ/BD/DD) trên SharePoint → mirror git chỉ đọc: mỗi version một commit, đổi theo từng ô, ai sửa ô nào, báo cáo trực quan như Excel, text cho AI đọc.",
+  "author": {
+    "name": "vuongwork", "email": "vuongpq.work@gmail.com"
+  }
+}

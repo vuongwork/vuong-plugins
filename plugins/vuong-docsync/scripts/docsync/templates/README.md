@@ -36,6 +36,9 @@ M (Initial Mode › State): Active     two-row header: group › column
 tab colour: #FFFF00                  (under Rules) colour of the sheet tab
 ! format +fill:#FFD966  on B5:B25    (CHANGES.md, "formatting only") fill added on those cells
 ! moved from row 7                  (CHANGES.md) the row was cut from old row 7 and pasted here
+! table sorted by C (Item) (39 rows moved)   the rows were reordered (Data > Sort); real edits listed apart
+! A renumbered on A13:A42           a numbering column (1, 2, 3 ...) renumbered after an insert / delete
+? paired with old row 10 on likeness only (62%): check   no ID column told which row this is: check it
 ```
 
 ## Commands

@@ -77,12 +77,12 @@ Once it runs on a schedule, only that machine pushes the mirror.
 - Run for real on Linux. Windows and macOS not tested yet; please report problems in [Issues](https://github.com/vuongwork/vuong-plugins/issues).
 
 ## Tests
-20 automated tests (`unittest`) in the tool's repo: local folder mode, row matching (scenarios with known answers: inserted / deleted / moved / sorted rows, renumbered `No.` column), converter, HTML report. On real data, the local folder mode gives the same result as fetching through Microsoft Graph.
+26 automated tests (`unittest`) in the tool's repo: a whole folder synced round after round (sub-folders, edits, a sort, inserts, a re-download, a rename, a new file; known answers per document), local folder mode, row matching (19 scenarios with known answers: inserted / deleted / moved / shuffled rows, tables sorted with and without an ID column, renumbered `No.` column; all pass at 100%), converter, HTML report. On real data, the local folder mode gives the same result as fetching through Microsoft Graph.
 
 ## Limits
 - The change report is in Vietnamese for now.
 - Charts, SmartArt and OLE objects are not drawn in the report: a box says "open the original".
-- A table sorted as a whole (Data → Sort): about 80% of the rows are paired; the others show as removed + added, no change is lost.
+- Rows are paired by an ID column when the table has one, else by likeness. A pair made on likeness alone and below 70% is flagged "check" in the report.
 - SharePoint: tested for real with a personal OneDrive; with a company SharePoint, only the folder-link reading was tested (offline).
 
 `scripts/docsync/` is a copy of the tool's `docsync` package, made by `tools/build_plugin.py`. Do not edit by hand.

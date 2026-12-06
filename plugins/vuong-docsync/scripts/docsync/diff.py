@@ -139,8 +139,49 @@ def _key_of(r: Row, key: str | None) -> str | None:
     return next((_split_style(c.text)[0].strip() for c in r.cells if _base(c.col) == key), None) or None
 
 
-def _match(a: Row, b: Row, ignore: frozenset = frozenset(), key: str | None = None) -> float:
-    """How likely b is the same row as a, edited. The same value in the key column: the same row."""
+class Anchors(dict):
+    """old row -> new row, with .new = the anchored new rows."""
+    @property
+    def new(self) -> set[int]:
+        if getattr(self, "_new", None) is None or len(self._new) != len(self):
+            self._new = set(self.values())
+        return self._new
+
+
+def anchors(old: Sheet, new: Sheet, ignore: frozenset = frozenset(), key: str | None = None) -> Anchors:
+    """Rows that can only be one another, wherever they are (old row -> new row): the same key value, or
+    the same text (counters aside) found once in each version. A sorted table keeps them all; a row
+    anchored elsewhere is never paired with another row by likeness."""
+    def unique(sh: Sheet, f) -> dict[str, int]:
+        seen: dict[str, list[int]] = {}
+        for r in sh.rows:
+            k = f(r)
+            if k:
+                seen.setdefault(k, []).append(r.number)
+        return {k: v[0] for k, v in seen.items() if len(v) == 1}
+    out = Anchors()
+    for f in ((lambda r: _key_of(r, key)), (lambda r: _key_line(r, ignore))):
+        a, b = unique(old, f), unique(new, f)
+        for k, o in a.items():
+            if k in b and o not in out:
+                out[o] = b[k]
+    taken: dict[int, int] = {}
+    for o, n in list(out.items()):          # two old rows anchored to one new row: keep neither
+        if n in taken:
+            out.pop(o); out.pop(taken[n], None)
+        taken[n] = o
+    return out
+
+
+def _match(a: Row, b: Row, ignore: frozenset = frozenset(), key: str | None = None,
+           fixed: Anchors | None = None) -> float:
+    """How likely b is the same row as a, edited. The same value in the key column: the same row.
+    A row anchored to another row (anchors) is not this one."""
+    if fixed:
+        if a.number in fixed:
+            return 1.0 if fixed[a.number] == b.number else 0.0
+        if b.number in fixed.new:
+            return 0.0
     ka = _key_of(a, key)
     if ka is not None and ka == _key_of(b, key):
         return 1.0
@@ -159,13 +200,13 @@ def _match(a: Row, b: Row, ignore: frozenset = frozenset(), key: str | None = No
 
 
 def _pair_block(olds: list[Row], news: list[Row], ignore: frozenset = frozenset(),
-                key: str | None = None) -> list[Event]:
+                key: str | None = None, fixed: Anchors | None = None) -> list[Event]:
     """Pair the rows of one changed block, keeping their order, so that the pairs are as alike as
     possible in total (a deleted row does not shift every pair below it by one)."""
     n, m = len(olds), len(news)
     if n == 0 or m == 0 or n * m > _DP_LIMIT:
-        return _pair_greedy(olds, news, ignore, key)
-    sim = [[_match(a, b, ignore, key) for b in news] for a in olds]
+        return _pair_greedy(olds, news, ignore, key, fixed)
+    sim = [[_match(a, b, ignore, key, fixed) for b in news] for a in olds]
     best = [[0.0] * (m + 1) for _ in range(n + 1)]
     for i in range(n - 1, -1, -1):
         for j in range(m - 1, -1, -1):
@@ -191,13 +232,13 @@ def _pair_block(olds: list[Row], news: list[Row], ignore: frozenset = frozenset(
 
 
 def _pair_greedy(olds: list[Row], news: list[Row], ignore: frozenset = frozenset(),
-                 key: str | None = None) -> list[Event]:
+                 key: str | None = None, fixed: Anchors | None = None) -> list[Event]:
     out: list[Event] = []
     j = 0
     for ra in olds:
         best, best_k = 0.0, None
         for k in range(j, len(news)):
-            s = _match(ra, news[k], ignore, key)
+            s = _match(ra, news[k], ignore, key, fixed)
             if s > best:
                 best, best_k = s, k
         if best_k is not None and best >= MATCH:
@@ -278,12 +319,16 @@ def _render(events: list[Event], sheet: str, labels_old: dict | None = None,
     per sheet as A1 ranges, so content changes are not buried under fill changes."""
     labels_old, labels_new = labels_old or {}, labels_new or {}
     fmt: dict[str, list[tuple]] = {}
+    ren: dict[str, list[tuple]] = {}
     kept: list[Event] = []
     for e in events:
         if e.new is None:
             kept.append(e)
             continue
-        content = tuple(ch for ch in e.changes if not _is_format(ch))
+        for ch in e.changes:
+            if ch[0] == "renumber":
+                ren.setdefault(ch[1], []).append(_box(ch[1], e.new))
+        content = tuple(ch for ch in e.changes if not _is_format(ch) and ch[0] != "renumber")
         for ch in e.changes:
             if _is_format(ch):
                 delta, cols = _format_delta(ch)
@@ -292,6 +337,16 @@ def _render(events: list[Event], sheet: str, labels_old: dict | None = None,
             kept.append(Event(e.kind, e.old, e.new, content))
     events = kept
     out: list[str] = []
+    srt = [e for e in events if any(ch[0] == "sorted" for ch in e.changes)]
+    if srt:
+        _, col, order = next(ch for ch in srt[0].changes if ch[0] == "sorted")
+        nums = sorted(e.new for e in srt)
+        out.append(f"@@ {sheet} · rows {nums[0]}–{nums[-1]} (reordered) @@")
+        out.append(f"! table sorted by {labelled(col, labels_new.get(nums[0]))}"
+                   f"{', descending' if order == 'desc' else ''} ({len(srt)} rows moved)")
+        events = [Event(e.kind, e.old, e.new, tuple(ch for ch in e.changes if ch[0] != "sorted"))
+                  for e in events]
+        events = [e for e in events if e.changes]
     i = 0
     while i < len(events):
         grp = [events[i]]
@@ -320,9 +375,16 @@ def _render(events: list[Event], sheet: str, labels_old: dict | None = None,
                 out.append(f"! merge {ch[1]} → {ch[2]}")
             elif ch[0] == "move":
                 out.append(f"! moved from row {ch[1]}")
+            elif ch[0] == "sorted":
+                pass
+            elif ch[0] == "unsure":
+                out.append(f"? paired with old row {grp[0].old} on likeness only ({ch[1]}%): check")
             else:
                 out.append(f"! format {ch[2]}  on {ch[1]}")
         i += len(grp)
+    if ren:
+        out.append(f"@@ {sheet} · renumbered @@")
+        out += [f"! {col} renumbered on {_ranges(boxes)}" for col, boxes in ren.items()]
     if fmt:
         out.append(f"@@ {sheet} · formatting only @@")
         out += [f"! format {delta}  on {_ranges(boxes)}" for delta, boxes in fmt.items()]
@@ -363,6 +425,7 @@ def alignment(old: Sheet, new: Sheet) -> tuple[list[tuple[Event, int | None]], R
     3. a removed row and an added row elsewhere that are nearly the same are one row, moved."""
     ignore = counter_columns(old, new)
     key = key_column(old, new, ignore)
+    fixed = anchors(old, new, ignore, key)
     a = [_key_line(r, ignore) for r in old.rows]
     b = [_key_line(r, ignore) for r in new.rows]
     out: list[tuple[Event, int | None]] = []
@@ -376,14 +439,18 @@ def alignment(old: Sheet, new: Sheet) -> tuple[list[tuple[Event, int | None]], R
                 if ch:                                  # a counter cell renumbered: still reported
                     out.append((Event("~", ra.number, rb.number, ch), rb.number))
             continue
-        evs = _pair_block(old.rows[i1:i2], new.rows[j1:j2], ignore, key)
+        evs = _pair_block(old.rows[i1:i2], new.rows[j1:j2], ignore, key, fixed)
         after = new.rows[j2].number if j2 < len(new.rows) else None
         for k, e in enumerate(evs):
             anchor = e.new
             if e.kind == "-":
                 anchor = next((x.new for x in evs[k + 1:] if x.new is not None), after)
             out.append((e, anchor))
-    out, moved = _find_moves(out, {r.number: r for r in old.rows}, {r.number: r for r in new.rows}, ignore, key)
+    old_rows, new_rows = {r.number: r for r in old.rows}, {r.number: r for r in new.rows}
+    out, moved = _find_moves(out, old_rows, new_rows, ignore, key, fixed)
+    out = _mark_renumbered(out, ignore)
+    out = _mark_sorted(out, moved, old_rows, new_rows, ignore)
+    out = _mark_unsure(out, old_rows, new_rows, ignore, key, fixed)
     for e, _ in out:
         if e.kind == "~" and e.old not in moved:
             pairs[e.old] = e.new
@@ -391,16 +458,24 @@ def alignment(old: Sheet, new: Sheet) -> tuple[list[tuple[Event, int | None]], R
     return out, _row_mapper(pairs, deleted, moved)
 
 
-def _find_moves(events, old_rows, new_rows, ignore, key=None):
+def _find_moves(events, old_rows, new_rows, ignore, key=None, fixed=None):
     """Pair removed rows with added rows elsewhere (>= MOVE alike, best first): moved, maybe edited."""
     gone = [e for e, _ in events if e.kind == "-"]
     came = [e for e, _ in events if e.kind == "+"]
-    if not gone or not came or len(gone) * len(came) > _DP_LIMIT:
-        return events, {}
-    cand = sorted(((s, g.old, c.new) for g in gone for c in came
-                   if (s := _match(old_rows[g.old], new_rows[c.new], ignore, key)) >= MOVE), reverse=True)
     moved: dict[int, int] = {}
     used: set[int] = set()
+    came_set = {c.new for c in came}
+    for g in gone:                       # anchored rows first: no likeness needed, any table size
+        n = (fixed or {}).get(g.old)
+        if n in came_set and n not in used:
+            moved[g.old] = n
+            used.add(n)
+    gone = [g for g in gone if g.old not in moved]
+    came = [c for c in came if c.new not in used]
+    cand = []
+    if gone and came and len(gone) * len(came) <= _DP_LIMIT:
+        cand = sorted(((s, g.old, c.new) for g in gone for c in came
+                       if (s := _match(old_rows[g.old], new_rows[c.new], ignore, key, fixed)) >= MOVE), reverse=True)
     for _, o, n in cand:
         if o not in moved and n not in used:
             moved[o] = n
@@ -417,6 +492,109 @@ def _find_moves(events, old_rows, new_rows, ignore, key=None):
             e = Event("~", o, e.new, _changes(old_rows[o], new_rows[e.new]) + (("move", o, e.new),))
         out.append((e, anchor))
     return out, moved
+
+
+UNSURE = 0.7   # rows paired by likeness below this (no key, no anchor): flagged "check"
+
+
+def _num(t: str) -> bool:
+    return t != NONE and _split_style(t)[0].strip().rstrip(".").isdigit()
+
+
+def _mark_renumbered(events, ignore):
+    """A counter cell (No.) that only got a new number: ("renumber", col, old, new), listed once per
+    column instead of as an edit on every row below an insert."""
+    if not ignore:
+        return events
+    out = []
+    for e, anchor in events:
+        if e.kind == "~":
+            e = Event(e.kind, e.old, e.new, tuple(
+                ("renumber",) + ch[1:] if ch[0] == "cell" and _base(ch[1]) in ignore and _num(ch[2]) and _num(ch[3])
+                else ch for ch in e.changes))
+        out.append((e, anchor))
+    return out
+
+
+def _likeness(a: Row, b: Row, ignore: frozenset) -> float:
+    """Text likeness of two rows, formatting aside, counters aside: what a reader would call 'the same'."""
+    def vals(r):
+        return "\x1f".join(_split_style(c.text)[0] for c in r.cells if _base(c.col) not in ignore)
+    return difflib.SequenceMatcher(None, vals(a), vals(b), autojunk=False).ratio()
+
+
+def _mark_unsure(events, old_rows, new_rows, ignore, key, fixed):
+    """A pair made on likeness alone, and not much of it: ("unsure", percent), for a person to check."""
+    out = []
+    for e, anchor in events:
+        if e.kind == "~" and e.old not in fixed and any(ch[0] == "cell" for ch in e.changes):
+            a, b = old_rows[e.old], new_rows[e.new]
+            ka = _key_of(a, key)
+            blank = not _cells(a, ignore) or not _cells(b, ignore)   # a numbered empty row filled in: in place
+            if not blank and not (ka is not None and ka == _key_of(b, key)):
+                s = _likeness(a, b, ignore)
+                if s < UNSURE:
+                    e = Event(e.kind, e.old, e.new, e.changes + (("unsure", round(s * 100)),))
+        out.append((e, anchor))
+    return out
+
+
+SORT_MIN = 5   # fewer moved rows: listed one by one, not as a sort
+
+
+def _sort_order(vals: list[str]) -> str | None:
+    """'asc' / 'desc' if the values are in order (as numbers, or as text, case ignored or not)."""
+    if len(set(vals)) < 2:
+        return None
+    keys = [vals, [v.casefold() for v in vals]]
+    try:
+        keys.insert(0, [float(v.replace(",", "")) for v in vals])
+    except ValueError:
+        pass
+    for k in keys:
+        if all(x <= y for x, y in zip(k, k[1:])):
+            return "asc"
+        if all(x >= y for x, y in zip(k, k[1:])):
+            return "desc"
+    return None
+
+
+def sort_column(rows: list[Row], ignore: frozenset = frozenset()) -> tuple[str, str] | None:
+    """(column, 'asc' / 'desc'): the leftmost column the rows are now in order of, if any."""
+    vals: dict[str, list[str]] = {}
+    for r in rows:
+        for c in r.cells:
+            v = _split_style(c.text)[0].strip()
+            if v and v != "∅" and _base(c.col) not in ignore:
+                vals.setdefault(_base(c.col), []).append(v)
+    for col in sorted(vals, key=_col_key):
+        if len(vals[col]) >= 0.8 * len(rows) and (order := _sort_order(vals[col])):
+            return col, order
+    return None
+
+
+def _mark_sorted(events, moved, old_rows, new_rows, ignore):
+    """Many rows moved and the table now in order of one column: a sort (Data > Sort). Each moved row
+    gets ("sorted", column, order) in place of its own ("move", ...) and its renumbered counter cells,
+    so the change reads as one sort, plus the real edits."""
+    if len(moved) < SORT_MIN:
+        return events
+    lo, hi = min(moved.values()), max(moved.values())
+    span = [new_rows[n] for n in sorted(new_rows) if lo <= n <= hi]
+    found = sort_column(span, ignore)
+    if not found or sort_column([old_rows[o] for o in sorted(moved)], ignore) == found:
+        return events
+    col, order = found
+    out = []
+    for e, anchor in events:
+        moved_row = any(ch[0] == "move" for ch in e.changes)
+        rest = tuple(ch for ch in e.changes if ch[0] not in ("move", "renumber"))  # a sort renumbers all
+        if moved_row:
+            rest += (("sorted", col, order),)
+        elif not rest and e.kind == "~":
+            continue
+        out.append((Event(e.kind, e.old, e.new, rest), anchor))
+    return out
 
 
 # ------------------------------------------------- rules / drawings: compare after rows moved

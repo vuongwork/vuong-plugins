@@ -18,7 +18,7 @@ import openpyxl
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 
-from .convert import StyleReader, _rich_images, _sheet_parts, cell_images
+from .convert import StyleReader, _rich_images, _sheet_parts, cell_images, column_labels
 from .drawing_html import sheet_drawings
 from .diff import NONE, _split_style, alignment, compare, moved_aware_changes
 from .numfmt import display as numfmt_display
@@ -146,6 +146,26 @@ def build_items(old_sheet, new_sheet):
             elif ch[0] == "move":     # the whole new row is selected, nothing marked (DESIGN.md §3)
                 it = new_item(kind="rows", title=f"Dòng {ch[1]} (bản cũ) dời đến dòng {ch[2]}")
                 mark_area(it, f"@A{ch[2]}:{get_column_letter(new_sheet_width)}{ch[2]}")
+                continue
+            elif ch[0] == "sorted":   # one item for the whole sort, every moved row selected
+                key = f"sorted {ch[1]}"
+                if key not in fmt_by_key:
+                    lbl = column_labels(new_sheet.rows).get(ev.new, {}).get(ch[1])
+                    fmt_by_key[key] = new_item(
+                        kind="rows", title=f"Bảng sắp xếp lại theo cột {ch[1]}{f' ({lbl})' if lbl else ''}"
+                                           f"{' (giảm dần)' if ch[2] == 'desc' else ''}",
+                        detail="Các dòng chỉ đổi chỗ; nội dung sửa (nếu có) được liệt kê riêng")
+                mark_area(fmt_by_key[key], f"@A{ev.new}:{get_column_letter(new_sheet_width)}{ev.new}")
+                continue
+            elif ch[0] == "renumber":
+                key = f"đánh lại số thứ tự cột {ch[1]}"
+                it = fmt_by_key.get(key) or fmt_by_key.setdefault(key, new_item(kind="format", title=key))
+                mark(it, ev.new, ch[1])
+                continue
+            elif ch[0] == "unsure":
+                it = new_item(kind="rows", title=f"Dòng {ev.new} ghép với dòng {ev.old} (bản cũ): cần kiểm tra",
+                              detail=f"Ghép chỉ dựa trên độ giống nhau ({ch[1]}%), không có cột mã")
+                mark_area(it, f"@A{ev.new}:{get_column_letter(new_sheet_width)}{ev.new}")
                 continue
             elif ch[0] == "merge":
                 key = f"đổi vùng gộp ô {ch[1]} → {ch[2]}"

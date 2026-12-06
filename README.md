@@ -12,7 +12,7 @@ Claude Code plugin marketplace by vuongwork.
 | <img src="plugins/vuong-test/.claude-plugin/icon.png" alt="vuong-test" width="96"> | [vuong-test](plugins/vuong-test) | One test process for every layer (UT, component, integration, API, E2E) and stack: spec → flows → cases → approval → tests → HTML report |
 | <img src="plugins/vuong-trans/.claude-plugin/icon.png" alt="vuong-trans" width="96"> | [vuong-trans](plugins/vuong-trans) | Translate pptx, xlsx, docx, pdf and txt/md/csv between Japanese, Vietnamese and English, keeping the layout and the text inside images (tested on Windows only so far) |
 | <img src="plugins/vuong-design/.claude-plugin/icon.png" alt="vuong-design" width="96"> | [vuong-design](plugins/vuong-design) | Static HTML → design system → Figma with variables, components and IDs, verified node by node |
-| <img src="plugins/vuong-docsync/.claude-plugin/icon.png" alt="vuong-docsync" width="96"> | [vuong-docsync](plugins/vuong-docsync) | Excel design documents (REQ/BD/DD) on SharePoint → read-only git mirror: one commit per version, cell-level diff and blame, Excel-like visual report, text for AI. Setup per project: `/vuong-docsync:setup` |
+| <img src="plugins/vuong-docsync/.claude-plugin/icon.png" alt="vuong-docsync" width="96"> | [vuong-docsync](plugins/vuong-docsync) | Excel design documents (REQ/BD/DD) on SharePoint → read-only git mirror: one commit per version, cell-level diff and blame, Excel-like visual report, text for AI. Setup per project: `/vuong-docsync:init` |
 
 Update with `/plugin marketplace update vuong-plugins`.
 

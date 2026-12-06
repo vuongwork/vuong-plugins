@@ -1,8 +1,9 @@
 # Privacy
 
-vuong-docsync chạy trên máy người dùng (hoặc server CI của team). Không gọi model AI hay dịch vụ nào ngoài các kết nối dưới đây.
+vuong-docsync runs on the user's machine (or the team's CI server). It calls no AI model and no service other than those below.
 
-- **Thành viên team** (đọc mirror): chỉ dùng `git` với remote của mirror mà team đã cấu hình. Không cần, và không dùng, tài khoản Microsoft.
-- **Người vận hành sync**: đọc (chỉ đọc) thư mục tài liệu trên SharePoint / OneDrive qua Microsoft Graph (`graph.microsoft.com`, đăng nhập tại `login.microsoftonline.com`), quyền `Files.Read.All` và `User.Read`. Phiên đăng nhập lưu trong `~/.docsync/token_cache.json` (hoặc `$DOCSYNC_HOME`) trên chính máy đó, quyền 600; không gửi đi đâu.
-- **Cài lần đầu**: tải msal, requests, openpyxl, lxml từ pypi.org, files.pythonhosted.org vào venv riêng `~/.vuong-docsync/venv`.
-- Mirror chứa bản sao tài liệu và tên người sửa từng version (lấy từ lịch sử version của SharePoint). Mirror chỉ được push lên remote khi chạy `sync --push`; ai đọc được remote đó thì đọc được tài liệu, nên đặt quyền repo mirror như quyền thư mục gốc trên SharePoint.
+- **Team members** (read the mirror): only `git`, with the mirror remote the team set up. No Microsoft account is needed or used.
+- **Sync operator**: reads (read only) the document folder on SharePoint / OneDrive through Microsoft Graph (`graph.microsoft.com`, sign-in at `login.microsoftonline.com`), permissions `Files.Read.All` and `User.Read`, with the app the operator's company registered. The sign-in is kept in `~/.docsync/token_cache.json` (or `$DOCSYNC_HOME`) on that machine, mode 600, and sent nowhere.
+- **First run**: downloads msal, requests, openpyxl, lxml from pypi.org and files.pythonhosted.org into a private venv `~/.vuong-docsync/venv`.
+- The mirror holds copies of the documents and the name of the author of each version (from the SharePoint version history). It is pushed to its remote only by `sync --push`; whoever can read that remote can read the documents, so give the mirror repo the same access as the original SharePoint folder.
+- The plugin holds no project, tenant or account data. A project's settings (`docsync.json`) are written inside that project by `init`.

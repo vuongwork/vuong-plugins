@@ -1,6 +1,6 @@
 ---
-description: Thay đổi mới nhất của tài liệu theo từng ô (vd. /vuong-docsync:changes -n 3, --since DD-v1.0-approved)
-argument-hint: "[-n N] [--since <tag hoặc ngày>]"
+description: Latest changes of the documents, cell by cell (e.g. /vuong-docsync:changes -n 3, --since DD-v1.0-approved)
+argument-hint: "[-n N] [--since <tag or date>]"
 ---
 
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/docs.py" changes $ARGUMENTS` (Windows: `py -3` instead of `python3`, or

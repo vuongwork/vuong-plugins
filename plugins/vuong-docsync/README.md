@@ -6,65 +6,83 @@
 
 # vuong-docsync
 
-Tài liệu thiết kế Excel (REQ / BD / DD) vẫn **sửa trên SharePoint** như cũ. docsync tạo từ đó một **mirror git chỉ đọc**: mỗi version trên SharePoint là một commit, đúng người sửa và giờ sửa; diff và `blame` theo từng ô (giá trị, màu, chữ đỏ / gạch ngang một phần, ô gộp, comment, ảnh, shape, data validation); báo cáo `CHANGES.html` vẽ sheet như Excel và đánh dấu ô đổi; `view/<sheet>.md` là text cho người và AI đọc.
+Excel design documents (REQ / BD / DD) stay **on SharePoint**, edited as before. docsync turns them into a **read-only git mirror**: one commit per SharePoint version, with its author and time; diff and `blame` cell by cell (values, colours, partly red / struck-through text, merged cells, comments, pictures, shapes, data validation); a visual report `CHANGES.html` that draws the sheet as Excel does and marks the changed cells; `view/<sheet>.md`, text for people and AI.
 
-Plugin dùng chung cho mọi dự án: không chứa dự án, tenant hay tài khoản nào. Cấu hình của dự án (`docsync.json`) chỉ được tạo trong dự án, khi chạy `/vuong-docsync:setup`.
+The plugin is generic: it holds no project, tenant or account. A project's settings (`docsync.json`) are created inside that project, by `/vuong-docsync:init`.
 
-## Cài đặt
+## Install
 ```
 /plugin marketplace add vuongwork/vuong-plugins
 /plugin install vuong-docsync@vuong-plugins
 ```
-Hoặc cài một lệnh từ shell: `claude plugin install vuong-docsync --marketplace vuongwork/vuong-plugins`.
-Cập nhật: `/plugin marketplace update vuong-plugins`.
+Or from a shell: `claude plugin install vuong-docsync --marketplace vuongwork/vuong-plugins`.
+Update: `/plugin marketplace update vuong-plugins`.
 
-## Cách dùng
+## Use
 
-Có hai vai. Phần lớn mọi người chỉ là **thành viên team**.
+Two roles. Most people are **team members**.
 
-### Thành viên team (đọc tài liệu): không cấu hình gì
-1. Xin quyền **đọc** repo mirror của dự án trên GitLab / GitHub.
-2. `git clone <url mirror>`, `cd <mirror>`, `claude`.
-3. Hỏi tự nhiên: "DD màn Login vừa đổi gì?", "ai sửa ô AF12 của sheet Screen?", "spec màn Login nói gì về nút Search?". Trước khi đọc, Claude kiểm tra mirror có cũ không và nhắc `git pull`.
+### Team member (reads the documents): nothing to set up
+1. Get **read** access to the project's mirror repo. On GitLab: role **Reporter** (clone and pull only; *Developer* could push branches into the mirror).
+2. `git clone <mirror url>` anywhere convenient, e.g. next to the code repo (not inside it), then `cd` into it and run `claude`.
+3. Ask: "what changed in the DD of the Login screen?", "who changed cell AF12 of sheet Screen?", "what does the Login spec say about the Search button?". Claude first checks the copy is up to date and reminds you to `git pull`.
 
-Không cần tài khoản Microsoft hay `docsync.json`.
+No Microsoft account, no settings file.
 
-| Lệnh | Việc |
+| Command | What |
 |---|---|
-| `/vuong-docsync:status` | Mirror có cũ không, ai vừa sửa gì |
-| `/vuong-docsync:changes [-n N] [--since <mốc>]` | Thay đổi theo từng ô |
-| `/vuong-docsync:view "<tài liệu>" [version]` | Mở báo cáo trực quan |
-| `/vuong-docsync:blame "<tài liệu>" "<sheet>" [chữ]` | Ai sửa từng ô |
-| `/vuong-docsync:setup` | (Người vận hành, một lần) cấu hình dự án |
-| `/vuong-docsync:sync [--open] [--push]` | (Người vận hành) lấy version mới từ SharePoint |
+| `/vuong-docsync:status` | Is my copy behind, who changed what last |
+| `/vuong-docsync:changes [-n N] [--since <mark>]` | Changes cell by cell |
+| `/vuong-docsync:view "<document>" [version]` | Visual change report |
+| `/vuong-docsync:blame "<document>" "<sheet>" [text]` | Who changed each cell |
+| `/vuong-docsync:init` | (Operator, once per project) set up and check the setup |
+| `/vuong-docsync:sync [--open] [--push]` | (Operator) fetch new versions |
 
-### Người vận hành (cài cho dự án, một lần)
-| # | Việc | Ai làm |
+### Sync operator (sets up the project, once)
+Run **`/vuong-docsync:init`** in the folder where the project's sync should live (your own folder, outside the code repo). Claude guides you from A to Z: asks for the values below, writes `docsync.json` (never overwrites one), signs in to Microsoft (open a link, type a code), then prints a checklist (✓ / ✗) and helps with each ✗ until "All set". Run it again any time to check.
+
+| # | Step | Who |
 |---|---|---|
-| 1 | Xin IT đăng ký một app trong tenant công ty: quyền Microsoft Graph **delegated** `Files.Read.All`, `User.Read`; bật *Allow public client flows*. IT gửi lại **client ID** và **tenant ID** | Người vận hành → IT |
-| 2 | Tạo repo mirror trống trên GitLab / GitHub; một **deploy key có quyền ghi** cho máy chạy sync; bảo vệ nhánh `main` (chỉ deploy key được push, tắt force push); team chỉ có quyền đọc | Chủ repo |
-| 3 | Ở thư mục sẽ chạy sync: `/vuong-docsync:setup`. Claude hỏi client ID, tenant ID, link thư mục SharePoint, URL repo mirror, rồi tạo `docsync.json` (không ghi đè file có sẵn), tạo mirror, đăng nhập Microsoft (mở link, nhập mã) và đếm file Excel thấy được | Người vận hành |
-| 4 | `/vuong-docsync:sync --open`, xem báo cáo; rồi `--push` | Người vận hành |
-| 5 | Chạy định kỳ: GitLab runner theo `deploy/gitlab/SETUP.md` trong repo của tool | Người vận hành |
+| 1 | An app for docsync in the company tenant: **client ID** and **tenant ID** (see *What to ask IT*) | IT |
+| 2 | An empty repo for the mirror; a **deploy key with write access** for the sync machine; protect `main` (only the deploy key pushes, no force push); team members: read only | Repo owner |
+| 3 | `/vuong-docsync:init`: settings, sign-in, folder check, mirror and its remote | Operator |
+| 4 | `/vuong-docsync:sync --open`, check the report, then `--push` | Operator |
+| 5 | Optional: *Scheduled sync* | Operator |
 
-Không dùng Claude Code: `python3 <plugin>/scripts/docs.py setup --client-id <ID> --tenant <tenant ID> --folder "<link>" [--remote <git url>]`.
+Without Claude Code: `python3 <plugin>/scripts/docs.py init --client-id <ID> --tenant <tenant ID> --folder "<SharePoint folder link>" [--remote <git url>]`.
 
-**Chưa có quyền từ IT:** tải hoặc chép file Excel về một thư mục, giữ cây thư mục như trên SharePoint. Chạy `/vuong-docsync:setup` với thư mục đó (`--local`), rồi `/vuong-docsync:sync`. Mỗi lần chạy, file nào khác bản trong mirror thì thành một version (`L1, L2…`). Người sửa lấy từ thuộc tính "người lưu cuối" của file. Các lần lưu giữa hai lần chạy gộp thành một version. Tải file từ danh sách file (chọn file → Download), không dùng "Download a copy" trong Excel web: cách này làm mất tên người sửa. File tải lần hai (`X (1).xlsx`, `Copy of X.xlsx`) vẫn tính là tài liệu X. File đổi tên mà nội dung giống ≥ 80% thì giữ lịch sử cũ. Tên mới khác hẳn chỉ được thêm khi chạy kèm `--new`.
+#### What to ask IT
+An **app registration in the company tenant** (owned by the company; no outside app or account):
+- *Accounts in this organizational directory only*; platform *Mobile and desktop applications*, **Allow public client flows = Yes** (device-code sign-in: the user types a code in a browser);
+- Microsoft Graph **delegated** permissions `Files.Read.All` (files the signed-in user can already open, read only) and `User.Read`; admin consent if the company requires it;
+- IT sends back the **Application (client) ID** and the **Directory (tenant) ID**.
 
-**Lệnh ngắn** (như `scripts` trong `package.json`): thêm vào `docsync.json` `"scripts": { "up": "sync --open --push" }`, rồi gõ `docs up`.
+docsync only reads. Data goes to two places: the sync machine and the mirror repo.
 
-## Yêu cầu
-- **Python 3.10+** và **git**. Lần chạy đầu, plugin tự tạo venv riêng `~/.vuong-docsync/venv` và cài `msal`, `requests`, `openpyxl`, `lxml` từ pypi.org.
-- Thành viên team: chỉ cần quyền đọc repo mirror.
-- Người vận hành: app do IT cấp (bước 1), hoặc chế độ thư mục trên máy.
-- Đã chạy thật trên Linux. Windows và macOS chưa kiểm thử. Gặp lỗi xin báo ở [Issues](https://github.com/vuongwork/vuong-plugins/issues).
+#### Before IT answers: local folder mode
+Download the Excel files into a folder, same sub-folders as on SharePoint, and run `/vuong-docsync:init` with that folder (`--local`). Each `sync` makes one version (`L1, L2…`) per file that differs from the mirror. The author is the file's "last saved by" property; saves between two runs merge into one version. Download from the file list (select the file → Download): "Download a copy" in Excel web drops the author. `X (1).xlsx` / `Copy of X.xlsx` count as X; a renamed file whose content is ≥ 80% the same keeps its history; a really new name is added only with `--new`.
 
-## Kiểm thử
-Repo của tool có 20 test tự động (`unittest`): chế độ thư mục trên máy, ghép dòng (bộ tình huống chèn / xóa / dời / sắp xếp dòng, có đáp án đúng), converter, báo cáo HTML. So sánh với dữ liệu thật: chế độ thư mục cho kết quả giống hệt chế độ lấy qua Microsoft Graph.
+#### Scheduled sync
+Any machine that stays on, with the deploy key, runs `docs.py sync --push` every few minutes from the operator's folder:
+- cron: `*/10 * * * * cd <folder> && python3 <plugin>/scripts/docs.py sync --push`;
+- or a CI job on a self-hosted runner (shell executor) with the same command, the sign-in kept on that machine (`DOCSYNC_HOME`), never in CI variables.
 
-## Giới hạn
-- Biểu đồ, SmartArt, OLE chưa vẽ được trong báo cáo: hiện khung "mở file gốc để xem".
-- Bảng bị sắp xếp lại cả bảng (Data → Sort): ghép dòng đúng khoảng 80%; dòng không ghép được hiện thành "xóa + thêm", không mất thay đổi nào.
-- Lấy từ SharePoint mới chạy thật với OneDrive cá nhân; với SharePoint công ty mới kiểm tra phần đọc link thư mục (offline).
+Once it runs on a schedule, only that machine pushes the mirror.
 
-`scripts/docsync/` là bản chép package `docsync` của tool, sinh bằng `tools/build_plugin.py`. Không sửa tay.
+**Short commands** (like `scripts` in `package.json`): add `"scripts": { "up": "sync --open --push" }` to `docsync.json`, then `docs up`.
+
+## Requirements
+- **Python 3.10+** and **git**. The first run creates a private venv `~/.vuong-docsync/venv` with `msal`, `requests`, `openpyxl`, `lxml` from pypi.org.
+- Team members: read access to the mirror repo. Operator: the IT app, or the local folder mode.
+- Run for real on Linux. Windows and macOS not tested yet; please report problems in [Issues](https://github.com/vuongwork/vuong-plugins/issues).
+
+## Tests
+20 automated tests (`unittest`) in the tool's repo: local folder mode, row matching (scenarios with known answers: inserted / deleted / moved / sorted rows, renumbered `No.` column), converter, HTML report. On real data, the local folder mode gives the same result as fetching through Microsoft Graph.
+
+## Limits
+- The change report is in Vietnamese for now.
+- Charts, SmartArt and OLE objects are not drawn in the report: a box says "open the original".
+- A table sorted as a whole (Data → Sort): about 80% of the rows are paired; the others show as removed + added, no change is lost.
+- SharePoint: tested for real with a personal OneDrive; with a company SharePoint, only the folder-link reading was tested (offline).
+
+`scripts/docsync/` is a copy of the tool's `docsync` package, made by `tools/build_plugin.py`. Do not edit by hand.

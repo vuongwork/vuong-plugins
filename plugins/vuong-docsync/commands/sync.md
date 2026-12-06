@@ -1,6 +1,6 @@
 ---
-description: (Người vận hành) lấy version mới từ SharePoint → chuyển đổi → mỗi version một commit trong mirror
-argument-hint: "[--local <thư mục> [--new]] [--open] [--push]"
+description: (Sync operator) fetch new versions from SharePoint or a local folder → convert → one commit per version in the mirror
+argument-hint: "[--local <folder> [--new]] [--open] [--push]"
 ---
 
 This is for the person or server that runs the sync; team members use `git pull` instead.

@@ -1,0 +1,7 @@
+{
+  "client_id": "<application (client) id of the docsync app registration>",
+  "authority": "organizations",
+  "folder": "https://<company>.sharepoint.com/sites/<site>/Shared%20Documents/<path>/DD",
+  "mirror": "mirror",
+  "cache": "cache"
+}

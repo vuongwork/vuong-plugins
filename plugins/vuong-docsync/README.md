@@ -122,6 +122,8 @@ chmod +x ~/.local/bin/docs
 ```
 **Short commands** (like `scripts` in `package.json`): add `"scripts": { "up": "sync --open --push" }` to `docsync.json`, then `docs up`.
 
+**One machine pushes the mirror.** When the GitLab runner syncs on a schedule (`deploy/gitlab/SETUP.md`), add `"push": "ci"` to the `docsync.json` of every other machine: there `docs sync` / `docs push` are refused, `docs pull` brings the runner's versions, and the **Sync** button of `docs view` becomes **Lấy bản mới** (no Push button). A team member (no `client_id`) gets the same button. Short command then: `"up": "pull --open"`.
+
 ## Tests
 `unittest` tests in `tests/`, run one module at a time from this folder (`python -m unittest tests.test_store`; dependencies: `requirements.txt`). They cover SharePoint versions (new, already mirrored by number or by content, older than the mirror), row matching (19 scenarios with known answers: inserted / deleted / moved / shuffled rows, tables sorted with and without an ID column, renumbered `No.` column; all pass at 100%), the converter, charts drawn from their data, Word / PDF / draw.io content, and the HTML report. `tools/make_demo_data.py` writes demo documents of every followed kind, in two rounds. How it is built: `DESIGN.md`.
 

@@ -89,6 +89,15 @@ Màu của chính tài liệu (vàng, xám, xanh navy…) chỉ xuất hiện tr
   - Báo cáo so hai version: pane "Thay đổi" là mọi thay đổi giữa hai bản.
   - Class CSS bắt đầu bằng `hs` (không trùng class của báo cáo, test `TestPanelCss`); nút là chính badge `.ver` của báo cáo.
 - **Nút giao diện** (◐): mỗi lần bấm đổi ngay giữa sáng và tối. Lần đầu theo cài đặt hệ thống.
+- **Nút Sync trên header của `docs view`** (07/12/2026): nằm trước nút ◐, có icon và chữ; màn < 1100px chỉ còn icon. Bấm thì mở popover log ngay dưới header (đóng bằng × hoặc `Esc`); chạy xong có nút **Xem thay đổi mới** nếu có version mới. Class CSS bắt đầu bằng `dsy`. Nút làm việc khác nhau tùy máy, vì **chỉ một máy được push mirror**:
+
+  | Máy | Nút chính | Nút Push |
+  |---|---|---|
+  | **Máy sync**: có `client_id`, `docsync.json` **không** có `"push": "ci"` (dự án không có runner) | **Sync**: lấy version mới từ SharePoint vào mirror trên máy (`docs sync`) | **Push (n)** hiện cạnh nút Sync khi mirror còn n commit chưa push; popover liệt kê các commit sẽ push và hỏi lại trước khi push |
+  | **Máy chỉ đọc**: `docsync.json` có `"push": "ci"` (runner GitLab là máy sync), hoặc không có `client_id` (máy team) | **Lấy bản mới**: kéo các version runner đã sync từ mirror chung về máy (`docs pull`); không đọc SharePoint, không tạo version | Không bao giờ hiện |
+
+  - Máy chỉ đọc: tooltip của nút ghi "Lấy các version runner đã sync từ GitLab về máy này"; popover có một dòng chữ `--muted` dưới log: "Runner GitLab tự sync theo lịch. Nút này chỉ lấy về những gì runner đã sync." Không hiện giờ runner chạy lần cuối, vì git không ghi lại giờ đó (ngày của commit là ngày của version).
+  - Kết quả: "Xong: N version mới" (đếm version, không đếm commit ghi chép của tool), hoặc "Xong: không có version mới". Lỗi (không kết nối được GitLab, mirror lệch với bản chung) hiện màu `--fail`, log ở dưới.
 
 ## 5. Chữ và chi tiết
 

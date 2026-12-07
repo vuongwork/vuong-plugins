@@ -32,7 +32,12 @@ Script `runner-setup.sh` (ở đây; tải về server bằng `curl` như trên)
 | 5. Khi IT gửi app | `sudo -iu gitlab-runner`, rồi `DOCSYNC_CONFIG=/srv/docsync/docsync.json DOCSYNC_HOME=/srv/docsync/home /srv/docsync/venv/bin/docs init --client-id <ID> --tenant <tenant ID> --folder "<link>"` | Đăng nhập bằng mã thiết bị |
 | 6. Đặt lịch | Mục 6 | — |
 
-Từ khi runner chạy theo lịch, **chỉ runner push mirror**. Không chạy `docs sync --push` từ máy khác nữa, để hai nơi không cùng ghi một mirror.
+Từ khi runner chạy theo lịch, **chỉ runner push mirror**. Trên máy khác có `docsync.json` (ví dụ máy người vận hành, `.docsync/docsync.json` của mirror), thêm `"push": "ci"`:
+- `docs sync` / `docs push` từ chối chạy, để hai nơi không cùng ghi một mirror;
+- `docs pull` lấy về các version runner đã sync; lệnh ngắn nên đổi thành `"up": "pull --open"`;
+- nút **Sync** trên trang `docs view` thành **Lấy bản mới**, không có nút Push. Máy team (không có `client_id`) cũng vậy.
+
+Trước mỗi lần sync và push, tool tự kéo bản mới của mirror chung về (chỉ fast-forward), nên bản clone của runner bị chậm cũng không tạo lại version đã có.
 
 ## 1. Chuẩn bị (làm 1 lần)
 
@@ -148,7 +153,7 @@ Ghi chú:
 Mỗi người chỉ cần cài plugin `vuong-docsync` (xem `README.md` của plugin) và clone mirror:
 ```bash
 git clone <url mirror>      # không cần tài khoản Microsoft
-git pull                    # lấy thay đổi mới
+docs pull                   # lấy thay đổi mới (hoặc git pull; nút "Lấy bản mới" trên docs view)
 ```
 - Mở Claude Code trong bản clone rồi hỏi, hoặc dùng `/vuong-docsync:status`, `changes`, `view`, `blame`. File `CLAUDE.md` của mirror hướng dẫn AI cách đọc.
 - **Báo cáo trực quan**: `/vuong-docsync:view` vẽ báo cáo của version bất kỳ.

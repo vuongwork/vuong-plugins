@@ -881,11 +881,19 @@ TYPES = {".html": "text/html; charset=utf-8", ".xlsx": "application/vnd.openxmlf
 
 class Job:
     """The Sync / Push buttons: one `docs sync` or `docs push` at a time, run as a child process from the folder of
-    docsync.json; its output is kept for the page, which asks for it every second (GET /api/job)."""
+    docsync.json; its output is kept for the page, which asks for it every second (GET /api/job).
+    A read-only machine (settings.read_only: the GitLab runner pushes, or a team member) gets `docs pull` instead:
+    only one machine may push the mirror."""
     KEEP = 400                                  # output lines kept
 
-    def __init__(self, cwd: Path, repo: Path):
+    def __init__(self, cwd: Path, repo: Path, read_only: bool | None = None):
+        from .settings import read_only as ro
         self.cwd, self.repo = Path(cwd), repo
+        if read_only is None:
+            f = self.cwd / "docsync.json"
+            read_only = ro(json.loads(f.read_text(encoding="utf-8")) if f.exists() else {})
+        self.read_only = read_only
+        self.kinds = ("pull",) if read_only else ("sync", "push")
         self.lock = threading.Lock()
         self.kind, self.lines, self.code, self.proc, self.started = "", [], None, None, 0.0
 
@@ -899,6 +907,8 @@ class Job:
             pkg = str(Path(__file__).resolve().parent.parent)        # this docsync, also as the plugin's copy
             env = {**os.environ, "PYTHONIOENCODING": "utf-8",
                    "PYTHONPATH": os.pathsep.join(x for x in (pkg, os.environ.get("PYTHONPATH", "")) if x)}
+            if kind == "pull":
+                env["DOCSYNC_MIRROR"] = str(self.repo)                # a team member has no docsync.json to find it
             self.kind, self.lines, self.code, self.started = kind, [], None, time.time()
             self.proc = subprocess.Popen([sys.executable, "-u", "-m", "docsync.cli", kind], cwd=self.cwd, env=env,
                                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -928,8 +938,8 @@ class Job:
         running = self.proc is not None and self.proc.poll() is None
         if self.proc is not None and not running and self.code is None:
             self.code = self.proc.wait()
-        ahead = None if running else self.ahead()
-        return {"kind": self.kind, "running": running, "code": None if running else self.code,
+        ahead = None if running or self.read_only else self.ahead()     # read-only: never offer a push
+        return {"mode": "pull" if self.read_only else "sync", "kind": self.kind, "running": running, "code": None if running else self.code,
                 "lines": self.lines[-120:], "ahead": ahead, "pending": self.pending() if ahead else []}
 
 
@@ -956,6 +966,7 @@ header .dsy-btn.busy .dsy-spin{display:inline-block}header .dsy-btn.busy svg{dis
 .dsy-foot .btn.primary{background:var(--bar);border-color:var(--bar);color:#fff;font-weight:600}.dsy-foot .btn.primary:hover{filter:brightness(1.1)}
 .dsy-login a{color:var(--accent);font-weight:600}
 .dsy-log:empty{display:none}
+.dsy-note{margin:0 12px 12px;color:var(--muted);font-size:12.5px;line-height:1.5}
 .dsy-list{display:none;margin:10px 12px 12px;font-size:13px}.dsy-list.on{display:block}
 .dsy-list b{display:block;margin-bottom:4px;color:var(--fg2);font-weight:600}
 .dsy-list ul{margin:0;padding:0 0 0 18px;max-height:150px;overflow:auto}.dsy-list li{margin:2px 0;word-break:break-word}
@@ -965,17 +976,17 @@ header .dsy-pushh[hidden]{display:none}
 ACTIONS_JS = r"""
 (()=>{
 const th=document.querySelector('header .theme'); if(!th || document.querySelector('.dsy-btn')) return;
-const SYNC='__SYNC__';
+const SYNC='__SYNC__', PULL=DSY_PULL, MAIN=PULL?'Lấy bản mới':'Sync';
 const btn=document.createElement('button'); btn.className='btn dsy-btn'; btn.type='button';
-btn.title='Lấy version mới từ SharePoint / OneDrive vào mirror (không push)';
-btn.innerHTML=`<i class="dsy-spin"></i>${SYNC}<span class="dsy-lbl">Sync</span>`;
+btn.title=PULL?'Lấy các version runner đã sync từ GitLab về máy này':'Lấy version mới từ SharePoint / OneDrive vào mirror (không push)';
+btn.innerHTML=`<i class="dsy-spin"></i>${SYNC}<span class="dsy-lbl">${MAIN}</span>`;
 const UP='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13.5V5M4.8 7.8 8 4.6l3.2 3.2M3 2.5h10"/></svg>';
 const hp=document.createElement('button'); hp.className='btn dsy-btn dsy-pushh'; hp.type='button'; hp.hidden=true;
 hp.title='Mirror còn commit chưa push lên GitLab: bấm để xem và push';
 (document.querySelector('header .dsrange')||th).before(btn); btn.after(hp);
-const pop=document.createElement('div'); pop.className='dsy-pop'; pop.setAttribute('role','dialog'); pop.setAttribute('aria-label','Sync');
+const pop=document.createElement('div'); pop.className='dsy-pop'; pop.setAttribute('role','dialog'); pop.setAttribute('aria-label',MAIN);
 pop.innerHTML=`<div class="dsy-head"><span class="dsy-st"></span><button class="dsy-x" title="Đóng" aria-label="Đóng">×</button></div>
-<div class="dsy-login"></div><div class="dsy-log"></div><div class="dsy-list"></div>
+<div class="dsy-login"></div><div class="dsy-log"></div><div class="dsy-list"></div>${PULL?'<p class="dsy-note">Runner GitLab tự sync theo lịch. Nút này chỉ lấy về những gì runner đã sync.</p>':''}
 <div class="dsy-foot"><button class="btn dsy-push" hidden></button><button class="btn primary dsy-reload" hidden>Xem thay đổi mới</button></div>`;
 document.body.appendChild(pop);
 const $=s=>pop.querySelector(s), st=$('.dsy-st'), log=$('.dsy-log'), login=$('.dsy-login'), push=$('.dsy-push'), reload=$('.dsy-reload'), list=$('.dsy-list');
@@ -985,16 +996,16 @@ let timer=null, seen=0;
 const api=(path, post)=>fetch(path,{method:post?'POST':'GET',headers:post?{'X-Docsync':DSY_TOKEN}:{}}).then(r=>r.json());
 function show(s){
   const busy=s.running; btn.classList.toggle('busy',busy); btn.disabled=busy;
-  const what=s.kind==='push'?'Push':'Sync';
+  const what=s.kind==='push'?'Push':s.kind==='pull'?'Lấy bản mới':'Sync';
   st.className='dsy-st'+(busy?'':s.code===0?' ok':s.code==null?'':' err');
-  const n=(s.lines.join('\n').match(/(\d+) new version\(s\) mirrored/)||[])[1];
-  st.textContent=busy?`Đang ${what.toLowerCase()}…`: s.code==null?(s.ahead?'Chưa push lên GitLab':'Sync'): s.code!==0?`${what} lỗi (mã ${s.code}) — xem log bên dưới`
+  const n=(s.lines.join('\n').match(/(\d+) new version\(s\) (?:mirrored|pulled)/)||[])[1];
+  st.textContent=busy?`Đang ${what.toLowerCase()}…`: s.code==null?(s.ahead?'Chưa push lên GitLab':MAIN): s.code!==0?`${what} lỗi (mã ${s.code}) — xem log bên dưới`
     : s.kind==='push'?'Đã push lên GitLab': n?`Xong: ${n} version mới`:'Xong: không có version mới';
   log.innerHTML=s.lines.map(link).join('\n'); if(s.lines.length!==seen){ log.scrollTop=log.scrollHeight; seen=s.lines.length; }
   const m=busy && s.lines.join('\n').match(/(https:\/\/\S*devicelogin\S*)[\s\S]*?code\s+([A-Z0-9-]{6,})/i);
   login.classList.toggle('on',!!m);
   if(m) login.innerHTML=`Cần đăng nhập Microsoft: mở <a href="${esc(m[1])}" target="_blank" rel="noopener">${esc(m[1])}</a> và nhập mã <b>${esc(m[2])}</b>`;
-  reload.hidden=busy || s.kind!=='sync' || s.code!==0 || !n;
+  reload.hidden=busy || s.kind==='push' || s.code!==0 || !n;
   push.hidden=busy || !s.ahead; push.textContent=`Push lên GitLab (${s.ahead||0} commit chưa push)`;
   hp.hidden=busy || !s.ahead; hp.innerHTML=`${UP}<span class="dsy-lbl">Push (${s.ahead||0})</span>`;
   list.classList.toggle('on', !busy && !!s.ahead);
@@ -1005,7 +1016,7 @@ const poll=()=>api('/api/job').then(show).catch(()=>{});
 function run(kind){ pop.classList.add('on'); seen=0;
   api('/api/'+kind, true).then(r=>{ if(r.error){ st.className='dsy-st err'; st.textContent=r.error; } poll();
     if(!timer) timer=setInterval(poll,1000); }); }
-btn.addEventListener('click',()=>{ if(!btn.disabled) run('sync'); });
+btn.addEventListener('click',()=>{ if(!btn.disabled) run(PULL?'pull':'sync'); });
 push.addEventListener('click',()=>{ if(confirm('Push các commit mới của mirror lên GitLab?')) run('push'); });
 reload.addEventListener('click',()=>{ location.href='/'; });
 hp.addEventListener('click',()=>{ pop.classList.add('on'); poll(); });
@@ -1020,9 +1031,10 @@ SYNC_ICON = ('<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke
              'M2.8 9.8a5.3 5.3 0 0 0 9.7 1.6"/><path d="M13.5 2.5v3.7H9.8M2.5 13.5V9.8h3.7"/></svg>')
 
 
-def actions_html(token: str) -> bytes:
-    """The Sync button, its log and the Push button, added to every page the server sends (see Job)."""
-    return (f"<style>{ACTIONS_CSS}</style><script>const DSY_TOKEN={json.dumps(token)};"
+def actions_html(token: str, read_only: bool = False) -> bytes:
+    """The Sync button, its log and the Push button, added to every page the server sends (see Job).
+    read_only: the button pulls what the sync machine pushed instead (DESIGN.md §4)."""
+    return (f"<style>{ACTIONS_CSS}</style><script>const DSY_TOKEN={json.dumps(token)};const DSY_PULL={json.dumps(read_only)};"
             + ACTIONS_JS.replace("__SYNC__", SYNC_ICON) + "</script>").encode()
 
 
@@ -1038,7 +1050,7 @@ def make_server(repo: Path, port: int = 0, where: dict[str, str] | None = None,
 
         def send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8", name: str = "") -> None:
             if job and ctype.startswith("text/html") and b"</body>" in body:
-                body = body.replace(b"</body>", actions_html(token) + b"</body>", 1)
+                body = body.replace(b"</body>", actions_html(token, job.read_only) + b"</body>", 1)
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -1051,12 +1063,12 @@ def make_server(repo: Path, port: int = 0, where: dict[str, str] | None = None,
         def do_POST(self):
             self.server.last = time.time()
             kind = urlsplit(self.path).path.removeprefix("/api/")
-            if not job or kind not in ("sync", "push"):
+            if not job or kind not in job.kinds:
                 return self.send(404, b"not found")
             if self.headers.get("X-Docsync") != token:
                 return self.send(403, b'{"error": "forbidden"}', "application/json")
             ok = job.start(kind)
-            body = {} if ok else {"error": "Đang có một lần sync / push chạy, chờ xong đã."}
+            body = {} if ok else {"error": "Đang có một lần chạy khác, chờ xong đã."}
             return self.send(200 if ok else 409, json.dumps(body).encode(), "application/json")
 
         def do_GET(self):

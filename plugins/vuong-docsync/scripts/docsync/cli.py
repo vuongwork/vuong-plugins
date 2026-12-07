@@ -2,6 +2,7 @@
 
 Team commands (work on the mirror, no Microsoft account needed):
   docs status                         is the mirror / my copy behind?
+  docs pull [--open]                  bring the versions the sync machine pushed into my copy (--open: then the overview)
   docs changes [-n N] [--since REF]   latest changes (REF = tag, commit or date 2026-12-01)
   docs blame <document> <sheet> [text]   who last changed each cell
   docs view [--runs N | --since DATE|TAG]   overview of the latest sync run: every changed document, by folder
@@ -17,6 +18,8 @@ Sync operator (needs the Microsoft login):
                                       --open: open the new change report(s) in the browser
                                       --push: push the mirror to its git remote (GitLab) afterwards
   docs push                           push the mirror's new commits (after a sync without --push)
+  Only one machine syncs and pushes a mirror. When it is the GitLab runner, put "push": "ci" in the docsync.json
+  of the other machines: there `docs sync` / `docs push` are refused and `docs pull` brings the runner's versions.
   docs whoami | ls [folder] | versions <file> | logout
 
 Offline tools:
@@ -88,7 +91,17 @@ def _author(v: dict) -> tuple[str, str, str]:
 
 
 # ------------------------------------------------------------------ sync
+def _only_the_runner_pushes(what: str) -> None:
+    """"push": "ci": the GitLab runner is the one machine that syncs and pushes this mirror."""
+    from .settings import config_file, raw_config
+    if raw_config().get("push") == "ci":
+        sys.exit(f"`docs {what}`: the GitLab runner syncs and pushes this mirror (\"push\": \"ci\" in {config_file()}).\n"
+                 "Only one machine may do it. Bring its versions here with: docs pull\n"
+                 "(To sync from this machine instead, stop the runner's schedule and remove \"push\": \"ci\".)")
+
+
 def cmd_sync(*args: str) -> None:
+    _only_the_runner_pushes("sync")
     watch = int(args[args.index("--watch") + 1]) if "--watch" in args else 0
     while True:
         updated = _sync_once(args)
@@ -201,7 +214,7 @@ def cmd_status(*args: str) -> None:
         behind = git(repo, "rev-list", "--count", "HEAD..@{u}", check=False).strip() or "0"
         if behind != "0":
             behind_any = True
-            print(f"⚠ BEHIND the shared mirror by {behind} version(s). Run: git -C \"{repo}\" pull")
+            print(f"⚠ BEHIND the shared mirror by {behind} version(s). Run: docs pull")
             print(git(repo, "log", "--format=  - %an: %s", "HEAD..@{u}"))
         else:
             print("✓ Up to date with the shared mirror.")
@@ -586,10 +599,30 @@ def cmd_diff(old: str, new: str) -> None:
 
 def cmd_push(*args: str) -> None:
     """Push the mirror's new commits (what `sync --push` does after a sync), e.g. after a sync from the overview."""
+    _only_the_runner_pushes("push")
     _push()
 
 
-COMMANDS = {"init": cmd_init, "sync": cmd_sync, "push": cmd_push, "status": cmd_status, "changes": cmd_changes, "blame": cmd_blame,
+def cmd_pull(*args: str) -> None:
+    """Bring the versions the sync machine (e.g. the GitLab runner) pushed into this copy of the mirror (fast-forward
+    only). --open: then the overview of the latest run."""
+    from .mirror import catch_up, git
+    repo = config()["mirror"]
+    if not (repo / ".git").exists():
+        sys.exit(f"No mirror at {repo}. Clone it from GitLab first.")
+    if not git(repo, "rev-parse", "--abbrev-ref", "@{u}", check=False).strip():
+        sys.exit(f"The mirror {repo} has no shared copy to pull from (no upstream branch). Clone it from GitLab.")
+    before = git(repo, "rev-parse", "HEAD").strip()
+    note = catch_up(repo)                               # fetch + fast-forward; split histories stop here
+    if note and "could not reach" in note:
+        sys.exit(note.strip())
+    new = git(repo, "log", "--format=%h", "--grep=^Source-Version: ", f"{before}..HEAD").split()
+    print(f"  {len(new)} new version(s) pulled" if new else "  up to date: no new version", flush=True)
+    if "--open" in args:
+        cmd_view()
+
+
+COMMANDS = {"init": cmd_init, "sync": cmd_sync, "push": cmd_push, "pull": cmd_pull, "status": cmd_status, "changes": cmd_changes, "blame": cmd_blame,
             "open": cmd_open, "view": cmd_view, "report": cmd_report,
             "baseline": cmd_baseline, "whoami": cmd_whoami, "ls": cmd_ls, "versions": cmd_versions,
             "logout": cmd_logout, "convert": cmd_convert, "diff": cmd_diff}

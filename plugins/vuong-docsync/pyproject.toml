@@ -1,6 +1,6 @@
 [project]
 name = "docsync"
-version = "0.1.0"
+version = "0.2.5"                 # = .claude-plugin/plugin.json: pip installs a new tool only when this changes
 description = "Git mirror + cell-level change tracking for Excel design documents on SharePoint/OneDrive"
 requires-python = ">=3.10"
 dependencies = ["msal", "requests", "openpyxl", "lxml", "pypdfium2"]

@@ -1,0 +1,2 @@
+[console_scripts]
+docs = docsync.cli:main

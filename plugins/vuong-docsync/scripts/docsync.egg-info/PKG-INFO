@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: docsync
+Version: 0.2.5
+Summary: Git mirror + cell-level change tracking for Excel design documents on SharePoint/OneDrive
+Requires-Python: >=3.10
+License-File: LICENSE
+Requires-Dist: msal
+Requires-Dist: requests
+Requires-Dist: openpyxl
+Requires-Dist: lxml
+Requires-Dist: pypdfium2
+Dynamic: license-file

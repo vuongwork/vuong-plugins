@@ -33,6 +33,16 @@ class TestPluginAlone(unittest.TestCase):
             self.assertIn(mod, where)                        # the Word / draw.io readers are in the plugin
         self.assertEqual({n: f for n, f in where.items() if not f.startswith(str(SCRIPTS))}, {})
 
+    def test_package_version_is_the_plugin_version(self):
+        """The CI server installs the tool with `pip install --upgrade git+…`: pip keeps what is installed while the
+        package version stays the same, whatever the code (07/12/2026: the runner ran 0.2.1 after 0.2.4 was merged,
+        pyproject said 0.1.0 all along). So every plugin version is also the package version."""
+        import re
+        root = SCRIPTS.parent
+        plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        package = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
+        self.assertEqual(package, plugin)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,44 @@
+# docsync: scheduled sync SharePoint -> git mirror on GitLab.
+# Template from the vuong-docsync plugin (deploy/gitlab/, with SETUP.md). Copy it into the mirror project as
+# .docsync/ci/gitlab-ci.yml, then Settings > CI/CD > General pipelines > CI/CD configuration file = that path.
+# It runs only on the CI server: runner tag "docsync", shell executor.
+# The tool is installed from the vuong-plugins repo on GitHub (plugins/vuong-docsync): the runner needs github.com.
+
+workflow:
+  rules:   # never on a push or a merge request; runs from Pipeline schedules, the "Run pipeline" button, the API
+    - if: $CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - when: always
+
+variables:
+  DOCSYNC_ROOT: /srv/docsync                   # everything that must survive between runs
+  DOCSYNC_CONFIG: /srv/docsync/docsync.json    # folder link, mirror path, ...
+  DOCSYNC_HOME: /srv/docsync/home              # Microsoft sign-in (token cache): never in GitLab variables
+  DOCSYNC_TOOL: "git+https://github.com/vuongwork/vuong-plugins.git@main#subdirectory=plugins/vuong-docsync"
+  GIT_DEPTH: "1"
+
+sync:
+  tags: [docsync]
+  rules:
+    - if: $DOCSYNC_CHECK != "1"
+  resource_group: docsync    # never two syncs at the same time
+  timeout: 30m
+  script:
+    # the tool itself: installed from GitHub main each run, so a merge there updates the server
+    - test -x "$DOCSYNC_ROOT/venv/bin/docs" || python3 -m venv "$DOCSYNC_ROOT/venv"
+    - '"$DOCSYNC_ROOT/venv/bin/pip" install --quiet --upgrade "$DOCSYNC_TOOL"'
+    # fetch new versions -> convert -> one commit per version -> push to the mirror project
+    - '"$DOCSYNC_ROOT/venv/bin/docs" sync --push'
+
+# Runner check, no sync: Build > Pipelines > Run pipeline with the variable DOCSYNC_CHECK=1.
+# Shows that the runner takes jobs, installs the tool from GitHub and reads the mirror with its deploy key.
+check:
+  tags: [docsync]
+  rules:
+    - if: $DOCSYNC_CHECK == "1"
+  variables:
+    DOCSYNC_MIRROR: /srv/docsync/mirror
+  script:
+    - test -x "$DOCSYNC_ROOT/venv/bin/docs" || python3 -m venv "$DOCSYNC_ROOT/venv"
+    - '"$DOCSYNC_ROOT/venv/bin/pip" install --quiet --upgrade "$DOCSYNC_TOOL"'
+    - '"$DOCSYNC_ROOT/venv/bin/docs" status'

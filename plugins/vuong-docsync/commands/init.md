@@ -85,6 +85,6 @@ How should new versions be fetched?
 3. Automatically on a GitLab CI runner (a server)
 ```
 - **2:** give the line `*/10 8-19 * * 1-5 cd <folder> && python3 <plugin>/scripts/docs.py sync --push` and explain `crontab -e`.
-- **3:** point to "Scheduled sync" in the README. The sign-in stays on the runner (`DOCSYNC_HOME`) and never goes into CI variables.
+- **3:** the guide is `${CLAUDE_PLUGIN_ROOT}/deploy/gitlab/SETUP.md`, with the templates next to it (`gitlab-ci.yml`, `runner-setup.sh`, `docsync.json.example`). Walk the user through it one step at a time, as above. Copy `gitlab-ci.yml` into the mirror as `.docsync/ci/gitlab-ci.yml` and push it with the deploy key; the user then sets Settings → CI/CD → General pipelines → CI/CD configuration file to that path. The sign-in stays on the runner (`DOCSYNC_HOME`) and never goes into CI variables.
 
 Finish with a short summary: where the documents are, the mirror URL, how team members join (Reporter, clone, ask Claude).

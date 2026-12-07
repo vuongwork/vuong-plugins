@@ -83,7 +83,7 @@ No Microsoft account, no settings file.
 | `/vuong-docsync:sync [--open] [--push]` | (Operator) fetch new versions |
 
 ### Sync operator (sets up the project, once)
-Run **`/vuong-docsync:init`** in the folder where the project's sync should live (your own folder, outside the code repo). It is a step-by-step wizard (8 steps): one step at a time, questions with numbered choices (answer `1`, `2`…), and it tells you exactly where to click on GitLab. In order: who you are → where the documents are (SharePoint with the IT app, or a folder on this machine) → first sync on this machine → the mirror repo → a deploy key made for you (`docs init --key`) → push and lock `main` → optional automatic sync. Run it again any time: it shows ✓ for what is done and the single next step.
+Run **`/vuong-docsync:init`** in the folder where the project's sync should live (your own folder, outside the code repo). It is a step-by-step wizard (8 steps): one step at a time, questions with numbered choices (answer `1`, `2`…), and it tells you exactly where to click on GitLab. In order: who you are → where the documents are (SharePoint, with the IT app) → first sync on this machine → the mirror repo → a deploy key made for you (`docs init --key`) → push and lock `main` → optional automatic sync. Run it again any time: it shows ✓ for what is done and the single next step.
 
 | # | Step | Who |
 |---|---|---|
@@ -106,10 +106,20 @@ docsync only reads. Data goes to two places: the sync machine and the mirror rep
 #### Scheduled sync
 Any machine that stays on, with the deploy key, runs `docs.py sync --push` every few minutes from the operator's folder:
 - cron: `*/10 * * * * cd <folder> && python3 <plugin>/scripts/docs.py sync --push`;
-- or a CI job on a self-hosted runner (shell executor) with the same command, the sign-in kept on that machine (`DOCSYNC_HOME`), never in CI variables.
+- or a **GitLab CI runner** (a server, shell executor): step-by-step guide in [`deploy/gitlab/SETUP.md`](deploy/gitlab/SETUP.md) (Vietnamese), with the templates next to it: `gitlab-ci.yml` (copied into the mirror as `.docsync/ci/gitlab-ci.yml`), `runner-setup.sh`, `docsync.json.example`. The server has no Claude Code: it installs the same code straight from this repo (`pip install "git+https://github.com/vuongwork/vuong-plugins.git@main#subdirectory=plugins/vuong-docsync"`). The sign-in stays on the server (`DOCSYNC_HOME`), never in CI variables.
 
 Once it runs on a schedule, only that machine pushes the mirror.
 
+#### `docs` in a terminal (optional)
+The plugin is all you install. To type `docs …` in a terminal too, add a small launcher that runs the installed plugin (it follows plugin updates):
+```sh
+mkdir -p ~/.local/bin && cat > ~/.local/bin/docs <<'EOF'
+#!/bin/sh
+d=$(ls -d "$HOME"/.claude/plugins/cache/*/vuong-docsync/*/ | sort -V | tail -n 1)
+exec python3 "${d}scripts/docs.py" "$@"
+EOF
+chmod +x ~/.local/bin/docs
+```
 **Short commands** (like `scripts` in `package.json`): add `"scripts": { "up": "sync --open --push" }` to `docsync.json`, then `docs up`.
 
 ## Tests

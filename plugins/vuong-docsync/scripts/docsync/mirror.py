@@ -43,6 +43,31 @@ def git(repo: Path, *args: str, env: dict | None = None, check: bool = True) -> 
     return r.stdout
 
 
+def catch_up(repo: Path) -> str | None:
+    """Before a sync or a push: bring the mirror up to the shared one (fast-forward only), so a machine whose copy fell
+    behind does not mirror again the versions another machine pushed. -> a line for the log, or None (nothing done:
+    no repo, no remote branch, up to date, or only local commits not pushed yet). Histories that split stop the run:
+    only one machine should push the mirror, and a person has to choose which commits stay."""
+    if not (repo / ".git").exists() or not git(repo, "rev-parse", "--abbrev-ref", "@{u}", check=False).strip():
+        return None
+    try:
+        git(repo, "fetch", "-q")
+    except RuntimeError as e:
+        return f"  ⚠ could not reach the shared mirror, syncing from this copy: {str(e).splitlines()[-1]}"
+    behind = int(git(repo, "rev-list", "--count", "HEAD..@{u}").strip() or 0)
+    ahead = int(git(repo, "rev-list", "--count", "@{u}..HEAD").strip() or 0)
+    if behind and ahead:
+        raise SystemExit(
+            f"The mirror {repo} and the shared mirror have split: {ahead} commit(s) here are not shared, and "
+            f"{behind} shared commit(s) are not here. Only one machine should push the mirror. See both sides with\n"
+            f"  git -C \"{repo}\" log --oneline --left-right HEAD...@{{u}}\n"
+            f"then keep one (usually the shared one: git -C \"{repo}\" reset --hard @{{u}}) and run again.")
+    if behind:
+        git(repo, "merge", "-q", "--ff-only", "@{u}")
+        return f"  pulled {behind} commit(s) from the shared mirror"
+    return None
+
+
 def init(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
     if (repo / ".git").exists():

@@ -41,4 +41,5 @@ check:
   script:
     - test -x "$DOCSYNC_ROOT/venv/bin/docs" || python3 -m venv "$DOCSYNC_ROOT/venv"
     - '"$DOCSYNC_ROOT/venv/bin/pip" install --quiet --upgrade "$DOCSYNC_TOOL"'
+    - '"$DOCSYNC_ROOT/venv/bin/docs" pull'      # the runner's copy catches up with the shared mirror (fast-forward)
     - '"$DOCSYNC_ROOT/venv/bin/docs" status'

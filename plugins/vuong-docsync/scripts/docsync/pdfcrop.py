@@ -19,6 +19,8 @@ from pathlib import Path
 
 from openpyxl.utils import column_index_from_string
 
+from .xlsx import stored_rows
+
 EMU_PT = 12700
 _TEXT = re.compile(r"^\S+(?: \S+){0,3}$")   # up to 4 words
 MAX_WORDS = 4
@@ -73,7 +75,7 @@ def anchors_on_sheet(ws, g: Grid) -> dict[str, tuple[float, float, str]]:
     for rng in ws.merged_cells.ranges:
         merged[(rng.min_row, rng.min_col)] = (rng.max_row, rng.max_col)
     seen: dict[str, list] = {}
-    for row in ws.iter_rows():
+    for row in stored_rows(ws):
         for c in row:
             v = c.value
             v = " ".join(str(v).split()) if v is not None else ""
@@ -147,6 +149,9 @@ class PageMap:
     def to_page(self, x: float, y: float) -> tuple[float, float]:
         return self.ax * x + self.bx, self.ay * y + self.by
 
+    def to_sheet(self, px: float, py: float) -> tuple[float, float]:
+        return (px - self.bx) / self.ax, (py - self.by) / self.ay
+
 
 def page_map(sheet_anchors: dict, words: dict, page: int) -> PageMap | None:
     xs, ys = [], []
@@ -166,13 +171,63 @@ def page_map(sheet_anchors: dict, words: dict, page: int) -> PageMap | None:
 
 
 # ------------------------------------------------------------------ png
-def _png(rgb: bytes, w: int, h: int, stride: int) -> bytes:
-    raw = b"".join(b"\x00" + rgb[y * stride:y * stride + w * 3] for y in range(h))
+def _png(rgb: bytes, w: int, h: int, stride: int, n: int = 3) -> bytes:
+    """n = 3: RGB, n = 4: RGBA."""
+    raw = b"".join(b"\x00" + rgb[y * stride:y * stride + w * n] for y in range(h))
 
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2 if n == 3 else 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def _print_box(ws, g: Grid) -> tuple[float, float, float, float]:
+    """The sheet's print area in points (the whole sheet when none is set)."""
+    from openpyxl.utils.cell import range_boundaries
+    try:
+        area = ws.print_area
+        ref = (area[0] if isinstance(area, (list, tuple)) else area or "").split("!")[-1].replace("$", "")
+        c1, r1, c2, r2 = range_boundaries(ref)
+        return g.x(c1), g.y(r1), g.x(c2 + 1), g.y(r2 + 1)
+    except Exception:
+        return float("-inf"), float("-inf"), float("inf"), float("inf")
+
+
+def _hatch(w: int, h: int) -> bytearray:
+    """Light grey diagonal stripes on white (RGBA, opaque): the part of a drawing the PDF does not hold."""
+    row = lambda y: b"".join(b"\xdd\xdd\xdd\xff" if (x + y) % 12 < 2 else b"\xff\xff\xff\xff" for x in range(w))
+    return bytearray(b"".join(row(y) for y in range(h)))
+
+
+def _paste(canvas: bytearray, cw: int, rgba: bytes, w: int, h: int, stride: int, ox: int, oy: int) -> None:
+    ch = len(canvas) // (cw * 4)
+    for y in range(h):
+        cy = oy + y
+        if not 0 <= cy < ch:
+            continue
+        x0, x1 = max(0, ox), min(cw, ox + w)
+        if x1 > x0:
+            canvas[(cy * cw + x0) * 4:(cy * cw + x1) * 4] = rgba[y * stride + (x0 - ox) * 4:y * stride + (x1 - ox) * 4]
+
+
+def _under(page, box: tuple[float, float, float, float]) -> list:
+    """What the page draws before the drawing in box (l, t, r, b, from the top) and that reaches into it: the
+    cells beneath (text, fill, borders). The drawing starts at its frame, the first object of about the box's
+    size there (Excel and LibreOffice print cells first, then the drawings over them). No frame: []."""
+    l, t, r, b = box
+    ph, bw, bh = page.get_height(), r - l, b - t
+    objs = list(page.get_objects(max_depth=1))
+    for i, o in enumerate(objs):
+        L, B, R, T = o.get_bounds()
+        if (abs((R - L) - bw) <= .08 * bw and abs((T - B) - bh) <= .08 * bh
+                and abs((L + R - l - r) / 2) <= .15 * bw and abs((2 * ph - T - B - t - b) / 2) <= .15 * bh):
+            return [o for o in objs[:i] if _meets(o, l, t, r, b, ph)]
+    return []
+
+
+def _meets(o, l, t, r, b, ph) -> bool:
+    L, B, R, T = o.get_bounds()
+    return R > l and L < r and ph - B > t and ph - T < b
 
 
 # ------------------------------------------------------------------ public
@@ -231,23 +286,53 @@ class Cutter:
             x2, y2 = x1 + ext_emu[0] / EMU_PT, y1 + ext_emu[1] / EMU_PT
         else:
             return None
-        best = None
-        for m in maps:          # the page that holds the drawing whole (or most of it)
+        px1, py1, px2, py2 = _print_box(ws, g)            # outside the print area nothing is printed
+        parts = []              # (sheet box of the part, map): a drawing across a page break is on two pages
+        for m in maps:
             page = self.doc[m.page]
             pw, ph = page.get_width(), page.get_height()
-            (l, t), (r, b) = m.to_page(x1, y1), m.to_page(x2, y2)
-            inside = max(0.0, min(r, pw) - max(l, 0)) * max(0.0, min(b, ph) - max(t, 0))
-            whole = (r - l) * (b - t)
-            if whole > 0 and inside / whole > 0.5 and (best is None or (inside, m.found) > best[0]):
-                best = ((inside, m.found), m, (max(l, 0), max(t, 0), min(r, pw), min(b, ph)))
-        if not best:
+            sl, st = max(x1, px1), max(y1, py1)
+            sr, sb = min(x2, px2), min(y2, py2)
+            (l, t), (r, b) = m.to_page(sl, st), m.to_page(sr, sb)
+            l, t, r, b = max(l, 0), max(t, 0), min(r, pw), min(b, ph)
+            if r - l > 1 and b - t > 1:
+                parts.append((m.to_sheet(l, t) + m.to_sheet(r, b), m))
+        if not parts:
             return None
-        _, m, (l, t, r, b) = best
-        page = self.doc[m.page]
-        pw, ph = page.get_width(), page.get_height()
-        bm = page.render(scale=scale, crop=(l, ph - b, pw - r, t), rev_byteorder=True)
-        return _png(bytes(bm.buffer), bm.width, bm.height, bm.stride)
+        import pypdfium2.raw as pdfium_c
+        k = scale * max(m.ax for _, m in parts)                 # canvas pixels per sheet point
+        w, h = max(1, round((x2 - x1) * k)), max(1, round((y2 - y1) * k))
+        canvas = _hatch(w, h)                                   # not printed: hatched, not a blank chart
+        for (sl, st, sr, sb), m in parts:
+            page = self.doc[m.page]
+            pw, ph = page.get_width(), page.get_height()
+            (l, t), (r, b) = m.to_page(sl, st), m.to_page(sr, sb)
+            # the cells beneath are drawn by the grid: out of the picture, its background clear (Excel shows
+            # them through a chart without fill; two copies of a cell's text would not line up)
+            under = _under(page, m.to_page(x1, y1) + m.to_page(x2, y2))
+            for o in under:
+                page.remove_obj(o)
+            bm = page.render(scale=k / m.ax, crop=(l, ph - b, pw - r, t), rev_byteorder=True,
+                             fill_color=(255, 255, 255, 0 if under else 255),
+                             force_bitmap_format=pdfium_c.FPDFBitmap_BGRA)
+            page.close()                     # loaded again from the file next time, with what was removed
+            _paste(canvas, w, bytes(bm.buffer), bm.width, bm.height, bm.stride,
+                   round((sl - x1) * k), round((st - y1) * k))
+        return _png(bytes(canvas), w, h, w * 4, 4)
 
     def data_uri(self, *a, **kw) -> str | None:
-        png = self.cut(*a, **kw)
-        return "data:image/png;base64," + base64.b64encode(png).decode() if png else None
+        return png_uri(self.cut(*a, **kw))
+
+
+def asset_name(sheet: str, frm: tuple[int, ...], to: tuple[int, ...]) -> str:
+    """Where the picture of a chart is kept in the mirror: assets/pdf-<sheet>-<from>-<to>.png, by its anchor cells
+    (0-based col, row as in the drawing XML). By anchor, not by number: `docs view` finds the picture of a version
+    whose render.pdf is not committed from the chart's own anchor."""
+    from openpyxl.utils import get_column_letter
+    from .convert import safe_name
+    a = f"{get_column_letter(frm[0] + 1)}{frm[1] + 1}-{get_column_letter(to[0] + 1)}{to[1] + 1}"
+    return f"assets/pdf-{safe_name(sheet)}-{a}.png"
+
+
+def png_uri(png: bytes | None) -> str | None:
+    return "data:image/png;base64," + base64.b64encode(png).decode() if png else None

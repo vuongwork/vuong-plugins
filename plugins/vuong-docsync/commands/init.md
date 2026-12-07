@@ -1,32 +1,90 @@
 ---
-description: Set up vuong-docsync for a project, A to Z (the sync operator, once per project); for a team member, checks there is nothing to do
-argument-hint: "[--client-id ID --tenant TENANT --folder LINK | --local <folder>] [--remote <git url of the mirror>]"
+description: Set up vuong-docsync for a project, step by step (the sync operator, once per project); a team member learns there is nothing to set up
+argument-hint: "(no arguments: the command asks)"
 ---
 
 `$DOCS` = `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/docs.py"` (Windows: `py -3` instead of `python3`, or `python`).
-Talk to the user in their language. Guide them step by step; never skip a ✗ line silently.
 
-1. **Who is this?** Run `$DOCS init` with no options from the current folder.
-   - It says "you are a reader, nothing to set up" (we are inside a mirror clone): tell the user they are done, and
-     how to ask (e.g. "what changed in the DD of screen X?"). Stop.
-   - Otherwise ask whether they are the **sync operator** of the project (the one person / server that fetches new
-     versions), or a **team member** who only reads. A team member: they only need read access to the mirror repo
-     (GitLab role *Reporter*; *Developer* could push branches), `git clone <mirror url>`, then open Claude Code inside
-     the clone. Stop.
-2. **Operator: where.** The folder where the project's `docsync.json` and the `mirror/` folder will live: a folder
-   of the operator's own, outside the code repo and outside this plugin. Ask if the current folder is not it.
-3. **Operator: the values.** Ask in one message for what is missing from $ARGUMENTS:
-   - **Application (client) ID** and **Directory (tenant) ID** of the app that the company's IT registered for
-     docsync in the company tenant. Never suggest an app or account outside the company. No app yet: offer to draft
-     the request to IT from "What to ask IT" in `${CLAUDE_PLUGIN_ROOT}/README.md`, and meanwhile the local mode:
-   - the **SharePoint folder link** (copied from the browser), or, without an app, a **local folder** with the Excel
-     files downloaded (from the file list: select → Download; "Download a copy" in Excel web loses the author);
-   - the **git URL of the mirror repo** (an empty repo; may come later).
-4. Run `$DOCS init <options>` (`--client-id … --tenant … --folder "…"` or `--local "…"`, plus `--remote …`). It never
-   overwrites an existing `docsync.json`. The first sign-in prints a Microsoft device-login message (a URL and a
-   code): show it exactly, and wait for the user.
-5. Read the checklist it prints. For each ✗ line, explain the fix in plain words, help do it, then run `$DOCS init`
-   again. Things only the user can do (IT, creating the repo, adding the deploy key with **write** access, protecting
-   `main` so only the deploy key pushes): say exactly where to click, then wait.
-6. When it says "All set": suggest `/vuong-docsync:sync --open`, then `--push`, and the scheduled sync
-   ("Scheduled sync" in the README) if they want it.
+# How to run this setup
+
+Talk in the user's language. This is a **wizard**, not a report:
+
+- **One step per message.** Start each one with `Step N/8 – <name>`. Say in one or two sentences what the step is for, then give **one** action or **one** question, and stop. Never list the steps that come later. Never ask for something before its step.
+- **Every question has numbered options.** The user answers with the number only, for example `1`. Put the option you recommend first and mark it *(recommended)*. When a value has to be typed (a folder, a link, a URL), ask for that one value alone.
+- **After each step**, run `$DOCS init` again. It prints the steps in order: ✓ for each step done, then the single `✗ … → NEXT:` step, then `·` for the steps after it. Go on with the NEXT step only.
+- **Show command output** only when it matters to the user: a key to paste, a sign-in code, an error. Otherwise give a one-line summary.
+- **Errors:** explain in plain words what went wrong and how to fix it, then repeat the same step.
+- If the user asks whether the client ID or tenant ID is a secret: neither is. They identify the app and the company directory. The app has no client secret (people sign in with a device code), and no one can read files without a person signing in. They still belong in the project's `docsync.json` only, not in a public place.
+
+## Step 1/8 – Who are you
+Run `$DOCS init` from the current folder.
+- If it prints "you are a reader, nothing to set up", the user is in a clone of the mirror. Tell them they are done and give an example question, such as "what changed in the DD of screen X?". Stop.
+- Otherwise ask:
+  ```
+  What will you do with the documents?
+  1. Set up the sync for the project (operator: one person or one machine fetches new versions)
+  2. Only read the documents (team member)
+  ```
+  If they answer 2: they need **read** access to the mirror repo (GitLab role *Reporter*), then `git clone <mirror url>`, then open Claude Code inside the clone. Stop.
+
+## Step 2/8 – Where the setup lives
+The operator needs a folder of their own for the project's `docsync.json` and its `mirror/` folder. It must not be inside the code repo, inside a document folder or inside this plugin. Ask:
+```
+Folder for this project's sync:
+1. This folder: <current folder> (recommended if it is empty or made for this)
+2. Another folder (you type the path)
+```
+If they choose 2, ask them to `cd` there and run `/vuong-docsync:init` again.
+
+## Step 3/8 – Where the documents are
+Ask:
+```
+Where are the Excel documents?
+1. SharePoint, and IT has already given the app (client ID + tenant ID)
+2. SharePoint, but there is no IT app yet: draft the request to IT
+```
+- **1:** ask, one at a time, for the Application (client) ID, then the Directory (tenant) ID, then the SharePoint folder link copied from the browser. Run `$DOCS init --client-id … --tenant … --folder "…"`. The first sign-in prints a Microsoft URL and a code. Show both exactly, tell the user to open the URL, type the code and sign in with the company account that can open the folder, then wait for them.
+- **2:** write the request from "What to ask IT" in `${CLAUDE_PLUGIN_ROOT}/README.md`. docsync reads SharePoint only: setup goes on when IT has answered (run `/vuong-docsync:init` again then).
+
+## Step 4/8 – First sync, on this machine only
+Nothing leaves the machine in this step. Before running, say how long it may take: a few seconds per Excel file the first time (measured: 3–5 s on average, up to about 15 s for a workbook with 70 sheets; roughly 5–10 minutes per 100 files), because every file is converted and a report is built. Later runs only process the files that changed. Ask:
+```
+Run the first sync now?
+1. Yes (recommended)
+2. Later
+```
+Run `$DOCS sync`. With more than 20 files, run it in the background. It prints one line per file, `[k/N] pct … (~time left)`: give the user a short progress update now and then. Afterwards, report how many versions were made and the files skipped, if any (unreadable files are skipped, not fatal). Then offer `$DOCS view "<one document>"` so they can look at a report.
+
+## Step 5/8 – The mirror repo on GitLab
+Explain: the team will read a git copy, the "mirror", and it needs an empty repo. Give the clicks:
+**GitLab → New project → Create blank project → name it (for example `<project>-mirror`) → untick "Initialize repository with a README" → Create project.**
+Then ask for the repo's SSH URL (Code → Clone with SSH). Run `$DOCS init --remote <url>`.
+
+## Step 6/8 – Deploy key (this machine's own key, for pushing)
+Explain: the machine pushes with its own key, not the operator's personal key, so pushing keeps working when people change. Run `$DOCS init --key`. It creates the key if needed, sets the mirror to use it, and prints the **public** key. Show the public key in a code block and give the clicks:
+**the mirror repo → Settings → Repository → Deploy keys → Add new key → Title `docsync <machine>` → paste the key → tick "Grant write permissions to this key" → Add key.**
+Ask:
+```
+1. Done, I added the key
+2. I don't see "Deploy keys" (you need the Maintainer role on the repo)
+```
+After 1, run `$DOCS init`. Step 7 checks that the key can write.
+
+## Step 7/8 – Push, then lock the branch
+Run `$DOCS sync --push`. Then give the clicks:
+**Settings → Repository → Protected branches → `main`: Allowed to push and merge = the deploy key only (or "No one" plus the deploy key) → Allowed to force push = off.**
+For team members: **Manage → Members → role Reporter** (read only).
+Ask: `1. Done` / `2. Later`.
+
+## Step 8/8 – Keep it up to date (optional)
+Ask:
+```
+How should new versions be fetched?
+1. By hand: run /vuong-docsync:sync --push when needed
+2. Automatically on this machine every 10 minutes (cron; the machine stays on)
+3. Automatically on a GitLab CI runner (a server)
+```
+- **2:** give the line `*/10 8-19 * * 1-5 cd <folder> && python3 <plugin>/scripts/docs.py sync --push` and explain `crontab -e`.
+- **3:** point to "Scheduled sync" in the README. The sign-in stays on the runner (`DOCSYNC_HOME`) and never goes into CI variables.
+
+Finish with a short summary: where the documents are, the mirror URL, how team members join (Reporter, clone, ask Claude).

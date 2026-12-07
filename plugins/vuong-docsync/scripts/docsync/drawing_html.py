@@ -16,6 +16,7 @@ from collections import Counter
 
 from lxml import etree
 
+from .chart_svg import C as CHART, chart_svg
 from .convert import NS, _rels, theme_palette
 
 EMU_PX = 9525          # 914400 EMU per inch / 96 px per inch
@@ -40,6 +41,8 @@ class _Ctx:
         self.palette = theme_palette(z)
         self.gaps: Counter = Counter()
         self.picture: str | None = None    # data URI cut from render.pdf for the current anchor
+        self.size: tuple[float, float] | None = None   # px size of the current anchor, for charts
+        self.lookup = None                                # ref -> cell values (chart_svg)
 
     # ------------------------------------------------------------ colour
     def color(self, el) -> str | None:
@@ -168,6 +171,18 @@ class _Ctx:
                 f'padding:{ins[0]:.1f}px {ins[1]:.1f}px {ins[2]:.1f}px {ins[3]:.1f}px">{"".join(paras)}</div>')
 
     # ------------------------------------------------------------ objects
+    def chart(self, frame) -> str | None:
+        """A chart frame drawn from its chart part (chart_svg), or None: not a chart, or not one drawn there."""
+        ref = frame.find(f".//{{{CHART}}}chart")
+        part = self.rels.get(ref.get(f"{{{NS['r']}}}id")) if ref is not None else None
+        if not part or part not in self.z.namelist():
+            return None
+        ext = _q(frame, "xdr:xfrm/a:ext")
+        w, h = self.size or ((int(ext.get("cx", 0)) / EMU_PX, int(ext.get("cy", 0)) / EMU_PX) if ext is not None else (0, 0))
+        if w < 20 or h < 20:
+            w, h = 480, 288                                  # Excel's default chart size
+        return chart_svg(self.z.read(part), w, h, self.color, ["#" + c for c in self.palette[4:10]], self.lookup)
+
     def obj(self, el, box: str) -> str:
         tag = etree.QName(el).localname
         if tag == "AlternateContent":
@@ -193,9 +208,14 @@ class _Ctx:
                         kx = _q(src, "xdr:grpSpPr/a:xfrm")
                 kids.append(self.obj(k, _child_box(kx, ch)))
             return f'<div class="dg" style="{box}">{"".join(kids)}</div>'
+        if tag == "graphicFrame":
+            svg = self.chart(el)
+            if svg:
+                return (f'<div class="dchart" style="{box}" title="Biểu đồ vẽ lại từ dữ liệu trong file '
+                        f'(không giống Excel 100%)">{svg}</div>')
         if tag == "graphicFrame" and self.picture:
             return (f'<img class="dpdf" style="{box}object-fit:fill" src="{self.picture}" '
-                    f'alt="biểu đồ" title="Ảnh cắt từ bản PDF SharePoint xuất (render.pdf)">')
+                    f'alt="biểu đồ" title="Ảnh cắt từ bản in (PDF SharePoint xuất). Phần gạch chéo: không có trong bản in (ngoài vùng in), mở file gốc để xem">')
         if tag == "graphicFrame":
             self.gaps["biểu đồ / SmartArt"] += 1
             return f'<div class="dx" style="{box}"><span>Biểu đồ — mở file gốc để xem</span></div>'
@@ -290,9 +310,11 @@ def _cell_pos(p) -> tuple[int, int, int, int]:
             int(p.find("xdr:colOff", NS).text), int(p.find("xdr:rowOff", NS).text))
 
 
-def sheet_drawings(z, sheet_part, cut=None) -> tuple[str, Counter, tuple[int, int]]:
+def sheet_drawings(z, sheet_part, cut=None, size=None, lookup=None) -> tuple[str, Counter, tuple[int, int]]:
     """-> (html of the drawing layer, gaps, (max row, max col) reached, 1-based).
-    cut(from, to, ext) -> data URI or None: a picture of a chart / SmartArt from render.pdf (pdfcrop)."""
+    cut(from, to, ext) -> data URI or None: a picture of a chart / SmartArt from render.pdf (pdfcrop).
+    size(from, to) -> (w, h) px of a two-cell anchor as the grid draws it: the size a chart is drawn at.
+    lookup(ref) -> the values of the cells of a reference: for a chart saved without its data cache."""
     out, gaps, reach = [], Counter(), (0, 0)
     srels = _rels(z, sheet_part)
     root = etree.fromstring(z.read(sheet_part))
@@ -301,15 +323,17 @@ def sheet_drawings(z, sheet_part, cut=None) -> tuple[str, Counter, tuple[int, in
         if not dpart:
             continue
         ctx = _Ctx(z, _rels(z, dpart))
+        ctx.lookup = lookup
         for anc in etree.fromstring(z.read(dpart)):
             if not isinstance(anc.tag, str):
                 continue
             kind = etree.QName(anc).localname
             if kind not in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"):
                 continue
-            ctx.picture = None
+            ctx.picture, ctx.size = None, None
             if kind == "absoluteAnchor":
                 pos, ext = _q(anc, "xdr:pos"), _q(anc, "xdr:ext")
+                ctx.size = (int(ext.get("cx")) / EMU_PX, int(ext.get("cy")) / EMU_PX)
                 a = f'data-abs="{int(pos.get("x")) / EMU_PX:.1f},{int(pos.get("y")) / EMU_PX:.1f},' \
                     f'{int(ext.get("cx")) / EMU_PX:.1f},{int(ext.get("cy")) / EMU_PX:.1f}"'
             else:
@@ -317,11 +341,13 @@ def sheet_drawings(z, sheet_part, cut=None) -> tuple[str, Counter, tuple[int, in
                 if kind == "twoCellAnchor":
                     t = _cell_pos(_q(anc, "xdr:to"))
                     a = f'data-a="{",".join(map(str, f + t))}"'
+                    ctx.size = size(f, t) if size else None
                     if cut and _q(anc, "xdr:graphicFrame") is not None:
                         ctx.picture = cut(f, t, None)
                     reach = (max(reach[0], t[1] + 1), max(reach[1], t[0] + 1))
                 else:
                     ext = _q(anc, "xdr:ext")
+                    ctx.size = (int(ext.get("cx")) / EMU_PX, int(ext.get("cy")) / EMU_PX)
                     if cut and _q(anc, "xdr:graphicFrame") is not None:
                         ctx.picture = cut(f, None, (int(ext.get("cx")), int(ext.get("cy"))))
                     a = f'data-a="{",".join(map(str, f))}" data-wh="{int(ext.get("cx")) / EMU_PX:.1f},{int(ext.get("cy")) / EMU_PX:.1f}"'

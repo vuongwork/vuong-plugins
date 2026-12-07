@@ -1,0 +1,20 @@
+[project]
+name = "docsync"
+version = "0.1.0"
+description = "Git mirror + cell-level change tracking for Excel design documents on SharePoint/OneDrive"
+requires-python = ">=3.10"
+dependencies = ["msal", "requests", "openpyxl", "lxml", "pypdfium2"]
+
+[project.scripts]
+docs = "docsync.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "scripts"}
+packages = ["docsync", "docsync.docread", "docsync.docread._shared"]
+
+[tool.setuptools.package-data]
+docsync = ["templates/*.md", "assets/*.svg"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"

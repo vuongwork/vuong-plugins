@@ -28,6 +28,7 @@ from lxml import etree
 from openpyxl.cell.rich_text import CellRichText
 
 from .numfmt import display as numfmt_display
+from .xlsx import load as load_xlsx, stored_rows
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 warnings.filterwarnings("ignore", module="openpyxl")
@@ -151,6 +152,7 @@ class StyleReader:
         from openpyxl.styles.colors import COLOR_INDEX
         self.palette = theme_palette(z)
         self.indexed = COLOR_INDEX
+        self._tokens: dict[tuple, str] = {}
 
     def rgb(self, c) -> str | None:
         if c is None:
@@ -173,7 +175,18 @@ class StyleReader:
         return v
 
     def token(self, cell, empty: bool = False) -> str:
-        """empty=True: only the fill matters (font of an empty cell is invisible)."""
+        """empty=True: only the fill matters (font of an empty cell is invisible).
+        Cached per (font, fill) id pair: a sheet has millions of cells but a few hundred styles."""
+        st = getattr(cell, "_style", None)
+        if st is None:
+            return self._token(cell, empty)
+        key = (st.fontId, st.fillId, empty)
+        tok = self._tokens.get(key)
+        if tok is None:
+            tok = self._tokens[key] = self._token(cell, empty)
+        return tok
+
+    def _token(self, cell, empty: bool) -> str:
         parts = []
         f = cell.fill
         if f is not None and f.fill_type == "solid":
@@ -371,6 +384,64 @@ def _text(el) -> str:
     return "\\n".join(paras)
 
 
+C_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+CHART_VALUES = 40           # values listed per series; the rest is counted
+
+
+def chart_text(z, part: str) -> str:
+    """A chart part (xl/charts/chartN.xml) as one line of text: type, title, axis titles, and per series its name,
+    the cells it reads and the values Excel cached from them. Empty when the part cannot be read."""
+    try:
+        root = etree.fromstring(z.read(part))
+    except (KeyError, etree.XMLSyntaxError):
+        return ""
+    c = lambda tag: f"{{{C_NS}}}{tag}"
+
+    def title(el) -> str:
+        t = el.find(c("tx")) if el is not None else None
+        if t is None:
+            return _text(el).replace("\\n", " ") if el is not None else ""
+        return _ref_text(t)
+
+    def _ref_text(el) -> str:
+        """tx / cat / val: 'formula' [cached values] or its literal text."""
+        if el is None:
+            return ""
+        f = el.find(f".//{c('f')}")
+        pts = [(int(pt.get("idx", "0")), (pt.findtext(c("v")) or "")) for pt in el.iter(c("pt"))]
+        vals = [v for _, v in sorted(pts)]
+        lit = _text(el).replace("\\n", " ") if not pts else ""
+        shown = ", ".join(vals[:CHART_VALUES]) + (f", … ({len(vals)} values)" if len(vals) > CHART_VALUES else "")
+        if f is not None and f.text:
+            return f"{f.text} [{shown}]" if vals else f.text
+        return shown or lit
+
+    plot = root.find(f".//{c('plotArea')}")
+    types, series = [], []
+    for ch in (plot if plot is not None else []):
+        tag = etree.QName(ch).localname
+        if not tag.endswith("Chart"):
+            continue
+        types.append(tag[:-5])
+        for ser in ch.findall(c("ser")):
+            name = _ref_text(ser.find(c("tx"))) or f"#{len(series) + 1}"
+            cat = ser.find(c("cat")) if ser.find(c("cat")) is not None else ser.find(c("xVal"))
+            val = ser.find(c("val")) if ser.find(c("val")) is not None else ser.find(c("yVal"))
+            part_ = f"series {name}: values {_ref_text(val) or '-'}"
+            if cat is not None:
+                part_ += f"; categories {_ref_text(cat)}"
+            series.append(part_)
+    head = (" + ".join(dict.fromkeys(types)) or "?") + " chart"
+    t = root.find(f".//{c('chart')}/{c('title')}")
+    if t is not None:
+        head += f", title: {title(t) or '(auto)'}"
+    axes = [title(a.find(c("title"))) for a in (plot if plot is not None else [])
+            if etree.QName(a).localname.endswith("Ax") and a.find(c("title")) is not None]
+    if axes:
+        head += "; axis titles: " + ", ".join(x for x in axes if x)
+    return " · ".join([head] + series)
+
+
 def _walk_drawing(el, anchor, ids, out, z, rels, assets_dir, kind_counts):
     """Recursively collect drawing objects; skip mc:Fallback duplicates."""
     for child in el:
@@ -418,7 +489,11 @@ def _walk_drawing(el, anchor, ids, out, z, rels, assets_dir, kind_counts):
             _walk_drawing(child, anchor, ids, out, z, rels, assets_dir, kind_counts)
         elif tag == "graphicFrame":
             kind_counts["chart/other"] += 1
-            out.append(Drawing("chart", name, anchor, "", "⚠ chart/SmartArt/OLE not converted: see rendered page"))
+            ref = child.find(f".//{{{C_NS}}}chart")
+            part = rels.get(ref.get(f"{{{NS['r']}}}id")) if ref is not None else None
+            text = chart_text(z, part) if part else ""
+            out.append(Drawing("chart", name, anchor, text,
+                               "" if text else "⚠ chart/SmartArt/OLE not converted: see rendered page"))
 
 
 def read_drawings(z, sheet_part, assets_dir) -> tuple[list[Drawing], dict]:
@@ -468,8 +543,8 @@ def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Shee
     """render_pdf: the same version rendered by SharePoint; charts / SmartArt get a picture cut from it."""
     from .pdfcrop import Cutter
     cutter = Cutter(render_pdf)
-    wb = openpyxl.load_workbook(xlsx, rich_text=True)    # formulas + rich text runs
-    wbv = openpyxl.load_workbook(xlsx, data_only=True)   # cached values
+    wb = load_xlsx(xlsx, rich_text=True)    # formulas + rich text runs
+    wbv = None                              # cached values: a second load, only when a formula is met
     z = zipfile.ZipFile(xlsx)
     parts = _sheet_parts(z)
     styles = StyleReader(z)
@@ -484,7 +559,6 @@ def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Shee
 
     sheets: list[Sheet] = []
     for ws in wb.worksheets:
-        wsv = wbv[ws.title]
         sh = Sheet(ws.title, ws.sheet_state)
         merged = {}
         covered = set()
@@ -507,7 +581,7 @@ def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Shee
         if tab:
             sh.rules.append(f"tab colour: #{tab}")
         sh.rules += validation_rules(ws)
-        for row in ws.iter_rows():
+        for row in stored_rows(ws):
             cells: list[Cell] = []
             if row and row[0].row in hidden_rows:
                 cells.append(Cell("#row", "hidden"))
@@ -565,7 +639,9 @@ def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Shee
                 elif isinstance(c.value, CellRichText):
                     text = styles.rich(c.value, c.font)
                 elif c.data_type == "f" and isinstance(c.value, str):   # a real formula, not text that starts with "="
-                    cached = wsv[c.coordinate].value
+                    if wbv is None:
+                        wbv = load_xlsx(xlsx, data_only=True)
+                    cached = wbv[ws.title][c.coordinate].value
                     text = f"{fmt_value(c.value)}  ⇒ " + (_shown(cached, c.number_format, sh)
                                                           if cached is not None else "(no cached value)")
                 else:
@@ -599,13 +675,16 @@ def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Shee
         if raw_dr != len(sh.drawings):
             sh.warnings.append(f"drawing mismatch: raw={raw_dr} out={len(sh.drawings)}")
         for n, d in enumerate(sh.drawings):
-            if d.kind == "chart" and cutter.doc and (png := _cut_anchor(cutter, ws, d.anchor)):
-                rel = f"assets/pdf-{safe_name(ws.title)}-{n}.png"
+            if d.kind == "chart" and cutter.doc and (cut := _cut_anchor(cutter, ws, d.anchor)):
+                rel, png = cut
                 (dest / "assets").mkdir(parents=True, exist_ok=True)
                 (dest / rel).write_bytes(png)
-                d.text, d.extra = "picture cut from render.pdf (as SharePoint renders it); its data is not text", rel
-                sh.warnings.append(f"chart as a picture only: {d.name} at {d.anchor}")
-            elif d.kind == "chart":
+                if d.text:              # data read from the chart part: the picture is only how it looks
+                    d.text, d.extra = d.text + " · picture cut from render.pdf", rel
+                else:
+                    d.text, d.extra = "picture cut from render.pdf (as SharePoint renders it); its data is not text", rel
+                    sh.warnings.append(f"chart as a picture only: {d.name} at {d.anchor}")
+            elif d.kind == "chart" and not d.text:
                 sh.warnings.append(f"not converted: {d.name} at {d.anchor}")
             if d.kind == "connector" and "'-'" in d.extra:
                 sh.warnings.append(f"connector {d.name} not attached to shapes: arrow meaning only visible in rendered page")
@@ -616,13 +695,16 @@ def convert(xlsx: Path, dest: Path, render_pdf: Path | None = None) -> list[Shee
     return sheets
 
 
-def _cut_anchor(cutter, ws, anchor: str) -> bytes | None:
-    """'E2:M16' -> picture of that range in render.pdf (to the top-left of the end cell, as anchored)."""
+def _cut_anchor(cutter, ws, anchor: str) -> tuple[str, bytes] | None:
+    """'E2:M16' -> (assets path, picture of that range in render.pdf, to the top-left of the end cell, as anchored)."""
+    from .pdfcrop import asset_name
     m = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", anchor)
     if not m:
         return None
     c1, r1, c2, r2 = column_index_from_string(m[1]), int(m[2]), column_index_from_string(m[3]), int(m[4])
-    return cutter.cut(ws, (c1 - 1, r1 - 1, 0, 0), (c2 - 1, r2 - 1, 0, 0))
+    frm, to = (c1 - 1, r1 - 1, 0, 0), (c2 - 1, r2 - 1, 0, 0)
+    png = cutter.cut(ws, frm, to)
+    return (asset_name(ws.title, frm, to), png) if png else None
 
 
 def _note(comment) -> str:
@@ -789,10 +871,11 @@ _HANDLED = [
     r"xl/comments\d*\.xml", r"xl/comments/comment\d+\.xml",
     r"xl/threadedComments/.*\.xml", r"xl/persons/person\d*\.xml",
     r"xl/drawings/\w+\.vml",   # legacy comment boxes (text read via comments)
+    r"xl/charts/chart\d+\.xml",   # chart data as text (chart_text); its look: picture from render.pdf
 ]
 _NO_CONTENT = [
     r"docProps/.*", r"customXml/.*", r"xl/printerSettings/.*", r"xl/calcChain\.xml",
-    r"docMetadata/.*", r"xl/metadata\.xml", r"xl/webextensions/.*", r"xl/tables/table\d+\.xml",
+    r"docMetadata/.*", r"xl/metadata\.xml", r"xl/charts/(colors|style)\d+\.xml", r"xl/webextensions/.*", r"xl/tables/table\d+\.xml",
 ]
 _KNOWN_UNCONVERTED = {
     r"xl/charts/.*": "chart",

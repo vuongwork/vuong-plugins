@@ -12,13 +12,12 @@ brings the change here as a commit.
 
 | Path | What it is |
 |---|---|
-| `source.xlsx` | The original file of that version, byte-for-byte. **This is the authority.** |
-| `render.pdf` | The latest version rendered by Microsoft's own Office engine (layout, shapes, diagrams). |
-| `CHANGES.html` | **Visual change report**: the sheet drawn like Excel, changes listed on the right; click one to outline its cells (the sheet itself is never dimmed or recoloured), removed rows shown in place; hover a cell for old → new; images and shapes drawn where they sit in Excel. Opens in any browser. |
-| `CHANGES.md` | The same changes as text (Git web UIs colour it as a diff). |
+| `source.xlsx` | That version of the file; Excel opens it. **This is the authority.** Every part inside it (sheets, images, styles…) is the original's, byte for byte; only the zip packing differs: it is kept without compression, so git stores each new version as a small delta of the one before. `CHANGES.md` gives the original file's size and sha256. |
+| `CHANGES.md` | What this version changed, as text (Git web UIs colour it as a diff). |
+| *visual report* | Not a file: `docs view "<document>" [version]` (or `/vuong-docsync:view`) draws it from `source.xlsx` of that version and the one before: the sheet drawn like Excel, changes listed on the right; click one to outline its cells (the sheet itself is never dimmed or recoloured), removed rows shown in place; hover a cell for old → new; images and shapes drawn where they sit in Excel. |
 | `view/<sheet>.md` | Readable text of each sheet, one Excel row per line (`r14:` = row 14). |
 | `cells/<sheet>.txt` | One cell per line, used for `git blame` (who last changed each cell). |
-| `assets/` | Images from the sheets, unchanged. |
+| `assets/` | Images from the sheets, unchanged. `pdf-<sheet>-<cells>.png`: a chart / SmartArt as SharePoint renders it, cut from its PDF at sync time (the PDF itself is not kept). |
 | `_coverage.txt` | Check of the conversion: every cell, drawing and part of the file is accounted for. Anything not converted is listed with ⚠. |
 
 ## Reading the text

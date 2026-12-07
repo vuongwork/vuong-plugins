@@ -9,9 +9,9 @@ This is a read-only, generated mirror of the project's design documents
    it is a reading aid, the cell itself only contains `x`.
 2. **Check `_coverage.txt` first.** If it says `see warnings` or lists ⚠ items
    (charts, embedded objects, unconverted formats, unattached arrows), the text is
-   incomplete there: look at `render.pdf` and the images in `assets/`.
+   incomplete there: look at the images in `assets/` (`pdf-*.png` = a chart as SharePoint renders it).
 3. **The original wins.** `view/` and `cells/` are derived from `source.xlsx`. If anything
-   looks inconsistent, say so and point to `source.xlsx` / `render.pdf`; never fill gaps by guessing.
+   looks inconsistent, say so and point to `source.xlsx`; never fill gaps by guessing.
 4. Formatting carries meaning: `[color:#FF0000]…[/]` is usually a revision,
    `strike` is usually deleted text, a fill colour may mark status. Do not drop them.
 5. **What changed recently:** `CHANGELOG.md` (newest first), or `CHANGES.md` inside a

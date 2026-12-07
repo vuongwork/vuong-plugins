@@ -3,7 +3,7 @@
 The first run makes a private venv, so nothing goes into the user's own Python:
   ~/.vuong-docsync/venv  (or $VUONG_DOCSYNC_HOME/venv)  with msal, requests, openpyxl, lxml, pypdfium2
   hosts: pypi.org, files.pythonhosted.org. Later runs reuse it.
-The docsync code itself is the copy in docsync/ next to this file (made by tools/build_plugin.py).
+The docsync code is the package docsync/ next to this file.
 """
 import os
 import subprocess

@@ -20,8 +20,8 @@ Run `$DOCS status`. If it says `BEHIND`, tell the user and offer `git pull` (tea
 
 ## 3. Reading the documents: rules
 Read `CLAUDE.md` at the mirror root first and follow it. In short:
-1. **The original wins.** `view/` and `cells/` are derived from `source.xlsx`. If something is inconsistent or missing, say so and point to `source.xlsx` / `render.pdf`; **never fill gaps by guessing**.
-2. Read the document's `_coverage.txt` first. A ⚠ (charts, embedded objects, unattached arrows ...) means the text is incomplete there: look at `render.pdf` and the images in `assets/`.
+1. **The original wins.** `view/` and `cells/` are derived from `source.xlsx`. If something is inconsistent or missing, say so and point to `source.xlsx`; **never fill gaps by guessing**.
+2. Read the document's `_coverage.txt` first. A ⚠ (charts, embedded objects, unattached arrows ...) means the text is incomplete there: look at the images in `assets/` (`pdf-*.png` = a chart as SharePoint renders it).
 3. `view/<sheet>.md`: one line per Excel row (`r14:`), cells as `COLUMNS: text`. `E-L↓2` = cell merged over columns E..L and 2 rows. `E-L (Item): x` = a cell in a table; `(Item)` is the column title from the header row above, added by the tool as a reading aid, **not cell content**. `M (Initial Mode › State)` = two-row header.
 4. Formatting carries meaning, never drop it: `[color:#FF0000]…[/]` is usually a revision, `strike` usually deleted text, a fill colour may mark a status. `5/Dec/26  {value:2026-12-05}` = the text Excel shows, then the stored value.
 5. `![picture in cell](../assets/x.png)` = a picture placed in a cell; `## Drawings` = pictures / shapes floating over the sheet, with their anchor range.
@@ -36,14 +36,14 @@ Read `CLAUDE.md` at the mirror root first and follow it. In short:
 | Is the mirror behind | `$DOCS status` |
 | Latest changes / since a mark | `$DOCS changes [-n N] [--since <tag or date 2026-12-01>]` |
 | Who changed each cell | `$DOCS blame "<document>" "<sheet>" [text]` |
+| What changed in the whole folder (browser, by folder) | `$DOCS view` (in the background; `--runs N`, `--since DATE\|TAG`) |
 | Visual report (browser) | `$DOCS view "<document>" [version]` |
 | Open the original Excel file of a version | `$DOCS open "<document>" [version]` |
 | Set a mark (e.g. an approved version) | `$DOCS baseline <name> [note]` |
 | Fetch new versions from SharePoint (operator) | `$DOCS sync [--open] [--push]` |
-| Fetch from a local folder, no Microsoft sign-in (operator) | `$DOCS sync --local "<folder>" [--open]` |
 
 `<document>` is the document's folder in the mirror, e.g. `"DD/(SCR001) Login"`.
-Versions taken from a local folder (`--local`) are numbered `L1, L2…`. Their author is the file's "last saved by" property, not SharePoint's, and saves between two syncs merge into one version: say so when answering.
+Versions numbered `L1, L2…` come from a local folder, synced before docsync read SharePoint only (07/12/2026): their author is the file's "last saved by" property, not SharePoint's, and saves between two syncs merged into one version: say so when answering.
 
 ## 5. Answering "what changed in the new version / what does it affect"
 1. Read the document's `CHANGES.md` (latest version) or `$DOCS changes`. Content changes are in `@@ sheet · row N @@` blocks; formatting-only changes are grouped in `@@ sheet · formatting only @@`; `! moved from row N` = a row cut and pasted elsewhere; `! table sorted by X` = the rows were reordered as a whole (only the edits listed apart are real changes); `! A renumbered on …` = a numbering column renumbered, not an edit; `? paired … on likeness only (N%): check` = the tool is not sure this is the same row: say so in the answer.

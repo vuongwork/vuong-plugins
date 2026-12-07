@@ -1,0 +1,35 @@
+# vuong-docsync tests (plugins/vuong-docsync/tests, unittest), one module at a time, on the package the installed plugin
+# runs (scripts/docsync, put first on sys.path by tests/__init__.py). No SharePoint: tests stand a folder in for it.
+# Linux only for now: the tests have not been run on Windows or macOS yet.
+name: vuong-docsync
+on:
+  push:
+    paths: ['plugins/vuong-docsync/**', 'shared/docread/docx_read.py', '.github/workflows/vuong-docsync.yml']
+  pull_request:
+    paths: ['plugins/vuong-docsync/**', 'shared/docread/docx_read.py', '.github/workflows/vuong-docsync.yml']
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/vuong-docsync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Tests, one module at a time
+        run: |
+          git config --global user.name ci && git config --global user.email ci@example.invalid
+          status=0
+          for t in tests/test_*.py; do
+            m="tests.$(basename "$t" .py)"
+            echo "::group::$m"
+            python -m unittest "$m" || status=1
+            echo "::endgroup::"
+          done
+          exit $status

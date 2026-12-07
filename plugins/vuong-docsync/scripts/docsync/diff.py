@@ -9,14 +9,13 @@ from __future__ import annotations
 import bisect
 import difflib
 import re
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from .convert import Row, Sheet, column_labels, convert, labelled
+from .convert import Row, Sheet, column_labels, labelled
 
 NONE = "(none)"
 
@@ -417,6 +416,22 @@ def _row_mapper(pairs: dict[int, int], deleted: set[int], moved: dict[int, int] 
     return f
 
 
+def _removed_anchor(evs: list[Event], k: int, before: tuple[int, int], after: int | None) -> int | None:
+    """The new row a removed row sat before. Blank rows have no events, so the next row with content can be
+    far below (old row 16 deleted from a block of blank rows: not before row 34): count from the nearest
+    kept row above, as many rows down as it was in the old version, never past the next row with content."""
+    nxt = next((x.new for x in evs[k + 1:] if x.new is not None), after)
+    p_old, p_new = before
+    shift = 0                                   # rows removed / added between that kept row and this one
+    for x in reversed(evs[:k]):
+        if x.old is not None and x.new is not None:
+            p_old, p_new = x.old, x.new
+            break
+        shift += -1 if x.new is None else 1
+    at = p_new + (evs[k].old - p_old) + shift
+    return at if nxt is None or at < nxt else nxt
+
+
 def alignment(old: Sheet, new: Sheet) -> tuple[list[tuple[Event, int | None]], RowMap]:
     """(row events + anchors, old row -> new row). The single place that aligns the rows of two versions.
     1. rows equal apart from counter columns (No.) are kept as they are (a text diff of the rows);
@@ -441,10 +456,11 @@ def alignment(old: Sheet, new: Sheet) -> tuple[list[tuple[Event, int | None]], R
             continue
         evs = _pair_block(old.rows[i1:i2], new.rows[j1:j2], ignore, key, fixed)
         after = new.rows[j2].number if j2 < len(new.rows) else None
+        before = (old.rows[i1 - 1].number, new.rows[j1 - 1].number) if i1 and j1 else (0, 0)
         for k, e in enumerate(evs):
             anchor = e.new
             if e.kind == "-":
-                anchor = next((x.new for x in evs[k + 1:] if x.new is not None), after)
+                anchor = _removed_anchor(evs, k, before, after)
             out.append((e, anchor))
     old_rows, new_rows = {r.number: r for r in old.rows}, {r.number: r for r in new.rows}
     out, moved = _find_moves(out, old_rows, new_rows, ignore, key, fixed)
@@ -610,6 +626,7 @@ def _same(r: int) -> int:
 def _remap_refs(refs: str, f: RowMap) -> str:
     """'AE49:AE50 AE53:AE62' with rows mapped by f, as one canonical list of ranges."""
     rows: dict[tuple[int, int], set[int]] = {}
+    span: dict[tuple[int, int], list[int]] = {}       # old rows from the first to the last of the ranges
     ends: list[tuple[int, int, int, int]] = []
     for part in refs.split():
         m = [_REF.fullmatch(x) for x in part.split(":")]
@@ -620,11 +637,18 @@ def _remap_refs(refs: str, f: RowMap) -> str:
             ends.append((c1, c2, f(r1) or r1, f(r2) or r2))
             continue
         rows.setdefault((c1, c2), set()).update(n for n in map(f, range(r1, r2 + 1)) if n)
+        sp = span.setdefault((c1, c2), [r1, r2])
+        sp[0], sp[1] = min(sp[0], r1), max(sp[1], r2)
     boxes = list(ends)
     for (c1, c2), rs in rows.items():
         rs = sorted(rs)
+        # new rows no old row of the span maps to were inserted: inside a range, Excel widens the range over them
+        images = {n for n in map(f, range(span[(c1, c2)][0], span[(c1, c2)][1] + 1)) if n}
         start = prev = None
         for r in rs + [None]:
+            if r is not None and prev is not None and r > prev + 1 and not any(n in images for n in range(prev + 1, r)):
+                prev = r                                  # the gap is inserted rows only: one range
+                continue
             if start is not None and (r is None or r != prev + 1):
                 boxes.append((c1, c2, start, prev))
                 start = None
@@ -676,10 +700,10 @@ def diff_sheets(old: Sheet | None, new: Sheet | None) -> list[str]:
 
 
 def compare(old: Path, new: Path) -> tuple[str, dict, dict]:
-    """Convert both versions once. Returns (diff text, old sheets, new sheets)."""
-    with tempfile.TemporaryDirectory() as t:
-        sa = {s.name: s for s in convert(old, Path(t) / "a")}
-        sb = {s.name: s for s in convert(new, Path(t) / "b")}
+    """Convert both versions once (sheetcache: a version converted before is read back). -> (diff text, old, new)."""
+    from .sheetcache import sheets_of
+    sa = {s.name: s for s in sheets_of(old)}
+    sb = {s.name: s for s in sheets_of(new)}
     out = []
     for name in list(sa) + [n for n in sb if n not in sa]:
         out += diff_sheets(sa.get(name), sb.get(name))

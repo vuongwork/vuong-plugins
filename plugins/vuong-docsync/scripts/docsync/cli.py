@@ -4,26 +4,20 @@ Team commands (work on the mirror, no Microsoft account needed):
   docs status                         is the mirror / my copy behind?
   docs changes [-n N] [--since REF]   latest changes (REF = tag, commit or date 2026-12-01)
   docs blame <document> <sheet> [text]   who last changed each cell
+  docs view [--runs N | --since DATE|TAG]   overview of the latest sync run: every changed document, by folder
   docs view <document> [version]      visual change report in the browser (cells marked on the sheet)
   docs open <document> [version]      open the original Excel file of that version
   docs baseline <name> [message]      tag the current state (e.g. REQ-v1.2-approved)
 
 Sync operator (needs the Microsoft login):
-  docs init [--client-id ID --tenant TENANT --folder LINK | --local FOLDER] [--mirror DIR] [--remote GIT_URL]
+  docs init [--client-id ID --tenant TENANT --folder LINK] [--mirror DIR] [--remote GIT_URL]
                                       set up a project A to Z: writes docsync.json here (never overwrites), signs in,
                                       checks folder / mirror / push, and says what is next. Run again any time.
   docs sync [--watch SECONDS] [--open] [--push]   fetch new versions -> convert -> commit;
                                       --open: open the new change report(s) in the browser
                                       --push: push the mirror to its git remote (GitLab) afterwards
+  docs push                           push the mirror's new commits (after a sync without --push)
   docs whoami | ls [folder] | versions <file> | logout
-
-Without the Microsoft login (files downloaded / copied into a folder on this machine):
-  docs sync --local <folder> [--new] [--watch SECONDS] [--open] [--push]
-  docs status --local <folder>        or set "local": "<folder>" in docsync.json
-                                      one version per changed file; who / when = the file's own
-                                      "last saved by" property; saves between two runs merge into one.
-                                      "X (1).xlsx" / "Copy of X.xlsx" count as X; a renamed file with the
-                                      same content keeps its document; other new names need --new
 
 Offline tools:
   docs convert <file.xlsx> <outdir>   text layers + coverage report
@@ -31,9 +25,9 @@ Offline tools:
   docs report <old.xlsx> <new.xlsx> [out.html]   visual change report for any two files
 
 Settings: docsync.json next to the tool, or the file named by $DOCSYNC_CONFIG
-(client_id, authority, folder = path or SharePoint folder link, local, mirror, cache, scripts).
+(client_id, authority, folder = path or SharePoint folder link, mirror, cache, scripts).
 "scripts": short names for long commands, like package.json, e.g.
-  "scripts": {"check": "status --local local-src", "up": "sync --local local-src --open --push"}
+  "scripts": {"check": "status", "up": "sync --open --push"}
   -> docs check, docs up (extra words are appended; paths are relative to docsync.json).
 Sign-in is kept in $DOCSYNC_HOME (default ~/.docsync).
 """
@@ -42,6 +36,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -59,23 +54,32 @@ def config() -> dict:
     cfg["mirror"] = Path(os.environ["DOCSYNC_MIRROR"]).resolve() if os.environ.get("DOCSYNC_MIRROR") \
         else found or (base / cfg.get("mirror", "mirror")).resolve()
     cfg["cache"] = (base / cfg.get("cache", ".cache")).resolve()
-    if cfg.get("local"):
-        cfg["local"] = (base / Path(cfg["local"]).expanduser()).resolve()
     return cfg
 
 
-def _local_folder(cfg: dict, args: tuple[str, ...]) -> Path | None:
-    """--local <folder> on the command line, else "local" in docsync.json, else None (SharePoint)."""
-    if "--local" in args:
-        i = args.index("--local")
-        if i + 1 >= len(args):
-            sys.exit("--local needs a folder: docs sync --local <folder>")
-        return Path(args[i + 1]).expanduser().resolve()
-    return cfg.get("local")
+def _iso(t: str):
+    from datetime import datetime
+    return datetime.fromisoformat(t.replace("Z", "+00:00"))
+
+
+def _sharepoint_new(doc: str, v: dict, is_latest: bool, done: set[str], ids: set[str]) -> bool:
+    """Not mirrored yet? An older version on SharePoint never changes: its number alone says (its save
+    time has come back one second apart). The current version keeps its number while it is edited: number
+    and save time."""
+    from .mirror import version_key
+    if version_key(doc, v["id"], v["lastModifiedDateTime"]) in done:
+        return False
+    return is_latest or f"{doc}@{v['id']}" not in ids
+
+
+def _text_kind(doc: str) -> str | None:
+    from .kinds import text_kind
+    return text_kind(doc)
 
 
 def _doc_name(rel_path: str) -> str:
-    return re.sub(r"\.(xlsx|xlsm)$", "", rel_path, flags=re.I)
+    from .kinds import doc_name
+    return doc_name(rel_path)
 
 
 def _author(v: dict) -> tuple[str, str, str]:
@@ -87,13 +91,14 @@ def _author(v: dict) -> tuple[str, str, str]:
 def cmd_sync(*args: str) -> None:
     watch = int(args[args.index("--watch") + 1]) if "--watch" in args else 0
     while True:
-        for report in _sync_once(args):
-            print(f"  report: {report}")
-            if "--open" in args:
-                _open_file(report)
+        updated = _sync_once(args)
+        for doc in updated:
+            print(f'  report: docs view "{doc}"')
         if "--push" in args:
             _push()
         if not watch:
+            if updated and "--open" in args:
+                cmd_view()               # the overview of this run; serves until idle
             return
         print(f"… next check in {watch}s (Ctrl+C to stop)", flush=True)
         time.sleep(watch)
@@ -110,54 +115,62 @@ def _push() -> None:
 
 
 def _sync_once(args: tuple[str, ...] = ()) -> list[Path]:
-    """Mirror new versions. Returns the CHANGES.html of every document that got a new version."""
+    """Mirror new versions. Returns every document that got a new version."""
     from .mirror import init
     cfg = config()
     repo = cfg["mirror"]
-    local = _local_folder(cfg, args)
-    if local:
-        from .local import sync_folder
-        init(repo)
-        t0 = time.time()
-        print(f"[{time.strftime('%H:%M:%S')}] local folder '{local}'", flush=True)
-        n_new, updated = sync_folder(repo, local, allow_new="--new" in args)
-        print(f"  {n_new} new version(s) mirrored in {time.time() - t0:.1f}s" if n_new else "  up to date",
-              flush=True)
-        return updated
     from .graph import Graph
-    from .mirror import commit_version, mirrored_versions, version_key
+    from .mirror import Progress, blob_ids, doc_history, mirrored_versions, record_seen, version_key
     g = Graph()
     init(repo)
     done = mirrored_versions(repo)
+    ids = {k.rsplit("@", 1)[0] for k in done}          # doc@version number
+    seen: list[str] = []                                # looked at, not mirrored: same content or older
     files = g.list_files(cfg["folder"])
     t0, n_new, updated = time.time(), 0, []
     print(f"[{time.strftime('%H:%M:%S')}] {len(files)} file(s) in '{cfg['folder']}'", flush=True)
+    prog = Progress(len(files))
     for rel, item in files:
         doc = _doc_name(rel)
         versions = g.list_versions(item["id"])
-        todo = [v for v in versions if version_key(doc, v["id"], v["lastModifiedDateTime"]) not in done]
+        todo = [v for v in versions if _sharepoint_new(doc, v, v is versions[-1], done, ids)]
         if not todo:
+            prog.line(f"= {doc}: up to date")
             continue
         cache = cfg["cache"] / doc
         cache.mkdir(parents=True, exist_ok=True)
+        prog.total += len(todo) - 1          # versions, not files, from here on for this file
+        blobs, newest = doc_history(repo, doc)
         for v in todo:
             is_latest = v is versions[-1]
             stamp = re.sub(r"\D", "", v["lastModifiedDateTime"])
-            path = cache / f"{v['id']}_{stamp}.xlsx"
+            path = cache / f"{v['id']}_{stamp}{Path(rel).suffix.lower()}"
             if not path.exists():
                 path.write_bytes(g.download_version(item["id"], v["id"], current=is_latest))
+            if blobs & set(blob_ids(path.read_bytes(), _text_kind(doc) or ".xlsx")):
+                prog.line(f"= {doc} v{v['id']}: same content as a version already mirrored")
+                seen.append(version_key(doc, v["id"], v["lastModifiedDateTime"]))
+                continue
+            if newest and _iso(v["lastModifiedDateTime"]) < _iso(newest):
+                prog.line(f"! {doc} v{v['id']}: older than the newest version in the mirror ({newest}): "
+                          f"not mirrored (it would undo the newer one)")
+                seen.append(version_key(doc, v["id"], v["lastModifiedDateTime"]))
+                continue
             pdf = None
-            if is_latest:
+            if is_latest and not _text_kind(doc):      # the rendered PDF helps Excel charts only
                 try:
                     pdf = g.download_pdf(item["id"])
                 except Exception as e:  # rendering is optional
                     print(f"  (render skipped: {str(e)[:80]})")
             name, email, uid = _author(v)
             meta = {"author": name, "email": email, "user_id": uid,
-                    "modified": v["lastModifiedDateTime"], "version_id": v["id"]}
-            print("  + " + commit_version(repo, doc, path, meta, item.get("webUrl", ""), pdf), flush=True)
-            n_new += 1
-        updated.append(repo / doc / "CHANGES.html")
+                    "modified": v["lastModifiedDateTime"], "version_id": v["id"], "sync_run": prog.run}
+            if prog.commit(repo, doc, path, meta, item.get("webUrl", ""), pdf):
+                n_new += 1
+                blobs, newest = doc_history(repo, doc)
+        updated.append(doc)
+    prog.end()
+    record_seen(repo, seen, prog.run)
     print(f"  {n_new} new version(s) mirrored in {time.time() - t0:.1f}s" if n_new else "  up to date", flush=True)
     return updated
 
@@ -168,21 +181,11 @@ def cmd_status(*args: str) -> None:
     repo = config()["mirror"]
     if not (repo / ".git").exists():
         sys.exit(f"No mirror at {repo}. Clone it, or run `docs sync`.")
-    last = git(repo, "log", "-1", "--format=%ad · %an · %s", "--date=format:%Y-%m-%d %H:%M").strip()
+    # the last document version, not docsync's own bookkeeping commits (versions looked at, not mirrored)
+    fmt = ("--format=%ad · %an · %s", "--date=format:%Y-%m-%d %H:%M")
+    last = (git(repo, "log", "-1", "--grep=^Source-Version: ", *fmt).strip()
+            or git(repo, "log", "-1", *fmt).strip())
     print(f"Mirror: {repo}\nLast change: {last}")
-    local = _local_folder(config(), args)
-    if local:   # sync operator, local folder (even when the mirror has a remote): compare the files
-        from .local import file_props, plan, print_plan_notes
-        pl = plan(repo, local, allow_new="--new" in args)
-        print_plan_notes(pl)
-        pending = [f"  - {doc} (last saved by {file_props(p)[0]} at {file_props(p)[1]})" + (f"; {n}" if n else "")
-                   for doc, p, n in pl.todo]
-        if pending:
-            print(f"⚠ BEHIND the local folder by {len(pending)} file(s). Run: docs sync --local \"{local}\"")
-            print("\n".join(pending))
-            sys.exit(1)
-        print("✓ Mirror is up to date with the local folder." + (" (new documents above not included)" if pl.new_skipped else ""))
-        return
     from .settings import raw_config
     upstream = git(repo, "rev-parse", "--abbrev-ref", "@{u}", check=False).strip()
     operator = bool(os.environ.get("DOCSYNC_CLIENT_ID") or raw_config().get("client_id"))
@@ -207,11 +210,13 @@ def cmd_status(*args: str) -> None:
     from .graph import Graph
     g = Graph()
     done = mirrored_versions(repo)
+    ids = {k.rsplit("@", 1)[0] for k in done}
     pending = []
     for rel, item in g.list_files(config()["folder"]):
         doc = _doc_name(rel)
-        for v in g.list_versions(item["id"]):
-            if version_key(doc, v["id"], v["lastModifiedDateTime"]) not in done:
+        versions = g.list_versions(item["id"])
+        for v in versions:
+            if _sharepoint_new(doc, v, v is versions[-1], done, ids):
                 pending.append(f"  - {doc} v{v['id']} by {_author(v)[0]} at {v['lastModifiedDateTime']}")
     if pending:
         print(f"⚠ BEHIND SharePoint by {len(pending)} version(s). Run: docs sync")
@@ -235,7 +240,8 @@ def cmd_changes(*args: str) -> None:
     for c in commits:
         for path in git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", c).splitlines():
             if path.endswith("/CHANGES.md"):
-                print(git(repo, "show", f"{c}:{path}"))
+                from .mirror import read_blob
+                print((read_blob(repo, c, path) or b"").decode("utf-8", "replace"))
                 shown += 1
     if not shown:
         print("(no document changes in that range)")
@@ -284,7 +290,8 @@ def _version_commit(doc: str, version: str | None) -> tuple[str, str]:
     """-> (commit, version id) for a document version (latest when version is None)."""
     from .mirror import git
     repo = config()["mirror"]
-    log = git(repo, "log", "--format=%H %s", "--", f"{doc}/source.xlsx").splitlines()
+    from .kinds import source_name
+    log = git(repo, "log", "--format=%H %s", "--", f"{doc}/{source_name(doc)}").splitlines()
     for line in log:
         commit, subject = line.split(" ", 1)
         m = re.match(re.escape(doc) + r" v(\S+) by ", subject)
@@ -311,8 +318,8 @@ def _extract(doc: str, version: str | None, name: str, suffix: str) -> Path:
     import subprocess
     repo = config()["mirror"]
     commit, vid = _version_commit(doc, version)
-    data = subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{doc}/{name}"],
-                          capture_output=True).stdout
+    from .mirror import read_blob
+    data = read_blob(repo, commit, f"{doc}/{name}")
     if not data:
         sys.exit(f"{name} not found for '{doc}' v{vid}")
     out = STATE_DIR / "open" / f"{re.sub(r'[^\w.()-]+', '_', doc)}_v{vid}{suffix}"
@@ -323,20 +330,48 @@ def _extract(doc: str, version: str | None, name: str, suffix: str) -> Path:
 
 def cmd_open(doc: str, version: str | None = None) -> None:
     """Open the original Excel file of a version (read-only copy)."""
-    _open_file(_extract(doc, version, "source.xlsx", ".xlsx"))
+    from .kinds import source_name, text_kind
+    _open_file(_extract(doc, version, source_name(doc), text_kind(doc) or ".xlsx"))
 
 
-def cmd_view(doc: str, version: str | None = None) -> None:
-    """Open the visual change report of a version in the browser."""
-    report = _extract(doc, version, "CHANGES.html", ".html")
-    # the report's "Mở file gốc" button links to source.xlsx next to it: put that version's file there
-    folder = report.with_suffix("")
-    folder.mkdir(exist_ok=True)
-    (folder / "CHANGES.html").write_bytes(report.read_bytes())
-    report.unlink()
-    xlsx = _extract(doc, version, "source.xlsx", ".xlsx")
-    (folder / "source.xlsx").write_bytes(xlsx.read_bytes())
-    _open_file(folder / "CHANGES.html")
+def cmd_view(*args: str) -> None:
+    """No document: the overview of the latest sync run (--runs N, --since DATE|REF, --port P, --no-open).
+    With a document: the visual change report of one version in the browser."""
+    if not args or args[0].startswith("--"):
+        from .overview import serve
+        query = {k[2:]: args[i + 1] for i, k in enumerate(args[:-1]) if k in ("--runs", "--since")}
+        port = int(args[args.index("--port") + 1]) if "--port" in args else 0
+        from .settings import config_file
+        serve(config()["mirror"], query, None if "--no-open" in args else _open_url, port, _where(),
+              actions=config_file().parent)          # the Sync / Push buttons run `docs` from there
+        return
+    pos, flags = [a for a in args if not a.startswith("--")], [a for a in args if a.startswith("--")]
+    _view_version(pos[0], pos[1] if len(pos) > 1 else None, *flags)
+
+
+def _where() -> dict[str, str]:
+    """Where the documents come from and where the mirror is, for the top of the overview."""
+    from .mirror import git
+    from .settings import raw_config
+    cfg, raw = config(), raw_config()
+    source = cfg["folder"] if raw.get("folder") else ""
+    remote = git(cfg["mirror"], "remote", "get-url", "origin", check=False).strip()
+    return {"Thư mục gốc": source, "Mirror": remote or str(cfg["mirror"])}
+
+
+def _open_url(url: str) -> None:
+    import webbrowser
+    webbrowser.open(url)
+
+
+def _view_version(doc: str, version: str | None = None, *flags: str) -> None:
+    """The report of one version, built on demand by the local overview server (nothing is committed for it)."""
+    from urllib.parse import quote
+    from .overview import serve
+    from .settings import config_file
+    commit, _ = _version_commit(doc, version)
+    serve(config()["mirror"], {}, None if "--no-open" in flags else _open_url, 0, _where(),
+          f"/v/{commit}/{quote(doc)}/CHANGES.html", actions=config_file().parent)
 
 
 def cmd_report(old: str, new: str, out: str = "changes.html") -> None:
@@ -354,8 +389,7 @@ def cmd_baseline(name: str, *msg: str) -> None:
 
 
 # ------------------------------------------------------------------ low level
-INIT_FLAGS = {"--client-id": "client_id", "--tenant": "authority", "--folder": "folder", "--local": "local",
-              "--mirror": "mirror"}
+INIT_FLAGS = {"--client-id": "client_id", "--tenant": "authority", "--folder": "folder", "--mirror": "mirror"}
 
 
 def _step(ok: bool | None, text: str, todo: str = "") -> bool:
@@ -373,8 +407,10 @@ def cmd_init(*args: str) -> None:
     vals: dict[str, str] = {}
     it = iter(args)
     for a in it:
+        if a == "--key":
+            continue
         if a not in INIT_FLAGS and a != "--remote":
-            sys.exit(f"init: unknown option {a}. Options: {', '.join([*INIT_FLAGS, '--remote'])}")
+            sys.exit(f"init: unknown option {a}. Options: {', '.join([*INIT_FLAGS, '--remote', '--key'])}")
         v = next(it, None)
         if v is None:
             sys.exit(f"init: {a} needs a value")
@@ -388,37 +424,30 @@ def cmd_init(*args: str) -> None:
         return
     print("docsync init — set up the sync of a project's Excel documents (the operator, once per project)\n")
     if not target.exists():
-        if sys.stdin.isatty() and not ({"client_id", "folder"} <= vals.keys() or "local" in vals):
+        if sys.stdin.isatty() and not {"client_id", "folder"} <= vals.keys():
             print("From IT (the app registered for docsync in the company tenant). Enter to skip if not yet:")
             for key, q in (("client_id", "  Application (client) ID: "), ("authority", "  Directory (tenant) ID: "),
                            ("folder", "  SharePoint folder link: ")):
                 if key not in vals and (ans := input(q).strip()):
                     vals[key] = ans
-            if "folder" not in vals and "local" not in vals and \
-                    (ans := input("  No IT app yet: folder with the Excel files on this machine: ").strip()):
-                vals["local"] = ans
             if remote is None and (ans := input("  Git URL of the mirror repo (Enter: later): ").strip()):
                 remote = ans
         if "client_id" in vals:
             vals.setdefault("authority", "organizations")
-        if {"client_id", "folder"} <= vals.keys() or "local" in vals:
+        if {"client_id", "folder"} <= vals.keys():
             vals.setdefault("mirror", "mirror")
             target.write_text(json.dumps(vals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"  wrote {target}\n")
     os.environ["DOCSYNC_CONFIG"] = str(target.resolve())
-    from .settings import raw_config
-    raw = raw_config()
-    done = True
-    print("Checklist:")
-    done &= _step(bool(shutil.which("git")), "git installed", "install git")
-    done &= _step(sys.version_info >= (3, 10), "Python 3.10+", "install Python 3.10 or newer")
-    done &= _step(target.exists(), f"settings: {target}",
-                  "ask IT for an app (see 'What to ask IT' in the plugin README), then: "
-                  "docs init --client-id <ID> --tenant <tenant ID> --folder \"<SharePoint folder link>\"\n"
-                  "        or, until then: docs init --local <folder with the Excel files>")
-    if not target.exists():
-        print("\nNext: the ✗ line above.")
-        sys.exit(1)
+    steps = _Steps()
+    print("Setup, in order (run docs init again after each step):")
+    steps.add(bool(shutil.which("git")) and sys.version_info >= (3, 10), "git and Python 3.10+",
+              "install git and Python 3.10 or newer")
+    steps.add(target.exists(), f"settings: {target}",
+              "where the documents are: with the IT app, docs init --client-id <ID> --tenant <tenant ID> "
+              "--folder \"<SharePoint folder link>\" (the app: deploy/XIN-QUYEN-IT.md)")
+    if not steps.ok:
+        return steps.end()
     from .mirror import git, init
     cfg = config()
     repo = cfg["mirror"]
@@ -429,38 +458,86 @@ def cmd_init(*args: str) -> None:
             g = Graph()                                   # first time: prints the device-login message
             who = g.me().get("displayName")
             n = len(g.list_files(cfg["folder"]))
-            done &= _step(n > 0, f"SharePoint: signed in as {who}, {n} Excel file(s) in the folder",
-                          "check the folder link in docsync.json and that this account can open it")
+            steps.add(n > 0, f"SharePoint: signed in as {who}, {n} Excel file(s) in the folder",
+                      "check the folder link in docsync.json and that this account can open it")
         except SystemExit as e:
-            done &= _step(False, "SharePoint sign-in", str(e))
+            steps.add(False, "SharePoint sign-in", str(e))
     else:
-        _step(None, "SharePoint: no IT app yet (local folder mode)")
-    if cfg.get("local"):
-        from .local import list_files
-        n = len(list_files(Path(cfg["local"]))) if Path(cfg["local"]).is_dir() else 0
-        done &= _step(n > 0, f"local folder: {n} Excel file(s) in {cfg['local']}",
-                      "download the Excel files there (from the file list: select → Download), same sub-folders")
+        steps.add(False, f"Microsoft app: no client_id in {target}",
+                  "ask IT for the app (deploy/XIN-QUYEN-IT.md), then put client_id and authority (tenant ID) "
+                  "in docsync.json")
+    versions = len(git(repo, "log", "--format=%H", "--", "*/source.*", check=False).split())
+    steps.add(versions > 0, f"first sync on this machine: {versions} version(s) in {repo}",
+              "docs sync --open   (nothing leaves this machine; check the report it opens)")
     if remote and not git(repo, "remote", check=False).split():
         git(repo, "remote", "add", "origin", remote)
     url = git(repo, "remote", "get-url", "origin", check=False).strip()
-    done &= _step(bool(url), f"mirror: {repo}" + (f" → {url}" if url else ""),
-                  "create an empty repo for the mirror (team: read access only), then "
-                  "docs init --remote <git url>")
-    if url:
-        reach = subprocess.run(["git", "-C", str(repo), "ls-remote", "-q", "origin"], capture_output=True, text=True)
-        done &= _step(reach.returncode == 0, "mirror repo reachable",
-                      "add this machine's SSH key to the mirror repo as a deploy key WITH write access "
-                      "(or set core.sshCommand of the mirror to use that key): " + reach.stderr.strip()[:120])
-    versions = len(git(repo, "log", "--format=%H", "--", "*/source.xlsx", check=False).split())
-    done &= _step(versions > 0, f"first sync: {versions} version(s) in the mirror", "docs sync --open")
-    if url and versions:
-        ahead = git(repo, "rev-list", "--count", "@{u}..HEAD", check=False).strip()
-        done &= _step(ahead == "0", "mirror pushed", "docs sync --push   (protect main: only the deploy key pushes)")
-    _step(None, "scheduled sync (optional): a CI runner, see 'Scheduled sync' in the plugin README")
-    if not done:
-        print("\nNext: the first ✗ line above, then run docs init again.")
-        sys.exit(1)
-    print("\nAll set. Team members: clone the mirror, open Claude Code in it, ask.")
+    steps.add(bool(url), "mirror repo on GitLab" + (f": {url}" if url else ""),
+              "create an EMPTY repo (no README) for the mirror, then: docs init --remote <its git url>")
+    key = _deploy_key(repo, url, make="--key" in args) if url else None
+    steps.add(bool(key), "deploy key of this machine" + (f": {key}.pub" if key else ""),
+              "docs init --key   (creates the key and tells you where to add it on GitLab)")
+    if key and steps.ok:
+        probe = subprocess.run(["git", "-C", str(repo), "push", "--dry-run", "-q", "origin", "HEAD:main"],
+                               capture_output=True, text=True)
+        steps.add(probe.returncode == 0, "the deploy key can write to the mirror repo",
+                  "GitLab: the mirror repo > Settings > Repository > Deploy keys > Add new key: paste\n"
+                  f"        {Path(key + '.pub').read_text().strip() if Path(key + '.pub').exists() else key + '.pub'}\n"
+                  "        tick 'Grant write permissions to this key', Add key; then docs init again.\n"
+                  f"        ({probe.stderr.strip().splitlines()[-1][:140] if probe.stderr.strip() else 'no answer'})")
+    if url and versions and steps.ok:
+        there = git(repo, "ls-remote", "origin", "refs/heads/main", check=False).split()
+        steps.add(bool(there) and there[0] == git(repo, "rev-parse", "HEAD").strip(), "mirror pushed to GitLab",
+                  "docs sync --push")
+    if steps.ok:
+        print("  · GitLab, once: Settings > Repository > Protected branches > main: Allowed to push = the deploy "
+              "key only, Allowed to force push = off. Team members: role Reporter (read only)")
+        _step(None, "optional: scheduled sync on a machine that stays on (cron or a CI runner): "
+                    "'Scheduled sync' in the plugin README")
+    return steps.end()
+
+
+class _Steps:
+    """The setup checklist, in order: ✓ done, then the single next step (→ how), then what follows."""
+
+    def __init__(self):
+        self.n, self.ok = 0, True
+
+    def add(self, ok: bool, text: str, todo: str) -> None:
+        self.n += 1
+        if not self.ok:                      # after the next step: listed only
+            print(f"  {self.n}. · {text.split(':')[0]}")
+            return
+        if ok:
+            print(f"  {self.n}. ✓ {text}")
+        else:
+            self.ok = False
+            print(f"  {self.n}. ✗ {text}\n      → NEXT: {todo}")
+
+    def end(self) -> None:
+        if not self.ok:
+            print("\nDo the NEXT step, then run docs init again.")
+            sys.exit(1)
+        print("\nAll set. Team members: clone the mirror (role Reporter), open Claude Code in it, ask.")
+
+
+def _deploy_key(repo: Path, url: str, make: bool) -> str | None:
+    """The SSH key this mirror pushes with (core.sshCommand -i <key>). make: create one and set it."""
+    from .mirror import git
+    cur = git(repo, "config", "core.sshCommand", check=False).strip()
+    if m := re.search(r"-i\s+(\S+)", cur):
+        return m.group(1)
+    if not make:
+        return None
+    name = re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]) or "mirror"
+    key = Path.home() / ".ssh" / f"docsync_{name}"
+    key.parent.mkdir(mode=0o700, exist_ok=True)
+    if not key.exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"docsync {name}", "-f", str(key)],
+                       check=True)
+        print(f"  created SSH key {key}")
+    git(repo, "config", "core.sshCommand", f"ssh -i {key} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new")
+    return str(key)
 
 
 def cmd_whoami() -> None:
@@ -501,7 +578,12 @@ def cmd_diff(old: str, new: str) -> None:
     print(diff_files(Path(old), Path(new)))
 
 
-COMMANDS = {"init": cmd_init, "sync": cmd_sync, "status": cmd_status, "changes": cmd_changes, "blame": cmd_blame,
+def cmd_push(*args: str) -> None:
+    """Push the mirror's new commits (what `sync --push` does after a sync), e.g. after a sync from the overview."""
+    _push()
+
+
+COMMANDS = {"init": cmd_init, "sync": cmd_sync, "push": cmd_push, "status": cmd_status, "changes": cmd_changes, "blame": cmd_blame,
             "open": cmd_open, "view": cmd_view, "report": cmd_report,
             "baseline": cmd_baseline, "whoami": cmd_whoami, "ls": cmd_ls, "versions": cmd_versions,
             "logout": cmd_logout, "convert": cmd_convert, "diff": cmd_diff}

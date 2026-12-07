@@ -10,6 +10,49 @@ Excel design documents (REQ / BD / DD) stay **on SharePoint**, edited as before.
 
 The plugin is generic: it holds no project, tenant or account. A project's settings (`docsync.json`) are created inside that project, by `/vuong-docsync:init`.
 
+## How it works
+
+```
+ SharePoint / OneDrive
+ (Excel REQ / BD / DD, Word, PDF, draw.io, edited as usual)
+            │  Microsoft Graph, read only
+            ▼
+            Sync machine (operator): docs sync
+              • fetch each new version
+              • convert: source.xlsx → cells/, view/, assets/, _coverage.txt
+              • compare with the previous version → CHANGES.md
+              • source.xlsx kept without zip compression (same parts as the original)
+              • one git commit per version (author and time = who saved it, when)
+                           │  git push (deploy key; only this machine pushes)
+                           ▼
+            Mirror repo (GitLab, read only for the team)
+                           │  git clone / git pull
+                           ▼
+            Team members + Claude: /vuong-docsync:status · changes · view · blame
+            (view draws the visual report of any version on demand)
+```
+
+- Each commit holds the **whole** `source.xlsx` of that version; Excel opens it. Any version can be taken back with `git show <commit>:"<folder>/source.xlsx" > file.xlsx`, or downloaded from the `view` page.
+- **The mirror grows by the change, not by a copy per version.** An Excel file is a zip, compressed anew at every save, so git would keep a whole copy each time. docsync keeps it without compression: every part inside is the original's byte for byte, only the zip packing differs, and git stores a new version as a small delta. `CHANGES.md` gives the original file's size and sha256. Measured: 6 real versions of a 170 KB DD, 317 KB in all instead of 1.3 MB; a 6 MB DD with simulated edits, ~2 KB per edit.
+- Not committed, made when needed: the visual report (`view` draws it from two versions of `source.xlsx`) and SharePoint's `render.pdf` (only the chart pictures cut from it are kept, in `assets/`).
+- `CHANGES.md` is made by comparing a version with the one before it; `source.xlsx` stays the authority.
+- Nobody edits the mirror; changes are made in the document, and the next sync brings them in.
+
+## Requirements
+
+| | Team member (reads) | Sync operator (sets up, syncs) |
+|---|---|---|
+| Claude Code with this plugin | ✓ | ✓ |
+| **Python 3.10+** | ✓ | ✓ |
+| **git** | ✓ | ✓ |
+| Access to pypi.org (first run only) | ✓ | ✓ |
+| Mirror repo | read (GitLab *Reporter*) | write via a **deploy key**, `main` protected |
+| Microsoft access | none | an **app in the company tenant** from IT (client ID + tenant ID, `Files.Read.All` + `User.Read` delegated) |
+| Machine that stays on | no | only for scheduled sync |
+
+- First run creates a private venv `~/.vuong-docsync/venv` with `msal`, `requests`, `openpyxl`, `lxml`, `pypdfium2` from pypi.org (an older venv gets `pypdfium2` added on its next run); nothing goes into your own Python.
+- Tested for real on Linux. Windows and macOS not tested yet; please report problems in [Issues](https://github.com/vuongwork/vuong-plugins/issues).
+
 ## Install
 ```
 /plugin marketplace add vuongwork/vuong-plugins
@@ -33,13 +76,14 @@ No Microsoft account, no settings file.
 |---|---|
 | `/vuong-docsync:status` | Is my copy behind, who changed what last |
 | `/vuong-docsync:changes [-n N] [--since <mark>]` | Changes cell by cell |
-| `/vuong-docsync:view "<document>" [version]` | Visual change report |
+| `/vuong-docsync:view` | Overview of the latest sync run: every changed document by folder, who, how much per sheet |
+| `/vuong-docsync:view "<document>" [version]` | Visual change report; the version badge in the header lists every version of the document: pick **Từ / Đến** to compare any two, ⤓ to download a version's file, keys `[` `]` for the version before / after |
 | `/vuong-docsync:blame "<document>" "<sheet>" [text]` | Who changed each cell |
 | `/vuong-docsync:init` | (Operator, once per project) set up and check the setup |
 | `/vuong-docsync:sync [--open] [--push]` | (Operator) fetch new versions |
 
 ### Sync operator (sets up the project, once)
-Run **`/vuong-docsync:init`** in the folder where the project's sync should live (your own folder, outside the code repo). Claude guides you from A to Z: asks for the values below, writes `docsync.json` (never overwrites one), signs in to Microsoft (open a link, type a code), then prints a checklist (✓ / ✗) and helps with each ✗ until "All set". Run it again any time to check.
+Run **`/vuong-docsync:init`** in the folder where the project's sync should live (your own folder, outside the code repo). It is a step-by-step wizard (8 steps): one step at a time, questions with numbered choices (answer `1`, `2`…), and it tells you exactly where to click on GitLab. In order: who you are → where the documents are (SharePoint with the IT app, or a folder on this machine) → first sync on this machine → the mirror repo → a deploy key made for you (`docs init --key`) → push and lock `main` → optional automatic sync. Run it again any time: it shows ✓ for what is done and the single next step.
 
 | # | Step | Who |
 |---|---|---|
@@ -59,9 +103,6 @@ An **app registration in the company tenant** (owned by the company; no outside 
 
 docsync only reads. Data goes to two places: the sync machine and the mirror repo.
 
-#### Before IT answers: local folder mode
-Download the Excel files into a folder, same sub-folders as on SharePoint, and run `/vuong-docsync:init` with that folder (`--local`). Each `sync` makes one version (`L1, L2…`) per file that differs from the mirror. The author is the file's "last saved by" property; saves between two runs merge into one version. Download from the file list (select the file → Download): "Download a copy" in Excel web drops the author. `X (1).xlsx` / `Copy of X.xlsx` count as X; a renamed file whose content is ≥ 80% the same keeps its history; a really new name is added only with `--new`.
-
 #### Scheduled sync
 Any machine that stays on, with the deploy key, runs `docs.py sync --push` every few minutes from the operator's folder:
 - cron: `*/10 * * * * cd <folder> && python3 <plugin>/scripts/docs.py sync --push`;
@@ -71,18 +112,13 @@ Once it runs on a schedule, only that machine pushes the mirror.
 
 **Short commands** (like `scripts` in `package.json`): add `"scripts": { "up": "sync --open --push" }` to `docsync.json`, then `docs up`.
 
-## Requirements
-- **Python 3.10+** and **git**. The first run creates a private venv `~/.vuong-docsync/venv` with `msal`, `requests`, `openpyxl`, `lxml`, `pypdfium2` from pypi.org (an older venv gets `pypdfium2` added on its next run).
-- Team members: read access to the mirror repo. Operator: the IT app, or the local folder mode.
-- Run for real on Linux. Windows and macOS not tested yet; please report problems in [Issues](https://github.com/vuongwork/vuong-plugins/issues).
-
 ## Tests
-26 automated tests (`unittest`) in the tool's repo: a whole folder synced round after round (sub-folders, edits, a sort, inserts, a re-download, a rename, a new file; known answers per document), local folder mode, row matching (19 scenarios with known answers: inserted / deleted / moved / shuffled rows, tables sorted with and without an ID column, renumbered `No.` column; all pass at 100%), converter, HTML report. On real data, the local folder mode gives the same result as fetching through Microsoft Graph.
+`unittest` tests in `tests/`, run one module at a time from this folder (`python -m unittest tests.test_store`; dependencies: `requirements.txt`). They cover SharePoint versions (new, already mirrored by number or by content, older than the mirror), row matching (19 scenarios with known answers: inserted / deleted / moved / shuffled rows, tables sorted with and without an ID column, renumbered `No.` column; all pass at 100%), the converter, charts drawn from their data, Word / PDF / draw.io content, and the HTML report. `tools/make_demo_data.py` writes demo documents of every followed kind, in two rounds. How it is built: `DESIGN.md`.
 
 ## Limits
 - The change report is in Vietnamese for now.
-- Charts and SmartArt: shown as a picture cut from `render.pdf` (the version as SharePoint renders it), in the report and in `view/` for the AI; the chart's settings are not compared, its data is (it lives in cells). Without a PDF (local folder mode) a box says "open the original". A chart split over two printed pages shows the larger part.
+- Charts: column / bar / line / area / pie / doughnut charts are drawn again from the data in the file, at every version, close to Excel but not identical. Other charts, SmartArt and OLE objects are shown as a picture cut from `render.pdf` (the version as SharePoint renders it, so the latest one only); the part outside the print area is hatched. Without a picture a box says "open the original". The chart's settings are not compared, its data is (it lives in cells).
 - Rows are paired by an ID column when the table has one, else by likeness. A pair made on likeness alone and below 70% is flagged "check" in the report.
 - SharePoint: tested for real with a personal OneDrive; with a company SharePoint, only the folder-link reading was tested (offline).
 
-`scripts/docsync/` is a copy of the tool's `docsync` package, made by `tools/build_plugin.py`. Do not edit by hand.
+`scripts/docsync/` is the source of the tool (no other copy). `scripts/docsync/docread/_shared/` is generated from `shared/docread/` by `tools/sync-shared.py` at the repo root: edit the source there.

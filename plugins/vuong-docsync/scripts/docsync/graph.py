@@ -160,8 +160,10 @@ class Graph:
         item = self.item_by_path(path)
         return self.get_all(f"{self.base}/items/{item['id']}/children")
 
-    def list_files(self, folder: str, exts=(".xlsx", ".xlsm")) -> list[tuple[str, dict]]:
-        """All files under folder (recursive) -> [(relative path, item)]."""
+    def list_files(self, folder: str, exts=None) -> list[tuple[str, dict]]:
+        """All files of the kinds docsync follows under folder (recursive) -> [(relative path, item)]."""
+        from .kinds import SUFFIXES
+        exts = exts or SUFFIXES
         out: list[tuple[str, dict]] = []
 
         def walk(item_id: str, prefix: str):

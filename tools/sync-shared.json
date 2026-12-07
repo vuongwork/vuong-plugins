@@ -14,5 +14,12 @@
     ],
     "pluginDest": "contracts",
     "plugins": ["vuong-test", "vuong-spec", "vuong-arch"]
+  },
+  "docread-docsync": {
+    "source": "shared/docread",
+    "skip": ["docread_common.py", "docread_env.py", "find_entities.py", "image_triage.py", "images_read.py",
+             "ocr_cache.py", "ocr_engines.py", "pdf_read.py", "pptx_read.py", "render.py", "text_read.py", "xlsx_read.py"],
+    "pluginDest": "scripts/docsync/docread/_shared",
+    "plugins": ["vuong-docsync"]
   }
 }

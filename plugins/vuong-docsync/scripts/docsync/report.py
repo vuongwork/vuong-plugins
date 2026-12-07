@@ -20,7 +20,8 @@ from openpyxl.utils import column_index_from_string, get_column_letter, range_bo
 
 from .convert import StyleReader, _rich_images, _sheet_parts, cell_images, column_labels
 from .drawing_html import sheet_drawings
-from .pdfcrop import Cutter
+from .pdfcrop import Cutter, asset_name, png_uri
+from .xlsx import load as load_xlsx, extent
 from .diff import NONE, _split_style, alignment, compare, moved_aware_changes
 from .numfmt import display as numfmt_display
 
@@ -356,10 +357,11 @@ def _gaps_html(gaps) -> str:
 def render_sheet(ws, wsv, styles, items, marks, added, removed, css_classes: dict,
                  drawings: str = "", reach: tuple = (0, 0), links: dict | None = None,
                  in_cell: dict | None = None) -> str:
+    """wsv(): the sheet with cached formula values, loaded only when a formula is drawn."""
     in_cell = in_cell or {}
     kind_of = {it["id"]: it["kind"] for it in items}
     area = {it["id"] for it in items if it.get("area")}    # drawings: selectable range only
-    max_r, max_c = ws.max_row, ws.max_column
+    max_r, max_c = extent(ws)          # not ws.max_row / max_column: see xlsx.extent
     for (r, c) in marks:
         max_r, max_c = max(max_r, r), max(max_c, c)
     max_r, max_c = max(max_r, reach[0]), max(max_c, reach[1])   # room for pictures / shapes
@@ -384,13 +386,23 @@ def render_sheet(ws, wsv, styles, items, marks, added, removed, css_classes: dic
     value_rows = {r for (r, _), ids in marks.items() if any(kind_of[i] == "value" for i in ids)}
     nogrid = " nogrid" if ws.sheet_view.showGridLines is False else ""
     out = ['<div class="doc">', f'<table class="grid{nogrid}" style="width:{44 + sum(widths)}px"><colgroup><col style="width:44px">']
-    out += [f'<col style="width:{w}px">' for w in widths]
+    out += [f'<col style="width:{w}px" data-w="{w}">' for w in widths]
     out.append('</colgroup><thead><tr><th class="corner"></th>')
-    out += [f"<th>{get_column_letter(c)}</th>" for c in range(1, max_c + 1)]
+    # .rz: the border to drag (double-click: fit the column); not on hidden columns
+    rz = '<i class="rz"></i>'
+    out += [f'<th data-c="{c}">{get_column_letter(c)}{rz if widths[c - 1] else ""}</th>' for c in range(1, max_c + 1)]
     out.append("</tr></thead><tbody>")
 
+    # a removed row is never drawn inside a merged block (it would split the rowspan) nor below the grid
+    inside = {r for rng in ws.merged_cells.ranges for r in range(rng.min_row + 1, rng.max_row + 1)}
+    gone: dict = {}
+    for at, rows in removed.items():
+        while at is not None and at in inside:
+            at += 1
+        gone.setdefault(None if at is not None and at > max_r else at, []).extend(rows)
+
     def removed_rows(anchor):
-        for old_no, line, iid in removed.get(anchor, []):
+        for old_no, line, iid in gone.get(anchor, []):
             out.append(f'<tr class="removed" data-items="{iid}" data-ref="Dòng {old_no} (cũ)"><th title="dòng bị xóa">✕</th>'
                        f'<td colspan="{max_c}"><b>Dòng {old_no} (bản cũ) đã bị xóa:</b> {_rich(line)}</td></tr>')
 
@@ -447,7 +459,9 @@ def render_sheet(ws, wsv, styles, items, marks, added, removed, css_classes: dic
                            f'style="max-width:{max(wpx - 4, 1):.0f}px;max-height:{max(hpx - 4, 1):.0f}px">')
                 out.append(f'<td{attrs}{" class=" + chr(34) + " ".join(classes + ["pic"]) + chr(34)}>{content}</td>')
                 continue
-            content = _cell_html(cell.value, wsv.cell(r, c).value, cell.number_format, styles)
+            v = cell.value
+            cached = wsv().cell(r, c).value if isinstance(v, str) and v.startswith("=") else None
+            content = _cell_html(v, cached, cell.number_format, styles)
             # Excel lets text run over empty cells to the right; draw it above them
             room = _overflow_room(ws, cell, r, c, max_c, merged, covered, widths) if content else 0
             if room:
@@ -528,13 +542,29 @@ LOGO = ((_ASSETS / "vuong-logo.svg").read_text(encoding="utf-8").strip()
         .replace('width="1124" height="1124"', 'width="18" height="18" aria-hidden="true"')
         .replace('fill="#111111"', 'class="d"').replace('fill="#ffffff"', 'class="v"'))
 
-CSS = TOKENS + r"""
+_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="{c}">{d}</svg>'
+ICONS = {
+    "sun": _SVG.format(c="sun", d='<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9"/>'),
+    "moon": _SVG.format(c="moon", d='<path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z"/>'),
+    "back": _SVG.format(c="", d='<path d="M9.5 3.5 5 8l4.5 4.5"/>'),
+    "download": _SVG.format(c="", d='<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13.5h10"/>'),
+    "external": _SVG.format(c="", d='<path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3.2a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8V5.3a.8.8 0 0 1 .8-.8h3.2"/>'),
+}
+THEME_BTN = ('<button class="btn icon-btn theme" title="Giao diện sáng / tối" aria-label="Giao diện sáng / tối">'
+             + ICONS["moon"] + ICONS["sun"] + '</button>')
+HEADER_CSS = r"""
+header .btn{height:32px;border-radius:0;gap:6px;font-weight:500}header .btn svg{display:block;flex:none}
+header .icon-btn{width:32px;padding:0;display:inline-grid;place-items:center}
+.theme .sun{display:none}.theme.is-dark .sun{display:block}.theme.is-dark .moon{display:none}
+"""
+
+CSS = TOKENS + HEADER_CSS + r"""
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);
  font:13px/1.5 "Segoe UI",-apple-system,system-ui,Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
-.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:1px solid var(--line2);border-radius:4px;background:var(--card);color:var(--fg);text-decoration:none;font-size:13px;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:1px solid var(--line2);border-radius:0;background:var(--card);color:var(--fg);text-decoration:none;font-size:13px;white-space:nowrap}
 .btn:hover{border-color:var(--muted)}
 .icon-btn{width:30px;justify-content:center;padding:0}
 /* ---- top bar */
@@ -544,11 +574,13 @@ header .btn.primary{background:#fff;border-color:#fff;color:var(--bar);font-weig
 .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;letter-spacing:.01em;padding-right:14px;border-right:1px solid rgba(255,255,255,.3)}
 .brand svg{display:block;flex:none;border-radius:6.5px;outline:1px solid rgba(255,255,255,.35)}
 .crumb{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1}
-.crumb .dir{color:rgba(255,255,255,.75)}.crumb .doc{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ver{font-size:11px;font-weight:600;color:#fff;border:1px solid rgba(255,255,255,.55);border-radius:4px;padding:1px 6px}
+.crumb .dir{color:rgba(255,255,255,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 3 auto}.crumb .doc{min-width:0;flex:0 1 auto}.crumb .doc{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ver{flex:none;white-space:nowrap;font-size:11px;font-weight:600;color:#fff;border:1px solid rgba(255,255,255,.55);border-radius:0;padding:1px 6px}
 .who{display:flex;align-items:center;gap:10px;color:rgba(255,255,255,.8);white-space:nowrap}
-.av{width:26px;height:26px;border-radius:50%;background:#fff;color:var(--bar);display:grid;place-items:center;font-size:11px;font-weight:700}
+.av{width:26px;height:26px;border-radius:0;background:#fff;color:var(--bar);display:grid;place-items:center;font-size:11px;font-weight:700}
 .who b{color:#fff;font-weight:600}
+@media (max-width:1100px){.who>span:last-child{display:none}}   /* narrow: the avatar alone, the document name keeps its room */
+@media (max-width:900px){.who,.crumb .kind,header .brand>span{display:none}}   /* narrower: the document name first */
 /* ---- formula bar (Excel) */
 .fbar{height:34px;flex:none;display:flex;align-items:center;background:var(--card);border-bottom:1px solid var(--line);font-size:13px}
 .fbar .nb{width:120px;height:100%;display:flex;align-items:center;padding:0 12px;border-right:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -560,14 +592,14 @@ header .btn.primary{background:#fff;border-color:#fff;color:var(--bar);font-weig
 .pane{flex:1;overflow:auto;background:#fff;min-width:0}
 .sheet{display:none}.sheet.on{display:block}
 /* ---- sheet tabs (Excel) */
-.tabs{height:38px;flex:none;display:flex;align-items:stretch;background:var(--bg);border-top:1px solid var(--line2);position:relative}
+.tabs{container:tabs/inline-size;height:38px;flex:none;display:flex;align-items:stretch;background:var(--bg);border-top:1px solid var(--line2);position:relative}
 .tabs .arw{width:30px;display:grid;place-items:center;color:var(--muted);font-size:15px}
 .tabs .arw:hover{color:var(--fg);background:var(--accent-soft)}
-.strip{flex:1;min-width:0;display:flex;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;border-left:1px solid var(--line)}
-.strip::-webkit-scrollbar{height:5px}.strip::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+.strip{flex:1;min-width:150px;display:flex;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;border-left:1px solid var(--line)}
+.strip::-webkit-scrollbar{height:5px}.strip::-webkit-scrollbar-thumb{background:var(--line2);border-radius:0}
 .tabs .arw.all{font-size:16px}.tabs .arw.all.open{color:var(--accent);background:var(--accent-soft)}
 .menu{position:absolute;left:4px;bottom:calc(100% + 4px);z-index:40;min-width:260px;max-width:420px;max-height:min(60vh,520px);overflow:auto;
- background:var(--card);border:1px solid var(--line2);border-radius:4px;box-shadow:0 6px 20px rgba(0,0,0,.18);padding:4px 0}
+ background:var(--card);border:1px solid var(--line2);border-radius:0;box-shadow:0 6px 20px rgba(0,0,0,.18);padding:4px 0}
 .menu[hidden]{display:none}
 .menu .hd{padding:6px 14px 4px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .menu .sh{padding:6px 14px 6px 24px;border:0;height:auto}
@@ -577,37 +609,55 @@ header .btn.primary{background:#fff;border-color:#fff;color:var(--bar);font-weig
 .sh{flex:none;display:flex;align-items:center;gap:6px;padding:0 14px;border-right:1px solid var(--line);color:var(--fg2);cursor:pointer;white-space:nowrap;position:relative}
 .sh:hover{background:var(--accent-soft)}
 .sh.on{background:var(--card);color:var(--accent);font-weight:600}
-.sh.on::after{content:"";position:absolute;left:10px;right:10px;bottom:4px;height:2px;background:var(--accent);border-radius:1px}
+.sh.on::after{content:"";position:absolute;left:10px;right:10px;bottom:4px;height:2px;background:var(--accent);border-radius:0}
 .sh .dot{width:6px;height:6px;border-radius:50%;flex:none}
 .sh.k-value .dot{background:var(--warn)}.sh.k-format .dot{background:var(--fg)}
 .sh .c{font-size:11px;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
 .sh.hid .nm{font-style:italic;color:var(--muted)}
 td.pic{text-align:center;vertical-align:middle}.ci{display:block;margin:auto;object-fit:contain}
-.sh.tc .nm{background:var(--tab);color:var(--tab-ink);padding:1px 6px;border-radius:2px}
+.sh.tc .nm{background:var(--tab);color:var(--tab-ink);padding:1px 6px;border-radius:0}
 .sh.tc.on .nm{background:none;color:inherit;padding:0}
 .strip .sh.tc.on::after{background:var(--tab)}
+/* ---- column widths: drag / double-click a header border, fit every column */
+.grid thead th .rz{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:8}
+.grid thead th .rz:hover,body.resizing .rz.on{background:linear-gradient(90deg,transparent 3px,#107c41 3px,#107c41 5px,transparent 5px)}
+body.resizing,body.resizing *{cursor:col-resize!important;user-select:none}
+.grid td.wr{white-space:pre-wrap;word-break:break-word}.grid td.wr .ov{width:auto!important;display:block}
+.fitb{flex:none;display:flex;align-items:center;padding:0 14px;border:0;border-left:2px solid var(--line2);border-radius:0;background:none;color:var(--fg2);font-size:12px;cursor:pointer;white-space:nowrap}
+.fitb:hover{background:var(--accent-soft);color:var(--fg)}
+.fitb .b,.fitb.on .a{display:none}.fitb.on .b{display:inline}.fitb.on{color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
 /* ---- zoom (Excel status bar) */
 .zoom{flex:none;display:flex;align-items:center;gap:4px;padding:0 12px;border-left:1px solid var(--line);color:var(--fg2)}
-.zoom .zb{width:24px;height:24px;border-radius:4px;font-size:16px;line-height:1;display:grid;place-items:center}
+.zoom .zb{width:24px;height:24px;border-radius:0;font-size:16px;line-height:1;display:grid;place-items:center}
 .zoom .zb:hover,.zoom .zv:hover{background:var(--accent-soft)}
-.zoom input{width:110px;accent-color:var(--accent);cursor:pointer;margin:0 2px}
-.zoom .zv{min-width:46px;height:24px;border-radius:4px;font-size:12px;font-variant-numeric:tabular-nums;text-align:right;padding:0 4px}
+.zoom input{width:110px;cursor:pointer;margin:0 2px;-webkit-appearance:none;appearance:none;height:4px;background:var(--line2)}.zoom input::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:16px;background:var(--accent);border:0;border-radius:0}.zoom input::-moz-range-thumb{width:10px;height:16px;background:var(--accent);border:0;border-radius:0}
+.zoom .zv{min-width:46px;height:24px;border-radius:0;font-size:12px;font-variant-numeric:tabular-nums;text-align:right;padding:0 4px}
 .brand-foot{flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:12px;color:var(--muted);border-left:1px solid var(--line)}
+@container tabs (max-width:960px){.brand-foot{display:none}.zoom input{display:none}}
+@container tabs (max-width:720px){.fitb .t{display:none}.zoom .zb{display:none}.fitb{padding:0 12px}}
 .brand-foot .d{fill:var(--fg)}.brand-foot .v{fill:var(--card)}
 /* changes */
 aside{background:var(--card);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line)}
-.stat{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 16px;border-right:1px solid var(--line);text-align:left}
-.stat:last-child{border-right:0}.stat:hover{background:var(--bg)}
-.stat b{font-size:22px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums}
-.stat span{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.stats{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);container:stats/inline-size}
+.stat em{font-style:normal;white-space:nowrap}
+@container stats (max-width:330px){.stat em{display:none}}   /* narrow: number + dot, the label in the tooltip */
+.stepper .icon-btn{width:28px;height:28px}
+.stat{display:flex;align-items:baseline;gap:5px;padding:3px 7px;border:1px solid var(--line);text-align:left}
+.stat:hover{background:var(--bg)}
+.stat b{font-size:13px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums}
+.stat span{display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted)}
 .stat span i{width:8px;height:8px;border-radius:50%}
 .stat.value span i{background:var(--warn)}.stat.format span i{background:var(--fg)}.stat.rows span i{background:var(--fail)}
 .stat.off b,.stat.off span{opacity:.35;text-decoration:line-through}
-.stepper{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
-.stepper .pos{flex:1;color:var(--muted);font-variant-numeric:tabular-nums}.stepper .pos b{color:var(--fg)}
+.stepper{margin-left:auto;display:flex;align-items:center;gap:6px}
 .list{flex:1;overflow:auto}
-.lists{display:none}.lists.on{display:block}
+.lgh{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:7px 16px;background:var(--bg);border-bottom:1px solid var(--line);
+ font-size:12px;font-weight:600;color:var(--fg2);cursor:pointer}
+.lgh .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lgh .c{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.lgh .lgv{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;transition:transform .12s}
+.lists.lfold .lgh .lgv{transform:rotate(-90deg)}.lists.lfold>:not(.lgh){display:none}
+.lists.lcur .lgh{color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
 .it{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer}
 .it:hover{background:var(--bg)}
 .it.on{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
@@ -615,15 +665,15 @@ aside{background:var(--card);border-left:1px solid var(--line);display:flex;flex
 .k-value .k{background:var(--warn)}.k-format .k{background:var(--fg)}.k-rows .k{background:var(--fail)}
 .it .body{min-width:0;flex:1}
 .it .t{font-weight:600;color:var(--fg)}
-.df{display:flex;gap:8px;margin-top:6px;padding:4px 8px;border-radius:4px;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
+.df{display:flex;gap:8px;margin-top:6px;padding:4px 8px;border-radius:0;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
 .df .lb{flex:none;width:24px;font-size:11px;font-weight:600;opacity:.75;padding-top:1px}
 .df.old{background:var(--fail-soft);color:var(--fail)}.df.old .tx{text-decoration:line-through;text-decoration-thickness:1px}
 .df.new{background:var(--pass-soft);color:var(--pass)}
 .sub{margin-top:4px;color:var(--muted);font-size:12px;white-space:pre-wrap;word-break:break-word}
-.sw{display:inline-block;width:10px;height:10px;border-radius:2px;border:1px solid rgba(0,0,0,.2);vertical-align:-1px;margin:0 4px 0 3px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:0;border:1px solid rgba(0,0,0,.2);vertical-align:-1px;margin:0 4px 0 3px}
 .empty{color:var(--muted);padding:28px 16px;text-align:center}
 .hint{padding:10px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:11.5px;display:flex;gap:12px;flex-wrap:wrap}
-kbd{font:11px/1 ui-monospace,Consolas,monospace;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:1px 5px;color:var(--fg2)}
+kbd{font:11px/1 ui-monospace,Consolas,monospace;border:1px solid var(--line2);border-bottom-width:2px;border-radius:0;padding:1px 5px;color:var(--fg2)}
 .hidden-x{display:none!important}
 body.hide-value .it.k-value,body.hide-format .it.k-format,body.hide-rows .it.k-rows{display:none}
 /* ---- grid: the document stays a light Excel-like sheet in every theme */
@@ -638,12 +688,13 @@ table.grid{border-collapse:collapse;table-layout:fixed;font-size:12px;color:#111
 .grid thead th.hl{background:#e9f5ee;color:#107c41;font-weight:600;box-shadow:inset 0 -2px 0 #107c41,inset -1px 0 0 #e3e3e3}
 .grid tbody th.hl{background:#e9f5ee;box-shadow:inset -2px 0 0 #107c41,inset 0 -1px 0 #e3e3e3}
 .grid tbody th.hl:not(.r-val):not(.r-fmt):not(.r-add){color:#107c41;font-weight:600}
-.grid td{border:1px solid #f1f1f1;padding:1px 3px;white-space:nowrap;overflow:visible;vertical-align:bottom;max-width:0;position:relative}
+.grid td{border:1px solid #f1f1f1;padding:1px 3px;white-space:nowrap;overflow:hidden;vertical-align:bottom;max-width:0;position:relative}
+.grid td.ovf{overflow:visible}  /* Excel: text runs on only over empty cells, else it is cut at the border */
 .grid.nogrid td{border-color:transparent}
 .ov{position:absolute;left:3px;top:0;bottom:0;display:flex;white-space:nowrap;overflow:hidden;z-index:1;pointer-events:none}
 .grid td.m-val::after{content:"";position:absolute;right:0;top:0;border-top:7px solid #a15c07;border-left:7px solid transparent;z-index:2}
 body.hide-value .grid td.m-val::after{display:none}
-.grid tr.removed td{background:#fef3f2;color:#b42318;white-space:normal;border:0;border-top:1px solid #f4cdc8;border-bottom:1px solid #f4cdc8;padding:5px 10px;font-size:12px}
+.grid tr.removed td{position:relative;z-index:3;background:#fef3f2;color:#b42318;white-space:normal;border:0;border-top:1px solid #f4cdc8;border-bottom:1px solid #f4cdc8;padding:5px 10px;font-size:12px}
 .grid tr.removed th{background:#fef3f2;color:#b42318;border-color:#f4cdc8}
 body.hide-rows .grid tr.removed{display:none}
 .grid tr.hidden-row th{color:#c8c8c8}
@@ -656,10 +707,10 @@ body.hide-rows .grid tr.removed{display:none}
 .ds .tx{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;font:11pt Calibri,"Segoe UI",sans-serif;line-height:1.2}
 .ds .tx p{margin:0}
 .dx{border:1px dashed #9a9a9a;background:rgba(243,243,243,.7);display:grid;place-items:center;color:#6b6b6b;font-size:12px;text-align:center;padding:4px}
-.gaps{margin:10px 12px 4px;padding:8px 10px;background:var(--bg);color:var(--muted);font-size:12px;border-radius:4px;line-height:1.5}
+.gaps{margin:10px 12px 4px;padding:8px 10px;background:var(--bg);color:var(--muted);font-size:12px;border-radius:0;line-height:1.5}
 .gaps a{color:var(--accent)}
 .outline{position:absolute;left:0;top:0;pointer-events:none;z-index:3;overflow:visible}
-#tip{position:fixed;display:none;z-index:50;max-width:440px;background:#111;color:#fff;padding:8px 10px;border-radius:6px;white-space:pre-wrap;font-size:12px;
+#tip{position:fixed;display:none;z-index:50;max-width:440px;background:#111;color:#fff;padding:8px 10px;border-radius:0;white-space:pre-wrap;font-size:12px;
  pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.2)}
 #tip .o{color:#ff9b94;text-decoration:line-through}#tip .n{color:#6ee7a0}
 .note{padding:8px 16px;color:var(--warn)}
@@ -671,18 +722,22 @@ const ITEMS = JSON.parse(document.getElementById('items').textContent);
 let sheet = 0, cur = {};
 const $ = (s, r=document) => r.querySelector(s), $$ = (s, r=document) => [...r.querySelectorAll(s)];
 const B = document.body.classList;
-function visible(i){ return !B.contains('hide-' + ITEMS[sheet][i].kind); }
-function showSheet(i){
+function visible(i, s=sheet){ return !B.contains('hide-' + ITEMS[s][i].kind); }
+// every change of every sheet, in order: n / p and the counter go across sheets
+const ALL = ITEMS.flatMap((xs, s) => xs.map((_, i) => [s, i]));
+function showSheet(i, fromList=false){
   sheet = i;
   $$('.sh').forEach(e=>e.classList.toggle('on', +e.dataset.i===i)); menu(false);
   $$('.sheet').forEach(e=>e.classList.toggle('on', +e.dataset.i===i));
-  $$('.lists').forEach(e=>e.classList.toggle('on', +e.dataset.i===i));
+  $$('.lists').forEach(e=>e.classList.toggle('lcur', +e.dataset.i===i));   // not .cur: select() clears that one
+  const g=$(`.lists[data-i="${i}"]`); if(g && !fromList){ g.classList.remove('lfold'); g.scrollIntoView({block:'start'}); }
   const tab=$(`.strip .sh[data-i="${i}"]`); if(tab) tab.scrollIntoView({inline:'nearest', block:'nearest'});
-  $('.pane').scrollTo(0,0); layoutDrawings($(`.sheet[data-i="${i}"]`)); select(cur[i] ?? -1, false); showCell(null);
+  const sec=$(`.sheet[data-i="${i}"]`); $('.pane').scrollTo(0,0); loadWidths(sec); layoutDrawings(sec); fitUI();
+  select(cur[i] ?? -1, false); showCell(null);
 }
 function counter(){
-  const n = ITEMS[sheet].length, i = cur[sheet] ?? -1;
-  $('.pos').innerHTML = !n ? 'Không có thay đổi' : i>=0 ? `Thay đổi <b>${i+1}</b> / ${n}` : `<b>${n}</b> thay đổi · chọn để xem`;
+  const n = ALL.length, i = cur[sheet] ?? -1, k = ALL.findIndex(([s, x]) => s===sheet && x===i);
+  const c = $('.psh[data-p="ch"] .n'); if (c) c.textContent = k>=0 ? `${k+1} / ${n}` : n;   // docs view's header
 }
 function select(idx, scroll=true){
   $$('.sel, .cur').forEach(e=>e.classList.remove('sel','cur'));
@@ -694,10 +749,12 @@ function select(idx, scroll=true){
   outline(sec, els);
   if (idx<0) return;
   const li = $(`.lists[data-i="${sheet}"] .it[data-id="${idx}"]`);
-  if (li){ li.classList.add('on'); li.scrollIntoView({block:'nearest'}); }
+  if (li){ li.closest('.lists').classList.remove('lfold'); li.classList.add('on'); li.scrollIntoView({block:'nearest'}); }
   if (els.length) showCell(els[0]);
   if (scroll && els.length){ const el=els[0];
-    if (el.tagName==='TR'){ el.scrollIntoView({block:'center', behavior:'smooth'}); $('.pane').scrollTo({left:0, behavior:'smooth'}); }
+    // a removed row: one scroll, down to it and back to column A (two smooth scrolls of one pane cancel each other)
+    if (el.tagName==='TR'){ const pane=el.closest('.pane')||$('.pane'), r=el.getBoundingClientRect(), pr=pane.getBoundingClientRect();
+      pane.scrollTo({left:0, top:pane.scrollTop + r.top - pr.top - (pane.clientHeight - r.height)/2, behavior:'smooth'}); }
     else el.scrollIntoView({block:'center', inline:'nearest', behavior:'smooth'}); }
 }
 // One contour around the union of the selected cells: 2px ink outside a 1px white gap.
@@ -726,6 +783,67 @@ function headers(sec, els){
     for(let c=c1;c<=c2;c++) cols[c] && cols[c].classList.add('hl');
     for(let r=r1;r<=r2;r++) sec._rows[r] && sec._rows[r].classList.add('hl'); });
 }
+// ---- column widths, view only, remembered per document and sheet (localStorage):
+// drag a border in the A B C header; double-click it to fit that column; "Vừa nội dung" fits every column
+// (at most FIT_MAX px, longer text wraps). Pictures and shapes follow: they are anchored to cells (layoutDrawings).
+const FIT_MAX=480, CV=document.createElement('canvas').getContext('2d'), FONT={};
+const colEls = sec => $$('colgroup col', sec);
+const wKey = sec => 'docsync-cols:' + location.pathname + ':' + sec.dataset.i;
+function applyWidths(sec){
+  const t=$('table.grid', sec); if(!t) return;
+  t.style.width = colEls(sec).reduce((s,c)=>s+parseFloat(c.style.width), 0) + 'px';
+  layoutDrawings(sec); const sel=$$('.sel', sec); outline(sec, sel.length ? sel : $$('.cur', sec));
+}
+function cellsByCol(sec){
+  if (sec._byCol) return sec._byCol; const m={};
+  $$('tbody td[data-ref]', sec).forEach(td=>{ if(td.colSpan>1) return;
+    const c=colNo(/^[A-Z]+/.exec(td.dataset.ref)[0]); (m[c]=m[c]||[]).push(td); });
+  return sec._byCol=m;
+}
+function natural(td){
+  if (td._nw!=null) return td._nw;
+  const k=td.className; if(!(k in FONT)) FONT[k]=getComputedStyle(td).font; CV.font=FONT[k];
+  return td._nw = Math.ceil(Math.max(0, ...td.innerText.split('\n').map(l=>CV.measureText(l).width))) + 10;
+}
+function fitCol(sec, c){
+  const col=colEls(sec)[c], tds=(cellsByCol(sec)[c]||[]).filter(td=>td.textContent.trim());
+  if (!col || col.dataset.w==='0' || !tds.length) return;
+  const w=Math.max(...tds.map(natural)); col.style.width=Math.min(w, FIT_MAX)+'px';
+  tds.forEach(td=>td.classList.toggle('wr', natural(td)>FIT_MAX));
+}
+function saveWidths(sec){
+  const w={}; colEls(sec).forEach((c,k)=>{ if(k && c.style.width!==c.dataset.w+'px') w[k]=parseFloat(c.style.width); });
+  try{ localStorage.setItem(wKey(sec), JSON.stringify({fit:sec.classList.contains('fit'), w})); }catch(e){}
+}
+function loadWidths(sec){
+  if (!sec || sec._wl) return; sec._wl=1; let s=null;
+  try{ s=JSON.parse(localStorage.getItem(wKey(sec)) || 'null'); }catch(e){}
+  if (!s) return;
+  if (s.fit) setFit(sec, true, false);
+  Object.entries(s.w||{}).forEach(([k,v])=>{ const c=colEls(sec)[k]; if(c) c.style.width=v+'px'; });
+  applyWidths(sec);
+}
+function setFit(sec, on, save=true){
+  sec.classList.toggle('fit', on);
+  if (on) colEls(sec).forEach((c,k)=>{ if(k) fitCol(sec, k); });
+  else { colEls(sec).forEach(c=>c.style.width=c.dataset.w+'px'); $$('td.wr', sec).forEach(td=>td.classList.remove('wr')); }
+  applyWidths(sec); fitUI(); if(save) saveWidths(sec);
+}
+function fitUI(){ const sec=$(`.sheet[data-i="${sheet}"]`), b=$('.fitb'); if(b && sec) b.classList.toggle('on', sec.classList.contains('fit')); }
+$('.fitb').addEventListener('click', ()=>{ const sec=$(`.sheet[data-i="${sheet}"]`); setFit(sec, !sec.classList.contains('fit')); });
+let drag=null;
+document.addEventListener('mousedown', e=>{
+  const h=e.target.closest('.rz'); if(!h) return; e.preventDefault(); e.stopPropagation();
+  const sec=h.closest('.sheet'), col=colEls(sec)[+h.parentElement.dataset.c];
+  drag={sec, col, h, x:e.clientX, w:parseFloat(col.style.width), z:Z/100}; h.classList.add('on'); B.add('resizing');
+});
+addEventListener('mousemove', e=>{ if(!drag) return;
+  drag.col.style.width=Math.max(4, Math.round(drag.w+(e.clientX-drag.x)/drag.z))+'px';
+  const t=$('table.grid', drag.sec); t.style.width=colEls(drag.sec).reduce((s,c)=>s+parseFloat(c.style.width),0)+'px'; });
+addEventListener('mouseup', ()=>{ if(!drag) return; B.remove('resizing'); drag.h.classList.remove('on');
+  applyWidths(drag.sec); saveWidths(drag.sec); drag=null; });
+document.addEventListener('dblclick', e=>{ const h=e.target.closest('.rz'); if(!h) return;
+  const sec=h.closest('.sheet'); fitCol(sec, +h.parentElement.dataset.c); applyWidths(sec); saveWidths(sec); });
 // ---- zoom, as in Excel: slider centre = 100%, left half 25-100%, right half 100-400%
 const ZMIN=25, ZMAX=400; let Z=100;
 const toSlider = z => z<=100 ? (z-ZMIN)/(100-ZMIN)*50 : 50+(z-100)/(ZMAX-100)*50;
@@ -778,10 +896,14 @@ function layoutDrawings(sec){
 }
 document.addEventListener('click', e=>{ if(e.target.closest('.open-orig')){ e.preventDefault(); const b=$('header .btn.primary') || $('header a.btn'); if(b) b.click(); } });
 function step(d){
-  const n = ITEMS[sheet].length; if(!n) return;
-  let i = cur[sheet] ?? -1;
-  for (let k=0;k<n;k++){ i=(i+d+n)%n; if(visible(i)) return select(i); }
+  const n = ALL.length; if(!n) return;
+  const i = cur[sheet] ?? -1;
+  let k = ALL.findIndex(([s, x]) => s===sheet && x===i);
+  if (k<0){ k = ALL.findIndex(([s]) => s>=sheet); k = k<0 ? (d>0 ? -1 : 0) : (d>0 ? k-1 : k); }
+  for (let t=0;t<n;t++){ k=(k+d+n)%n; const [s, x]=ALL[k]; if(visible(x, s)) return pick(s, x); }
 }
+// a change of any sheet: its sheet comes up first
+function pick(s, x){ if(s!==sheet){ cur[s]=-1; showSheet(s, true); } select(x); }
 // all-sheets menu (Excel for the web: "All Sheets")
 function menu(open){ const m=$('.menu'); if(!m) return; m.hidden=!open; $('.arw.all').classList.toggle('open', open);
   if(open){ const on=$('.sh.on', m); if(on) on.scrollIntoView({block:'nearest'}); } }
@@ -793,7 +915,9 @@ document.addEventListener('click', e=>{
   const sh=e.target.closest('.sh'); if(sh) return showSheet(+sh.dataset.i);
   const st=e.target.closest('.stat'); if(st){ st.classList.toggle('off'); B.toggle('hide-'+st.dataset.k, st.classList.contains('off'));
     const i=cur[sheet]; if(i>=0 && !visible(i)) select(-1); return; }
-  const it=e.target.closest('.it'); if(it) return select(+it.dataset.id === cur[sheet] ? -1 : +it.dataset.id);
+  const it=e.target.closest('.it'); if(it){ const s=+it.closest('.lists').dataset.i, x=+it.dataset.id;
+    return s===sheet && x===cur[sheet] ? select(-1) : pick(s, x); }
+  const gh=e.target.closest('.lgh'); if(gh) return gh.parentElement.classList.toggle('lfold');
   const arw=e.target.closest('.arw'); if(arw) return $('.strip').scrollBy({left:+arw.dataset.d*240, behavior:'smooth'});
   const cell=e.target.closest('.pane td, .pane tr.removed');
   if (cell){ const own=cell.closest('[data-items]');
@@ -828,7 +952,7 @@ function rich(s){ return esc(String(s).replace(/\s*\{value:[^{}]*\}/g, '')).repl
 function esc(s){ return String(s).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
 const dark = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
 function setTheme(t){ if(t) document.documentElement.dataset.theme=t; else document.documentElement.removeAttribute('data-theme');
-  const b=$('.theme'); b.textContent = dark() ? '☀' : '☾'; b.title = dark() ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'; }
+  const b=$('.theme'); b.classList.toggle('is-dark', dark()); b.title = dark() ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'; }
 let saved=null; try{saved=localStorage.getItem('docsync-theme')}catch(e){} setTheme(saved==='light'||saved==='dark' ? saved : null);
 $('.theme').addEventListener('click',()=>{ const t = dark() ? 'light' : 'dark'; setTheme(t); try{localStorage.setItem('docsync-theme',t)}catch(e){} });
 const H=new URLSearchParams(location.hash.slice(1));
@@ -839,9 +963,70 @@ if(H.has('z')) setZoom(+H.get('z'));
 """
 
 
+# In every page's <head> (DESIGN.md §4): no flash between two pages of docs view. The theme is set before the
+# first paint; the page is not drawn until the panel is built (#dsready, the last thing docs view adds; a page
+# without it is drawn once read whole); Chrome fades from one page to the next.
+HEAD_SMOOTH = ("<script>try{const t=localStorage.getItem('docsync-theme');"
+               "if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>"
+               '<link rel="expect" href="#dsready" blocking="render">'
+               "<style>@view-transition{navigation:auto}</style>")
+
+
+# ‹ › on the line of the three counts (DESIGN.md §4): the previous / next change, across sheets
+STEPPER = ('<span class="stepper"><button class="btn icon-btn" onclick="step(-1)" title="Thay đổi trước (p)">‹</button>'
+           '<button class="btn icon-btn" onclick="step(1)" title="Thay đổi sau (n)">›</button></span>')
+
+
+def version_label(meta: dict) -> str:
+    """'v5.0', or 'v2.0 → v5.0' for a report between two versions (DESIGN.md §4: always from which version to which)."""
+    v = f"v{meta['version']}"
+    return f"v{meta['base_version']} → {v}" if meta.get("base_version") else v
+
+
+def _kept_picture(pictures, sheet: str, frm, to) -> str | None:
+    """The chart picture committed at sync time (pdfcrop.asset_name), as a data URI; None if there is none."""
+    if to is None:
+        return None
+    return png_uri(pictures(asset_name(sheet, frm, to)))
+
+
+def _ref_values(xlsx: Path, ref: str) -> list[str]:
+    """"'Sheet 1'!$B$2:$B$9" -> the values of those cells as text, row by row (computed values, as Excel shows)."""
+    from openpyxl.utils.cell import range_boundaries
+    sheet, _, rng = ref.rpartition("!")
+    sheet = sheet.strip("'").replace("''", "'")
+    try:
+        ws = load_xlsx(xlsx, data_only=True)[sheet]
+        c1, r1, c2, r2 = range_boundaries(rng.replace("$", ""))
+    except (KeyError, ValueError, TypeError):
+        return []
+    return ["" if c.value is None else str(c.value)
+            for row in ws.iter_rows(min_row=r1, max_row=r2, min_col=c1, max_col=c2) for c in row]
+
+
+def _anchor_px(ws, frm: tuple[int, ...], to: tuple[int, ...]) -> tuple[float, float]:
+    """Size in px of a two-cell anchor (0-based col, row, EMU offsets), from the widths and heights the grid uses."""
+    default_w = ws.sheet_format.defaultColWidth or 8.43
+    default_h = ws.sheet_format.defaultRowHeight or 15
+
+    def col(c):                                       # 0-based
+        d = ws.column_dimensions.get(get_column_letter(c + 1))
+        return 0 if d is not None and d.hidden else round(((d.width if d is not None and d.width else default_w)) * 7 + 5)
+
+    def row(r):
+        d = ws.row_dimensions.get(r + 1)
+        return 0 if d is not None and d.hidden else (d.ht if d is not None and d.ht else default_h) * 4 / 3
+
+    w = sum(col(c) for c in range(frm[0], to[0])) - frm[2] / 9525 + to[2] / 9525
+    h = sum(row(r) for r in range(frm[1], to[1])) - frm[3] / 9525 + to[3] / 9525
+    return w, h
+
+
 def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict | None = None,
-                 precomputed: tuple | None = None, render_pdf: Path | None = None) -> str:
-    """render_pdf: the version as SharePoint renders it; charts / SmartArt are shown cut from it."""
+                 precomputed: tuple | None = None, render_pdf: Path | None = None, pictures=None) -> str:
+    """render_pdf: the version as SharePoint renders it; charts / SmartArt are shown cut from it.
+    pictures(path) -> bytes | None: a file of the version's folder (assets/pdf-*.png), for a version whose
+    render.pdf is not committed: its charts are shown from the pictures cut at sync time."""
     meta = meta or {}
     cutter = Cutter(render_pdf)
     if precomputed is not None:
@@ -849,13 +1034,10 @@ def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict |
     elif old_xlsx is not None:
         _, sa, sb = compare(old_xlsx, new_xlsx)
     else:
-        from tempfile import TemporaryDirectory
-        from .convert import convert
-        with TemporaryDirectory() as t:
-            sb = {s.name: s for s in convert(new_xlsx, Path(t))}
+        from .sheetcache import sheets_of
+        sb = {s.name: s for s in sheets_of(new_xlsx)}
         sa = None
-    wb = openpyxl.load_workbook(new_xlsx, rich_text=True)
-    wbv = openpyxl.load_workbook(new_xlsx, data_only=True)
+    wb = load_xlsx(new_xlsx, rich_text=True)
     zx = zipfile.ZipFile(new_xlsx)
     styles = StyleReader(zx)
     parts = _sheet_parts(zx)
@@ -902,8 +1084,11 @@ def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict |
                    + ('<i class="dot"></i>' if items else "")
                    + f'<span class="nm">{esc(ws.title)}</span>'
                    + (f'<span class="c">{len(items)}</span>' if items else "") + "</div>")
-        cut = (lambda f, t, ext, ws=ws: cutter.data_uri(ws, f, t, ext)) if cutter.doc else None
-        drawings, gaps, reach = sheet_drawings(zx, parts[ws.title], cut) if ws.title in parts else ("", {}, (0, 0))
+        cut = (lambda f, t, ext, ws=ws: cutter.data_uri(ws, f, t, ext)) if cutter.doc else \
+            (lambda f, t, ext, ws=ws: _kept_picture(pictures, ws.title, f, t)) if pictures else None
+        drawings, gaps, reach = sheet_drawings(zx, parts[ws.title], cut, lambda f, t, ws=ws: _anchor_px(ws, f, t),
+                                               lambda ref: _ref_values(new_xlsx, ref)) \
+            if ws.title in parts else ("", {}, (0, 0))
         cf = sum(len(r.rules) for r in ws.conditional_formatting)
         if cf:
             gaps["định dạng có điều kiện"] = cf
@@ -911,22 +1096,24 @@ def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict |
         if notes:
             gaps["comment / note"] = notes
         panes.append(f'<section class="sheet" data-i="{i}">'
-                     + render_sheet(ws, wbv[ws.title], styles, items, marks, added, removed, css_classes,
+                     + render_sheet(ws, lambda t=ws.title: load_xlsx(new_xlsx, data_only=True)[t], styles, items, marks, added, removed, css_classes,
                                     drawings, reach, links, pics.get(ws.title))
                      + "</section>")
-        lists.append(f'<div class="lists" data-i="{i}">' + _sync_notes_html(meta.get("warnings")) + _gaps_html(gaps)
-                     + ("".join(_item_html(it) for it in items)
-                        or '<div class="empty">Sheet này không có thay đổi.</div>') + "</div>")
+        if items or gaps:           # every sheet's changes in one list, a group per sheet (DESIGN.md §4)
+            lists.append(f'<div class="lists" data-i="{i}"><div class="lgh" title="Bấm: thu gọn / mở">'
+                         f'<i class="lgv"></i><span class="nm">{esc(ws.title)}</span>'
+                         f'<span class="c">{len(items)}</span></div>' + _gaps_html(gaps)
+                         + "".join(_item_html(it) for it in items) + "</div>")
         all_items.append([{**{k: it.get(k, "") for k in ("kind", "old", "new")}, "title": _cap(it["title"])}
                           for it in items])
     if sa is None:
-        stats = '<div class="empty">Version đầu tiên — chưa có bản trước để so sánh.</div>'
+        stats = f'<div class="empty">Version đầu tiên — chưa có bản trước để so sánh.</div><div class="stats">{STEPPER}</div>'
     else:
         stats = ('<div class="stats">'
-                 f'<button class="stat value" data-k="value" title="Bật / tắt"><b>{totals["value"]}</b><span><i></i>Nội dung</span></button>'
-                 f'<button class="stat format" data-k="format" title="Bật / tắt"><b>{totals["format"]}</b><span><i></i>Định dạng</span></button>'
-                 f'<button class="stat rows" data-k="rows" title="Bật / tắt"><b>{totals["rows"]}</b><span><i></i>Dòng xóa</span></button>'
-                 '</div>')
+                 f'<button class="stat value" data-k="value" title="Nội dung: bật / tắt"><b>{totals["value"]}</b><span><i></i><em>Nội dung</em></span></button>'
+                 f'<button class="stat format" data-k="format" title="Định dạng: bật / tắt"><b>{totals["format"]}</b><span><i></i><em>Định dạng</em></span></button>'
+                 f'<button class="stat rows" data-k="rows" title="Dòng xóa: bật / tắt"><b>{totals["rows"]}</b><span><i></i><em>Dòng xóa</em></span></button>'
+                 f'{STEPPER}</div>')
         if removed_sheets:
             stats += f'<div class="sub" style="padding:8px 16px">Sheet bị xóa: {esc(", ".join(removed_sheets))}</div>'
     doc = title.split(" — ")[0]
@@ -934,35 +1121,34 @@ def build_report(old_xlsx: Path | None, new_xlsx: Path, title: str, meta: dict |
     author = meta.get("author", "")
     initials = "".join(w[0] for w in author.split()[:2]).upper() or "?"
     when = esc(meta.get("when", ""))
-    version = f'<span class="ver">v{esc(str(meta["version"]))}</span>' if meta.get("version") else ""
+    version = f'<span class="ver vno">{esc(version_label(meta))}</span>' if meta.get("version") else ""
     ver = f' v{esc(str(meta["version"]))}' if meta.get("version") else ""
     original = (f'<a class="btn primary" href="{esc(meta["file"])}" download title="File Excel gốc của đúng version này">'
-                f'Mở file gốc{ver}</a>' if meta.get("file") else "")
+                f'{ICONS["download"]}File gốc{ver}</a>' if meta.get("file") else "")
     original += (f'<a class="btn" href="{esc(meta["url"])}" target="_blank" rel="noopener" '
-                 f'title="Mở trên SharePoint (luôn là bản mới nhất)">SharePoint ↗</a>' if meta.get("url") else "")
+                 f'title="Mở trên SharePoint (luôn là bản mới nhất)">SharePoint{ICONS["external"]}</a>' if meta.get("url") else "")
     sheet_css = "".join(f".grid td.{n}{{{c}}}" for c, n in css_classes.items())
     items_json = json.dumps(all_items, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(title)} · docsync</title><link rel="icon" type="image/svg+xml" href="{FAVICON}">
-<style>{CSS}{sheet_css}</style></head><body>
+<style>{CSS}{sheet_css}</style>{HEAD_SMOOTH}</head><body>
 <header><span class="brand">{ICON}<span>docsync</span></span>
 <div class="crumb">{f'<span class="dir">{esc(folder)} /</span>' if folder else ''}<span class="doc">{esc(name or doc)}</span>{version}</div>
 <div class="who"><span class="av">{esc(initials)}</span><span><b>{esc(author)}</b> <span class="when">· {when}</span></span></div>
-{original}<button class="btn icon-btn theme"></button></header>
-<div class="fbar"><span class="nb"></span><span class="fx">fx</span><span class="fv"></span></div>
+{original}{THEME_BTN}</header>
 <div class="layout"><div class="main">
+<div class="fbar"><span class="nb"></span><span class="fx">fx</span><span class="fv"></span></div>
 <div class="pane">{"".join(panes)}</div>
 <div class="tabs"><div class="menu" hidden><div class="hd">Tất cả sheet ({len(nav)})</div>{"".join(nav)}</div>
 <button class="arw all" title="Tất cả sheet">☰</button><button class="arw" data-d="-1" title="Cuộn tab">‹</button><button class="arw" data-d="1" title="Cuộn tab">›</button>
 <div class="strip">{"".join(nav)}</div>
+<button class="fitb" title="Giãn mọi cột của sheet theo nội dung (tối đa 480px, dài hơn thì xuống dòng). Kéo mép cột ở hàng A B C để chỉnh tay, nhấp đúp mép cột để vừa riêng cột đó. Chỉ đổi cách xem, không đổi file."><span class="a">↔<span class="t"> Vừa nội dung</span></span><span class="b">↺<span class="t"> Độ rộng gốc</span></span></button>
 <div class="zoom"><button class="zb" data-z="-10" title="Thu nhỏ (Ctrl -)">−</button>
 <input type="range" min="0" max="100" step="1" value="50" aria-label="Zoom">
 <button class="zb" data-z="10" title="Phóng to (Ctrl +)">+</button><button class="zv" title="Về 100% (Ctrl 0)">100%</button></div>
 <div class="brand-foot">{LOGO}<span>docsync · by Vuong Pham</span></div></div></div>
 <aside>{stats}
-<div class="stepper"><span class="pos"></span><button class="btn icon-btn" onclick="step(-1)" title="Thay đổi trước (p)">‹</button>
-<button class="btn icon-btn" onclick="step(1)" title="Thay đổi sau (n)">›</button></div>
-<div class="list">{"".join(lists)}</div>
+<div class="list">{_sync_notes_html(meta.get("warnings"))}{"".join(lists) or '<div class="empty">Không có thay đổi.</div>'}</div>
 <div class="hint"><span><kbd>n</kbd> <kbd>p</kbd> sau / trước</span><span><kbd>Esc</kbd> bỏ chọn</span><span>Rê chuột vào ô: cũ → mới</span></div>
 </aside></div><div id="tip"></div>
 <script type="application/json" id="items">{items_json}</script>

@@ -110,6 +110,9 @@ def _push() -> None:
     repo = config()["mirror"]
     if not git(repo, "remote", check=False).split():
         sys.exit(f"--push: the mirror {repo} has no git remote. Add one: git -C \"{repo}\" remote add origin <url>")
+    from .mirror import catch_up
+    if (note := catch_up(repo)):                       # shared commits first; split histories stop here
+        print(note, flush=True)
     git(repo, "push", "--quiet", "--follow-tags", "origin", "HEAD")
     print("  pushed", flush=True)
 
@@ -123,6 +126,9 @@ def _sync_once(args: tuple[str, ...] = ()) -> list[Path]:
     from .mirror import Progress, blob_ids, doc_history, mirrored_versions, record_seen, version_key
     g = Graph()
     init(repo)
+    from .mirror import catch_up
+    if (note := catch_up(repo)):                       # a copy that fell behind must not mirror shared versions again
+        print(note, flush=True)
     done = mirrored_versions(repo)
     ids = {k.rsplit("@", 1)[0] for k in done}          # doc@version number
     seen: list[str] = []                                # looked at, not mirrored: same content or older

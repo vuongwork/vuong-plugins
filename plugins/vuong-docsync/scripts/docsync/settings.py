@@ -8,7 +8,8 @@ next to the tool. Relative paths inside it are relative to the file itself.
     "authority": "organizations",          consumers (personal OneDrive, default) | organizations | <tenant id>
     "folder": "https://…sharepoint.com/…",  a folder link copied from SharePoint/OneDrive, or a path in my OneDrive
     "mirror": "mirror",                    the git mirror
-    "cache": ".cache"                      downloaded versions
+    "cache": ".cache",                     downloaded versions
+    "push": "ci"                           the GitLab runner syncs and pushes; this machine only pulls (docs pull)
   }
 """
 from __future__ import annotations
@@ -43,3 +44,10 @@ def find_mirror(start: Path | None = None) -> Path | None:
 def raw_config() -> dict:
     f = config_file()
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def read_only(cfg: dict | None = None) -> bool:
+    """This machine only reads the mirror: the GitLab runner syncs and pushes ("push": "ci"), or there is no app to
+    read SharePoint with (a team member). Only one machine may push the mirror; `docs pull` brings its versions here."""
+    cfg = raw_config() if cfg is None else cfg
+    return cfg.get("push") == "ci" or not (os.environ.get("DOCSYNC_CLIENT_ID") or cfg.get("client_id"))

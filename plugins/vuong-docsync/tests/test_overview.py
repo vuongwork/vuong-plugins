@@ -213,9 +213,9 @@ class TestOverview(unittest.TestCase):
             git(t, "clone", "--quiet", str(self.repo), str(clone))         # its origin: an upstream branch
             git(clone, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "--quiet", "--allow-empty",
                 "-m", "DD/X v2.0 by t: 1 sheet(s) changed")
-            st = Job(t, clone).state()
+            st = Job(t, clone, read_only=False).state()                # the sync machine
             self.assertEqual((st["ahead"], st["pending"]), (1, ["DD/X v2.0 by t: 1 sheet(s) changed"]))
-            self.assertEqual(Job(t, self.repo).state()["pending"], [])     # no remote: nothing to push
+            self.assertEqual(Job(t, self.repo, read_only=False).state()["pending"], [])     # no remote: nothing to push
         finally:
             shutil.rmtree(t)
 

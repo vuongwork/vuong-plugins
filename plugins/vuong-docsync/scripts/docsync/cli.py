@@ -52,8 +52,11 @@ def config() -> dict:
     base = config_file().parent          # relative paths are relative to docsync.json
     cfg = raw_config()
     cfg.setdefault("folder", "DD")
-    # the mirror: $DOCSYNC_MIRROR, else the mirror clone we are standing in, else docsync.json
-    found = None if os.environ.get("DOCSYNC_MIRROR") else find_mirror()
+    # the mirror: $DOCSYNC_MIRROR, else the mirror clone we are standing in, else docsync.json. A server install
+    # ($DOCSYNC_CONFIG naming a mirror) keeps its own clone: a CI job stands in a shallow checkout of the mirror
+    # whose remote takes no push (403), and whose one commit hides every version already mirrored.
+    pinned = os.environ.get("DOCSYNC_MIRROR") or (os.environ.get("DOCSYNC_CONFIG") and "mirror" in cfg)
+    found = None if pinned else find_mirror()
     cfg["mirror"] = Path(os.environ["DOCSYNC_MIRROR"]).resolve() if os.environ.get("DOCSYNC_MIRROR") \
         else found or (base / cfg.get("mirror", "mirror")).resolve()
     cfg["cache"] = (base / cfg.get("cache", ".cache")).resolve()

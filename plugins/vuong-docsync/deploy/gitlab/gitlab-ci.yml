@@ -14,6 +14,7 @@ variables:
   DOCSYNC_ROOT: /srv/docsync                   # everything that must survive between runs
   DOCSYNC_CONFIG: /srv/docsync/docsync.json    # folder link, mirror path, ...
   DOCSYNC_HOME: /srv/docsync/home              # Microsoft sign-in (token cache): never in GitLab variables
+  DOCSYNC_MIRROR: /srv/docsync/mirror          # the runner's own clone (deploy key), not the job checkout
   DOCSYNC_TOOL: "git+https://github.com/vuongwork/vuong-plugins.git@main#subdirectory=plugins/vuong-docsync"
   GIT_DEPTH: "1"
 
@@ -36,8 +37,6 @@ check:
   tags: [docsync]
   rules:
     - if: $DOCSYNC_CHECK == "1"
-  variables:
-    DOCSYNC_MIRROR: /srv/docsync/mirror
   script:
     - test -x "$DOCSYNC_ROOT/venv/bin/docs" || python3 -m venv "$DOCSYNC_ROOT/venv"
     - '"$DOCSYNC_ROOT/venv/bin/pip" install --quiet --upgrade "$DOCSYNC_TOOL"'

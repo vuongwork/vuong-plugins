@@ -168,6 +168,7 @@ docs pull                   # lấy thay đổi mới (hoặc git pull; nút "L�
 | `Cannot open this SharePoint link` | Kiểm tra `folder`: copy lại link thư mục từ trình duyệt; tài khoản đã đăng nhập phải mở được thư mục đó |
 | `--push: the mirror ... has no git remote` | Làm lại mục 5, bước 3 |
 | Push bị từ chối | Deploy key chưa có quyền ghi, hoặc nhánh `main` chưa cho deploy key push (mục 5, bước 4) |
+| `403 You are not allowed to upload code`, kèm nhiều dòng `older than the newest version` | Job đang dùng bản checkout tạm của GitLab thay vì `/srv/docsync/mirror`. Chép lại `gitlab-ci.yml` mới vào `.docsync/ci/` (có `DOCSYNC_MIRROR`) |
 | Job không chạy | Runner chưa có tag `docsync`, hoặc runner đang offline (project mirror > Settings > CI/CD > Runners) |
 
 ## Server Windows

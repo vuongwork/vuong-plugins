@@ -39,6 +39,7 @@ Read `CLAUDE.md` at the mirror root first and follow it. In short:
 | What changed in the whole folder (browser, by folder) | `$DOCS view` (in the background; `--runs N`, `--since DATE\|TAG`) |
 | Visual report (browser) | `$DOCS view "<document>" [version]` |
 | Open the original Excel file of a version | `$DOCS open "<document>" [version]` |
+| Compare two versions of a file outside the mirror (Excel, Word, PowerPoint, PDF, draw.io, text) | `$DOCS diff "<old file>" "<new file>"` |
 | Set a mark (e.g. an approved version) | `$DOCS baseline <name> [note]` |
 | Fetch new versions from SharePoint (operator) | `$DOCS sync [--open] [--push]` |
 

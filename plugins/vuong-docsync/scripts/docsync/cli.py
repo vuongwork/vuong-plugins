@@ -24,7 +24,8 @@ Sync operator (needs the Microsoft login):
 
 Offline tools:
   docs convert <file.xlsx> <outdir>   text layers + coverage report
-  docs diff <old.xlsx> <new.xlsx>     row-aligned, cell-level diff
+  docs diff <old file> <new file>     what changed between two versions of a file (Excel, Word, PowerPoint, PDF,
+                                      draw.io, .md .txt .csv; .xls needs LibreOffice)
   docs report <old.xlsx> <new.xlsx> [out.html]   visual change report for any two files
 
 Settings: docsync.json next to the tool, or the file named by $DOCSYNC_CONFIG
@@ -596,8 +597,16 @@ def cmd_convert(src: str, dest: str) -> None:
 
 
 def cmd_diff(old: str, new: str) -> None:
-    from .diff import diff_files
-    print(diff_files(Path(old), Path(new)))
+    from .filediff import CannotCompare, compare_files
+    for f in (old, new):
+        if not Path(f).is_file():
+            sys.exit(f"No such file: {f}")
+    try:
+        print(compare_files(Path(old), Path(new)))
+    except CannotCompare as e:
+        sys.exit(f"Cannot compare: {e}")
+    except Exception as e:                              # damaged, password protected
+        sys.exit(f"Cannot compare: {Path(new).name} could not be read ({type(e).__name__}: {e})")
 
 
 def cmd_push(*args: str) -> None:

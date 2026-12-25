@@ -40,6 +40,11 @@
       "name": "vuong-docsync",
       "source": "./plugins/vuong-docsync",
       "description": "Excel design documents (REQ/BD/DD) on SharePoint → read-only git mirror: one commit per version, cell-level diff and blame, Excel-like visual report, text for AI"
+    },
+    {
+      "name": "vuong-teamdocs",
+      "source": "./plugins/vuong-teamdocs",
+      "description": "A team's documents repo on every member's computer: setup step by step for people who do not use git, pulled at session start and during work, with a short note of what changed"
     }
   ]
 }

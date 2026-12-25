@@ -1,0 +1,13 @@
+{
+  "name": "vuong-teamdocs",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/vuongwork/vuong-plugins/tree/main/plugins/vuong-teamdocs",
+  "repository": "https://github.com/vuongwork/vuong-plugins",
+  "privacyPolicyUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-teamdocs/PRIVACY.md",
+  "description": "A team's documents repo on every member's computer: setup step by step for people who do not use git, pulled at session start and during work, with a short note of what changed.",
+  "author": {
+    "name": "vuongwork",
+    "email": "vuongpq.work@gmail.com"
+  }
+}

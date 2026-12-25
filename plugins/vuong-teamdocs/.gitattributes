@@ -1,0 +1,2 @@
+# sh scripts must keep LF on Windows, or sh cannot run them
+*.sh text eol=lf

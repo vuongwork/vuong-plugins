@@ -1,0 +1,16 @@
+{
+  "description": "Pulls the team's documents repo at session start and every 2 hours of work, and says what changed. Silent outside a folder set up with /vuong-teamdocs:setup.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/sync.sh\" start", "timeout": 40 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/sync.sh\" prompt", "timeout": 20 }]
+      }
+    ]
+  }
+}

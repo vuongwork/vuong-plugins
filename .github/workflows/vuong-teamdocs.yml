@@ -1,0 +1,25 @@
+# vuong-teamdocs: the hook and setup scripts under dash (Ubuntu), the macOS sh and Git Bash (Windows).
+name: vuong-teamdocs
+on:
+  push:
+    paths: ['plugins/vuong-teamdocs/**', '.github/workflows/vuong-teamdocs.yml']
+  pull_request:
+    paths: ['plugins/vuong-teamdocs/**', '.github/workflows/vuong-teamdocs.yml']
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/vuong-teamdocs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -v

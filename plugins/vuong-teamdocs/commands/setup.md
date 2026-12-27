@@ -1,5 +1,5 @@
 ---
-description: Set up the team's documents on this computer, step by step, for people who do not use git (once per computer)
+description: Set up the team's documents on this computer, once per computer. Claude does the git steps, no git knowledge needed
 argument-hint: "<link of the documents repo>"
 ---
 

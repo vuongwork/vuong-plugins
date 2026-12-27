@@ -44,7 +44,7 @@
     {
       "name": "vuong-teamdocs",
       "source": "./plugins/vuong-teamdocs",
-      "description": "A team's documents repo on every member's computer: setup step by step for people who do not use git, pulled at session start and during work, with a short note of what changed"
+      "description": "Keeps the whole team, and their Claude, on the same up-to-date documents: downloads the team's documents repo next to your code, updates it automatically and tells you what changed. No git knowledge needed"
     }
   ]
 }

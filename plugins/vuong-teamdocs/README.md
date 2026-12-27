@@ -1,6 +1,6 @@
 # vuong-teamdocs
 
-Keeps a team's documents repo on every member's computer, set up and current, including members who never use git.
+Keeps the whole team, and their Claude, on the same up-to-date documents: downloads the team's documents repo next to your code, updates it automatically and tells you what changed. No git knowledge needed.
 
 ```
 claude plugin marketplace add vuongwork/vuong-plugins

@@ -155,21 +155,28 @@ class Setup(Base):
             r = self.run_sh("setup.sh", "clone", self.up.as_posix(), dst.as_posix())
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual((dst / ".teamdocs").read_text(), "docs=up\n")
-        s = json.loads((dst / ".claude" / "settings.json").read_text())
-        self.assertTrue(s["extraKnownMarketplaces"]["vuong-plugins"]["autoUpdate"])
+        self.assertFalse((dst / ".claude").exists())
         self.commit("new")
         self.assertIsNotNone(self.sync(at=dst))
 
+    def test_clone_next_to_a_repo(self):
+        repo = self.t / "work" / "app" / "fe"
+        self.git(self.t, "init", "-q", str(repo))
+        r = self.run_sh("setup.sh", "clone", self.up.as_posix(), (self.t / "work").as_posix())
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.commit("new")
+        self.assertIsNotNone(self.sync(at=repo))
+        self.assertEqual(self.git(repo, "status", "--porcelain"), "")
+
     def test_clone_keeps_what_is_there(self):
         dst = self.t / "other"
-        (dst / ".claude").mkdir(parents=True)
-        (dst / ".claude" / "settings.json").write_text("{}")
+        dst.mkdir()
         self.git(self.t, "init", "-q", str(dst / "up"))
         self.assertNotEqual(self.run_sh("setup.sh", "clone", self.up.as_posix(), dst.as_posix()).returncode, 0)
         (dst / "up").rename(dst / "aside")
         r = self.run_sh("setup.sh", "clone", self.up.as_posix(), dst.as_posix())
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual((dst / ".claude" / "settings.json").read_text(), "{}")
+        self.assertTrue((dst / "aside" / ".git").exists())
 
 
 if __name__ == "__main__":

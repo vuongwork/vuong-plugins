@@ -28,7 +28,14 @@ Run `$S check "<link>"`. Access is there: go to step 3. Otherwise read the serve
 - Repository not found, after the key was added: their account has no right to the repo yet. Ask them to write to the keeper with their account name. Stop here.
 
 ## 3. Folder and download
-Suggest one folder: `D:\<short name>` or `C:\<short name>` on Windows, `~/<short name>` elsewhere. If the user already has a folder that holds the team's code repos, use that one. Run `$S clone "<link>" "<folder>"`.
+The documents go **next to the user's repos**, in the folder that holds them: only repos under that folder see the documents.
+- Repos already named in this conversation, or else the repo open now: take the closest folder that holds them all, for example `D:\work` for `D:\work\be` and `D:\work\app\fe`. Do not ask, only say where.
+- That folder is a drive root, the home folder, or inside another git repo, or the repos are too far apart: run the clone once per group of repos, each in its own parent folder. If a single parent is still a drive root or the home folder, ask before using it.
+- No repo at all: the folder where the plugin was installed for them. None yet: suggest a new one, `D:\<short name>` or `C:\<short name>` on Windows, `~/<short name>` elsewhere, and run `claude plugin install vuong-teamdocs@vuong-plugins --scope local` in it, unless the plugin is installed for the whole computer.
+
+Run `$S clone "<link>" "<folder>"`.
+
+Then let the plugin update itself: in the user's `~/.claude/settings.json`, add `"autoUpdate": true` to the entry `extraKnownMarketplaces` → `vuong-plugins`, next to `source`. Change nothing else in that file. No such entry: skip this.
 
 ## 4. Name on changes
 If `check` printed `CHƯA CÓ` for the name or the email, ask for both once and set them with `git config --global user.name` and `user.email`. Do not change values that exist.
@@ -38,7 +45,7 @@ Read `<folder>/<repo>/workspace/README.md` if it exists, and follow its part for
 
 ## 6. Finish
 Tell the user, in at most five lines:
-- from now on open **this folder** in Claude (in the Desktop app: the *Code* tab, then choose the folder);
+- open Claude again in the repo they work in (in the Desktop app: the *Code* tab, then choose the folder); without a repo, in the folder just made;
 - documents update by themselves, and Claude says what changed;
 - just ask, with one example question that fits the documents;
 - found a new file from the customer: `/vuong-teamdocs:bao-file-moi`.

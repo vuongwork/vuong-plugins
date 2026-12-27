@@ -81,23 +81,6 @@ clone)
     GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=$SSH git clone -q -c core.longpaths=true -- "$url" "$d" || die "không tải được kho"
     echo "Đã tải kho: $d"
   fi
-  echo "docs=$name" > "$root/.teamdocs"
-  if [ -e "$root/.claude/settings.json" ]; then
-    grep -q '"vuong-plugins"' "$root/.claude/settings.json" ||
-      echo "Giữ nguyên $root/.claude/settings.json. Bật tự cập nhật plugin bằng tay: /plugin, tab Marketplaces, vuong-plugins."
-  else
-    mkdir -p "$root/.claude"
-    cat > "$root/.claude/settings.json" <<'J'
-{
-  "extraKnownMarketplaces": {
-    "vuong-plugins": {
-      "source": { "source": "github", "repo": "vuongwork/vuong-plugins" },
-      "autoUpdate": true
-    }
-  }
-}
-J
-    echo "Đã bật tự cập nhật plugin trong $root/.claude/settings.json"
-  fi ;;
+  echo "docs=$name" > "$root/.teamdocs" ;;
 *) die "dùng: setup.sh url|check|key <link>, setup.sh clone <link> <thư mục cha>" ;;
 esac

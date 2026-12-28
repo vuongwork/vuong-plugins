@@ -14,6 +14,7 @@ Claude Code plugin marketplace by vuongwork.
 | <img src="plugins/vuong-design/.claude-plugin/icon.png" alt="vuong-design" width="96"> | [vuong-design](plugins/vuong-design) | Static HTML → design system → Figma with variables, components and IDs, verified node by node |
 | <img src="plugins/vuong-docsync/.claude-plugin/icon.png" alt="vuong-docsync" width="96"> | [vuong-docsync](plugins/vuong-docsync) | Excel design documents (REQ/BD/DD) on SharePoint → read-only git mirror: one commit per version, cell-level diff and blame, Excel-like visual report, text for AI. Setup per project: `/vuong-docsync:init` |
 | | [vuong-teamdocs](plugins/vuong-teamdocs) | Keeps the whole team, and their Claude, on the same up-to-date documents: downloads the team's documents repo next to your code, updates it automatically and tells you what changed. No git knowledge needed. `/vuong-teamdocs:setup <link>` |
+| | [vuong-db](plugins/vuong-db) | Database design method for any project: requirements → convention → model → tables → rules and concurrency → indexes → trial run and mapping against mockups, SRS and forms → sign-off (in Vietnamese) |
 
 Update with `/plugin marketplace update vuong-plugins`.
 

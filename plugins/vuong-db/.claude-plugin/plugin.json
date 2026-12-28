@@ -1,0 +1,13 @@
+{
+  "name": "vuong-db",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/vuongwork/vuong-plugins/tree/main/plugins/vuong-db",
+  "repository": "https://github.com/vuongwork/vuong-plugins",
+  "privacyPolicyUrl": "https://github.com/vuongwork/vuong-plugins/blob/main/plugins/vuong-db/PRIVACY.md",
+  "description": "Phương pháp thiết kế DB dùng chung cho mọi dự án: yêu cầu → quy ước → mô hình → bảng, cột → quy tắc, ghi đồng thời → index → chạy thử, đối chiếu với mockup, SRS, biểu mẫu → chốt. Mỗi bước có file kết quả và người duyệt.",
+  "author": {
+    "name": "vuongwork",
+    "email": "vuongpq.work@gmail.com"
+  }
+}

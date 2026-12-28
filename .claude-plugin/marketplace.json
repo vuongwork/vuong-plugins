@@ -45,6 +45,11 @@
       "name": "vuong-teamdocs",
       "source": "./plugins/vuong-teamdocs",
       "description": "Keeps the whole team, and their Claude, on the same up-to-date documents: downloads the team's documents repo next to your code, updates it automatically and tells you what changed. No git knowledge needed"
+    },
+    {
+      "name": "vuong-db",
+      "source": "./plugins/vuong-db",
+      "description": "Database design method for any project: requirements → convention → model → tables → rules and concurrency → indexes → trial run and mapping against mockups, SRS and forms → sign-off"
     }
   ]
 }

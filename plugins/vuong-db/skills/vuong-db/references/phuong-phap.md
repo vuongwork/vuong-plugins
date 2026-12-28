@@ -26,11 +26,31 @@
 
 Bước 2 (quy ước) và phần ghi đồng thời ở bước 5 là phần thêm vào khung giáo trình: nhiều người cùng thiết kế thì cần quy ước, còn hệ thống có tiền hoặc kho hay sai ở chỗ nhiều người cùng ghi.
 
-**Ba nguyên tắc**
+**Bốn nguyên tắc**
 
 1. Mỗi bước có một file kết quả. Người phụ trách duyệt xong mới sang bước sau.
 2. Mỗi bảng, mỗi cột phải chỉ ra được yêu cầu cần nó. Không chỉ ra được thì bỏ.
 3. Chưa biết thì ghi "Chưa chốt" kèm người trả lời. Không đoán rồi thiết kế tiếp.
+4. Không kết luận từ một góc nhìn. Trước khi nói "thừa", "thiếu", "đủ", "đúng", "sai" thì xét đủ các góc ở dưới.
+
+### Trước khi kết luận: xét đủ các góc
+
+| Góc nhìn | Câu hỏi |
+|---|---|
+| Điều đã chốt | Quyết định, câu trả lời của khách nói gì? |
+| Tài liệu yêu cầu | SRS của **mọi** module nói gì, không chỉ module đang làm? |
+| Màn hình | Mockup có không? Không có là do mockup vẽ thiếu, hay do không cần? |
+| Dữ liệu thật | File Excel, biểu mẫu, báo cáo, dữ liệu hệ thống cũ có không? |
+| Nơi khác dùng chung | Module khác, báo cáo, hệ thống kết nối có đọc nó không? |
+| Hiểu biết sẵn có | Kiến thức nghiệp vụ, kinh nghiệm dự án tương tự, điều đã biết từ các bước trước có thấy kết luận này lạ không? |
+
+- **Tìm bằng chứng ngược trước:** muốn nói "thừa" thì đi tìm chỗ đang dùng; muốn nói "đủ" thì đi tìm chỗ còn thiếu.
+- **Tìm bằng nhiều từ:** tên cột, tên tiếng Việt, tiếng Anh, từ đồng nghĩa. Một từ không ra thì chưa phải là không có.
+- **Hiểu biết sẵn có dùng để nghi ngờ và tìm tiếp, không thay cho nguồn.** Thấy lạ thì tra lại. Tra xong vẫn không có nguồn thì ghi là giả định.
+- **Các góc trái nhau** thì nêu ra và theo thứ tự ưu tiên nguồn ở bước 0, không âm thầm chọn một bên.
+- **Góc nào chưa xem được** thì nói rõ, và chỉ kết luận trong phạm vi đã xem: "chưa thấy ai dùng trong A, B; chưa xem C".
+
+*Ví dụ:* cột "nhãn hiệu" của sản phẩm không có trên màn nào. Chỉ nhìn mockup thì kết luận "thừa, bỏ". Xem thêm SRS thì thấy yêu cầu lọc sản phẩm theo nhãn hiệu, và báo cáo thưởng cần loại vài nhãn hiệu. Kết luận đúng: giữ cột, báo mockup thiếu bộ lọc.
 
 ## 2. Các bước
 
@@ -177,7 +197,7 @@ Chưa có mockup thì đối chiếu với SRS và biểu mẫu trước, có mo
 | Câu hỏi                  | Bằng chứng                                  | Ai kiểm                                                |
 | -------------------------- | --------------------------------------------- | ------------------------------------------------------- |
 | Đủ chưa?                | Bảng chức năng → bảng, cột; mức D: bảng đối chiếu | Người làm nghiệp vụ                                |
-| Có thừa không?          | Lý do của từng bảng; cột không ai dùng | Người rà kỹ thuật                                  |
+| Có thừa không?          | Lý do của từng bảng; cột không ai dùng sau khi đã xét đủ các góc ở mục 1 | Người rà kỹ thuật                                  |
 | Đúng nghiệp vụ không? | Mức B: số chạy ra bằng số tính tay      | Người làm nghiệp vụ                                |
 | Đúng kỹ thuật không?  | Checklist không còn lỗi bắt buộc         | Người rà kỹ thuật, không phải người thiết kế |
 | Chạy nổi không?         | Kết quả mức C                              | Backend                                                 |

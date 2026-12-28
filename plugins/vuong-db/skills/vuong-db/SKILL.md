@@ -24,6 +24,8 @@ description: Dùng khi thiết kế DB quan hệ cho một hệ thống hoặc m
 
 - Mỗi bước một file kết quả. **Xong một bước thì dừng, báo ngắn và chờ duyệt**, không tự sang bước sau.
 - Bảng, cột nào cũng phải dẫn được yêu cầu cần nó. Không có thì không thêm. Giả định phải ghi rõ là giả định.
+- **Không kết luận từ một góc nhìn.** Trước khi nói thừa, thiếu, đủ, đúng, sai: xét đủ sáu góc ở mục 1 của phương pháp (điều đã chốt, SRS mọi module, màn hình, dữ liệu thật, nơi khác dùng chung, hiểu biết sẵn có) và tìm bằng chứng ngược. Khi báo, nói đã xem những góc nào, góc nào chưa xem.
+- Đề xuất **bỏ** bảng, cột thì phải kèm các nơi đã tìm. "Không có trên mockup" chưa đủ để bỏ.
 - Chưa có căn cứ thì ghi "Chưa chốt" kèm người trả lời. Không đoán.
 - Chọn cách đơn giản nhất đáp ứng được yêu cầu đã chốt. Không làm trước cho điều chưa chốt.
 - Giải thích bằng ví dụ nghiệp vụ, tránh thuật ngữ: người duyệt có thể không chuyên DB.

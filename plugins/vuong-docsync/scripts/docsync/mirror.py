@@ -170,7 +170,8 @@ class Progress:
         self.total, self.k, self.t0 = total, 0, time.time()
         # one sync run: its commits carry "Sync-Run: <start time>", so a run can be shown as one batch
         self.run = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.skipped: list[str] = []
+        self.skipped: list[str] = []            # could not be read
+        self.failed: list[str] = []             # could not be fetched from SharePoint
 
     def line(self, text: str) -> None:
         self.k += 1
@@ -191,7 +192,21 @@ class Progress:
             self.skipped.append(doc)
             return False
 
+    def fetch_failed(self, doc: str, what: str, e: Exception, waiting: int = 0) -> None:
+        self.total -= waiting
+        self.line(f"! {doc}: could not fetch {what}, tried again at the next sync: {str(e)[:200]}")
+        self.failed.append(doc)
+
+    def wait(self, doc: str, key: str, waiting: int) -> None:
+        """After a version that could not be read: the document stays there until it can, or a person gives it up."""
+        self.total -= waiting
+        print(f"    {waiting} newer version(s) of {doc} wait for it; tried again at the next sync. To give it up for "
+              f"good, add this line to {SEEN} in the mirror and commit:\n    {key}", flush=True)
+
     def end(self) -> None:
+        if self.failed:
+            print(f"  ! {len(self.failed)} document(s) not fetched: {', '.join(self.failed[:5])}"
+                  f"{' …' if len(self.failed) > 5 else ''}")
         if self.skipped:
             print(f"  ! {len(self.skipped)} file(s) skipped (not readable as .xlsx: password, damaged, "
                   f"or another format): {', '.join(self.skipped[:5])}{' …' if len(self.skipped) > 5 else ''}")

@@ -24,7 +24,8 @@ Sync operator (needs the Microsoft login):
 
 Offline tools:
   docs convert <file.xlsx> <outdir>   text layers + coverage report
-  docs diff <old.xlsx> <new.xlsx>     row-aligned, cell-level diff
+  docs diff <old file> <new file>     what changed between two versions of a file (Excel, Word, PowerPoint, PDF,
+                                      draw.io, .md .txt .csv; .xls needs LibreOffice)
   docs report <old.xlsx> <new.xlsx> [out.html]   visual change report for any two files
 
 Settings: docsync.json next to the tool, or the file named by $DOCSYNC_CONFIG
@@ -107,7 +108,7 @@ def cmd_sync(*args: str) -> None:
     _only_the_runner_pushes("sync")
     watch = int(args[args.index("--watch") + 1]) if "--watch" in args else 0
     while True:
-        updated = _sync_once(args)
+        updated, failed = _sync_once(args)
         for doc in updated:
             print(f'  report: docs view "{doc}"')
         if "--push" in args:
@@ -115,6 +116,9 @@ def cmd_sync(*args: str) -> None:
         if not watch:
             if updated and "--open" in args:
                 cmd_view()               # the overview of this run; serves until idle
+            if failed:                   # after the push: the others are shared, and the job still shows the error
+                sys.exit(f"{len(failed)} document(s) could not be fetched from SharePoint, tried again at the next sync: "
+                         + ", ".join(failed))
             return
         print(f"… next check in {watch}s (Ctrl+C to stop)", flush=True)
         time.sleep(watch)
@@ -133,8 +137,10 @@ def _push() -> None:
     print("  pushed", flush=True)
 
 
-def _sync_once(args: tuple[str, ...] = ()) -> list[Path]:
-    """Mirror new versions. Returns every document that got a new version."""
+def _sync_once(args: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    """Mirror new versions. -> (documents that got a new version, documents that could not be fetched).
+    A version that fails (download or conversion) stops its own document only, and the newer versions of that document
+    wait for it: once a newer one is in the mirror, an older one can never go in."""
     from .mirror import init
     cfg = config()
     repo = cfg["mirror"]
@@ -154,7 +160,11 @@ def _sync_once(args: tuple[str, ...] = ()) -> list[Path]:
     prog = Progress(len(files))
     for rel, item in files:
         doc = _doc_name(rel)
-        versions = g.list_versions(item["id"])
+        try:
+            versions = g.list_versions(item["id"])
+        except Exception as e:           # one file must not stop the whole folder (an expired sign-in still does)
+            prog.fetch_failed(doc, "its versions", e)
+            continue
         todo = [v for v in versions if _sharepoint_new(doc, v, v is versions[-1], done, ids)]
         if not todo:
             prog.line(f"= {doc}: up to date")
@@ -163,12 +173,18 @@ def _sync_once(args: tuple[str, ...] = ()) -> list[Path]:
         cache.mkdir(parents=True, exist_ok=True)
         prog.total += len(todo) - 1          # versions, not files, from here on for this file
         blobs, newest = doc_history(repo, doc)
-        for v in todo:
+        n_before = n_new
+        for i, v in enumerate(todo):
             is_latest = v is versions[-1]
             stamp = re.sub(r"\D", "", v["lastModifiedDateTime"])
             path = cache / f"{v['id']}_{stamp}{Path(rel).suffix.lower()}"
             if not path.exists():
-                path.write_bytes(g.download_version(item["id"], v["id"], current=is_latest))
+                try:
+                    data = g.download_version(item["id"], v["id"], current=is_latest)
+                except Exception as e:
+                    prog.fetch_failed(doc, f"v{v['id']}", e, waiting=len(todo) - i - 1)
+                    break
+                path.write_bytes(data)
             if blobs & set(blob_ids(path.read_bytes(), _text_kind(doc) or ".xlsx")):
                 prog.line(f"= {doc} v{v['id']}: same content as a version already mirrored")
                 seen.append(version_key(doc, v["id"], v["lastModifiedDateTime"]))
@@ -190,11 +206,17 @@ def _sync_once(args: tuple[str, ...] = ()) -> list[Path]:
             if prog.commit(repo, doc, path, meta, item.get("webUrl", ""), pdf):
                 n_new += 1
                 blobs, newest = doc_history(repo, doc)
-        updated.append(doc)
+            else:
+                path.unlink(missing_ok=True)           # perhaps a damaged download: fetch it again next time
+                prog.wait(doc, version_key(doc, v["id"], v["lastModifiedDateTime"]), len(todo) - i - 1)
+                break
+        if n_new > n_before:
+            updated.append(doc)
     prog.end()
     record_seen(repo, seen, prog.run)
-    print(f"  {n_new} new version(s) mirrored in {time.time() - t0:.1f}s" if n_new else "  up to date", flush=True)
-    return updated
+    print(f"  {n_new} new version(s) mirrored in {time.time() - t0:.1f}s" if n_new
+          else "  no new version mirrored" if prog.failed or prog.skipped else "  up to date", flush=True)
+    return updated, prog.failed
 
 
 # ------------------------------------------------------------------ team commands
@@ -213,14 +235,20 @@ def cmd_status(*args: str) -> None:
     operator = bool(os.environ.get("DOCSYNC_CLIENT_ID") or raw_config().get("client_id"))
     behind_any = False
     if upstream:   # compare with the shared remote (team member, and the operator too)
-        git(repo, "fetch", "-q", check=False)
+        reached = True
+        try:
+            git(repo, "fetch", "-q")
+        except RuntimeError as e:
+            reached = False
+            print(f"⚠ could not reach the shared mirror, so this copy may be behind: {str(e).splitlines()[-1]}")
         behind = git(repo, "rev-list", "--count", "HEAD..@{u}", check=False).strip() or "0"
         if behind != "0":
             behind_any = True
             print(f"⚠ BEHIND the shared mirror by {behind} version(s). Run: docs pull")
             print(git(repo, "log", "--format=  - %an: %s", "HEAD..@{u}"))
-        else:
+        elif reached:
             print("✓ Up to date with the shared mirror.")
+        behind_any = behind_any or not reached         # not known: never exit as "up to date"
     if not operator:
         if not upstream:
             print("This copy has no git remote to compare with, and no SharePoint settings (docsync.json) on this machine:\n"
@@ -596,8 +624,16 @@ def cmd_convert(src: str, dest: str) -> None:
 
 
 def cmd_diff(old: str, new: str) -> None:
-    from .diff import diff_files
-    print(diff_files(Path(old), Path(new)))
+    from .filediff import CannotCompare, compare_files
+    for f in (old, new):
+        if not Path(f).is_file():
+            sys.exit(f"No such file: {f}")
+    try:
+        print(compare_files(Path(old), Path(new)))
+    except CannotCompare as e:
+        sys.exit(f"Cannot compare: {e}")
+    except Exception as e:                              # damaged, password protected
+        sys.exit(f"Cannot compare: {Path(new).name} could not be read ({type(e).__name__}: {e})")
 
 
 def cmd_push(*args: str) -> None:

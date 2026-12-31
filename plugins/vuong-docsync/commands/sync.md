@@ -12,5 +12,9 @@ Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/docs.py" sync $ARGUMENTS` (Windows: 
 - Only pass `--push` if the user asked for it in this conversation: it publishes the mirror to its git remote.
 - Each file prints one progress line `[k/N] pct … (~time left)`. A few seconds per file the first time (3–5 s on average), so with
   more than 20 files to do, run it in the background and give the user a short progress update now and then.
-  A line `! skipped <document>` is a file that could not be read (password, damaged, other format): the rest goes on.
+  A line `! skipped <document>` is a file that could not be read (password, damaged, other format): the other documents go on; the
+  newer versions of that document wait for it, and the output gives the line that gives the version up. Never add that
+  line unless the user decides so.
+- `! <document>: could not fetch …` = SharePoint did not give the file: the others go on (and are pushed), the command
+  ends with an error, and the next sync tries again.
 Show the `+` / `! skipped` lines (or a count when there are many), `report:` and the final summary.
